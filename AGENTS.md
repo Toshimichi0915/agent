@@ -1,0 +1,93 @@
+# AGENTS.md
+
+Guidance for coding agents working in this repository. [README.md](README.md) explains what hortus is, how to run it and how the source is laid out. [DECISIONS.md](DECISIONS.md) records design choices, deviations from the v10 spec and known limits; read the relevant section before changing behaviour, and add an entry when you make a decision a later reader would need.
+
+## Hard rules
+
+- **Never use the default `~/.hortus`.** It may hold real data. Every daemon, CLI or script you start must set `HORTUS_HOME` to a directory under `.tmp/` (the tests and e2e harness already do).
+- **Never call the real Anthropic API.** Tests script the model through `ctx.llm`; e2e scripts use the fake streaming server in `web/e2e/fake-model.mjs`.
+- **Temporary files go under `.tmp/`** (git-ignored), not `/tmp`.
+- **No comments unless absolutely necessary.** Behaviour is documented by tests. Don't add planning or analysis documents either; `DECISIONS.md` is the only such file.
+- **Keep it simple.** Prefer a well-known library over a lot of hand-written code, and don't add abstractions for one caller.
+- **Breaking changes are fine.** There is no migration path: the database refuses any schema version but its own.
+
+## Commands
+
+```sh
+pnpm install
+npx tsc --noEmit                 # server type-check
+npx eslint src test              # server lint (--fix sorts imports)
+npx vitest run                   # backend tests; one file: npx vitest run test/logs.test.ts
+pnpm --dir web typecheck
+pnpm --dir web lint
+pnpm --dir web build             # e2e scripts serve web/dist, so build before running them
+pnpm --dir web e2e               # all Console e2e scripts, about 20 minutes
+node web/e2e/drafts.e2e.mjs      # one e2e script
+```
+
+Before calling a change done, run the checks for what you touched: the first three for `src/` or `test/`, the web ones for `web/`. A change to `src/shared/` or to an API the Console uses needs both.
+
+### VM image
+
+VM-backed tests read the guest image from `.tmp/vmhome/images/current` (override with `HORTUS_TEST_IMAGE`) and are skipped when `/dev/kvm` or the image is missing. E2e scripts started with `vm: true` use the same image and fail without it. Build or rebuild it with:
+
+```sh
+HORTUS_HOME=$PWD/.tmp/vmhome node src/cli/main.ts image build
+```
+
+Rebuild after any change under `src/exec/`, `src/shared/exec.ts` or `image/`: that code runs inside the guest, so tests keep exercising the old copy until you do.
+
+## Server (`src/`)
+
+- **Node runs the TypeScript directly.** There is no build step, so only erasable syntax is allowed (no enums, namespaces or constructor parameter properties) and imports carry the `.ts` extension. Node 22.19 or newer.
+- **Style** is Prettier's: no semicolons, double quotes, 160 columns.
+- **Everything hangs off `Ctx`** (`src/daemon/context.ts`): config, paths, database, runtime state and the two test seams, `ctx.llm` and `ctx.bootVm`.
+- **Database:** better-sqlite3, synchronous. Wrap multi-statement changes in `ctx.db.tx(() => …)`, and schedule side effects that must follow the commit with `ctx.db.after(…)`. Every commit broadcasts `changed`, which makes Consoles refetch their snapshot. The schema is `src/daemon/db/schema.sql`; row types are in `rows.ts`.
+- **Errors a person can see** are thrown with the helpers in `src/daemon/errors.ts` (`invalid`, `forbidden`, `notFound`, `conflict`, `ApiError`). Write the message as a full sentence that says what to do next.
+- **Request and response shapes** are zod schemas in `src/shared/api.ts`; domain types are in `src/shared/model.ts`. The Console imports both, so a change there is a change to the Console.
+- **Access checks** go through `src/daemon/core/acl.ts`. Don't query workspaces, sessions or resources for a user without them.
+
+### Wording
+
+Text a person reads uses plain words: "sandbox" rather than "VM", "stop" rather than "interrupt", "safety check" rather than "classifier". Strings shown by both the daemon and the Console (tool summaries, error reasons) live in `src/shared/wording.ts`; add to it rather than writing the same sentence twice. Text meant only for the model goes in a payload's `forModel`.
+
+## Tests (`test/`)
+
+- One Vitest file per behaviour area; test names state the behaviour in a sentence.
+- `test/helpers.ts` gives a throwaway context (`testContext`) and builders such as `addUser`. `test/engine-helpers.ts` gives `engineWorld(script, guestHandlers)`, which runs the agent loop against a scripted model and a fake guest. `test/client.ts` calls the HTTP app in-process as a given user.
+- `test/vm-helpers.ts` boots real microVMs for the tests that need one.
+- When you fix a bug, first add a test that fails because of it.
+
+## Console (`web/`)
+
+- React 19, Vite, Tailwind 4, shadcn/Radix components in `web/src/components/ui`, zustand for state (`web/src/lib/store.ts`), react-router.
+- Shared server types are imported as `@shared/*`.
+- The whole app state arrives as one snapshot that is refetched on `changed`; session transcripts load separately and in pages (`web/src/lib/sessions.ts`).
+- Accessibility is part of done: every control has a name, focus returns somewhere sensible when a dialog or row goes away, status changes are announced, and layouts work at 380 px and in both themes.
+
+### End-to-end scripts (`web/e2e/`)
+
+Each `*.e2e.mjs` file is a standalone Node script built on `lib.mjs`:
+
+```js
+import { run, assert } from "./lib.mjs"
+
+run("my-check", 8760, async (t) => {
+  const page = await t.page()
+  await page.goto(t.BASE)
+  assert(await page.getByRole("heading").count(), "the page should have a heading")
+}, { model: true, vm: false })
+```
+
+- `run(name, port, fn, options)` starts a daemon on `port` with its own home at `.tmp/e2e-<name>`, creates the admin user and prints `PASS <name>` or `FAIL <name>: …`.
+- Give every script its own port. `model: true` also takes `port + 1` for the fake model. Check which ports are taken with `grep -ho 'run("[^"]*", [0-9]*' web/e2e/*.e2e.mjs`.
+- `vm: true` uses the image under `.tmp/vmhome`. Scripts that boot VMs compare screen pixels and are sensitive to load, so don't run other VM work beside the full suite.
+- `t.db(fn)` opens the script's database for seeding. `t.model.push(reply)` queues the fake model's next reply; `fake-model.mjs` exports the builders `say`, `bash` and `plan`.
+- `review-*.e2e.mjs` scripts each pin one issue found in review. Keep them passing; if a fix changes the behaviour one of them clicks through, change as little of the script as possible and say so.
+- Chromium is expected at `/usr/bin/chromium`; set `CHROMIUM_PATH` otherwise.
+
+## Not covered by any check
+
+- The LLM layer has only run against the fake streaming server.
+- aarch64 hosts are untested.
+- Touch behaviour is checked only in Chromium's phone emulation.
