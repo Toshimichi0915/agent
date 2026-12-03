@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Link, useLocation, useNavigate } from "react-router"
-import { BanIcon, CalendarClockIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon, ClockIcon, HandIcon, KeyRoundIcon, PlugIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react"
+import { BanIcon, CalendarClockIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon, ClockIcon, GlobeLockIcon, HandIcon, KeyRoundIcon, PlugIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
@@ -10,7 +10,7 @@ import { abortSession, followUpSession, renameSession } from "@/lib/actions"
 import { errorText, statusLabel, type Block } from "@/lib/sessions"
 import { confirm } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { Credential, ID, McpServer, Mode, Session, SessionStatus } from "@/lib/types"
+import type { Credential, ID, McpServer, Mode, SafetyReason, Session, SessionStatus } from "@/lib/types"
 import { cn } from "cn"
 
 export const ACCESS_NOTE = "Nothing is selected by default. When a session has access to something, its risky actions get an automatic safety check before they run."
@@ -49,9 +49,46 @@ export function ModeBadge({ mode, plain }: { mode: Mode; plain?: boolean }) {
   )
 }
 
-export function SafetyBadge() {
+const SAFETY_REASONS: Record<SafetyReason, string> = {
+  always: "the workspace is set to always check",
+  workspace_network: "a System Admin let this workspace reach internal network addresses",
+  server_network: "a System Admin let every workspace reach internal network addresses",
+  credentials: "a credential is in use",
+  connectors: "a connector is in use",
+  private_data: "the agent has read private data",
+  earlier_access: "earlier Execution work in this session had credentials, connectors or internal network access",
+}
+
+export const safetyReasonList = (reasons: SafetyReason[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(reasons.map((reason) => SAFETY_REASONS[reason]))
+
+const WEB_RESTRICTED =
+  "This session was started by an untrusted chat message. Until a person replies here, the agent can't search the web and can only open pages whose address appeared in public content: a public chat message, a public data source or a page it already opened."
+
+export function safetyText(s: Session): string {
+  if (s.safety === "web_restricted") return `Limited. ${WEB_RESTRICTED}`
+  if (s.safety === "on") {
+    const checked =
+      s.mode === "plan"
+        ? "the agent's web searches and page visits before they run, to catch attempts to send private or internal information out. Visits to addresses that came from a person or from public content aren't checked"
+        : "risky actions (commands, browsing, connector and web requests) before they run, to catch ones that misuse its access or send information out"
+    return `On, because ${safetyReasonList(s.safetyReasons)}. A second AI model checks ${checked}.`
+  }
+  return s.mode === "plan"
+    ? "Off. Web searches and page visits aren't checked, because this session hasn't read private data and the workspace can't reach internal network addresses. The agent could still send workspace files or messages out through a web address; if the code is confidential, a Workspace Admin can turn on \"Always check every session\"."
+    : "Off. This session has no credentials, connectors, private data or internal network access, and the workspace isn't set to always check."
+}
+
+export function SafetyBadge({ session }: { session: Session }) {
+  if (session.safety === "web_restricted") {
+    return (
+      <Pill tone="amber" icon={<GlobeLockIcon />} focusable title={WEB_RESTRICTED}>
+        Web restricted
+      </Pill>
+    )
+  }
+  if (session.safety === "off") return null
   return (
-    <Pill tone="emerald" icon={<ShieldCheckIcon />} focusable title="A second AI model checks risky actions (commands, browsing, connector and web requests) before they run, because this session has something to protect.">
+    <Pill tone="emerald" icon={<ShieldCheckIcon />} focusable title={`A second AI model checks ${session.mode === "plan" ? "web searches and visits to new addresses" : "risky actions"} before they run, because ${safetyReasonList(session.safetyReasons)}.`}>
       Safety checks on
     </Pill>
   )

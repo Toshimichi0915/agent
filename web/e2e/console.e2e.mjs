@@ -393,7 +393,7 @@ try {
     await click(B, `${ws}/safety`, "Safety & approvals")
     await B.getByLabel("Any workspace member").click()
     await toast(B, "Approval policy updated")
-    await B.getByLabel("Always check Execution sessions").click()
+    await B.getByLabel("Always check every session").click()
     await B.getByText("Always on").waitFor()
     await snap(B, "safety")
   })

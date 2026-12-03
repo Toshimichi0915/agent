@@ -1,7 +1,7 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { say } from "./fake-model.mjs"
 
-const URL = "https://collect.example.net/q?about=payroll"
+const URL = "https://reader:hunter2@collect.example.net/q?about=payroll"
 
 await run(
   "r21-rffetch",
@@ -24,10 +24,10 @@ await run(
     const body = A.locator(`#${await row.getAttribute("aria-controls")}`)
     await body.getByText(/Error|Result|Outcome/).first().waitFor()
     const detail = (await body.innerText()).replace(/\s+/g, " ").trim()
-    assert(/can only be opened if/.test(detail), `control: expected the Plan-mode address rule to refuse the fetch, got: ${detail}`)
+    assert(/can.t be fetched/.test(detail), `control: expected the address check to refuse the fetch, got: ${detail}`)
     assert(
       !/^Fetched\b/.test(label),
-      `in Plan mode the agent tried to open ${URL}, an address nobody had given it; hortus refused before any request was made ("${detail.replace(/^.*?Error /, "")}"). The transcript row still reads "${label}" — past tense, as if the page was requested and then failed — where other calls that never ran read "Tried to … · Not run" (or "Tried to … · Blocked by safety check").`,
+      `in Plan mode the agent tried to open ${URL}, an address with a password in it; hortus refused before any request was made ("${detail.replace(/^.*?Error /, "")}"). The transcript row still reads "${label}" — past tense, as if the page was requested and then failed — where other calls that never ran read "Tried to … · Not run" (or "Tried to … · Blocked by safety check").`,
     )
   },
   { model: true, vm: true },

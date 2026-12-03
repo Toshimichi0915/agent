@@ -116,6 +116,7 @@ function record(ctx: Ctx, session: SessionRow, call: GatedCall, result: ToolResu
   const payload: ToolResultPayload = { callId: call.id, name: call.name, output: capText(scrubberOf(ctx, session.id).scrub(result.text)), isError: !!result.isError }
   if (result.public) payload.public = true
   if (result.refused) payload.refused = true
+  if (result.invalid) payload.invalid = true
   if (result.image) {
     payload.image = { blobId: newId("blob"), mimeType: result.image.mimeType }
     const file = blobPath(ctx, session.id, payload.image.blobId)
@@ -145,6 +146,8 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
   const execute = async (live: SessionRow, call: GatedCall, checked: boolean): Promise<ToolResult | null> => {
     const tool = tools.find((candidate) => candidate.name === call.name)
     if (!tool) return { text: `There is no tool named "${call.name}".`, isError: true }
+    const invalid = tool.invalid?.(call.input)
+    if (invalid) return { text: invalid, isError: true, refused: true, invalid: true }
     const gated = checked ? "run" : await gate(ctx, live, w, call, signal, running)
     if (gated === "stopped") return null
     if (gated !== "run" && "cap" in gated) {

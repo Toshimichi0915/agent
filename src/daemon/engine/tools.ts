@@ -21,7 +21,7 @@ import { SecretSyncFailed } from "./vms.ts"
 import { scrubberOf } from "./scrub.ts"
 import { webFetch, webSearch } from "./web.ts"
 
-export type ToolResult = { text: string; isError?: boolean; refused?: boolean; image?: { mimeType: string; data: Buffer }; paused?: boolean; public?: boolean }
+export type ToolResult = { text: string; isError?: boolean; refused?: boolean; invalid?: boolean; image?: { mimeType: string; data: Buffer }; paused?: boolean; public?: boolean }
 export type Call = {
   ctx: Ctx
   sessionId: string
@@ -29,7 +29,7 @@ export type Call = {
   signal: AbortSignal
   guest<M extends keyof ExecMethods>(method: M, params: ExecMethods[M]["params"]): Promise<ExecMethods[M]["result"]>
 }
-export type Tool = { name: string; description: string; inputSchema: Record<string, unknown>; run(args: unknown, call: Call): Promise<ToolResult> }
+export type Tool = { name: string; description: string; inputSchema: Record<string, unknown>; invalid?(args: unknown): string | null; run(args: unknown, call: Call): Promise<ToolResult> }
 
 const GREP_LINE_CHARS = 500
 const PAGE_TEXT_CAP = 40 * 1024
@@ -46,9 +46,12 @@ function tool<S extends z.ZodType>(name: string, description: string, schema: S,
     name,
     description,
     inputSchema: z.toJSONSchema(schema) as Record<string, unknown>,
-    async run(raw, call) {
+    invalid(raw) {
       const parsed = schema.safeParse(raw)
-      return parsed.success ? run(parsed.data, call) : fail(`Invalid arguments.\n${z.prettifyError(parsed.error)}`)
+      return parsed.success ? null : `Invalid arguments.\n${z.prettifyError(parsed.error)}`
+    },
+    async run(raw, call) {
+      return run(schema.parse(raw), call)
     },
   }
 }
@@ -205,12 +208,16 @@ const DOF_TOOLS: Tool[] = [
   ),
 ]
 
+const webAddress = z
+  .url({ protocol: /^https?$/, error: "Give a full address that starts with http:// or https://." })
+  .refine((url) => !URL.parse(url)?.username && !URL.parse(url)?.password, "Addresses with a user name or password in them can't be fetched.")
+
 const WEB_TOOLS: Tool[] = [
   tool("web_search", "Search the public web.", z.object({ query: z.string().min(1) }), async (args, call) => {
     const text = await webSearch(call.ctx, args.query, call.signal)
     return { text: await untrusted(call, { kind: "web", ref: "web_search", confidentiality: "PUBLIC", integrity: "TAINTED" }, "web search results", text) }
   }),
-  tool("web_fetch", "Fetch a web page or text document and return its readable text.", z.object({ url: z.url() }), async (args, call) => {
+  tool("web_fetch", "Fetch a web page or text document and return its readable text.", z.object({ url: webAddress }), async (args, call) => {
     const session = live(call)
     const text = await webFetch(call.ctx, session.mode === "plan" ? { allow: "none" } : { allow: "workspace", workspaceId: session.workspace_id }, args.url, call.signal)
     const host = new URL(args.url).hostname

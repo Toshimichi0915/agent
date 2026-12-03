@@ -33,7 +33,7 @@ await run(
     await t.login(A, "admin", ADMIN_PW)
     const me = (await t.api(A, "GET", "/api/snapshot")).body.me
     const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
-    assert((await t.api(A, "PATCH", `/api/workspaces/${wid}`, { alwaysEnableGateC: true })).status === 200, "could not turn on safety checks")
+    assert((await t.api(A, "PATCH", `/api/workspaces/${wid}`, { alwaysEnableSafetyChecks: true })).status === 200, "could not turn on safety checks")
     t.model.push(bash("npm run build"))
     const started = await t.api(A, "POST", `/api/workspaces/${wid}/sessions`, { text: "Build the project", attachmentIds: [], entryMode: "direct_execution", credentialIds: [], mcpServerIds: [] })
     assert(started.status === 200, `could not start a session: ${JSON.stringify(started)}`)

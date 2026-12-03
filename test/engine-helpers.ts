@@ -1,3 +1,6 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
+import { onTestFinished } from "vitest"
 import type { Ctx } from "../src/daemon/context.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
 import type { SessionRow, UserRow } from "../src/daemon/db/rows.ts"
@@ -107,6 +110,17 @@ export function engineWorld(script: Script[] = [], handlers: GuestHandlers = {})
   }
   const enable = (kind: "credential" | "mcp_server" | "dof", resourceId: string, workspaceId = w.teamWs) => setResourceEnabled(ctx, w.alice, workspaceId, kind, resourceId, true)
   return { ...w, llm, vms, stop, api, row, detail, events, start, send, pending, decide, enable, idle: () => settled(ctx) }
+}
+
+export async function serve(ctx: Ctx, handler: (req: IncomingMessage, res: ServerResponse) => unknown) {
+  const server = createServer((req, res) => void handler(req, res))
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  onTestFinished(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const { port } = server.address() as AddressInfo
+  ctx.runtime.egressOverrides = { route: () => ({ host: "127.0.0.1", port }) }
 }
 
 export const toolNames = (call: LlmCall) => (call.tools ?? []).map((tool) => (tool as { name: string }).name)

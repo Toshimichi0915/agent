@@ -1,7 +1,7 @@
 import Database from "better-sqlite3"
 import { chmodSync, readFileSync } from "node:fs"
 
-const SCHEMA_VERSION = 10
+const SCHEMA_VERSION = 11
 const schemaSql = readFileSync(new URL("./schema.sql", import.meta.url), "utf8")
 
 type Param = string | number | bigint | Buffer | null

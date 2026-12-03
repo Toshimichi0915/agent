@@ -23,7 +23,7 @@ function image(mimeType: string, file: string): LlmImageBlock {
 
 export const blobPath = (ctx: Ctx, sessionId: string, blobId: string) => join(ctx.paths.sessionBlobs, sessionId, blobId)
 
-export type ToolResultPayload = { callId: string; name: string; output: string; isError: boolean; image?: ImageRef; synthetic?: boolean; public?: boolean; refused?: boolean }
+export type ToolResultPayload = { callId: string; name: string; output: string; isError: boolean; image?: ImageRef; synthetic?: boolean; public?: boolean; refused?: boolean; invalid?: boolean }
 
 export function toolResultBlock(ctx: Ctx, sessionId: string, payload: ToolResultPayload): LlmToolResultBlock {
   const content: (LlmTextBlock | LlmImageBlock)[] = [{ type: "text", text: payload.output || "(no output)" }]

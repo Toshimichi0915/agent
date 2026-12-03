@@ -1,7 +1,7 @@
-import type { ApprovalPayload, EventType } from "../../shared/model.ts"
+import type { ApprovalPayload, EventType, SafetyReason } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
-import { accessibleWorkspace, getLabeled, isWorkspaceAdmin } from "../core/acl.ts"
+import { accessibleWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
 import { admitWorkspaceVm } from "../core/disk.ts"
 import { eligibleApprovers, emit } from "../core/notify.ts"
 import { piFlagged } from "../core/pi.ts"
@@ -11,7 +11,7 @@ import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalKind, ApprovalRow, SessionRow, UserRow } from "../db/rows.ts"
 import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
-import { DENIAL } from "./classifier.ts"
+import { DENIAL, safetyReasons } from "./classifier.ts"
 import { assertMountable, MAX_PLAN_BYTES } from "./mounts.ts"
 import { insertSchedule } from "./schedules.ts"
 import { scrubberOf } from "./scrub.ts"
@@ -27,6 +27,7 @@ const NEEDED: Record<ApprovalKind, EventType> = {
   classifier_override: "classifier_halted",
 }
 const DENY_CAP_EXTENSION = 5
+const PRIVILEGES: SafetyReason[] = ["credentials", "connectors", "workspace_network", "server_network"]
 const TOOL: Partial<Record<ApprovalKind, string>> = {
   plan_to_execution: "submit_plan",
   add_credential: "request_credential",
@@ -57,8 +58,13 @@ export function openApproval(ctx: Ctx, session: SessionRow, kind: ApprovalKind, 
 }
 
 export function rollbackToPlan(ctx: Ctx, session: SessionRow, by: { userId: string } | { text: string; flagged: boolean }): void {
-  const agentReason = "text" in by ? by : undefined
   ctx.db.tx(() => {
+    const live = getSession(ctx, session.id) ?? session
+    const w = getWorkspace(ctx, live.workspace_id)
+    if ("text" in by) recordAccess(ctx, session.id, { kind: "rollback", ref: "agent", confidentiality: "PUBLIC", integrity: "TAINTED", piFlagged: by.flagged })
+    if (w && safetyReasons(ctx, live, w).some((reason) => PRIVILEGES.includes(reason))) {
+      recordAccess(ctx, session.id, { kind: "rollback", ref: "privileged", confidentiality: "PRIVATE", integrity: "CLEAN" })
+    }
     appendEvent(ctx, { id: session.id, mode: "plan" }, "mode_transition", {
       from: "execution",
       to: "plan",
@@ -70,7 +76,6 @@ export function rollbackToPlan(ctx: Ctx, session: SessionRow, by: { userId: stri
       nowIso(),
       session.id,
     )
-    if (agentReason) recordAccess(ctx, session.id, { kind: "rollback", ref: "agent", confidentiality: "PUBLIC", integrity: "TAINTED", piFlagged: agentReason.flagged })
     evictSession(ctx, session.id, { closeMcp: true })
   })
 }

@@ -6,6 +6,7 @@ import { Switch } from "@/components/ui/switch"
 import { ChannelsManager } from "@/components/channels"
 import { RadioCards } from "@/components/editors"
 import { CredentialsManager, McpManager } from "@/components/resources"
+import { safetyReasonList } from "@/components/sessions"
 import { Callout, CommitInput, ConfBadge, DOF_KIND_NAME, EmptyState, IntegrityBadge, KindBadge, Mono, NeedsSetup, PageHeader, Pill, RolePill, Row, Rows, ScopeBadge, Section, toastResult } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import { setResourceEnabled, updateWorkspace } from "@/lib/actions"
@@ -248,7 +249,7 @@ function Shared({ w, admin }: { w: Workspace; admin: boolean }) {
 
 function Safety({ w, admin }: { w: Workspace; admin: boolean }) {
   const [busy, run] = useBusy()
-  const alwaysOn = w.egressAllowCidrs.length > 0 || w.alwaysEnableGateC
+  const alwaysOn = w.safetyReasons.length > 0
   return (
     <>
       <PageHeader title="Safety & approvals" description="Control who can approve the agent's requests and when its actions get an automatic safety check." />
@@ -267,25 +268,26 @@ function Safety({ w, admin }: { w: Workspace; admin: boolean }) {
           ]}
         />
       </Section>
-      <Section title="Automatic safety checks" description="In Execution mode, a second AI model checks risky actions (commands, browsing, connector and web requests) before they run. This turns on automatically whenever a session has credentials, connectors, private data or internal network access.">
+      <Section
+        title="Automatic safety checks"
+        description="A second AI model checks the agent's actions before they run, to catch attempts to misuse its access or leak private or internal information: in Execution, commands, browsing, connector and web requests; in Plan, web searches and visits to addresses that didn't come from a person or from public content. This turns on automatically whenever a session has credentials, connectors or private data, or the workspace can reach internal network addresses."
+      >
         <Rows>
-          <Row label="Always check Execution sessions" htmlFor="gate-c" description="Keep safety checks on even when a session has nothing sensitive. Each action takes slightly longer.">
+          <Row label="Always check every session" htmlFor="always-check" description="Keep safety checks on in Plan and Execution from the first message, even when a session has nothing sensitive. Each checked action takes slightly longer.">
             <Switch
-              id="gate-c"
-              checked={w.alwaysEnableGateC}
+              id="always-check"
+              checked={w.alwaysEnableSafetyChecks}
               disabled={!admin}
               aria-disabled={busy || undefined}
-              onCheckedChange={(v) => void run(async () => toastResult(await updateWorkspace(w.id, { alwaysEnableGateC: v }), v ? "Safety checks now run on every Execution session" : "Safety checks now run only when needed"))}
+              onCheckedChange={(v) => void run(async () => toastResult(await updateWorkspace(w.id, { alwaysEnableSafetyChecks: v }), v ? "Safety checks now run on every session" : "Safety checks now run only when needed"))}
             />
           </Row>
           <Row
             label="Current behaviour"
             description={
               alwaysOn
-                ? w.alwaysEnableGateC
-                  ? "Every Execution session in this workspace is reviewed."
-                  : "Every Execution session is reviewed, because this workspace can reach internal network ranges."
-                : "Sessions with credentials, connectors, private data or internal network access are always reviewed."
+                ? `Safety checks are switched on for the whole workspace, because ${safetyReasonList(w.safetyReasons)}.`
+                : "Sessions with credentials, connectors or private data are checked."
             }
           >
             <Pill tone={alwaysOn ? "emerald" : "neutral"} icon={<ShieldCheckIcon />}>

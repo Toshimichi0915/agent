@@ -574,7 +574,7 @@ function WorkspaceLimitsForm({ workspace, onDone }: { workspace: Workspace; onDo
           <Input id="wl-ceiling" type="number" min={0} step="any" value={ceiling} onChange={(e) => setCeiling(e.target.value)} required />
         </FieldBlock>
       </div>
-      <FieldBlock label="Internal networks this workspace may reach" hint="Private and internal address ranges are blocked unless listed here (optionally limited to ports). While any range is listed, every Execution session in this workspace gets automatic safety checks.">
+      <FieldBlock label="Internal networks this workspace may reach" hint="Private and internal address ranges are blocked unless listed here (optionally limited to ports). While any range is listed, every session in this workspace gets automatic safety checks: on its actions in Execution and on its web lookups in Plan.">
         <CidrEditor ref={ranges} value={cidrs} onChange={setCidrs} />
       </FieldBlock>
     </DialogForm>

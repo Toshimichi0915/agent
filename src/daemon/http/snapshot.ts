@@ -17,6 +17,7 @@ import type {
 } from "../../shared/model.ts"
 import { existsSync } from "node:fs"
 import type { Ctx } from "../context.ts"
+import { safetyReasons } from "../engine/classifier.ts"
 import type { UploadRow } from "../core/uploads.ts"
 import { spendBlocked, spentToday } from "../core/usage.ts"
 import { openJson } from "../crypto.ts"
@@ -90,7 +91,8 @@ function workspaceView(ctx: Ctx, w: WorkspaceRow): Workspace {
     ownerId: w.owner_id,
     quotaMb: w.quota_mb,
     egressAllowCidrs: json(w.egress_allow_cidrs),
-    alwaysEnableGateC: !!w.always_enable_gate_c,
+    alwaysEnableSafetyChecks: !!w.always_enable_safety_checks,
+    safetyReasons: safetyReasons(ctx, null, w),
     approvalPolicy: w.approval_policy,
     maxDailyUsd: w.max_daily_usd,
     dailyUsd: w.daily_usd,

@@ -15,9 +15,9 @@ const CONVERT_TIMEOUT_MS = 3000
 const CONVERT_MEMORY_MB = 256
 const NOT_CONVERTED = "(This page's HTML could not be turned into text.)"
 
-function htmlToText(html: string): Promise<string> {
+function htmlToText(html: string, pageUrl: string): Promise<string> {
   return new Promise((done) => {
-    const worker = new Worker(new URL("./html-worker.ts", import.meta.url), { workerData: html, resourceLimits: { maxOldGenerationSizeMb: CONVERT_MEMORY_MB } })
+    const worker = new Worker(new URL("./html-worker.ts", import.meta.url), { workerData: { html, pageUrl }, resourceLimits: { maxOldGenerationSizeMb: CONVERT_MEMORY_MB } })
     const finish = (text: string) => {
       clearTimeout(timer)
       void worker.terminate()
@@ -44,7 +44,7 @@ export async function webFetch(ctx: Ctx, egress: EgressTarget, url: string, sign
   }
   const { data, truncated } = await readCapped(response, MAX_DOWNLOAD_BYTES)
   const body = data.toString("utf8")
-  const text = /html/.test(type) || /^\s*<(!doctype|html)/i.test(body) ? await htmlToText(body) : body
+  const text = /html/.test(type) || /^\s*<(!doctype|html)/i.test(body) ? await htmlToText(body, response.url || url) : body
   return truncated ? `${text}\n[The page is larger than 4 MB; the rest was not downloaded.]` : text
 }
 

@@ -64,7 +64,7 @@ function runState(run: ToolRun, live: boolean, queued: boolean): { label: string
   if (run.check?.allowed === false) return { label: "Blocked by safety check", tone: "text-rose-700 dark:text-rose-300", form: "tried" }
   if (!run.result) return !live ? { label: "Not finished", tone: "text-muted-foreground" } : queued ? { label: "Waiting", tone: "text-muted-foreground", form: "next" } : null
   if (run.result.synthetic) return run.result.output === "interrupted" ? { label: "Stopped", tone: "text-muted-foreground" } : { label: "Not run", tone: "text-muted-foreground", form: "tried" }
-  if (run.result.refused) return { label: "Not allowed", tone: "text-rose-700 dark:text-rose-300", form: "tried" }
+  if (run.result.refused) return { label: run.result.invalid ? "Invalid request" : "Not allowed", tone: "text-rose-700 dark:text-rose-300", form: "tried" }
   if (run.result.isError) return { label: "Failed", tone: "text-rose-700 dark:text-rose-300" }
   return null
 }
@@ -303,7 +303,7 @@ export function Transcript({ session, events, approvals, accesses, scrollerRef }
     fromBottom.current = null
     if (document.activeElement === document.body) el.focus({ preventScroll: true })
   }, [shown, scrollerRef])
-  const checked = events.some((e) => e.kind === "classifier_decision" && e.payload.gate === "C")
+  const checked = events.some((e) => e.kind === "classifier_decision" && e.payload.gate !== "B" && e.mode === session.mode)
   const days = items.slice(hidden).map((item) => dayLabel(item.type === "event" ? item.event.created : item.type === "tools" ? item.runs[0].call.created : item.approval.created))
   return (
     <div className="space-y-5">
@@ -345,9 +345,9 @@ export function Transcript({ session, events, approvals, accesses, scrollerRef }
       {session.status === "running" && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Spinner decorative className="size-3.5" /> Working…
-          {session.safetyChecks && checked && (
+          {session.safety === "on" && checked && (
             <span className="flex items-center gap-1 text-xs">
-              <ShieldCheckIcon className="size-3.5" aria-hidden /> actions are safety-checked
+              <ShieldCheckIcon className="size-3.5" aria-hidden /> {session.mode === "plan" ? "web lookups" : "actions"} are safety-checked
             </span>
           )}
         </p>

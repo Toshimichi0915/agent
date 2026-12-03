@@ -136,8 +136,15 @@ export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input
   if (prompt) await admitWorkspaceVm(ctx, waiting(ctx, actor, id, "plan").w)
   ctx.db.tx(() => {
     const { session, w } = waiting(ctx, actor, id, "plan")
-    if (ctx.db.get("SELECT 1 FROM session_accesses WHERE session_id = ? AND (confidentiality = 'PRIVATE' OR integrity = 'TAINTED')", id)) {
+    const marks = ctx.db.all<{ source_kind: string; source_ref: string }>(
+      "SELECT source_kind, source_ref FROM session_accesses WHERE session_id = ? AND (confidentiality = 'PRIVATE' OR integrity = 'TAINTED')",
+      id,
+    )
+    if (marks.some((mark) => mark.source_kind !== "rollback" || mark.source_ref !== "privileged")) {
       throw conflict("This session has read private or untrusted content, so Execution needs an approved plan. Ask the agent to submit one.")
+    }
+    if (marks.length) {
+      throw conflict("This session already worked in Execution with credentials, connectors or internal network access, so going back needs an approved plan. Ask the agent to submit one.")
     }
     assertMountable(ctx, w, input.credentialIds, input.mcpServerIds)
     if (prompt) assertSpendable(ctx, session)

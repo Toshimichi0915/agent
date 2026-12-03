@@ -70,13 +70,13 @@ test("budget ceilings belong to System Admins; Workspace Admins adjust within th
   expect(() => updateWorkspace(ctx, alice, teamWs, { maxDailyUsd: 100 })).toThrow(/Only a System Admin/)
   expect(() => updateWorkspace(ctx, alice, teamWs, { egressAllowCidrs: [{ cidr: "10.0.0.0/8" }] })).toThrow(/Only a System Admin/)
   expect(() => updateWorkspace(ctx, bob, teamWs, { dailyUsd: 5 })).toThrow(/Only a Workspace Admin/)
-  expect(() => updateWorkspace(ctx, root, teamWs, { alwaysEnableGateC: true })).toThrow(/Only a Workspace Admin/)
+  expect(() => updateWorkspace(ctx, root, teamWs, { alwaysEnableSafetyChecks: true })).toThrow(/Only a Workspace Admin/)
   expect(() => updateWorkspace(ctx, alice, teamWs, { dailyUsd: 21 })).toThrow(/can't exceed/)
   expect(() => updateWorkspace(ctx, alice, teamWs, { dailyUsd: 0 })).toThrow(/greater than zero/)
   expect(() => updateWorkspace(ctx, alice, teamWs, { defaultSessionUsd: 21 })).toThrow(/can't exceed the daily budget/)
   expect(() => updateWorkspace(ctx, root, teamWs, { egressAllowCidrs: [{ cidr: "10.0.0.0/33" }] })).toThrow(/not a CIDR range/)
 
-  updateWorkspace(ctx, alice, teamWs, { dailyUsd: 18, defaultSessionUsd: 12, defaultMaxTurns: 80, approvalPolicy: "any_member", alwaysEnableGateC: true })
+  updateWorkspace(ctx, alice, teamWs, { dailyUsd: 18, defaultSessionUsd: 12, defaultMaxTurns: 80, approvalPolicy: "any_member", alwaysEnableSafetyChecks: true })
   updateWorkspace(ctx, root, teamWs, { maxDailyUsd: 10, quotaMb: 2048, egressAllowCidrs: [{ cidr: "10.20.30.0/24", ports: [443, 22, 443] }] })
   expect(getWorkspace(ctx, teamWs)).toMatchObject({
     max_daily_usd: 10,
@@ -84,7 +84,7 @@ test("budget ceilings belong to System Admins; Workspace Admins adjust within th
     default_session_usd: 10,
     default_max_turns: 80,
     approval_policy: "any_member",
-    always_enable_gate_c: 1,
+    always_enable_safety_checks: 1,
     quota_mb: 2048,
     egress_allow_cidrs: '[{"cidr":"10.20.30.0/24","ports":[22,443]}]',
   })

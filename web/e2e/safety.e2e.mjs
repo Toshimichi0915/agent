@@ -9,7 +9,7 @@ await run(
     await t.login(A, "admin", ADMIN_PW)
     const me = (await t.api(A, "GET", "/api/snapshot")).body.me
     const wid = (await t.api(A, "POST", "/api/workspaces", { name: "safety-e2e", ownerKind: "user", ownerId: me.id })).body.id
-    assert((await t.api(A, "PATCH", `/api/workspaces/${wid}`, { alwaysEnableGateC: true })).status === 200, "could not turn on safety checks")
+    assert((await t.api(A, "PATCH", `/api/workspaces/${wid}`, { alwaysEnableSafetyChecks: true })).status === 200, "could not turn on safety checks")
     const main = A.locator("#main")
     const composer = A.getByLabel("Message to hortus")
     const reply = (text) => A.locator(".md").getByText(text).first().waitFor({ timeout: 60000 })

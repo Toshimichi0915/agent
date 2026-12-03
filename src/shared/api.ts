@@ -37,7 +37,7 @@ const cidrRules = z.array(z.object({ cidr: z.string(), ports: z.array(port).opti
 export const workspaceBody = z.object({ name: z.string(), ownerKind: z.enum(["user", "group"]), ownerId: z.string().min(1) })
 export const workspacePatchBody = z.object({
   name: z.string().optional(),
-  alwaysEnableGateC: z.boolean().optional(),
+  alwaysEnableSafetyChecks: z.boolean().optional(),
   approvalPolicy: z.enum(["actor_or_admin", "any_member"]).optional(),
   dailyUsd: z.number().optional(),
   defaultSessionUsd: z.number().nullable().optional(),

@@ -5,11 +5,11 @@ import { abortSession, appendEvent, getSession } from "../core/sessions.ts"
 import { moneyCap, spend, type Cap } from "../core/usage.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { openApproval } from "./approvals.ts"
-import { classify, cleanIntent, CONSECUTIVE_DENY_LIMIT, DENIAL, fetchAllowed, gateCActive, gateFor } from "./classifier.ts"
+import { classify, cleanIntent, CONSECUTIVE_DENY_LIMIT, DENIAL, gateFor, safetyReasons, urlGiven } from "./classifier.ts"
 
-const FETCH_RULE =
-  "In Plan mode a page can only be opened if its exact address was given by a person, or appeared in search results or other public content earlier in this session. Search for it first, or ask the user for the address."
-const NO_INTENT = "Web search becomes available once a person has sent a message in this session."
+const NO_INTENT_FETCH =
+  "Until a person has written in this session, a page can only be opened if its exact address appeared in a public message or in public content read earlier in this session. Use such an address, or end your turn and ask a person to reply here."
+const NO_INTENT_SEARCH = "Web search becomes available once a person has sent a message in this session."
 
 export type Gated = "run" | "stopped" | { cap: Cap } | { failed: string } | { text: string; isError: true; refused: true }
 
@@ -18,14 +18,15 @@ const refuse = (text: string): Gated => ({ text, isError: true, refused: true })
 export type GatedCall = { id: string; name: string; input: unknown }
 
 export async function gate(ctx: Ctx, session: SessionRow, w: WorkspaceRow, call: GatedCall, signal: AbortSignal, still: () => SessionRow | null): Promise<Gated> {
-  if (session.mode === "plan" && call.name === "web_fetch") {
-    const url = (call.input as { url?: unknown } | null)?.url
-    return typeof url === "string" && !fetchAllowed(ctx, session, url) ? refuse(FETCH_RULE) : "run"
-  }
   const kind = gateFor(session, call.name)
   if (!kind) return "run"
-  if (kind === "A" && !cleanIntent(ctx, session)) return refuse(NO_INTENT)
-  if (kind === "C" && !gateCActive(ctx, session, getWorkspace(ctx, w.id) ?? w)) return "run"
+  const needed = () => safetyReasons(ctx, session, getWorkspace(ctx, w.id) ?? w).length > 0
+  if (kind === "A") {
+    const personWrote = cleanIntent(ctx, session)
+    if (personWrote && !needed()) return "run"
+    if (call.name === "web_fetch" && urlGiven(ctx, session, String((call.input as { url?: unknown } | null)?.url))) return "run"
+    if (!personWrote) return refuse(call.name === "web_fetch" ? NO_INTENT_FETCH : NO_INTENT_SEARCH)
+  } else if (!needed()) return "run"
 
   const cap = moneyCap(ctx, getSession(ctx, session.id) ?? session)
   if (cap) return { cap }

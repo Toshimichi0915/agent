@@ -4,9 +4,9 @@ import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin } from "../core/acl
 import { eligibleApprovers } from "../core/notify.ts"
 import { getSession } from "../core/sessions.ts"
 import { json } from "../db/index.ts"
-import type { ApprovalRow, SessionRow, UserRow } from "../db/rows.ts"
+import type { ApprovalRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { notFound } from "../errors.ts"
-import { gateCActive } from "./classifier.ts"
+import { fromChatOnly, safetyReasons } from "./classifier.ts"
 
 const MAX_EVENTS = 500
 const MAX_EVENT_BYTES = 2 * 1024 * 1024
@@ -42,9 +42,15 @@ export function sessionView(ctx: Ctx, row: SessionRow): Session {
     queueReason: row.status === "queued" ? (ctx.runtime.queueReasons.get(row.id) ?? null) : null,
     vmWarm: !!ctx.runtime.sessionVms.get(row.id)?.vm,
     schedulePrompt: row.schedule_prompt,
-    safetyChecks: row.mode === "execution" && !!w && gateCActive(ctx, row, w),
+    ...safety(ctx, row, w),
     clean: !dirty,
   }
+}
+
+function safety(ctx: Ctx, row: SessionRow, w: WorkspaceRow | undefined): Pick<Session, "safety" | "safetyReasons"> {
+  if (row.mode === "plan" && fromChatOnly(ctx, row)) return { safety: "web_restricted", safetyReasons: [] }
+  const reasons = w ? safetyReasons(ctx, row, w) : []
+  return { safety: reasons.length ? "on" : "off", safetyReasons: reasons }
 }
 
 export function approvalView(ctx: Ctx, row: ApprovalRow, me: UserRow): Approval | null {
@@ -69,7 +75,7 @@ export function approvalView(ctx: Ctx, row: ApprovalRow, me: UserRow): Approval 
 }
 
 function accessLabel(ctx: Ctx, kind: SessionAccess["kind"], ref: string): string {
-  if (kind === "rollback") return "The agent's reason for going back to Plan mode"
+  if (kind === "rollback") return ref === "privileged" ? "Earlier Execution work with credentials, connectors or internal network access" : "The agent's reason for going back to Plan mode"
   const table = SOURCE_TABLES[kind]
   if (!table) return ref
   if (kind === "dof" && ctx.db.get("SELECT 1 FROM dofs WHERE id = ? AND kind = 'workspace_logs'", ref)) return "Past sessions"

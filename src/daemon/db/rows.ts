@@ -19,7 +19,7 @@ export type WorkspaceRow = {
   fs_path: string
   quota_mb: number
   egress_allow_cidrs: string
-  always_enable_gate_c: number
+  always_enable_safety_checks: number
   approval_policy: "actor_or_admin" | "any_member"
   max_daily_usd: number
   daily_usd: number

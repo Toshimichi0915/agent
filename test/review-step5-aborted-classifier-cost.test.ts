@@ -7,7 +7,7 @@ const OK = { exitCode: 0, signal: null, timedOut: false, output: "done", omitted
 
 test("a classifier stage that already answered is charged even when the turn is interrupted during the next stage", async () => {
   const w = engineWorld([use(["Bash", { command: "deploy" }])], { bash: () => OK })
-  w.ctx.db.run("UPDATE workspaces SET always_enable_gate_c = 1 WHERE id = ?", w.teamWs)
+  w.ctx.db.run("UPDATE workspaces SET always_enable_safety_checks = 1 WHERE id = ?", w.teamWs)
   const scripted = w.ctx.llm
   let id = ""
   w.ctx.llm = async (call) => {

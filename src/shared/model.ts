@@ -3,6 +3,7 @@ import type { LlmApi, LlmEffort, LlmRole } from "./llm.ts"
 export type { LlmApi, LlmEffort, LlmRole }
 export type ID = string
 export type Confidentiality = "PUBLIC" | "PRIVATE"
+export type SafetyReason = "always" | "workspace_network" | "server_network" | "credentials" | "connectors" | "private_data" | "earlier_access"
 export type Integrity = "CLEAN" | "TAINTED"
 export type Platform = "slack" | "discord" | "github"
 export type Role = "system_admin" | "member"
@@ -35,7 +36,8 @@ export type Workspace = {
   ownerId: ID
   quotaMb: number
   egressAllowCidrs: CidrRule[]
-  alwaysEnableGateC: boolean
+  alwaysEnableSafetyChecks: boolean
+  safetyReasons: SafetyReason[]
   approvalPolicy: "actor_or_admin" | "any_member"
   maxDailyUsd: number
   dailyUsd: number
@@ -239,7 +241,8 @@ export type Session = {
   vmWarm: boolean
   clean: boolean
   schedulePrompt: string | null
-  safetyChecks: boolean
+  safety: "on" | "off" | "web_restricted"
+  safetyReasons: SafetyReason[]
 }
 
 export type EventKind = "user_msg" | "trigger_msg" | "assistant_msg" | "tool_call" | "tool_result" | "classifier_decision" | "mode_transition" | "system_notice" | "context_compaction"
@@ -259,6 +262,7 @@ export type EventPayload = {
   isError?: boolean
   synthetic?: boolean
   refused?: boolean
+  invalid?: boolean
   image?: { blobId: string; mimeType: string }
   from?: Mode
   to?: Mode

@@ -12,7 +12,7 @@ import { decideApproval } from "@/lib/actions"
 import { plural, relTime } from "@/lib/format"
 import { userName, workspaceAdminNames } from "@/lib/perms"
 import { describeRule, nextRuns, NO_RUNS, ruleReadable, runTime, startText } from "@/lib/rrule"
-import { actionText, APPROVAL_TITLE, SOURCE_LABEL, startBlocked, triedText } from "@/lib/sessions"
+import { actionText, APPROVAL_TITLE, SOURCE_LABEL, startBlocked, triedText, wasRead } from "@/lib/sessions"
 import { setDraft, useDb, useDraft } from "@/lib/store"
 import type { Approval, ApprovalKind, ApprovalReview, DecideApprovalBody, Session, SessionAccess } from "@/lib/types"
 import { cn } from "cn"
@@ -29,7 +29,7 @@ const PLAN_LIMIT = 32 * 1024
 const HEADING = "mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
 
 export function SourcesRead({ accesses, workspaceRead, empty }: { accesses: SessionAccess[]; workspaceRead: boolean; empty: string }) {
-  const notable = accesses.filter((a) => a.confidentiality === "PRIVATE" || a.integrity === "TAINTED")
+  const notable = accesses.filter((a) => wasRead(a) && (a.confidentiality === "PRIVATE" || a.integrity === "TAINTED"))
   if (!notable.length && !workspaceRead) return <p className="text-sm text-muted-foreground">{empty}</p>
   return (
     <ul className="space-y-1.5">

@@ -74,7 +74,7 @@ export function createWorkspace(ctx: Ctx, actor: UserRow, input: { name: string;
 
 export type WorkspacePatch = {
   name?: string
-  alwaysEnableGateC?: boolean
+  alwaysEnableSafetyChecks?: boolean
   approvalPolicy?: "actor_or_admin" | "any_member"
   dailyUsd?: number
   defaultSessionUsd?: number | null
@@ -84,7 +84,7 @@ export type WorkspacePatch = {
   egressAllowCidrs?: CidrRule[]
 }
 
-const ADMIN_FIELDS = ["name", "alwaysEnableGateC", "approvalPolicy", "dailyUsd", "defaultSessionUsd", "defaultMaxTurns"] as const
+const ADMIN_FIELDS = ["name", "alwaysEnableSafetyChecks", "approvalPolicy", "dailyUsd", "defaultSessionUsd", "defaultMaxTurns"] as const
 const SYSADMIN_FIELDS = ["quotaMb", "maxDailyUsd", "egressAllowCidrs"] as const
 
 export const NOT_A_CIDR = (text: string) => `"${text}" is not a CIDR range. Write it in full, like 10.0.0.0/8 or 203.0.113.7/32.`
@@ -127,10 +127,10 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
     const egress = patch.egressAllowCidrs === undefined ? w.egress_allow_cidrs : JSON.stringify(normalizeCidrs(patch.egressAllowCidrs))
 
     ctx.db.run(
-      `UPDATE workspaces SET name = ?, always_enable_gate_c = ?, approval_policy = ?, max_daily_usd = ?, daily_usd = ?, default_session_usd = ?,
+      `UPDATE workspaces SET name = ?, always_enable_safety_checks = ?, approval_policy = ?, max_daily_usd = ?, daily_usd = ?, default_session_usd = ?,
          default_max_turns = ?, quota_mb = ?, egress_allow_cidrs = ? WHERE id = ?`,
       patch.name === undefined ? w.name : workspaceName(ctx, patch.name, { kind: w.owner_kind, id: w.owner_id }, w.id),
-      (patch.alwaysEnableGateC ?? !!w.always_enable_gate_c) ? 1 : 0,
+      (patch.alwaysEnableSafetyChecks ?? !!w.always_enable_safety_checks) ? 1 : 0,
       patch.approvalPolicy ?? w.approval_policy,
       maxDaily,
       daily,

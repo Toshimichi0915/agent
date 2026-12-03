@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Link, Navigate, useParams } from "react-router"
-import { ArrowDownIcon, BanIcon, CalendarClockIcon, CircleCheckIcon, CoinsIcon, InfoIcon, KeyRoundIcon, MessageSquareOffIcon, PencilIcon, PlayIcon, ScissorsIcon, SquarePenIcon, TriangleAlertIcon, Undo2Icon } from "lucide-react"
+import { ArrowDownIcon, BanIcon, CalendarClockIcon, CircleCheckIcon, CoinsIcon, HistoryIcon, InfoIcon, KeyRoundIcon, MessageSquareOffIcon, PencilIcon, PlayIcon, ScissorsIcon, SquarePenIcon, TriangleAlertIcon, Undo2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
@@ -13,14 +13,14 @@ import { Markdown } from "@/components/chat/markdown"
 import { Transcript } from "@/components/chat/transcript"
 import { DialogForm, FieldBlock, FormDialog } from "@/components/editors"
 import { TopBar } from "@/components/layout/app-shell"
-import { ACCESS_NOTE, BlockedNotice, confirmAbort, envClashes, ModeBadge, RenameSessionForm, ResourceChecklist, SafetyBadge, ScheduledBadge, StatusBadge, useFollowUp } from "@/components/sessions"
+import { ACCESS_NOTE, BlockedNotice, confirmAbort, envClashes, ModeBadge, RenameSessionForm, ResourceChecklist, SafetyBadge, safetyText, ScheduledBadge, StatusBadge, useFollowUp } from "@/components/sessions"
 import { Callout, EmptyState, Pill, RowButton, RowMenu, toastResult, UnavailableMenuItem } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import { addSessionConnector, addSessionCredential, closeSession, compactSession, enterExecution, extendSession, interruptSession, markSessionNotificationsRead, rollbackSession, sendMessage } from "@/lib/actions"
 import type { Result } from "@/lib/api"
 import { fullTime, plural, truncate, usd } from "@/lib/format"
 import { isMember, usableConnectors, usableCredentials, userName } from "@/lib/perms"
-import { capHit, endedText, isTerminal, queueText, startBlocked, statusLabel, useSessionDetail, type Detail } from "@/lib/sessions"
+import { capHit, endedText, isTerminal, queueText, startBlocked, statusLabel, useSessionDetail, wasRead, type Detail } from "@/lib/sessions"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { ID, Session, Workspace } from "@/lib/types"
@@ -205,7 +205,7 @@ function SessionDetails({ detail, workspace }: { detail: Detail; workspace: Work
         <p className="text-xs text-muted-foreground">{s.isScheduled ? "A scheduled run ends as failed when either limit is reached. Its limits can't be raised." : "The agent stops and waits for you when either limit is reached. You can then add more."}</p>
       </DetailsBlock>
       <DetailsBlock title="Safety checks">
-        <p className="text-sm">{s.safetyChecks ? "On. A second AI model checks risky actions before they run, because this session has something to protect." : s.mode === "plan" ? "Not needed in Plan mode, where the agent can't change anything." : "Off. This session has no credentials, connectors, private data or internal network access."}</p>
+        <p className="text-sm">{safetyText(s)}</p>
       </DetailsBlock>
       <DetailsBlock title="Access">
         {mounted.length + hiddenAccess === 0 ? (
@@ -252,17 +252,23 @@ function EndBar({ icon, children, action }: { icon: React.ReactNode; children: R
   )
 }
 
+const SAFETY_CHANGED: Record<Session["safety"], string> = {
+  on: "Safety checks are now on.",
+  off: "Safety checks are now off.",
+  web_restricted: "Web access is now restricted until a person replies.",
+}
+
 function useAnnouncements(detail: Detail | undefined): string {
   const [message, setMessage] = React.useState("")
-  const seen = React.useRef<{ id: ID; seq: number; status: string } | null>(null)
+  const seen = React.useRef<{ id: ID; seq: number; status: string; safety: Session["safety"] } | null>(null)
   React.useEffect(() => {
     if (!detail?.loaded) return
     const { session, events } = detail
     const previous = seen.current
-    seen.current = { id: session.id, seq: events.at(-1)?.seq ?? 0, status: session.status }
+    seen.current = { id: session.id, seq: events.at(-1)?.seq ?? 0, status: session.status, safety: session.safety }
     if (previous?.id !== session.id) return
     const reply = events.findLast((e) => e.seq > previous.seq && e.kind === "assistant_msg" && e.payload.text?.trim())
-    const parts = [reply ? `hortus replied: ${truncate((reply.payload.text ?? "").replace(/[*_`#>|]+/g, ""), 300)}` : "", previous.status !== session.status ? `Session status: ${statusLabel(session)}.` : ""].filter(Boolean)
+    const parts = [reply ? `hortus replied: ${truncate((reply.payload.text ?? "").replace(/[*_`#>|]+/g, ""), 300)}` : "", previous.status !== session.status ? `Session status: ${statusLabel(session)}.` : "", previous.safety === session.safety ? "" : previous.safety === "web_restricted" && session.safety === "off" ? "Web access is no longer restricted." : SAFETY_CHANGED[session.safety]].filter(Boolean)
     if (parts.length) setMessage(parts.join(" "))
   }, [detail])
   return message
@@ -320,7 +326,8 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
   const cap = capHit(s)
   const blocked = startBlocked(db, w)
   const tainted = detail.accesses.some((a) => a.integrity === "TAINTED")
-  const confidential = detail.accesses.some((a) => a.confidentiality === "PRIVATE")
+  const confidential = detail.accesses.some((a) => wasRead(a) && a.confidentiality === "PRIVATE")
+  const earlierAccess = s.mode === "plan" && detail.accesses.some((a) => !wasRead(a))
   const notWaiting = summarizing ? "Available once the earlier conversation has been summarized." : s.isScheduled ? "Not available for scheduled runs: they work on their own." : isTerminal(s) ? "This session has ended." : "Available when the agent is waiting for you."
   const act = (task: () => Promise<Result<unknown>>, done: string) => run(async () => void toastResult(await task(), done))
   const summarize = async () => {
@@ -403,7 +410,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
         <ModeBadge mode={s.mode} />
         <StatusBadge session={s} />
         {s.isScheduled && <ScheduledBadge />}
-        {s.safetyChecks && <SafetyBadge />}
+        <SafetyBadge session={s} />
         {tainted && (
           <Pill tone="amber" icon={<TriangleAlertIcon />} focusable title="The agent has read content written by people outside your team (web pages, uploads or chat messages), or a note it wrote itself while it could read such content. It treats that content as information only, and a person must approve a plan before it can act on it.">
             Untrusted content read
@@ -412,6 +419,11 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
         {confidential && (
           <Pill tone="violet" focusable title="The agent has read private data from your team's data sources. What it may do with the internet is restricted from here on.">
             Private data read
+          </Pill>
+        )}
+        {earlierAccess && (
+          <Pill tone="violet" icon={<HistoryIcon />} focusable title="Earlier Execution work in this session had credentials, connectors or internal network access. Web lookups stay checked, and going back to Execution needs an approved plan.">
+            Used access earlier
           </Pill>
         )}
         <span className="ml-auto tabular-nums">

@@ -67,6 +67,8 @@ export function triedText(name: string, args: unknown): string {
   return target ? `${verb} ${target}` : verb
 }
 
+export const wasRead = (a: SessionAccess) => a.kind !== "rollback" || a.ref !== "privileged"
+
 export const SOURCE_LABEL: Record<Exclude<SessionAccess["kind"], "rollback">, string> = {
   dof: "data source",
   web: "web page",

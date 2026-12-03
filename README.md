@@ -110,7 +110,7 @@ Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or w
 ```
 ~/.hortus/
 ├── hortusd.json      configuration
-├── db.sqlite         database (schema version 10; other versions are refused, never migrated)
+├── db.sqlite         database (schema version 11; other versions are refused, never migrated)
 ├── master.key        encryption key for stored secrets: back it up, without it they can't be read
 ├── PAUSED            present while `hortus pause` is in effect
 ├── images/current    symlink to the active VM image build

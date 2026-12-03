@@ -10,7 +10,7 @@ test("once a System Admin pauses hortus, the safety classifier makes no further 
     writeFileSync(w.ctx.paths.paused, "")
     return use(["Bash", { command: "one" }], ["Bash", { command: "two" }], ["Bash", { command: "three" }])
   })
-  w.ctx.db.run("UPDATE workspaces SET always_enable_gate_c = 1 WHERE id = ?", w.teamWs)
+  w.ctx.db.run("UPDATE workspaces SET always_enable_safety_checks = 1 WHERE id = ?", w.teamWs)
   w.llm.classifier = ["no"]
   await w.start({ text: "run things", entryMode: "direct_execution" })
   expect(w.llm.safety.map((call) => call.role)).toEqual([])
@@ -29,7 +29,7 @@ test("once a System Admin pauses hortus, a submitted plan is not sent to the mod
 test("a session over its budget does not keep paying for classifier calls", async () => {
   const calls = Array.from({ length: 10 }, (_, i): [string, object] => ["Bash", { command: `step ${i}` }])
   const w = engineWorld([use(...calls), say("done")], { bash: () => OK })
-  w.ctx.db.run("UPDATE workspaces SET always_enable_gate_c = 1 WHERE id = ?", w.teamWs)
+  w.ctx.db.run("UPDATE workspaces SET always_enable_safety_checks = 1 WHERE id = ?", w.teamWs)
   w.llm.classifier = ["no"]
   const { id } = await w.api.json<{ id: string }>("POST", `/api/workspaces/${w.teamWs}/sessions`, { text: "go", entryMode: "direct_execution" })
   w.ctx.db.run("UPDATE sessions SET budget_usd = 0.012 WHERE id = ?", id)

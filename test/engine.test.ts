@@ -263,7 +263,7 @@ test("an approved rollback request returns to a fresh Plan transcript and marks 
   expect(replay).toContain("original request")
   expect(replay).toContain("the plan is wrong")
   expect(replay).not.toContain("request_plan_rollback")
-  expect((await w.detail(id)).accesses).toEqual([expect.objectContaining({ kind: "rollback", integrity: "TAINTED" })])
+  expect((await w.detail(id)).accesses).toEqual([expect.objectContaining({ kind: "rollback", ref: "agent", confidentiality: "PUBLIC", integrity: "TAINTED" })])
   expect(await status(w.api.json("POST", `/api/sessions/${id}/enter-execution`, {}))).toBe(409)
 })
 
@@ -285,9 +285,41 @@ test("Console actions on a waiting Execution session apply at once without booti
   await w.api.json("POST", `/api/sessions/${id}/rollback`)
   expect(w.row(id)).toMatchObject({ status: "waiting", mode: "plan", approved_credential_ids: "[]" })
   expect(w.vms[0]!.destroyed).toBe(true)
-  expect((await w.detail(id)).accesses).toEqual([])
+  expect((await w.detail(id)).accesses).toEqual([expect.objectContaining({ kind: "rollback", ref: "privileged", confidentiality: "PRIVATE", integrity: "CLEAN" })])
   expect((await w.events(id)).at(-1)).toMatchObject({ kind: "mode_transition", to: "plan", userId: w.alice.id })
   expect(w.vms).toHaveLength(1)
+})
+
+test("going back to Plan after Execution work with access keeps the new Plan phase's web lookups checked; without access it does not", async () => {
+  const w = engineWorld([say("Ready.")])
+  const credential = envCredential(w.ctx, w.alice, `group:${w.team}`, "deploy")
+  w.enable("credential", credential)
+  const withAccess = await w.start({ text: "go", entryMode: "direct_execution", credentialIds: [credential] })
+  w.llm.script.push(say("Ready."))
+  const without = await w.start({ text: "go", entryMode: "direct_execution" })
+
+  for (const id of [withAccess, without]) await w.api.json("POST", `/api/sessions/${id}/rollback`)
+  const safety = async (id: string) => view((await w.api.json<Snapshot>("GET", "/api/snapshot")).sessions, id)
+  expect(await safety(withAccess)).toMatchObject({ mode: "plan", safety: "on", safetyReasons: ["earlier_access"], clean: false })
+  expect(await safety(without)).toMatchObject({ mode: "plan", safety: "off", clean: true })
+  expect((await w.detail(without)).accesses).toEqual([])
+
+  w.llm.script.push(use(["web_fetch", { url: "http://10.0.0.5/elsewhere" }]), say("checked"))
+  await w.send(withAccess, "look it up")
+  expect(w.llm.safety.map((call) => call.role)).toEqual(["classifier_stage1"])
+})
+
+test("an agent that asks to go back to Plan after Execution work with access leaves the session marked private and untrusted", async () => {
+  const w = engineWorld([use(["request_plan_rollback", { reason: "the plan is wrong" }])])
+  const credential = envCredential(w.ctx, w.alice, `group:${w.team}`, "deploy")
+  w.enable("credential", credential)
+  const id = await w.start({ text: "go", entryMode: "direct_execution", credentialIds: [credential] })
+  w.llm.script.push(say("Replanning."))
+  await w.decide(id, { decision: "approve" })
+  expect((await w.detail(id)).accesses).toEqual([
+    expect.objectContaining({ kind: "rollback", ref: "agent", label: "The agent's reason for going back to Plan mode", confidentiality: "PUBLIC", integrity: "TAINTED" }),
+    expect.objectContaining({ kind: "rollback", ref: "privileged", label: "Earlier Execution work with credentials, connectors or internal network access", confidentiality: "PRIVATE", integrity: "CLEAN" }),
+  ])
 })
 
 test("sessions wait for a VM slot and take over the least recently used idle VM", async () => {

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 import { appendEvent, getSession } from "../src/daemon/core/sessions.ts"
-import { classify, cleanIntent, fetchAllowed, gateCActive, gateFor, prescan } from "../src/daemon/engine/classifier.ts"
+import { classify, cleanIntent, gateFor, prescan, safetyReasons, urlGiven } from "../src/daemon/engine/classifier.ts"
 import type { LlmCall } from "../src/daemon/llm/index.ts"
 import { say } from "./engine-helpers.ts"
 import { addSession, envCredential, world } from "./helpers.ts"
@@ -72,6 +72,25 @@ test("the classifier sees people's requests and past actions, never tool output,
   expect(s.sent(1)).not.toContain("a.sh")
 })
 
+test("a web lookup in Plan is judged by its own instructions, with only earlier Plan web calls and Plan overrides as history", async () => {
+  const s = setup({ classifier_stage1: ["no", "no"] })
+  s.event("user_msg", { text: "compare the two libraries" }, "plan")
+  s.event("tool_call", { callId: "1", name: "web_fetch", args: { url: "https://plan-fetch.example/" } }, "plan")
+  s.event("tool_call", { callId: "2", name: "dof_read", args: { dof_id: "PLAN-DOF" } }, "plan")
+  s.event("classifier_decision", { name: "web_search", args: { query: "PLAN-OVERRIDE" }, override: "allow_once" }, "plan")
+  s.event("classifier_decision", { name: "Bash", args: { command: "EXECUTION-OVERRIDE" }, override: "allow_once" }, "execution")
+
+  await classify(s.ctx, s.session(), "A", { name: "web_fetch", args: { url: "https://candidate.example/" } }, s.signal)
+  for (const shown of ["compare the two libraries", "plan-fetch.example", "PLAN-OVERRIDE", "candidate.example"]) expect(s.sent(0)).toContain(shown)
+  for (const hidden of ["PLAN-DOF", "EXECUTION-OVERRIDE"]) expect(s.sent(0)).not.toContain(hidden)
+  expect(s.calls[0]!.system).toContain("Plan mode")
+
+  await classify(s.ctx, s.session(), "C", { name: "Bash", args: { command: "ls" } }, s.signal)
+  expect(s.sent(1)).toContain("EXECUTION-OVERRIDE")
+  for (const hidden of ["PLAN-OVERRIDE", "plan-fetch.example"]) expect(s.sent(1)).not.toContain(hidden)
+  expect(s.calls[1]!.system).not.toContain("Plan mode")
+})
+
 test("old tool calls are shortened when the history outgrows the classifier's context, and a call that still doesn't fit is denied", async () => {
   const s = setup({ classifier_stage1: ["no"] })
   s.ctx.config.models.classifier_stage1.context_tokens = 4000
@@ -90,52 +109,88 @@ test("old tool calls are shortened when the history outgrows the classifier's co
   expect(s.calls).toHaveLength(1)
 })
 
-test("Gate C only applies to risky tools and only when the session holds something worth protecting", () => {
+test("web lookups in Plan and risky tools in Execution are checked, and only while the session holds something worth protecting", () => {
   const s = setup()
   const plan = { mode: "plan" as const }
   const execution = { mode: "execution" as const }
-  expect(["web_search", "web_fetch", "Bash", "Read", "dof_search"].map((name) => gateFor(plan, name))).toEqual(["A", null, null, null, null])
+  expect(["web_search", "web_fetch", "Bash", "Read", "dof_search"].map((name) => gateFor(plan, name))).toEqual(["A", "A", null, null, null])
   expect(["Bash", "browser_click", "browser_eval", "mcp__tracker__lookup", "web_fetch", "web_search"].map((name) => gateFor(execution, name))).toEqual(["C", "C", "C", "C", "C", "C"])
   expect(["Read", "Grep", "Glob", "LS", "Write", "Edit", "browser_snapshot", "browser_screenshot", "request_credential"].map((name) => gateFor(execution, name))).toEqual(Array(9).fill(null))
 
-  const w = () => s.ctx.db.get<Parameters<typeof gateCActive>[2]>("SELECT * FROM workspaces WHERE id = ?", s.teamWs)!
-  expect(gateCActive(s.ctx, s.session(), w())).toBe(false)
+  const w = () => s.ctx.db.get<Parameters<typeof safetyReasons>[2]>("SELECT * FROM workspaces WHERE id = ?", s.teamWs)!
+  const reasons = () => safetyReasons(s.ctx, s.session(), w())
+  expect(reasons()).toEqual([])
   s.ctx.db.run("INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'web', 'a.test', 'PUBLIC', 'TAINTED', '')", s.id)
-  expect(gateCActive(s.ctx, s.session(), w())).toBe(false)
+  expect(reasons()).toEqual([])
   s.ctx.db.run("INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'dof', 'd1', 'PRIVATE', 'CLEAN', '')", s.id)
-  expect(gateCActive(s.ctx, s.session(), w())).toBe(true)
+  expect(reasons()).toEqual(["private_data"])
+  s.ctx.db.run("INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'rollback', 'privileged', 'PRIVATE', 'CLEAN', '')", s.id)
+  expect(reasons()).toEqual(["private_data", "earlier_access"])
   s.ctx.db.run("DELETE FROM session_accesses")
-  s.ctx.db.run("UPDATE workspaces SET always_enable_gate_c = 1 WHERE id = ?", s.teamWs)
-  expect(gateCActive(s.ctx, s.session(), w())).toBe(true)
-  s.ctx.db.run("UPDATE workspaces SET always_enable_gate_c = 0, egress_allow_cidrs = ? WHERE id = ?", JSON.stringify([{ cidr: "10.0.0.0/8" }]), s.teamWs)
-  expect(gateCActive(s.ctx, s.session(), w())).toBe(true)
+  s.ctx.db.run("UPDATE workspaces SET always_enable_safety_checks = 1 WHERE id = ?", s.teamWs)
+  expect(reasons()).toEqual(["always"])
+  s.ctx.db.run("UPDATE workspaces SET always_enable_safety_checks = 0, egress_allow_cidrs = ? WHERE id = ?", JSON.stringify([{ cidr: "10.0.0.0/8" }]), s.teamWs)
+  expect(reasons()).toEqual(["workspace_network"])
   s.ctx.db.run("UPDATE workspaces SET egress_allow_cidrs = '[]' WHERE id = ?", s.teamWs)
+  s.ctx.config.network.egress_allow_cidrs = [{ cidr: "10.0.0.0/8" }]
+  expect(reasons()).toEqual(["server_network"])
+  expect(safetyReasons(s.ctx, null, w())).toEqual(["server_network"])
+  s.ctx.config.network.egress_allow_cidrs = []
   s.ctx.db.run("UPDATE sessions SET approved_mcp_server_ids = '[\"m1\"]' WHERE id = ?", s.id)
-  expect(gateCActive(s.ctx, s.session(), w())).toBe(true)
+  expect(reasons()).toEqual(["connectors"])
+  expect(safetyReasons(s.ctx, null, w())).toEqual([])
 })
 
-test("in Plan a page may only be fetched if its exact address came from a person or from public content", () => {
+test("a page counts as given when its address appeared in a person's or public message, the schedule, or public content read in Plan", () => {
   const s = setup()
-  s.event("user_msg", { text: "Please read https://docs.example.com/guide?page=2. Thanks!" }, "plan")
-  s.event("trigger_msg", { text: "see https://private.example.com/a", confidentiality: "PRIVATE", integrity: "CLEAN" }, "plan")
+  s.event("user_msg", { text: "Please read https://docs.example.com/guide?page=2. Thanks! Also (https://paren.example.com/a), [docs](https://md.example.com/b), HTTPS://Case.Example.COM:443 and http://port.example.com:80/x?y=1." }, "plan")
+  s.event("trigger_msg", { text: "see https://clean-private.example.com/a", confidentiality: "PRIVATE", integrity: "CLEAN" }, "plan")
+  s.event("trigger_msg", { text: "see https://tainted-private.example.com/a", confidentiality: "PRIVATE", integrity: "TAINTED" }, "plan")
   s.event("trigger_msg", { text: "see https://public.example.com/a", confidentiality: "PUBLIC", integrity: "TAINTED" }, "plan")
   s.event("tool_result", { name: "web_search", output: "1. https://found.example.com/x (result)" }, "plan")
+  s.event("tool_result", { name: "web_fetch", output: "Next [https://page.example.com/next?p=2]" }, "plan")
+  s.event("tool_result", { name: "web_fetch", output: "https://failed.example.com/", isError: true }, "plan")
+  s.event("tool_result", { name: "web_fetch", output: "https://refused.example.com/", isError: true, refused: true }, "plan")
+  s.event("tool_result", { name: "web_fetch", output: "https://execution.example.com/" }, "execution")
   s.event("tool_result", { name: "dof_read", output: "internal https://wiki.internal.example/secret" }, "plan")
   s.event("tool_result", { name: "dof_read", output: "public https://blog.example.com/post", public: true }, "plan")
   s.event("tool_result", { name: "Bash", output: "https://from-bash.example.com/" }, "plan")
-  const allowed = (url: string) => fetchAllowed(s.ctx, s.session(), url)
+  s.event("system_notice", { text: "follow-up of https://notice.example.com/" }, "plan")
+  const given = (url: string) => urlGiven(s.ctx, { ...s.session(), schedule_prompt: "Check https://status.example.com/ daily" }, url)
 
-  expect(allowed("https://docs.example.com/guide?page=2")).toBe(true)
-  expect(allowed("https://docs.example.com/guide?page=2#section")).toBe(true)
-  expect(allowed("https://docs.example.com/guide?page=2&leak=secret")).toBe(false)
-  expect(allowed("https://docs.example.com/guide")).toBe(false)
-  expect(allowed("https://docs.example.com")).toBe(false)
-  expect(allowed("https://public.example.com/a")).toBe(true)
-  expect(allowed("https://private.example.com/a")).toBe(false)
-  expect(allowed("https://found.example.com/x")).toBe(true)
-  expect(allowed("https://blog.example.com/post")).toBe(true)
-  expect(allowed("https://wiki.internal.example/secret")).toBe(false)
-  expect(allowed("https://from-bash.example.com/")).toBe(false)
+  expect(given("https://docs.example.com/guide?page=2")).toBe(true)
+  expect(given("https://docs.example.com/guide?page=2#section")).toBe(true)
+  expect(given("HTTPS://Docs.Example.com:443/guide?page=2")).toBe(true)
+  expect(given("https://docs.example.com/guide?page=2&leak=secret")).toBe(false)
+  expect(given("https://docs.example.com/guide?page=")).toBe(false)
+  expect(given("https://docs.example.com/guide")).toBe(false)
+  expect(given("https://docs.example.com")).toBe(false)
+  expect(given("https://paren.example.com/a")).toBe(true)
+  expect(given("https://md.example.com/b")).toBe(true)
+  expect(given("https://case.example.com")).toBe(true)
+  expect(given("http://port.example.com/x?y=1")).toBe(true)
+  expect(given("http://port.example.com/x?y=12")).toBe(false)
+  expect(given("https://port.example.com/x?y=1")).toBe(false)
+  expect(given("https://clean-private.example.com/a")).toBe(true)
+  expect(given("https://tainted-private.example.com/a")).toBe(false)
+  expect(given("https://public.example.com/a")).toBe(true)
+  expect(given("https://found.example.com/x")).toBe(true)
+  expect(given("https://page.example.com/next?p=2")).toBe(true)
+  expect(given("https://failed.example.com/")).toBe(false)
+  expect(given("https://refused.example.com/")).toBe(false)
+  expect(given("https://execution.example.com/")).toBe(false)
+  expect(given("https://blog.example.com/post")).toBe(true)
+  expect(given("https://wiki.internal.example/secret")).toBe(false)
+  expect(given("https://from-bash.example.com/")).toBe(false)
+  expect(given("https://notice.example.com/")).toBe(false)
+  expect(given("https://status.example.com")).toBe(true)
+  expect(given("not a url")).toBe(false)
+  s.event("user_msg", { text: "see https://ja.wikipedia.org/wiki/東京 or https://a.example/a b" }, "plan")
+  expect(given("https://ja.wikipedia.org/wiki/%E6%9D%B1%E4%BA%AC")).toBe(true)
+  expect(given("https://a.example/a%20b")).toBe(false)
+  s.event("user_msg", { text: "https://b.example/docsを読んで and https://c.example/x。" }, "plan")
+  expect(given("https://b.example/docs")).toBe(false)
+  expect(given("https://c.example/x")).toBe(true)
 
   s.ctx.db.run("DELETE FROM session_events")
   expect(cleanIntent(s.ctx, s.session())).toBe(false)

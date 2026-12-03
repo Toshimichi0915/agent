@@ -85,7 +85,7 @@ CREATE TABLE workspaces (
   fs_path TEXT NOT NULL UNIQUE,
   quota_mb INTEGER NOT NULL DEFAULT 10240 CHECK (quota_mb > 0), -- System Admin ceiling
   egress_allow_cidrs TEXT NOT NULL DEFAULT '[]', -- System Admin only: [{ "cidr": "...", "ports"?: [...] }]
-  always_enable_gate_c INTEGER NOT NULL DEFAULT 0,
+  always_enable_safety_checks INTEGER NOT NULL DEFAULT 0,
   approval_policy TEXT NOT NULL DEFAULT 'actor_or_admin' CHECK (approval_policy IN ('actor_or_admin', 'any_member')),
   max_daily_usd REAL NOT NULL DEFAULT 20 CHECK (max_daily_usd > 0), -- System Admin ceiling
   daily_usd REAL NOT NULL DEFAULT 20,      -- Workspace Admin adjusts freely (<= max_daily_usd)
@@ -305,6 +305,7 @@ CREATE TABLE session_events (
   created TEXT NOT NULL,
   UNIQUE(session_id, seq)
 );
+CREATE INDEX session_events_kind ON session_events(session_id, kind);
 -- Monotonic upsert: PRIVATE wins over PUBLIC, TAINTED wins over CLEAN, MAX(pi_flagged)
 CREATE TABLE session_accesses (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

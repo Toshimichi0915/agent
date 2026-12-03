@@ -2,33 +2,14 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
 import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
-import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, expect, test } from "vitest"
-import type { Ctx } from "../src/daemon/context.ts"
+import { expect, test } from "vitest"
 import { createMcpServer } from "../src/daemon/core/resources.ts"
 import { createUpload } from "../src/daemon/core/uploads.ts"
 import { createScrubber, envSecrets, headerSecrets, storageSecrets } from "../src/daemon/engine/scrub.ts"
 import { createSecrets } from "../src/exec/secrets.ts"
-import { engineWorld, say, toolNames, use } from "./engine-helpers.ts"
-
-const closers: (() => void)[] = []
-afterEach(() => {
-  for (const close of closers.splice(0)) close()
-})
-
-async function serve(ctx: Ctx, handler: (req: IncomingMessage, res: ServerResponse) => unknown) {
-  const server = createServer((req, res) => void handler(req, res))
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  closers.push(() => {
-    server.closeAllConnections()
-    server.close()
-  })
-  const { port } = server.address() as AddressInfo
-  ctx.runtime.egressOverrides = { route: () => ({ host: "127.0.0.1", port }) }
-}
+import { engineWorld, say, serve, toolNames, use } from "./engine-helpers.ts"
 
 test("the scrubber redacts a secret in every encoding and never forgets one", () => {
   const scrubber = createScrubber()
@@ -92,6 +73,30 @@ test("web_fetch returns readable text, marks the session untrusted and warns abo
   expect(result.output).not.toContain("x()")
   expect((await w.detail(id)).accesses).toEqual([expect.objectContaining({ kind: "web", ref: "151.101.1.1", integrity: "TAINTED", piFlagged: true })])
   expect((await w.detail(id)).session.clean).toBe(false)
+})
+
+test("web_fetch writes a page's relative links as full addresses, based on where the page was finally served from", async () => {
+  const w = engineWorld([use(["web_fetch", { url: "http://151.101.1.1/start" }]), say("Read it.")])
+  const links = ["../api?v=2", "/root", "#top", "//cdn.example.com/lib.js", "javascript:steal()", "mailto:someone@example.com", "data:text/plain,hi", "https://other.example/x"]
+  await serve(w.ctx, (req, res) => {
+    if (req.url === "/start") return res.writeHead(302, { location: "/docs/guide/intro" }).end()
+    const anchors = links.map((href, i) => `<a href="${href}">link${i}</a>`).join(" ")
+    res.writeHead(200, { "content-type": "text/html" }).end(`<html><head><base href="https://elsewhere.example/"></head><body>${anchors}</body></html>`)
+  })
+  const id = await w.start({ text: "read http://151.101.1.1/start" })
+  const { output } = (await w.events(id)).find((e) => e.kind === "tool_result") as { output: string }
+  expect(output).toBe(
+    [
+      "link0 [http://151.101.1.1/docs/api?v=2]",
+      "link1 [http://151.101.1.1/root]",
+      "link2",
+      "link3 [http://cdn.example.com/lib.js]",
+      "link4 [javascript:steal()]",
+      "link5 [someone@example.com]",
+      "link6 [data:text/plain,hi]",
+      "link7 [https://other.example/x]",
+    ].join(" "),
+  )
 })
 
 test("web_fetch in Plan mode can't reach private addresses", async () => {
