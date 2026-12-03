@@ -53,7 +53,7 @@ type BraveResult = { title?: string; url?: string; description?: string }
 export async function webSearch(ctx: Ctx, query: string, signal: AbortSignal): Promise<string> {
   const { provider, endpoint, max_results } = ctx.config.search
   const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", `search:${provider}`)
-  if (provider !== "brave" || !row) throw new ApiError(503, "search_unavailable", `Web search is not set up. A System Admin can run "hortus provider set search:brave".`)
+  if (provider !== "brave" || !row) throw new ApiError(503, "search_unavailable", `Web search is not set up. A System Admin can add a Brave Search key under Settings → Admin → AI & models, or run "hortus provider set search:brave".`)
   const url = new URL(endpoint ?? BRAVE_ENDPOINT)
   url.searchParams.set("q", query)
   url.searchParams.set("count", String(max_results))

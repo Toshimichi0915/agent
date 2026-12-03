@@ -92,11 +92,12 @@ program
   .command("provider")
   .description("manage LLM provider API keys")
   .command("set <name>")
-  .description("store an API key (encrypted) for a provider, e.g. anthropic")
+  .description("store an API key (encrypted) for a provider, e.g. anthropic, openai, openrouter, or search:brave")
+  .option("--api <format>", "API format: anthropic, openai_chat, or openai_responses")
   .option("--base-url <url>", "override the provider's API endpoint")
-  .action(async (name: string, opts: { baseUrl?: string }) => {
+  .action(async (name: string, opts: { api?: string; baseUrl?: string }) => {
     const apiKey = process.env.HORTUS_PROVIDER_KEY ?? (await ask(`API key for ${name}: `, true))
-    await call("/provider", { name, apiKey, baseUrl: opts.baseUrl })
+    await call("/provider", { name, api: opts.api, apiKey, baseUrl: opts.baseUrl })
     console.log(`Saved the API key for "${name}".`)
   })
 

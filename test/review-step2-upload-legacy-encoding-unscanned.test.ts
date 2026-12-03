@@ -9,7 +9,7 @@ test("a 64 KB text upload in a single-byte legacy encoding (KOI8-R) is sent to t
   const calls: LlmCall[] = []
   w.ctx.llm = async (call): Promise<LlmReply> => {
     calls.push(call)
-    return { content: [{ type: "text", text: "CLEAN", citations: null }], stopReason: "end_turn", tokensIn: 10, tokensOut: 1, usd: 0 }
+    return { content: [{ type: "text", text: "CLEAN" }], stopReason: "end_turn", tokensIn: 10, tokensOut: 1, usd: 0 }
   }
   const word = Buffer.from([0xf0, 0xd2, 0xc9, 0xd7, 0xc5, 0xd4, 0x20])
   const line = Buffer.concat([...Array.from({ length: 12 }, () => word), Buffer.from("\n")])

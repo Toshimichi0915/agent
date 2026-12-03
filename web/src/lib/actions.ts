@@ -12,6 +12,7 @@ import type {
   CreateIntegrationBody,
   CreateMcpServerBody,
   CreateNotificationChannelBody,
+  CreateProviderBody,
   CreateSessionBody,
   CredentialBody,
   DecideApprovalBody,
@@ -21,14 +22,18 @@ import type {
   ID,
   IntegrationBody,
   InviteBody,
+  LlmRole,
   LoginBody,
   LoginVmBody,
   LoginVmPreview,
   LoginVmSaveBody,
   McpServerBody,
   MessageBody,
+  ModelRoleBody,
   NotificationChannelBody,
   Platform,
+  ProviderBody,
+  ProviderModelOption,
   ResourceKind,
   Role,
   ScheduleBody,
@@ -123,6 +128,14 @@ export const removeGroupMember = (groupId: ID, userId: ID) => call("DELETE", `/a
 
 export const setGlobalDailyUsd = (globalDailyUsd: number) => call("PUT", "/api/admin/limits", { globalDailyUsd })
 export const setPaused = (paused: boolean) => call("PUT", "/api/admin/paused", { paused })
+export const createProvider = (body: CreateProviderBody) => call("POST", "/api/admin/providers", body)
+export const saveProvider = (name: string, body: ProviderBody) => call("PUT", `/api/admin/providers/${encodeURIComponent(name)}`, body)
+export const deleteProvider = (name: string) => call("DELETE", `/api/admin/providers/${encodeURIComponent(name)}`)
+export async function listProviderModels(name: string, signal?: AbortSignal): Promise<Result<ProviderModelOption[]>> {
+  const r = await api<{ models: ProviderModelOption[] }>("GET", `/api/admin/providers/${encodeURIComponent(name)}/models`, undefined, signal)
+  return r.ok ? { ok: true, value: r.value.models } : r
+}
+export const updateModelRole = (role: LlmRole, body: ModelRoleBody) => call("PUT", `/api/admin/models/${encodeURIComponent(role)}`, body)
 
 export const createWorkspace = (input: WorkspaceBody) => field(call<{ id: ID }>("POST", "/api/workspaces", input), "id")
 export const updateWorkspace = (id: ID, patch: WorkspacePatchBody) => call("PATCH", `/api/workspaces/${id}`, patch)

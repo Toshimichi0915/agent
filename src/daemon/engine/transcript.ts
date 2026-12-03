@@ -1,37 +1,35 @@
-import type Anthropic from "@anthropic-ai/sdk"
-import { capText } from "../../shared/exec.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { capText } from "../../shared/exec.ts"
 import type { Ctx } from "../context.ts"
 import { inert, piWarning } from "../core/pi.ts"
-import { NOT_SHOWN, type VisionImage } from "../core/vision.ts"
 import type { EventKind } from "../core/sessions.ts"
 import type { UploadRow } from "../core/uploads.ts"
+import { NOT_SHOWN, type VisionImage } from "../core/vision.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
+import type { LlmBlock, LlmImageBlock, LlmMessage, LlmTextBlock, LlmToolResultBlock } from "../llm/types.ts"
 
-type Block = Anthropic.ContentBlockParam
-type Piece = { role: "user" | "assistant"; block: Block }
+type Piece = { role: "user" | "assistant"; block: LlmBlock }
 type EventRow = { seq: number; kind: EventKind; payload: string }
 type Payload = Record<string, unknown> & { text?: string; forModel?: string; callId?: string; name?: string; output?: string; isError?: boolean; attachmentIds?: string[]; piFlagged?: boolean }
 export type ImageRef = { blobId: string; mimeType: string }
 
-
 const text = (role: Piece["role"], content: string): Piece => ({ role, block: { type: "text", text: content } })
 const notice = (content: string) => text("user", `<system-notice>${content}</system-notice>`)
 
-function image(mimeType: string, file: string): Anthropic.ImageBlockParam {
-  return { type: "image", source: { type: "base64", media_type: mimeType as VisionImage["mimeType"], data: readFileSync(file).toString("base64") } }
+function image(mimeType: string, file: string): LlmImageBlock {
+  return { type: "image", mimeType: mimeType as VisionImage["mimeType"], data: readFileSync(file).toString("base64") }
 }
 
 export const blobPath = (ctx: Ctx, sessionId: string, blobId: string) => join(ctx.paths.sessionBlobs, sessionId, blobId)
 
 export type ToolResultPayload = { callId: string; name: string; output: string; isError: boolean; image?: ImageRef; synthetic?: boolean; public?: boolean; refused?: boolean }
 
-export function toolResultBlock(ctx: Ctx, sessionId: string, payload: ToolResultPayload): Anthropic.ToolResultBlockParam {
-  const content: Anthropic.ToolResultBlockParam["content"] = [{ type: "text", text: payload.output || "(no output)" }]
+export function toolResultBlock(ctx: Ctx, sessionId: string, payload: ToolResultPayload): LlmToolResultBlock {
+  const content: (LlmTextBlock | LlmImageBlock)[] = [{ type: "text", text: payload.output || "(no output)" }]
   const file = payload.image && blobPath(ctx, sessionId, payload.image.blobId)
   if (file && existsSync(file)) content.push(image(payload.image!.mimeType, file))
-  return { type: "tool_result", tool_use_id: payload.callId, content, is_error: payload.isError }
+  return { type: "tool_result", callId: payload.callId, name: payload.name, content, isError: payload.isError }
 }
 
 function userMessage(ctx: Ctx, w: WorkspaceRow, payload: Payload): Piece[] {
@@ -70,7 +68,7 @@ function render(ctx: Ctx, session: SessionRow, w: WorkspaceRow, event: EventRow,
       return payload.text?.trim() ? [text("assistant", payload.text)] : []
     case "tool_call":
       if (!tools.has(payload.name!)) return [text("assistant", `[Earlier call to ${payload.name}: ${JSON.stringify(payload.args ?? {})}]`)]
-      return [{ role: "assistant", block: { type: "tool_use", id: payload.callId!, name: payload.name!, input: payload.args ?? {} } }]
+      return [{ role: "assistant", block: { type: "tool_use", id: payload.callId!, name: payload.name!, input: (payload.args ?? {}) as Record<string, unknown> } }]
     case "tool_result":
       if (!tools.has(payload.name!)) return [text("user", `[Result of the earlier call to ${payload.name}]\n${payload.output ?? ""}`)]
       return [{ role: "user", block: toolResultBlock(ctx, session.id, payload as ToolResultPayload) }]
@@ -132,11 +130,11 @@ function phaseEvents(ctx: Ctx, sessionId: string): { reset: EventRow | undefined
   return { reset, events }
 }
 
-export function buildMessages(ctx: Ctx, session: SessionRow, w: WorkspaceRow, tools: ReadonlySet<string>): Anthropic.MessageParam[] {
+export function buildMessages(ctx: Ctx, session: SessionRow, w: WorkspaceRow, tools: ReadonlySet<string>): LlmMessage[] {
   const { reset, events } = phaseEvents(ctx, session.id)
   const pieces = [...seed(ctx, session, w, reset), ...events.flatMap((event) => render(ctx, session, w, event, tools))]
   if (pieces[0]?.role !== "user") pieces.unshift(text("user", "(The conversation continues.)"))
-  const messages: { role: Piece["role"]; content: Block[] }[] = []
+  const messages: LlmMessage[] = []
   for (const piece of pieces) {
     const last = messages.at(-1)
     if (last?.role === piece.role) last.content.push(piece.block)
@@ -163,28 +161,26 @@ export function estimateTokens(value: unknown): number {
   if (typeof value === "string") return Math.ceil(Buffer.byteLength(value) / BYTES_PER_TOKEN)
   if (!value || typeof value !== "object") return 0
   if ("type" in value && value.type === "image") return IMAGE_TOKENS
+  if ("type" in value && value.type === "opaque") return 0
   return Object.values(value).reduce((sum: number, item) => sum + estimateTokens(item), 0)
 }
 
 export function shorten(value: unknown, cap: number): void {
-  if (!value || typeof value !== "object" || ("type" in value && value.type === "image")) return
+  if (!value || typeof value !== "object" || ("type" in value && (value.type === "image" || value.type === "opaque"))) return
   for (const [key, item] of Object.entries(value)) {
     if (typeof item === "string") (value as Record<string, unknown>)[key] = capText(item, 0, cap)
     else shorten(item, cap)
   }
 }
 
-export function retireOldImages(messages: Anthropic.MessageParam[]): void {
-  const slots: { list: { type: string }[]; index: number; bytes: number }[] = []
-  const collect = (list: { type: string }[]) =>
+export function retireOldImages(messages: LlmMessage[]): void {
+  const slots: { list: LlmBlock[]; index: number; bytes: number }[] = []
+  const collect = (list: LlmBlock[]) =>
     list.forEach((block, index) => {
-      if (block.type !== "image") return
-      const { source } = block as Anthropic.ImageBlockParam
-      slots.push({ list, index, bytes: source.type === "base64" ? source.data.length : 0 })
+      if (block.type === "image") slots.push({ list, index, bytes: block.data.length })
     })
   for (const { content } of messages) {
-    if (typeof content === "string") continue
-    for (const block of content) if (block.type === "tool_result" && Array.isArray(block.content)) collect(block.content)
+    for (const block of content) if (block.type === "tool_result") collect(block.content)
     collect(content)
   }
   const byCount = slots.length > MAX_IMAGES ? Math.floor((slots.length - RETIRE_STEP) / RETIRE_STEP) * RETIRE_STEP : 0
@@ -192,9 +188,9 @@ export function retireOldImages(messages: Anthropic.MessageParam[]): void {
   let end = 0
   const bySize = slots.filter((slot) => (end += slot.bytes) <= cut).length
   const retired = Math.max(byCount, bySize)
-  for (const slot of slots.slice(0, retired)) slot.list[slot.index] = { type: "text", text: "[An earlier image is no longer shown.]" } as Anthropic.TextBlockParam
+  for (const slot of slots.slice(0, retired)) slot.list[slot.index] = { type: "text", text: "[An earlier image is no longer shown.]" }
   if (!retired) return
   for (const message of messages) {
-    if (message.role === "assistant" && Array.isArray(message.content)) message.content = message.content.filter((block) => block.type !== "thinking" && block.type !== "redacted_thinking")
+    if (message.role === "assistant") message.content = message.content.filter((block) => block.type !== "opaque")
   }
 }

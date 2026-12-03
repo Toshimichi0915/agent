@@ -14,7 +14,7 @@ import type { z } from "zod"
 import * as schema from "../../shared/api.ts"
 import type { ApiErrorBody, DiskUsage, Platform, ResourceKind } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
-import { accessibleWorkspace, requireSysAdmin } from "../core/acl.ts"
+import { accessibleWorkspace } from "../core/acl.ts"
 import * as auth from "../core/auth.ts"
 import * as channels from "../core/channels.ts"
 import * as dofs from "../core/dofs.ts"
@@ -38,7 +38,7 @@ import { decideApproval } from "../engine/approvals.ts"
 import * as schedules from "../engine/schedules.ts"
 import { sessionDetail } from "../engine/views.ts"
 import { ApiError, forbidden, invalid, notFound, unauthorized } from "../errors.ts"
-import { setProvider } from "../llm/index.ts"
+import * as llm from "../llm/index.ts"
 import type { Stream } from "../runtime.ts"
 import { buildSnapshot } from "./snapshot.ts"
 
@@ -430,9 +430,29 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.put("/api/admin/network", body(schema.networkBody), (c) => (egress.updateNetwork(ctx, c.var.user, c.req.valid("json")), c.json({ ok: true })))
   app.put("/api/admin/limits", body(schema.adminLimitsBody), (c) => (egress.updateGlobalDailyUsd(ctx, c.var.user, c.req.valid("json").globalDailyUsd), c.json({ ok: true })))
   app.put("/api/admin/paused", body(schema.pausedBody), (c) => (egress.setPaused(ctx, c.var.user, c.req.valid("json").paused), c.json({ ok: true })))
+  app.post("/api/admin/providers", body(schema.createProviderBody), (c) => {
+    const { name, ...rest } = c.req.valid("json")
+    llm.setProvider(ctx, name, rest, { actor: c.var.user, createOnly: true })
+    return c.json({ ok: true })
+  })
   app.put("/api/admin/providers/:name", body(schema.providerBody), (c) => {
-    requireSysAdmin(ctx, c.var.user)
-    setProvider(ctx, c.req.param("name"), c.req.valid("json"))
+    llm.setProvider(ctx, c.req.param("name"), c.req.valid("json"), { actor: c.var.user })
+    return c.json({ ok: true })
+  })
+  app.delete("/api/admin/providers/:name", (c) => {
+    llm.deleteProvider(ctx, c.var.user, c.req.param("name"))
+    return c.json({ ok: true })
+  })
+  app.get("/api/admin/providers/:name/models", async (c) => {
+    try {
+      return c.json({ models: await llm.listProviderModels(ctx, c.var.user, c.req.param("name"), c.req.raw.signal) })
+    } catch (error) {
+      if (c.req.raw.signal.aborted) return c.body(null, 204)
+      throw error
+    }
+  })
+  app.put("/api/admin/models/:role", body(schema.modelRoleBody), (c) => {
+    llm.updateModelRole(ctx, c.var.user, c.req.param("role"), c.req.valid("json"))
     return c.json({ ok: true })
   })
 

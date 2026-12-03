@@ -1,4 +1,3 @@
-import type Anthropic from "@anthropic-ai/sdk"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { capText } from "../../shared/exec.ts"
@@ -13,7 +12,7 @@ import { NOT_SHOWN, visionImage } from "../core/vision.ts"
 import { newId, nowIso } from "../crypto.ts"
 import type { SessionRow, SessionStatus, WorkspaceRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
-import { failureText, type LlmReply } from "../llm/index.ts"
+import { failureText, type LlmReply, type LlmTextBlock, type LlmTool, type LlmToolResultBlock, type LlmToolUseBlock } from "../llm/index.ts"
 import type { Turn } from "../runtime.ts"
 import { connectorTools } from "./connectors.ts"
 import { allowedOnce, gate, type GatedCall } from "./gates.ts"
@@ -34,7 +33,7 @@ const SKIPPED = "skipped: turn paused for approval/classifier"
 const SYNC_FAILED = "The session's credentials could not be delivered to its sandbox, so the agent was stopped. Send a message to try again."
 const CUT_OFF = "The agent's reply reached the output limit and was cut off. It carries on from there in smaller steps."
 
-type Schema = Anthropic.Tool[]
+type Schema = LlmTool[]
 type Halt = { error: string; notice?: string; event?: EventType; unrun?: true; explains?: true }
 
 function holds(ctx: Ctx, id: string, turn: Turn, statuses: SessionStatus[]): SessionRow | null {
@@ -82,18 +81,18 @@ const replyCost = (reply: LlmReply) => ({ tokensIn: reply.tokensIn, tokensOut: r
 
 export type Compaction = { system: string; schema: Schema; names: ReadonlySet<string>; signal?: AbortSignal; trigger: "auto" | "manual"; still(): SessionRow | null }
 
-const TOO_LONG = /prompt is too long|context (limit|window|length)/i
+const TOO_LONG = /prompt is too long|context (limit|window|length)|context_length_exceeded|maximum context|too many tokens|exceeds the context/i
 
 export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, opts: Compaction): Promise<boolean> {
   const ask = (share: number) => {
     const messages = buildMessages(ctx, session, w, opts.names)
-    const request: Anthropic.TextBlockParam = { type: "text", text: COMPACTION_REQUEST }
+    const request: LlmTextBlock = { type: "text", text: COMPACTION_REQUEST }
     const last = messages.at(-1)!
-    if (last.role === "user") (last.content as Anthropic.ContentBlockParam[]).push(request)
+    if (last.role === "user") last.content.push(request)
     else messages.push({ role: "user", content: [request] })
     const budget = share * contextWindow(ctx) - estimateTokens([opts.system, opts.schema])
     for (let cap = 16 * 1024; cap >= 256 && estimateTokens(messages) > budget; cap /= 4) shorten(messages, cap)
-    return ctx.llm({ role: "agent", system: opts.system, messages, signal: opts.signal, ...(opts.schema.length ? { tools: opts.schema, toolChoice: { type: "none" } } : {}) })
+    return ctx.llm({ role: "agent", system: opts.system, messages, cacheKey: `hortus:agent:${session.id}`, signal: opts.signal, ...(opts.schema.length ? { tools: opts.schema, toolChoice: "none" as const } : {}) })
   }
   const reply = await ask(COMPACT_AT).catch((error: Error) => {
     if (!TOO_LONG.test(error.message)) throw error
@@ -110,10 +109,10 @@ export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, op
 }
 
 export function toolSchema(tools: Tool[]): Schema {
-  return tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: { type: "object", ...tool.inputSchema, $schema: undefined } }))
+  return tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: { type: "object", ...tool.inputSchema, $schema: undefined } }))
 }
 
-function record(ctx: Ctx, session: SessionRow, call: GatedCall, result: ToolResult): Anthropic.ToolResultBlockParam {
+function record(ctx: Ctx, session: SessionRow, call: GatedCall, result: ToolResult): LlmToolResultBlock {
   const payload: ToolResultPayload = { callId: call.id, name: call.name, output: capText(scrubberOf(ctx, session.id).scrub(result.text)), isError: !!result.isError }
   if (result.public) payload.public = true
   if (result.refused) payload.refused = true
@@ -191,7 +190,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     const compacting = !compacted && (overflowed || seen.tokens + estimateTokens(messages.slice(seen.messages)) >= limit)
     const request = compacting
       ? compact(ctx, session, w, { system, schema, names, signal, trigger: "auto", still: running })
-      : ctx.llm({ role: "agent", system, messages, tools: schema, signal })
+      : ctx.llm({ role: "agent", system, messages, tools: schema, cacheKey: `hortus:agent:${id}`, signal })
     const reply = await request.catch((error: Error) => {
       if (!compacted && !compacting && !signal.aborted && TOO_LONG.test(error.message)) return "overflow" as const
       if (!signal.aborted) console.error(`hortusd: model request failed for session ${id}`, error)
@@ -216,13 +215,14 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     const tokens = reply.tokensIn + reply.tokensOut
 
     const cut = reply.stopReason === "max_tokens"
-    const calls = cut ? [] : reply.content.filter((block): block is Anthropic.ToolUseBlock => block.type === "tool_use")
+    const refused = reply.stopReason === "refusal"
+    const calls = cut || refused ? [] : reply.content.filter((block): block is LlmToolUseBlock => block.type === "tool_use")
     const live = session
     ctx.db.tx(() => {
       appendEvent(ctx, live, "assistant_msg", { text: replyText(reply) }, replyCost(reply))
       for (const call of calls) appendEvent(ctx, live, "tool_call", { callId: call.id, name: call.name, args: call.input })
       if (cut) appendEvent(ctx, live, "system_notice", { text: CUT_OFF, forModel: "Your reply was cut off because it reached the output limit. Continue from where you stopped, in smaller steps." })
-      if (reply.stopReason === "refusal") appendEvent(ctx, live, "system_notice", { text: "The model declined to continue with this request." })
+      if (refused) appendEvent(ctx, live, "system_notice", { text: "The model declined to continue with this request." })
     })
     if (cut) {
       messages = buildMessages(ctx, session, w, names)
@@ -231,9 +231,9 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     }
     if (!calls.length) return finish(ctx, id, turn)
 
-    messages.push({ role: "assistant", content: reply.content as Anthropic.ContentBlockParam[] })
+    messages.push({ role: "assistant", content: reply.content })
     seen = { tokens, messages: messages.length }
-    const results: Anthropic.ToolResultBlockParam[] = []
+    const results: LlmToolResultBlock[] = []
     for (const [index, call] of calls.entries()) {
       const result = await execute(session, call, false)
       if (!result || result.paused) {

@@ -24,7 +24,7 @@ Design choices, deviations from the spec and known limits are recorded in [DECIS
 - **virtiofsd** 1.12 or newer
 - **`truncate`** (coreutils) and **`mke2fs`** (e2fsprogs)
 - **docker or podman**, only to build the VM image
-- An **Anthropic API key**. Anthropic is the only LLM provider implemented.
+- An API key for at least one LLM provider: **Anthropic** (Messages API), **OpenAI** (Responses or Chat Completions API), or an OpenAI-compatible service such as OpenRouter or Ollama.
 - Optional: a **Brave Search API key**, which turns on the agent's web search tool
 
 If something is missing, `hortusd` still starts. It prints `VMs can't start yet: …` for each problem, and sessions can't run until the problems are fixed.
@@ -63,7 +63,7 @@ On first start, `hortusd` creates its home directory (`~/.hortus` by default) wi
 | `hortus init [-u <name>]`                                                   | Create the first System Admin. Prompts for a password of 12 or more characters.                                            |
 | `hortus invite create [--role member\|system_admin] [--days 7]`             | Create an invite code. The code is shown once. New users enroll at `<base_url>/enroll?code=…`.                              |
 | `hortus user reset-password <username>`                                     | Issue a temporary password (shown once) and sign the user out everywhere.                                                   |
-| `hortus provider set <name> [--base-url <url>]`                             | Store an encrypted API key. Use `anthropic` for the LLM and `search:brave` for web search. Reads `HORTUS_PROVIDER_KEY` if it is set. |
+| `hortus provider set <name> [--api <format>] [--base-url <url>]`            | Store an encrypted API key for an LLM provider (`anthropic`, `openai_responses`, `openai_chat`) or `search:brave`. Reads `HORTUS_PROVIDER_KEY` if it is set. |
 | `hortus cred import-storage-state <file> --user <u> --domains <list> (--name <n> \| --credential <id>)` | Import a Playwright `storageState` JSON as a user's personal browser sign-in. Only data for the listed domains is kept.      |
 | `hortus image build`                                                        | Rebuild the VM image. New VMs use it immediately, and running VMs keep the image they started with.                         |
 | `hortus pause` / `hortus resume`                                            | Emergency stop for all LLM spending. Running turns halt at their next step, and nothing new starts until you resume.        |
@@ -146,7 +146,7 @@ src/
 │   ├── core/        users, auth, ACLs, workspaces, files, uploads, integrations, usage…
 │   ├── engine/      agent loop, tools, safety classifier & gates, approvals, schedules, MCP connectors
 │   ├── http/        Hono app (REST + SSE), VNC proxy
-│   ├── llm/         provider layer (Anthropic)
+│   ├── llm/         provider layer (Anthropic, OpenAI Responses, OpenAI Chat Completions)
 │   ├── net/         user-space TCP/IP stack, DNS proxy, egress firewall
 │   ├── vm/          QEMU microVM lifecycle, image build, guest channel
 │   └── db/          schema.sql and data access

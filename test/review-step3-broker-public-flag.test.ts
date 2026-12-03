@@ -7,7 +7,7 @@ import { addSession, world } from "./helpers.ts"
 
 // The live node_modules (symlinked into the snapshot) no longer has `image-size`; vision is not under test here.
 
-const clean = (): LlmReply => ({ content: [{ type: "text", text: "CLEAN", citations: null }], stopReason: "end_turn", tokensIn: 1, tokensOut: 1, usd: 0 })
+const clean = (): LlmReply => ({ content: [{ type: "text", text: "CLEAN" }], stopReason: "end_turn", tokensIn: 1, tokensOut: 1, usd: 0 })
 
 test("a document whose source is made PRIVATE during its scan is not handed to the agent as public text", async () => {
   const { ctx, root, alice, team, teamWs } = world()

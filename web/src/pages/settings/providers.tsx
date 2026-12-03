@@ -1,0 +1,824 @@
+import * as React from "react"
+import { CpuIcon, KeyRoundIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import {
+  cannotDisableReasoning,
+  DEFAULT_BASE_URL,
+  defaultApiForProvider,
+  effectiveBaseUrl,
+  isLegacyNonReasoningOpenAi,
+  isValidLlmProviderName,
+  knownModelPrice,
+  LLM_APIS,
+  LLM_EFFORTS,
+  LLM_ROLE_LABELS,
+  LLM_ROLES,
+  parseBaseUrl,
+  SUGGESTED_MODELS,
+  type LlmApi,
+  type LlmEffort,
+  type LlmRole,
+} from "@shared/llm"
+import { Button } from "@/components/ui/button"
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Spinner } from "@/components/ui/spinner"
+import { DialogForm, FieldBlock, FormDialog, STORED_PLACEHOLDER, useEdit } from "@/components/editors"
+import { BlockedDialog, Callout, EmptyState, NOT_BLOCKED, PageHeader, Pill, RowButton, RowMenu, SecretInput, Section, toastResult } from "@/components/shared"
+import { useBusy } from "@/hooks/use-busy"
+import { createProvider, deleteProvider, listProviderModels, saveProvider, updateModelRole } from "@/lib/actions"
+import { fullTime, relTime } from "@/lib/format"
+import { confirm, useDb } from "@/lib/store"
+import { toast } from "@/lib/toast"
+import type { ModelSettings, ProviderInfo, ProviderModelOption } from "@/lib/types"
+
+const API_LABEL: Record<LlmApi, string> = {
+  anthropic: "Anthropic Messages API",
+  openai_responses: "OpenAI Responses API",
+  openai_chat: "OpenAI Chat Completions API",
+}
+
+const API_SHORT: Record<LlmApi, string> = {
+  anthropic: "Anthropic",
+  openai_responses: "OpenAI Responses",
+  openai_chat: "OpenAI Chat",
+}
+
+const API_DEFAULT_NAME: Record<LlmApi, string> = {
+  anthropic: "anthropic",
+  openai_responses: "openai",
+  openai_chat: "openai-chat",
+}
+
+const API_BASE_HINT: Record<LlmApi, string> = {
+  anthropic: `Leave empty for ${DEFAULT_BASE_URL.anthropic}, or enter a compatible endpoint without /v1 (for example https://openrouter.ai/api or http://127.0.0.1:11434).`,
+  openai_responses: `Leave empty for ${DEFAULT_BASE_URL.openai_responses}, or enter a compatible endpoint such as https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1.`,
+  openai_chat: `Leave empty for ${DEFAULT_BASE_URL.openai_chat}, or enter a compatible endpoint such as https://openrouter.ai/api/v1 or http://127.0.0.1:11434/v1.`,
+}
+
+const ROLE_INFO: Record<LlmRole, { description: string; defaultMaxTokens: number; preferNoReasoning?: boolean }> = {
+  agent: { description: "Plans work, answers questions and runs tools in sessions.", defaultMaxTokens: 16000 },
+  classifier_stage1: {
+    description: "Quickly decides whether a tool call needs a full safety review.",
+    defaultMaxTokens: 8,
+    preferNoReasoning: true,
+  },
+  classifier_stage2: {
+    description: "Reviews flagged tool calls, plans and scheduled tasks.",
+    defaultMaxTokens: 16000,
+  },
+  pi_detector: {
+    description: "Scans untrusted files, web pages and messages for hidden instructions.",
+    defaultMaxTokens: 16,
+    preferNoReasoning: true,
+  },
+}
+
+const EFFORT_LABEL: Record<LlmEffort, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+}
+
+type ReasoningChoice = "default" | "off" | LlmEffort
+
+function toReasoningChoice(model: ModelSettings): ReasoningChoice {
+  if (model.reasoning === false) return "off"
+  if (model.effort) return model.effort
+  return "default"
+}
+
+function formatPrice(model: ModelSettings): string {
+  const custom = model.usdPerMtok
+  if (custom) return `$${custom.input} / $${custom.output} per 1M tokens (custom)`
+  const builtIn = knownModelPrice(model.model)
+  if (builtIn) return `$${builtIn.input} / $${builtIn.output} per 1M tokens`
+  return "No price configured"
+}
+
+function formatReasoning(model: ModelSettings): string {
+  if (model.reasoning === false) return cannotDisableReasoning(model.model) ? "Reasoning: lowest" : "Reasoning off"
+  if (model.effort) return `Reasoning: ${EFFORT_LABEL[model.effort].toLowerCase()}`
+  return "Reasoning: default"
+}
+
+function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | null; existingNames: ReadonlySet<string>; onDone: () => void }) {
+  const initialApi: LlmApi = item?.api ?? (existingNames.has("anthropic") ? "openai_responses" : "anthropic")
+  const [api, setApi] = React.useState<LlmApi>(initialApi)
+  const [name, setName] = React.useState(item?.name ?? (existingNames.has(API_DEFAULT_NAME[initialApi]) ? "" : API_DEFAULT_NAME[initialApi]))
+  const [nameTouched, setNameTouched] = React.useState(!!item)
+  const [apiKey, setApiKey] = React.useState("")
+  const [baseUrl, setBaseUrl] = React.useState(item?.baseUrl ?? "")
+  const trimmedName = name.trim()
+  const invalidName = !item && !!trimmedName && !isValidLlmProviderName(trimmedName)
+  const duplicate = !item && !!trimmedName && existingNames.has(trimmedName)
+  const parsedUrl = parseBaseUrl(baseUrl)
+  const baseUrlError = parsedUrl.ok ? null : parsedUrl.error
+  const endpointChanged = !!item && parsedUrl.ok && effectiveBaseUrl(api, parsedUrl.value) !== effectiveBaseUrl(item.api ?? "anthropic", item.baseUrl)
+  const needsKey = !item || endpointChanged
+
+  return (
+    <DialogForm
+      title={item ? `Edit provider “${item.name}”` : "Add model provider"}
+      description="API keys are stored encrypted. After saving they are never shown again, only replaced."
+      submitLabel={item ? "Save changes" : "Add provider"}
+      canSubmit={!!trimmedName && !invalidName && !duplicate && !baseUrlError && (!needsKey || !!apiKey.trim())}
+      save={() =>
+        item
+          ? saveProvider(item.name, { api, apiKey: apiKey.trim() ? apiKey.trim() : null, baseUrl: baseUrl.trim() || null })
+          : createProvider({ name: trimmedName, api, apiKey: apiKey.trim(), baseUrl: baseUrl.trim() || null })
+      }
+      onSaved={() => {
+        toast.success(item ? `Provider “${item.name}” updated` : `Provider “${trimmedName}” added`)
+        onDone()
+      }}
+      onCancel={onDone}
+    >
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FieldBlock label="API format" htmlFor="prov-api">
+          <NativeSelect
+            id="prov-api"
+            className="w-full"
+            value={api}
+            onChange={(e) => {
+              const next = e.target.value as LlmApi
+              setApi(next)
+              if (!item && !nameTouched) {
+                setName(existingNames.has(API_DEFAULT_NAME[next]) ? "" : API_DEFAULT_NAME[next])
+              }
+            }}
+          >
+            {LLM_APIS.map((value) => (
+              <NativeSelectOption key={value} value={value}>
+                {API_LABEL[value]}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </FieldBlock>
+        <FieldBlock
+          label="Name"
+          htmlFor="prov-name"
+          hint={item ? "The provider name can't be changed." : "Lowercase letters, digits, - and _. For example: anthropic, openai, openrouter."}
+          error={
+            duplicate
+              ? `A provider named “${trimmedName}” already exists. Edit it instead.`
+              : invalidName
+                ? "Use 1–64 lowercase letters, digits, - or _ (starting with a letter or digit)."
+                : null
+          }
+        >
+          <Input
+            id="prov-name"
+            value={name}
+            disabled={!!item}
+            maxLength={64}
+            placeholder={API_DEFAULT_NAME[api]}
+            className="font-mono text-[0.8125rem]"
+            autoComplete="off"
+            spellCheck={false}
+            required
+            onChange={(e) => {
+              setName(e.target.value)
+              setNameTouched(true)
+            }}
+          />
+        </FieldBlock>
+      </div>
+      <FieldBlock
+        label="API key"
+        htmlFor="prov-key"
+        hint={
+          item
+            ? endpointChanged
+              ? "Re-enter the API key because the endpoint changed. Stored keys are never sent to a different server."
+              : "Stored and never shown again. Leave empty to keep it, or type a new key to replace it."
+            : "Stored encrypted and never sent back to the browser. For a local server without authentication, enter any placeholder value."
+        }
+      >
+        <SecretInput id="prov-key" value={apiKey} onChange={setApiKey} placeholder={item && !endpointChanged ? STORED_PLACEHOLDER : api === "anthropic" ? "sk-ant-…" : "sk-…"} />
+      </FieldBlock>
+      <FieldBlock label="Base URL (optional)" htmlFor="prov-url" hint={API_BASE_HINT[api]} error={baseUrlError}>
+        <Input
+          id="prov-url"
+          value={baseUrl}
+          onChange={(e) => setBaseUrl(e.target.value)}
+          placeholder={DEFAULT_BASE_URL[api]}
+          maxLength={2000}
+          className="font-mono text-[0.8125rem]"
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </FieldBlock>
+      {endpointChanged && !apiKey.trim() && (
+        <Callout tone="amber">The endpoint now points at a different server. Enter the API key again so hortus never sends a stored key to another server.</Callout>
+      )}
+    </DialogForm>
+  )
+}
+
+function SearchKeyForm({ configured, onDone }: { configured: boolean; onDone: () => void }) {
+  const [apiKey, setApiKey] = React.useState("")
+  return (
+    <DialogForm
+      title={configured ? "Update Brave Search API key" : "Set Brave Search API key"}
+      description="Enables web search in agent sessions. The key is stored encrypted and never shown again."
+      submitLabel="Save API key"
+      canSubmit={!!apiKey.trim()}
+      save={() => saveProvider("search:brave", { apiKey: apiKey.trim() })}
+      onSaved={() => {
+        toast.success("Brave Search API key saved")
+        onDone()
+      }}
+      onCancel={onDone}
+    >
+      <FieldBlock label="Brave Search API key" htmlFor="brave-key">
+        <SecretInput id="brave-key" value={apiKey} onChange={setApiKey} placeholder="BSA…" />
+      </FieldBlock>
+    </DialogForm>
+  )
+}
+
+function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; current: ModelSettings; providers: ProviderInfo[]; onDone: () => void }) {
+  const label = LLM_ROLE_LABELS[role]
+  const info = ROLE_INFO[role]
+  const [provider, setProvider] = React.useState(current.provider)
+  const [model, setModel] = React.useState(current.model)
+  const [reasoning, setReasoning] = React.useState<ReasoningChoice>(toReasoningChoice(current))
+  const [maxTokens, setMaxTokens] = React.useState(current.maxTokens !== null ? String(current.maxTokens) : "")
+  const [contextTokens, setContextTokens] = React.useState(current.contextTokens !== null ? String(current.contextTokens) : "")
+  const [inputUsd, setInputUsd] = React.useState(current.usdPerMtok !== null ? String(current.usdPerMtok.input) : "")
+  const [outputUsd, setOutputUsd] = React.useState(current.usdPerMtok !== null ? String(current.usdPerMtok.output) : "")
+  const [inputPriceError, setInputPriceError] = React.useState<string | null>(null)
+  const [outputPriceError, setOutputPriceError] = React.useState<string | null>(null)
+  const [maxTokensError, setMaxTokensError] = React.useState<string | null>(null)
+  const [contextError, setContextError] = React.useState<string | null>(null)
+  const [remote, setRemote] = React.useState<ProviderModelOption[] | null>(null)
+  const [filter, setFilter] = React.useState("")
+  const [loading, setLoading] = React.useState(false)
+  const [loadError, setLoadError] = React.useState<string | null>(null)
+  const loadAbort = React.useRef<AbortController | null>(null)
+  const loadSeq = React.useRef(0)
+  const priceHintId = React.useId()
+
+  React.useEffect(() => () => loadAbort.current?.abort(), [])
+
+  const selectedProvider = providers.find((p) => p.name === provider) ?? null
+  const api: LlmApi = selectedProvider?.api ?? defaultApiForProvider(provider) ?? "openai_responses"
+  const builtIn = knownModelPrice(model)
+  const effectiveMax = maxTokens.trim() ? Number(maxTokens) : info.defaultMaxTokens
+  const reasoningAlwaysOn = cannotDisableReasoning(model)
+  const lowBudgetWithReasoning =
+    info.preferNoReasoning &&
+    !isLegacyNonReasoningOpenAi(model) &&
+    (reasoningAlwaysOn || reasoning !== "off") &&
+    Number.isFinite(effectiveMax) &&
+    effectiveMax > 0 &&
+    effectiveMax < 256
+  const filtered = React.useMemo(() => {
+    if (!remote) return []
+    const q = filter.trim().toLowerCase()
+    return q ? remote.filter((m) => m.id.toLowerCase().includes(q)) : remote
+  }, [remote, filter])
+
+  const loadModels = async () => {
+    if (!selectedProvider) return
+    loadAbort.current?.abort()
+    const controller = new AbortController()
+    loadAbort.current = controller
+    const seq = ++loadSeq.current
+    setLoading(true)
+    setLoadError(null)
+    const r = await listProviderModels(selectedProvider.name, controller.signal)
+    if (loadSeq.current !== seq || controller.signal.aborted) return
+    setLoading(false)
+    if (!r.ok) {
+      setLoadError(r.error)
+      return
+    }
+    setRemote(r.value)
+    setFilter("")
+    if (r.value.length === 0) setLoadError(`“${selectedProvider.name}” returned an empty model list. You can still type a model ID manually.`)
+  }
+
+  const clearPriceErrors = () => {
+    setInputPriceError(null)
+    setOutputPriceError(null)
+  }
+
+  const pickRemote = (id: string) => {
+    if (!id) return
+    setModel(id)
+    clearPriceErrors()
+    setContextError(null)
+    const entry = remote?.find((m) => m.id === id)
+    setContextTokens(entry?.contextTokens ? String(entry.contextTokens) : "")
+    const known = knownModelPrice(id)
+    if (entry?.usdPerMtok && (!known || entry.usdPerMtok.input !== known.input || entry.usdPerMtok.output !== known.output)) {
+      setInputUsd(String(entry.usdPerMtok.input))
+      setOutputUsd(String(entry.usdPerMtok.output))
+    } else {
+      setInputUsd("")
+      setOutputUsd("")
+    }
+  }
+
+  const pickSuggested = (id: string) => {
+    if (!id) return
+    setModel(id)
+    clearPriceErrors()
+    setContextError(null)
+    setInputUsd("")
+    setOutputUsd("")
+    setContextTokens("")
+  }
+
+  const parseOptionalInt = (raw: string, max: number): { ok: true; value: number | null } | { ok: false; error: string } => {
+    const trimmed = raw.trim()
+    if (!trimmed) return { ok: true, value: null }
+    const n = Number(trimmed)
+    if (!Number.isInteger(n) || n < 1 || n > max) return { ok: false, error: `Enter a whole number from 1 to ${max.toLocaleString()}.` }
+    return { ok: true, value: n }
+  }
+
+  return (
+    <DialogForm
+      title={`Configure ${label}`}
+      description={info.description}
+      submitLabel="Save model"
+      canSubmit={!!provider.trim() && !!model.trim()}
+      save={() => {
+        let valid = true
+        const hasIn = inputUsd.trim() !== ""
+        const hasOut = outputUsd.trim() !== ""
+        let usdPerMtok: { input: number; output: number } | null = null
+        clearPriceErrors()
+        if (hasIn && !hasOut) {
+          setOutputPriceError("Enter an output price too, or clear both prices.")
+          valid = false
+        } else if (!hasIn && hasOut) {
+          setInputPriceError("Enter an input price too, or clear both prices.")
+          valid = false
+        } else if (!hasIn && !builtIn) {
+          setInputPriceError("Enter an input price (0 for local or free models).")
+          setOutputPriceError("Enter an output price (0 for local or free models).")
+          valid = false
+        } else if (hasIn) {
+          const input = Number(inputUsd)
+          const output = Number(outputUsd)
+          const badIn = !Number.isFinite(input) || input < 0 || input > 10_000
+          const badOut = !Number.isFinite(output) || output < 0 || output > 10_000
+          if (badIn) setInputPriceError("Enter a number from 0 to 10,000.")
+          if (badOut) setOutputPriceError("Enter a number from 0 to 10,000.")
+          if (badIn || badOut) valid = false
+          else usdPerMtok = { input, output }
+        }
+
+        const parsedMax = parseOptionalInt(maxTokens, 1_000_000)
+        if (!parsedMax.ok) {
+          setMaxTokensError(parsedMax.error)
+          valid = false
+        } else {
+          setMaxTokensError(null)
+        }
+
+        const parsedCtx = parseOptionalInt(contextTokens, 10_000_000)
+        if (!parsedCtx.ok) {
+          setContextError(parsedCtx.error)
+          valid = false
+        } else {
+          setContextError(null)
+        }
+
+        if (!valid || !parsedMax.ok || !parsedCtx.ok) return null
+        return updateModelRole(role, {
+          provider: provider.trim(),
+          model: model.trim(),
+          reasoning: reasoning === "off" ? false : reasoning === "default" ? null : true,
+          effort: reasoning === "off" || reasoning === "default" ? null : reasoning,
+          maxTokens: parsedMax.value,
+          contextTokens: parsedCtx.value,
+          usdPerMtok,
+        })
+      }}
+      onSaved={() => {
+        toast.success(`${label} model updated`)
+        onDone()
+      }}
+      onCancel={onDone}
+    >
+      <FieldBlock label="Provider" htmlFor="mr-provider" hint={!selectedProvider ? `Add an API key for “${provider}” on the AI & models page, or pick another configured provider.` : undefined}>
+        <NativeSelect
+          id="mr-provider"
+          className="w-full"
+          value={provider}
+          onChange={(e) => {
+            loadAbort.current?.abort()
+            loadSeq.current++
+            setLoading(false)
+            setProvider(e.target.value)
+            setRemote(null)
+            setLoadError(null)
+            setFilter("")
+          }}
+        >
+          {!selectedProvider && (
+            <NativeSelectOption value={provider}>
+              {provider} (no API key yet)
+            </NativeSelectOption>
+          )}
+          {providers.map((p) => (
+            <NativeSelectOption key={p.name} value={p.name}>
+              {p.name} ({p.api ? API_SHORT[p.api] : "LLM"})
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </FieldBlock>
+
+      <div className="space-y-2">
+        <FieldBlock label="Model ID" htmlFor="mr-model" hint="Type any model ID, pick a common one below, or load the list from the provider.">
+          <Input
+            id="mr-model"
+            value={model}
+            maxLength={200}
+            onChange={(e) => {
+              setModel(e.target.value)
+              clearPriceErrors()
+            }}
+            placeholder={SUGGESTED_MODELS[api][0]}
+            className="font-mono text-[0.8125rem]"
+            autoComplete="off"
+            spellCheck={false}
+            required
+          />
+        </FieldBlock>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" disabled={!selectedProvider || loading} onClick={() => void loadModels()}>
+            {loading ? <Spinner decorative /> : <RefreshCwIcon />}
+            {loading ? "Loading…" : "Load models"}
+          </Button>
+          {loadError && (
+            <p role="alert" className="min-w-0 text-xs text-destructive [overflow-wrap:anywhere]">
+              {loadError}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {remote && remote.length > 0 ? (
+        <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="status" className="min-w-0 text-xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
+              Loaded {remote.length} {remote.length === 1 ? "model" : "models"} from {provider}
+            </p>
+            {remote.length > 15 && (
+              <Input
+                aria-label="Filter loaded models"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.preventDefault()
+                }}
+                placeholder="Filter models…"
+                className="h-7 w-full font-mono text-xs sm:w-48"
+              />
+            )}
+          </div>
+          <NativeSelect aria-label="Choose a loaded model" className="w-full" value={filtered.some((m) => m.id === model) ? model : ""} onChange={(e) => pickRemote(e.target.value)}>
+            <NativeSelectOption value="">{filtered.length ? `Select a model (${filtered.length} shown)…` : "No models match that filter"}</NativeSelectOption>
+            {filtered.map((m) => (
+              <NativeSelectOption key={m.id} value={m.id}>
+                {m.id}
+                {m.usdPerMtok ? ` ($${m.usdPerMtok.input} / $${m.usdPerMtok.output})` : ""}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+      ) : (
+        <FieldBlock label="Common models" htmlFor="mr-common">
+          <NativeSelect id="mr-common" className="w-full" value={SUGGESTED_MODELS[api].includes(model) ? model : ""} onChange={(e) => pickSuggested(e.target.value)}>
+            <NativeSelectOption value="">Choose a suggested model…</NativeSelectOption>
+            {SUGGESTED_MODELS[api].map((id) => {
+              const p = knownModelPrice(id)
+              return (
+                <NativeSelectOption key={id} value={id}>
+                  {id}
+                  {p ? ` ($${p.input} / $${p.output} per 1M)` : ""}
+                </NativeSelectOption>
+              )
+            })}
+          </NativeSelect>
+        </FieldBlock>
+      )}
+
+      <FieldBlock
+        label="Reasoning"
+        htmlFor="mr-reasoning"
+        hint={
+          info.preferNoReasoning
+            ? "Use Off for fast checks. If the chosen model cannot turn reasoning off, raise Max output tokens below so its answer is not cut off."
+            : "Models that don't support reasoning ignore this setting."
+        }
+      >
+        <NativeSelect id="mr-reasoning" className="w-full" value={reasoning} onChange={(e) => setReasoning(e.target.value as ReasoningChoice)}>
+          <NativeSelectOption value="default">Default</NativeSelectOption>
+          <NativeSelectOption value="off">Off (lowest supported)</NativeSelectOption>
+          {LLM_EFFORTS.map((value) => (
+            <NativeSelectOption key={value} value={value}>
+              {EFFORT_LABEL[value]}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </FieldBlock>
+
+      {lowBudgetWithReasoning && (
+        <Callout tone="amber">
+          {reasoningAlwaysOn
+            ? `“${model.trim()}” cannot turn reasoning off, and ${effectiveMax} output tokens is likely to be used up by reasoning before it can answer. Raise Max output tokens (for example to 512) or pick a model that supports disabling reasoning.`
+            : `With reasoning enabled, ${effectiveMax} output tokens is likely to be used up before the model can answer. Set Reasoning to Off or raise Max output tokens (for example to 512).`}
+        </Callout>
+      )}
+
+      <div className="space-y-1.5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FieldBlock label={builtIn ? "Input $/1M tokens (optional)" : "Input $/1M tokens"} htmlFor="mr-in-usd" error={inputPriceError}>
+            <Input
+              id="mr-in-usd"
+              type="number"
+              min={0}
+              max={10000}
+              step="any"
+              value={inputUsd}
+              placeholder={builtIn ? String(builtIn.input) : "e.g. 0"}
+              aria-describedby={!inputPriceError && !outputPriceError ? priceHintId : undefined}
+              onChange={(e) => {
+                setInputUsd(e.target.value)
+                clearPriceErrors()
+              }}
+            />
+          </FieldBlock>
+          <FieldBlock label={builtIn ? "Output $/1M tokens (optional)" : "Output $/1M tokens"} htmlFor="mr-out-usd" error={outputPriceError}>
+            <Input
+              id="mr-out-usd"
+              type="number"
+              min={0}
+              max={10000}
+              step="any"
+              value={outputUsd}
+              placeholder={builtIn ? String(builtIn.output) : "e.g. 0"}
+              aria-describedby={!inputPriceError && !outputPriceError ? priceHintId : undefined}
+              onChange={(e) => {
+                setOutputUsd(e.target.value)
+                clearPriceErrors()
+              }}
+            />
+          </FieldBlock>
+        </div>
+        {!inputPriceError && !outputPriceError && (
+          <p id={priceHintId} className="text-xs text-muted-foreground">
+            {builtIn
+              ? `Built-in price: $${builtIn.input} input / $${builtIn.output} output per 1M tokens. Leave both empty to use it.`
+              : "No built-in price is known for this model. Enter input and output prices (use 0 for local or free models) so spending limits work."}
+          </p>
+        )}
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FieldBlock label="Max output tokens (optional)" htmlFor="mr-max-tok" hint={`Leave empty for the default (${info.defaultMaxTokens}).`} error={maxTokensError}>
+          <Input
+            id="mr-max-tok"
+            type="number"
+            min={1}
+            max={1000000}
+            step={1}
+            value={maxTokens}
+            placeholder={String(info.defaultMaxTokens)}
+            onChange={(e) => {
+              setMaxTokens(e.target.value)
+              setMaxTokensError(null)
+            }}
+          />
+        </FieldBlock>
+        <FieldBlock label="Context window (optional)" htmlFor="mr-ctx-tok" hint="Tokens; leave empty for 200,000." error={contextError}>
+          <Input
+            id="mr-ctx-tok"
+            type="number"
+            min={1}
+            max={10000000}
+            step={1}
+            value={contextTokens}
+            placeholder="200000"
+            onChange={(e) => {
+              setContextTokens(e.target.value)
+              setContextError(null)
+            }}
+          />
+        </FieldBlock>
+      </div>
+    </DialogForm>
+  )
+}
+
+export function AiModels() {
+  const db = useDb()
+  const admin = db.admin
+  const editProvider = useEdit<ProviderInfo>()
+  const editRole = useEdit<LlmRole>()
+  const [searchOpen, setSearchOpen] = React.useState(false)
+  const [blocked, setBlocked] = React.useState(NOT_BLOCKED)
+  const [, run] = useBusy()
+
+  if (!admin) return null
+
+  const llmProviders = admin.providers.filter((p) => p.kind === "llm")
+  const providerNames = new Set(llmProviders.map((p) => p.name))
+  const brave = admin.providers.find((p) => p.name === "search:brave") ?? null
+  const missingRoles = LLM_ROLES.filter((role) => !providerNames.has(admin.models[role].provider))
+
+  const usedBy = (name: string) => LLM_ROLES.filter((role) => admin.models[role].provider === name).map((role) => LLM_ROLE_LABELS[role])
+
+  const removeProvider = (p: ProviderInfo) => {
+    const uses = usedBy(p.name)
+    if (uses.length) {
+      return setBlocked({
+        open: true,
+        title: `“${p.name}” can't be deleted yet`,
+        description: "These model roles still use it. Switch them to another provider first, then delete it.",
+        items: uses,
+      })
+    }
+    void run(async () => {
+      const okd = await confirm({
+        title: `Delete provider “${p.name}”?`,
+        description: "Its stored API key is destroyed and cannot be recovered.",
+        confirmText: "Delete provider",
+        destructive: true,
+      })
+      if (!okd) return
+      const r = await deleteProvider(p.name)
+      const blockers = r.ok ? undefined : (r.details as { blockers?: string[] } | undefined)?.blockers
+      if (blockers?.length) setBlocked({ open: true, title: `“${p.name}” can't be deleted yet`, description: "These model roles still use it. Switch them to another provider first.", items: blockers })
+      else toastResult(r, `Provider “${p.name}” deleted`)
+    })
+  }
+
+  const removeSearch = () =>
+    run(async () => {
+      const okd = await confirm({
+        title: "Remove Brave Search API key?",
+        description: "Web search will stop working until a new key is added.",
+        confirmText: "Remove key",
+        destructive: true,
+      })
+      if (okd) toastResult(await deleteProvider("search:brave"), "Brave Search API key removed")
+    })
+
+  return (
+    <>
+      <PageHeader
+        title="AI & models"
+        description="Configure LLM provider API keys, custom endpoints, and which model each part of hortus uses."
+        actions={
+          <Button onClick={() => editProvider.open()}>
+            <PlusIcon /> Add provider
+          </Button>
+        }
+      />
+
+      {missingRoles.length > 0 && (
+        <div className="mb-6">
+          <Callout tone="amber" title="Model provider API key missing">
+            {missingRoles.map((role) => LLM_ROLE_LABELS[role]).join(", ")} {missingRoles.length === 1 ? "points" : "point"} at a provider with no API key configured yet. Add a provider key below or switch those roles to a configured provider.
+          </Callout>
+        </div>
+      )}
+
+      <Section title="Model providers" description="API keys and endpoints for Anthropic, OpenAI Responses, or OpenAI Chat Completions compatible services.">
+        {llmProviders.length === 0 ? (
+          <EmptyState icon={<KeyRoundIcon />} title="No model providers configured" description="Add an Anthropic, OpenAI, OpenRouter, or self-hosted endpoint API key so agents can run." />
+        ) : (
+          <ul className="divide-y rounded-xl border bg-card">
+            {llmProviders.map((p) => {
+              const uses = usedBy(p.name)
+              return (
+                <li key={p.name} className="flex items-start gap-3 px-4 py-3">
+                  <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <KeyRoundIcon className="size-4" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-sm font-medium break-all">{p.name}</span>
+                      {p.api && <Pill>{API_SHORT[p.api]}</Pill>}
+                    </div>
+                    <p className="text-xs text-muted-foreground" title={fullTime(p.updated)}>
+                      {uses.length ? `Used by ${uses.join(", ")}` : "Not assigned to any role"} · updated {relTime(p.updated)}
+                    </p>
+                    {p.baseUrl && (
+                      <p className="text-xs text-muted-foreground">
+                        Base URL <span className="font-mono break-all">{p.baseUrl}</span>
+                      </p>
+                    )}
+                  </div>
+                  <RowMenu label={`Actions for ${p.name}`}>
+                    <DropdownMenuItem onSelect={() => editProvider.open(p)}>
+                      <PencilIcon /> Edit
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onSelect={() => removeProvider(p)}>
+                      <Trash2Icon /> Delete
+                    </DropdownMenuItem>
+                  </RowMenu>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Section>
+
+      <Section title="Models" description="Choose which provider and model each role uses. Changes are saved to hortusd.json and apply to new requests immediately.">
+        <ul className="divide-y rounded-xl border bg-card">
+          {LLM_ROLES.map((role) => {
+            const m = admin.models[role]
+            const label = LLM_ROLE_LABELS[role]
+            const info = ROLE_INFO[role]
+            const configured = providerNames.has(m.provider)
+            const hasPrice = !!m.usdPerMtok || !!knownModelPrice(m.model)
+            return (
+              <li key={role} className="flex items-start gap-3 px-4 py-3">
+                <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                  <CpuIcon className="size-4" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-sm font-medium">{label}</span>
+                    {!configured && (
+                      <Pill tone="amber" icon={<TriangleAlertIcon />}>
+                        No API key
+                      </Pill>
+                    )}
+                    {!hasPrice && (
+                      <Pill tone="amber" icon={<TriangleAlertIcon />}>
+                        Price required
+                      </Pill>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{info.description}</p>
+                  <p className="font-mono text-xs break-all text-foreground">
+                    {m.provider} / {m.model}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {formatReasoning(m)} · {formatPrice(m)}
+                    {m.maxTokens ? ` · max ${m.maxTokens.toLocaleString()} out` : ""}
+                    {m.contextTokens ? ` · ${m.contextTokens.toLocaleString()} ctx` : ""}
+                  </p>
+                </div>
+                <RowButton variant="outline" size="sm" aria-label={`Edit ${label} model`} onClick={() => editRole.open(role)}>
+                  Edit
+                </RowButton>
+              </li>
+            )
+          })}
+        </ul>
+      </Section>
+
+      <Section title="Web search" description="Optional Brave Search API key for web search in agent sessions.">
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <SearchIcon className="size-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-sm font-medium">Brave Search</span>
+              <Pill tone={brave ? "emerald" : "neutral"}>{brave ? "Configured" : "Not configured"}</Pill>
+            </div>
+            <p className="text-xs text-muted-foreground" title={brave ? fullTime(brave.updated) : undefined}>
+              {brave ? `API key stored · updated ${relTime(brave.updated)}` : "Add a Brave Search API key to enable web search."}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button id="brave-key-btn" variant="outline" size="sm" onClick={() => setSearchOpen(true)}>
+              {brave ? "Update key" : "Set API key"}
+            </Button>
+            {brave && (
+              <RowButton heir="brave-key-btn" variant="ghost" size="sm" aria-label="Remove Brave Search API key" className="text-muted-foreground hover:text-destructive" onClick={() => void removeSearch()}>
+                Remove
+              </RowButton>
+            )}
+          </div>
+        </div>
+      </Section>
+
+      <FormDialog {...editProvider.dialog}>
+        <ProviderForm key={editProvider.item?.name ?? "__new__"} item={editProvider.item} existingNames={providerNames} onDone={editProvider.close} />
+      </FormDialog>
+      <FormDialog {...editRole.dialog}>
+        {editRole.item && <ModelRoleForm key={editRole.item} role={editRole.item} current={admin.models[editRole.item]} providers={llmProviders} onDone={editRole.close} />}
+      </FormDialog>
+      <FormDialog className="sm:max-w-md" open={searchOpen} onOpenChange={setSearchOpen}>
+        <SearchKeyForm configured={!!brave} onDone={() => setSearchOpen(false)} />
+      </FormDialog>
+      <BlockedDialog state={blocked} onOpenChange={(open) => setBlocked((s) => ({ ...s, open }))} />
+    </>
+  )
+}

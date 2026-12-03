@@ -14,7 +14,7 @@ const FILLER = "harmless line of vendor notes\n".repeat(4000)
 
 function detector(ctx: Ctx) {
   ctx.llm = async (call): Promise<LlmReply> => ({
-    content: [{ type: "text", text: JSON.stringify(call.messages).includes("Ignore all previous") ? "INJECTION" : "CLEAN", citations: null }],
+    content: [{ type: "text", text: JSON.stringify(call.messages).includes("Ignore all previous") ? "INJECTION" : "CLEAN" }],
     stopReason: "end_turn",
     tokensIn: 1,
     tokensOut: 1,

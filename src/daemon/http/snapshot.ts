@@ -22,6 +22,7 @@ import { spendBlocked, spentToday } from "../core/usage.ts"
 import { openJson } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalRow, CredentialRow, McpServerRow, ScheduleRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import { listProviders, modelsView } from "../llm/index.ts"
 import { scheduleView } from "../engine/schedules.ts"
 import { approvalView, sessionView } from "../engine/views.ts"
 import { aclPrincipals, canWriteScoped, eligible, isMember, isSysAdmin, isWorkspaceAdmin, RESOURCE_TABLES, type Labeled } from "../core/acl.ts"
@@ -320,7 +321,8 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
           globalDailyUsd: ctx.config.limits.global_daily_usd,
           spentTodayUsd: spentToday(ctx, "global"),
           paused: existsSync(ctx.paths.paused),
-          providers: ctx.db.all<{ name: string; updated: string }>("SELECT name, updated FROM llm_providers ORDER BY name"),
+          providers: listProviders(ctx),
+          models: modelsView(ctx),
         }
       : null,
   }

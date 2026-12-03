@@ -1,14 +1,13 @@
-import type Anthropic from "@anthropic-ai/sdk"
 import { expect, test } from "vitest"
-import type { LlmReply } from "../src/daemon/llm/index.ts"
+import type { LlmMessage, LlmReply } from "../src/daemon/llm/index.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
-// What the default agent model (claude-opus-5-5, adaptive thinking always on) sends back: a thinking block, then the call.
+// What the default agent model (claude-opus-5-5, adaptive thinking always on) sends back: an opaque thinking block, then the call.
 const thinkingThen = (reply: LlmReply): LlmReply => ({
   ...reply,
-  content: [{ type: "thinking", thinking: "", signature: "sig" } as Anthropic.ThinkingBlock, ...reply.content],
+  content: [{ type: "opaque", source: "anthropic:anthropic:claude-opus-5-5", data: { type: "thinking", thinking: "", signature: "sig" } }, ...reply.content],
 })
 
 test("within one run the history sent before a replayed thinking block is never edited (preserved thinking's history-editing check)", async () => {
@@ -18,9 +17,8 @@ test("within one run the history sent before a replayed thinking block is never 
   await w.start({ text: "take many screenshots", entryMode: "direct_execution" })
   expect(w.llm.calls).toHaveLength(22)
 
-  const thinks = (message: Anthropic.MessageParam) => typeof message.content !== "string" && message.content.some((block) => block.type === "thinking")
-  const plain = (messages: Anthropic.MessageParam[]) =>
-    JSON.stringify(messages.map((message) => (typeof message.content === "string" ? message : { ...message, content: message.content.filter((block) => block.type !== "thinking") })))
+  const thinks = (message: LlmMessage) => message.content.some((block) => block.type === "opaque")
+  const plain = (messages: LlmMessage[]) => JSON.stringify(messages.map((message) => ({ ...message, content: message.content.filter((block) => block.type !== "opaque") })))
   const edited: [number, number][] = []
   w.llm.calls.forEach((later, j) => {
     w.llm.calls.slice(0, j).forEach((earlier, i) => {

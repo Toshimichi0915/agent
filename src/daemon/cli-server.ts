@@ -18,7 +18,7 @@ import type { Paths } from "./paths.ts"
 import { setProvider } from "./llm/index.ts"
 
 const initBody = z.object({ username: z.string(), password: z.string() })
-const namedProviderBody = providerBody.extend({ name: z.string() })
+const namedProviderBody = providerBody.extend({ name: z.string(), apiKey: z.string().trim().min(1, "The API key can't be empty.").max(4096) })
 const resetBody = z.object({ username: z.string() })
 const importBody = z.object({
   username: z.string(),
@@ -29,7 +29,7 @@ const importBody = z.object({
   storageState: createCredentialBody.shape.storageState.unwrap(),
 })
 
-const FIELD_NAMES: Record<string, string> = { days: "--days", role: "--role", baseUrl: "--base-url", apiKey: "API key", username: "Username", password: "Password", name: "Name", paused: "State", storageState: "The file", targetDomains: "--domains", credentialId: "--credential", description: "--description" }
+const FIELD_NAMES: Record<string, string> = { days: "--days", role: "--role", api: "--api", baseUrl: "--base-url", apiKey: "API key", username: "Username", password: "Password", name: "Name", paused: "State", storageState: "The file", targetDomains: "--domains", credentialId: "--credential", description: "--description" }
 
 export function createCliApp(ctx: Ctx) {
   const app = new Hono()

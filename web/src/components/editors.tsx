@@ -319,18 +319,18 @@ export function FieldBlock({ label, htmlFor, hint, error, children, className }:
   const describedBy = [error ? `${id}-error` : hint ? `${id}-hint` : undefined, formError].filter(Boolean).join(" ")
   const field = { ...(!htmlFor && { "aria-labelledby": `${id}-label` }), ...(describedBy && { "aria-describedby": describedBy }), ...(error && { "aria-invalid": true }) }
   return (
-    <div className={cn("space-y-1.5", className)}>
+    <div className={cn("min-w-0 space-y-1.5", className)}>
       <Label id={`${id}-label`} htmlFor={htmlFor}>
         {label}
       </Label>
       {React.isValidElement(children) ? React.cloneElement(children, field) : children}
       {hint && !error && (
-        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
           {hint}
         </p>
       )}
       {error && (
-        <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
+        <p id={`${id}-error`} role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]">
           {error}
         </p>
       )}

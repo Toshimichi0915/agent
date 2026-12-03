@@ -1,4 +1,3 @@
-import type Anthropic from "@anthropic-ai/sdk"
 import type { Ctx } from "../src/daemon/context.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
 import type { SessionRow, UserRow } from "../src/daemon/db/rows.ts"
@@ -16,7 +15,7 @@ type Script = LlmReply | ((call: LlmCall) => LlmReply | Promise<LlmReply>)
 let nextCall = 1
 
 export const say = (text: string, usage: Usage = {}): LlmReply => ({
-  content: [{ type: "text", text, citations: null }],
+  content: [{ type: "text", text }],
   stopReason: "end_turn",
   tokensIn: 100,
   tokensOut: 10,
@@ -25,7 +24,7 @@ export const say = (text: string, usage: Usage = {}): LlmReply => ({
 })
 
 export const use = (...calls: [name: string, input: object][]): LlmReply => ({
-  content: calls.map(([name, input]) => ({ type: "tool_use", id: `call_${nextCall++}`, name, input }) as Anthropic.ToolUseBlock),
+  content: calls.map(([name, input]) => ({ type: "tool_use", id: `call_${nextCall++}`, name, input: input as Record<string, unknown> })),
   stopReason: "tool_use",
   tokensIn: 100,
   tokensOut: 10,

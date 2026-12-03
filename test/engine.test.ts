@@ -7,7 +7,7 @@ import { client, status } from "./client.ts"
 import { engineWorld, PLAN, say, toolNames, use, view } from "./engine-helpers.ts"
 import { envCredential, notificationsOf } from "./helpers.ts"
 
-const toolResults = (message: { content: unknown }) => (message.content as { type: string; tool_use_id?: string; content?: { text: string }[]; is_error?: boolean }[]).filter((b) => b.type === "tool_result")
+const toolResults = (message: { content: unknown }) => (message.content as { type: string; callId?: string; content?: { text: string }[]; isError?: boolean }[]).filter((b) => b.type === "tool_result")
 
 test("a question in Plan mode boots a Plan VM, answers once and waits for the next message", async () => {
   const w = engineWorld([say("The answer is 42.")])
@@ -341,7 +341,7 @@ test("the context is compacted automatically near the limit and the summary repl
   const events = await w.events(id)
   expect(events.map((e) => e.kind)).toEqual(["user_msg", "assistant_msg", "tool_call", "tool_result", "context_compaction", "assistant_msg"])
   expect(events[4]).toMatchObject({ summary: "SUMMARY: listed files", trigger: "auto" })
-  expect(w.llm.calls[1]!.toolChoice).toEqual({ type: "none" })
+  expect(w.llm.calls[1]!.toolChoice).toBe("none")
   expect(JSON.stringify(w.llm.calls[1]!.messages.at(-1))).toContain("being compacted")
   const after = w.llm.calls[2]!.messages
   expect(after).toHaveLength(1)

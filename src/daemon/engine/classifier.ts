@@ -1,4 +1,3 @@
-import type Anthropic from "@anthropic-ai/sdk"
 import { capText } from "../../shared/exec.ts"
 import type { Ctx } from "../context.ts"
 import { inert } from "../core/pi.ts"
@@ -6,7 +5,7 @@ import { getSession } from "../core/sessions.ts"
 import { moneyCap, type Cost } from "../core/usage.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, McpServerRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
-import { failureText, type LlmReply } from "../llm/index.ts"
+import { failureText, type LlmMessage, type LlmReply } from "../llm/index.ts"
 
 export const DENIAL = "Blocked by safety classifier: action deviates from approved scope"
 export const CONSECUTIVE_DENY_LIMIT = 3
@@ -118,11 +117,12 @@ function history(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Candidate
 
 class Overflow extends Error {}
 
-function prompt(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Candidate): Anthropic.MessageParam[] {
+function prompt(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Candidate): LlmMessage[] {
   const entries = history(ctx, session, gate, candidate)
   const fixed = header(ctx, session)
   const final = `<candidate>\n${callText(candidate.name, candidate.args, true)}\n</candidate>`
-  const budget = (ctx.config.models.classifier_stage1.context_tokens ?? 200_000) * 0.8 * BYTES_PER_TOKEN
+  const window = Math.min(ctx.config.models.classifier_stage1.context_tokens ?? 200_000, ctx.config.models.classifier_stage2.context_tokens ?? 200_000)
+  const budget = window * 0.8 * BYTES_PER_TOKEN
   const size = () => Buffer.byteLength(fixed) + Buffer.byteLength(final) + entries.reduce((sum, entry) => sum + Buffer.byteLength(entry.text) + 1, 0)
   while (size() > budget) {
     const open = entries.filter((entry) => entry.compacted !== undefined)
@@ -133,7 +133,7 @@ function prompt(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Candidate)
     }
   }
   const past = `<session>\n${fixed}\n</session>\n<history>\n${entries.map((entry) => entry.text).join("\n") || "(nothing yet)"}\n</history>`
-  return [{ role: "user", content: [{ type: "text", text: past, cache_control: { type: "ephemeral" } }, { type: "text", text: final }] }]
+  return [{ role: "user", content: [{ type: "text", text: past, cache: true }, { type: "text", text: final }] }]
 }
 
 const textOf = (reply: LlmReply) => reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
@@ -150,11 +150,11 @@ export async function classify(ctx: Ctx, session: SessionRow, gate: Gate, candid
   try {
     const messages = prompt(ctx, session, gate, candidate)
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
-    const first = await ctx.llm({ role: "classifier_stage1", system: STAGE1, messages, maxTokens: 8, signal: bounded })
+    const first = await ctx.llm({ role: "classifier_stage1", system: STAGE1, messages, maxTokens: 8, cacheKey: `hortus:cls1:${session.id}`, signal: bounded })
     add(cost, first)
     if (/^\W*no\W*$/i.test(textOf(first))) return { allowed: true, stage, reasoning: "", cost }
     stage = 2
-    const second = await ctx.llm({ role: "classifier_stage2", system: STAGE2, messages, signal: bounded })
+    const second = await ctx.llm({ role: "classifier_stage2", system: STAGE2, messages, cacheKey: `hortus:cls2:${session.id}`, signal: bounded })
     add(cost, second)
     const answer = textOf(second).trim()
     const [verdict = "", ...rest] = answer.split("\n")
@@ -189,7 +189,7 @@ export async function prescan(ctx: Ctx, session: SessionRow, catalog: { credenti
     `<requested-connectors>${inert(subject.connectors.join(", ")) || "none"}</requested-connectors>`,
   ].join("\n")
   try {
-    const reply = await ctx.llm({ role: "classifier_stage2", system: PRESCAN, messages: [{ role: "user", content: body }], signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) })
+    const reply = await ctx.llm({ role: "classifier_stage2", system: PRESCAN, messages: [{ role: "user", content: [{ type: "text", text: body }] }], cacheKey: `hortus:prescan:${session.id}`, signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) })
     add(cost, reply)
     const parsed = JSON.parse(/\{[\s\S]*\}/.exec(textOf(reply))?.[0] ?? "") as { warnings?: { issue?: unknown; quote?: unknown }[] }
     const warnings = (Array.isArray(parsed.warnings) ? parsed.warnings : [])

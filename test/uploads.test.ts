@@ -18,7 +18,7 @@ function fakeLlm(ctx: Ctx, verdict: string | Error = "CLEAN") {
   ctx.llm = async (call): Promise<LlmReply> => {
     calls.push(call)
     if (verdict instanceof Error) throw verdict
-    return { content: [{ type: "text", text: verdict, citations: null }], stopReason: "end_turn", tokensIn: 900, tokensOut: 100, usd: 0.25 }
+    return { content: [{ type: "text", text: verdict }], stopReason: "end_turn", tokensIn: 900, tokensOut: 100, usd: 0.25 }
   }
   return calls
 }
@@ -150,7 +150,7 @@ test("an upload that finishes scanning after its workspace was deleted leaves no
   const path = getWorkspace(w.ctx, w.aliceWs)!.fs_path
   w.ctx.llm = async () => {
     await deleteWorkspace(w.ctx, w.alice, w.aliceWs)
-    return { content: [{ type: "text", text: "CLEAN", citations: null }], stopReason: "end_turn", tokensIn: 1, tokensOut: 1, usd: 0 }
+    return { content: [{ type: "text", text: "CLEAN" }], stopReason: "end_turn", tokensIn: 1, tokensOut: 1, usd: 0 }
   }
   expect((await upload(w.ctx, w.alice, w.aliceWs, "a.txt", "hello")).status).toBe(404)
   expect(existsSync(path)).toBe(false)

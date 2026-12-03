@@ -281,7 +281,7 @@ export function Callout({ tone: t = "neutral", icon, title, children, action }: 
   return (
     <div className={cn("flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm", tone[t])}>
       <span className="mt-0.5 shrink-0 [&_svg]:size-4">{icon ?? (t === "amber" || t === "rose" ? <CircleAlertIcon /> : <InfoIcon />)}</span>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         {title && <p className="font-medium">{title}</p>}
         {children && <div className={cn("text-[0.8125rem] leading-relaxed opacity-90", title && "mt-0.5")}>{children}</div>}
       </div>

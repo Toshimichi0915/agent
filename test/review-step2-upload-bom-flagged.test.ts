@@ -9,7 +9,7 @@ test("an ordinary UTF-8 CSV with a byte-order mark (Excel's \"CSV UTF-8\" export
   const calls: LlmCall[] = []
   w.ctx.llm = async (call): Promise<LlmReply> => {
     calls.push(call)
-    return { content: [{ type: "text", text: "CLEAN", citations: null }], stopReason: "end_turn", tokensIn: 10, tokensOut: 1, usd: 0 }
+    return { content: [{ type: "text", text: "CLEAN" }], stopReason: "end_turn", tokensIn: 10, tokensOut: 1, usd: 0 }
   }
   const csv = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("name,amount\nAlice,10\nBob,20\n")])
   const id = await createUpload(w.ctx, w.bob, w.teamWs, { filename: "report.csv", mimeType: "text/csv", data: csv })

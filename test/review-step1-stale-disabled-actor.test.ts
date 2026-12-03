@@ -47,7 +47,7 @@ test("a member disabled while their request body is still arriving cannot start 
 
 test("a member disabled while their upload is still arriving cannot store a file in the group workspace", async () => {
   const w = world()
-  w.ctx.llm = async () => ({ content: [{ type: "text", text: "CLEAN", citations: null }], stopReason: "end_turn", tokensIn: 1, tokensOut: 1, usd: 0 })
+  w.ctx.llm = async () => ({ content: [{ type: "text", text: "CLEAN" }], stopReason: "end_turn", tokensIn: 1, tokensOut: 1, usd: 0 })
   const api = client(w.ctx, w.bob)
   const boundary = "----hortusreview"
   const { body, finish } = slowBody()

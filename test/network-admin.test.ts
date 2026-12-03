@@ -35,7 +35,8 @@ test("the global daily budget, pause switch and provider keys are admin-only", a
   expect(await status(member.json("PUT", "/api/admin/paused", { paused: true }))).toBe(403)
   expect(await status(member.json("PUT", "/api/admin/providers/anthropic", { apiKey: "sk-ant-test" }))).toBe(403)
   expect(await status(admin.json("PUT", "/api/admin/limits", { globalDailyUsd: 0 }))).toBe(400)
-  expect(await status(admin.json("PUT", "/api/admin/providers/openai", { apiKey: "sk-test" }))).toBe(400)
+  expect(await status(admin.json("PUT", "/api/admin/providers/Bad Name!", { apiKey: "sk-test" }))).toBe(400)
+  expect(await status(admin.json("PUT", "/api/admin/providers/custom-gw", { apiKey: "sk-test" }))).toBe(400)
 
   await admin.json("PUT", "/api/admin/limits", { globalDailyUsd: 12.5 })
   await admin.json("PUT", "/api/admin/paused", { paused: true })

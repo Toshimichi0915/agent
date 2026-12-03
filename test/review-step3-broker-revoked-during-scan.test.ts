@@ -13,7 +13,7 @@ test("a data source unlinked while its document is being scanned is not returned
   const session = addSession(ctx, teamWs, { actor: alice, mode: "plan", status: "running" })
   ctx.llm = async (): Promise<LlmReply> => {
     setResourceEnabled(ctx, alice, teamWs, "dof", id, false)
-    return { content: [{ type: "text", text: "CLEAN", citations: null }], stopReason: "end_turn", tokensIn: 1, tokensOut: 1, usd: 0 }
+    return { content: [{ type: "text", text: "CLEAN" }], stopReason: "end_turn", tokensIn: 1, tokensOut: 1, usd: 0 }
   }
 
   await expect(dofRead(ctx, session, { dofId: id, docId: "d1" })).rejects.toMatchObject({ code: "broker_denied" })

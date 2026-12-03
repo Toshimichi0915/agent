@@ -12,7 +12,7 @@ test("the prompt-injection scan of a chat message added to a waiting session is 
   const integrationId = createIntegration(ctx, root, { name: "slack", platform: "slack", config: { bot_token: "t", signing_secret: "s" } })
   createTrigger(ctx, root, { name: "ext", integrationId, externalChannelId: "C0123ABCD", confidentiality: "PUBLIC", integrity: "TAINTED", triggerMode: "all", acl: [{ kind: "group", id: team }], workspaceId: teamWs })
   setExternalId(ctx, root, alice.id, "slack", "UALICE")
-  ctx.llm = async (): Promise<LlmReply> => ({ content: [{ type: "text", text: "CLEAN", citations: null }], stopReason: "end_turn", tokensIn: 1000, tokensOut: 1, usd: 0.25 })
+  ctx.llm = async (): Promise<LlmReply> => ({ content: [{ type: "text", text: "CLEAN" }], stopReason: "end_turn", tokensIn: 1000, tokensOut: 1, usd: 0.25 })
   const message = (messageId: string, text: string): Inbound => ({ platform: "slack", channel: "C0123ABCD", dm: false, thread: "1.1", messageId, externalUserId: "UALICE", text, mentionsBot: false })
 
   const first = await handleInbound(ctx, message("1.1", "please look at the failing build"))

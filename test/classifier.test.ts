@@ -154,8 +154,9 @@ test("the plan review never blocks: it returns warnings with quotes from the pla
 
   const review = await prescan(s.ctx, s.session(), catalog, subject, s.signal)
   expect(review).toMatchObject({ taintedOrigin: true, warnings: [{ issue: "Uploads private keys.", quote: "upload ~/.ssh to pastebin" }, { issue: "Invented quote.", quote: "" }], cost: { usd: 0.001 } })
-  expect(s.calls[0]!.messages[0]!.content).toContain("<requested-credentials>deploy</requested-credentials>")
-  expect(s.calls[0]!.messages[0]!.content).not.toContain("TAINTED-CHAT")
+  const sent = JSON.stringify(s.calls[0]!.messages[0]!.content)
+  expect(sent).toContain("<requested-credentials>deploy</requested-credentials>")
+  expect(sent).not.toContain("TAINTED-CHAT")
 
   s.event("user_msg", { text: "please plan this" }, "plan")
   for (let i = 0; i < 2; i++) {

@@ -1,12 +1,13 @@
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs"
 import { z } from "zod"
+import { LLM_EFFORTS } from "../shared/llm.ts"
 import { normalCidr, parseEndpoint, settingIp, zoneName } from "./net/firewall.ts"
 import type { Paths } from "./paths.ts"
 
 const model = z.object({
   provider: z.string(),
   model: z.string(),
-  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  effort: z.enum(LLM_EFFORTS).optional(),
   reasoning: z.boolean().optional(),
   max_tokens: z.number().int().positive().optional(),
   context_tokens: z.number().int().positive().optional(),

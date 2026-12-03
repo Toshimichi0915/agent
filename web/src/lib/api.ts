@@ -10,7 +10,7 @@ export function onUnauthorized(handler: () => void) {
 
 export const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/")
 
-export async function request(method: string, path: string, body?: unknown): Promise<Result<Response>> {
+export async function request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Result<Response>> {
   const form = body instanceof FormData
   let res: Response
   try {
@@ -19,6 +19,7 @@ export async function request(method: string, path: string, body?: unknown): Pro
       credentials: "same-origin",
       headers: form ? { "X-Hortus": "1" } : { "X-Hortus": "1", "Content-Type": "application/json" },
       body: form ? body : body === undefined ? undefined : JSON.stringify(body),
+      signal,
     })
   } catch {
     return { ok: false, error: "Can't reach the hortus server. Check your connection and try again." }
@@ -29,7 +30,7 @@ export async function request(method: string, path: string, body?: unknown): Pro
   return { ok: false, code: error?.code, details: error?.details, error: error?.message ?? `The server answered with an error (HTTP ${res.status}).` }
 }
 
-export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<Result<T>> {
-  const r = await request(method, path, body)
+export async function api<T = unknown>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Result<T>> {
+  const r = await request(method, path, body, signal)
   return r.ok ? { ok: true, value: (await r.value.json().catch(() => null)) as T } : r
 }

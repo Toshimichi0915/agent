@@ -108,9 +108,9 @@ test("attachments reach the model as an image or as a path under /uploads and ma
   const notes = await createUpload(w.ctx, w.alice, w.teamWs, { filename: "notes.txt", mimeType: "text/plain", data: Buffer.from("remember the milk") })
   const id = await w.start({ text: "look at these", attachmentIds: [image, notes] })
 
-  const content = w.llm.calls[0]!.messages[0]!.content as { type: string; text?: string; source?: { media_type: string } }[]
+  const content = w.llm.calls[0]!.messages[0]!.content as { type: string; text?: string; mimeType?: string }[]
   expect(content.map((block) => block.type)).toEqual(["image", "text"])
-  expect(content[0]!.source!.media_type).toBe("image/png")
+  expect(content[0]!.mimeType).toBe("image/png")
   expect(content[1]!.text).toMatch(/look at these\n\[Attached file: \/uploads\/upl_\w+_shot\.png \(image\/png, \d+ bytes\)\]\n\[Attached file: \/uploads\/upl_\w+_notes\.txt/)
   expect((await w.detail(id)).accesses.map((a) => [a.kind, a.label, a.integrity])).toEqual([
     ["upload", "shot.png", "TAINTED"],

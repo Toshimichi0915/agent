@@ -7,7 +7,7 @@ test("uploads sent at the same time can't together push a workspace past its quo
   const w = world()
   w.ctx.llm = async (): Promise<LlmReply> => {
     await new Promise((resolve) => setTimeout(resolve, 200))
-    return { content: [{ type: "text", text: "CLEAN", citations: null }], stopReason: "end_turn", tokensIn: 1, tokensOut: 1, usd: 0 }
+    return { content: [{ type: "text", text: "CLEAN" }], stopReason: "end_turn", tokensIn: 1, tokensOut: 1, usd: 0 }
   }
   w.ctx.db.run("UPDATE workspaces SET quota_mb = 1 WHERE id = ?", w.teamWs)
 

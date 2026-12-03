@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { LLM_APIS, LLM_EFFORTS, parseBaseUrl } from "./llm.ts"
 
 const principal = z.object({ kind: z.enum(["user", "group"]), id: z.string().min(1) })
 const scope = z.custom<"global" | `group:${string}` | `user:${string}`>((v) => typeof v === "string" && /^(global|group:.+|user:.+)$/.test(v), "scope must be global, group:<id> or user:<id>.")
@@ -53,7 +54,36 @@ export const networkBody = z.object({
 })
 export const adminLimitsBody = z.object({ globalDailyUsd: z.number() })
 export const pausedBody = z.object({ paused: z.boolean() })
-export const providerBody = z.object({ apiKey: z.string().min(1).max(4096), baseUrl: z.url().optional() })
+const optionalBaseUrl = z
+  .string()
+  .max(2000)
+  .superRefine((value, ctx) => {
+    const parsed = parseBaseUrl(value)
+    if (!parsed.ok) ctx.addIssue({ code: "custom", message: parsed.error })
+  })
+
+export const providerBody = z.object({
+  api: z.enum(LLM_APIS).optional(),
+  apiKey: z.string().max(4096).nullable().optional(),
+  baseUrl: optionalBaseUrl.nullable().optional(),
+})
+
+export const createProviderBody = providerBody.extend({ name: z.string().trim().min(1).max(64) })
+
+const usdPerMtok = z.object({
+  input: z.number().finite().nonnegative().max(10_000),
+  output: z.number().finite().nonnegative().max(10_000),
+})
+
+export const modelRoleBody = z.object({
+  provider: z.string().trim().min(1).max(64),
+  model: z.string().trim().min(1).max(200),
+  effort: z.enum(LLM_EFFORTS).nullable().optional(),
+  reasoning: z.boolean().nullable().optional(),
+  maxTokens: z.number().int().positive().max(1_000_000).nullable().optional(),
+  contextTokens: z.number().int().positive().max(10_000_000).nullable().optional(),
+  usdPerMtok: usdPerMtok.nullable().optional(),
+})
 
 const scoped = {
   name: z.string().min(1).max(64),
@@ -202,3 +232,6 @@ export type McpServerBody = z.input<typeof mcpServerBody>
 export type CreateMcpServerBody = z.input<typeof createMcpServerBody>
 export type NetworkInput = z.output<typeof networkBody>
 export type InviteBody = z.input<typeof inviteBody>
+export type ProviderBody = z.input<typeof providerBody>
+export type CreateProviderBody = z.input<typeof createProviderBody>
+export type ModelRoleBody = z.input<typeof modelRoleBody>

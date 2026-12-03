@@ -1,3 +1,6 @@
+import type { LlmApi, LlmEffort, LlmRole } from "./llm.ts"
+
+export type { LlmApi, LlmEffort, LlmRole }
 export type ID = string
 export type Confidentiality = "PUBLIC" | "PRIVATE"
 export type Integrity = "CLEAN" | "TAINTED"
@@ -131,7 +134,25 @@ export type Upload = {
 
 export type DnsZone = { zone: string; resolver: string }
 export type NetworkSettings = { dnsResolvers: string[]; internalDnsZones: DnsZone[]; egressDenyCidrs: string[]; egressAllowCidrs: CidrRule[] }
-export type AdminSettings = { network: NetworkSettings; globalDailyUsd: number; spentTodayUsd: number; paused: boolean; providers: { name: string; updated: string }[] }
+export type ProviderInfo = { name: string; kind: "llm" | "search"; api: LlmApi | null; baseUrl: string | null; updated: string }
+export type ModelSettings = {
+  provider: string
+  model: string
+  effort: LlmEffort | null
+  reasoning: boolean | null
+  maxTokens: number | null
+  contextTokens: number | null
+  usdPerMtok: { input: number; output: number } | null
+}
+export type ProviderModelOption = { id: string; contextTokens?: number; usdPerMtok?: { input: number; output: number } }
+export type AdminSettings = {
+  network: NetworkSettings
+  globalDailyUsd: number
+  spentTodayUsd: number
+  paused: boolean
+  providers: ProviderInfo[]
+  models: Record<LlmRole, ModelSettings>
+}
 export type Integration = { id: ID; name: string; platform: Platform; config: Record<string, string | null>; created: string; updated: string }
 
 export type Limits = {

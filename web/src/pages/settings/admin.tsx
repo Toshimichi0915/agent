@@ -38,6 +38,7 @@ import { startBlocked } from "@/lib/sessions"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { CidrRule, Group, ID, Platform, Role, Snapshot, User, Workspace } from "@/lib/types"
+import { AiModels } from "./providers"
 import { ChatTriggers, DataSources, Integrations } from "./sources"
 import { confirmDeleteWorkspace } from "./account"
 
@@ -767,6 +768,8 @@ export function AdminSection({ section }: { section: string }) {
       return <Groups />
     case "workspaces":
       return <AdminWorkspaces />
+    case "providers":
+      return <AiModels />
     case "integrations":
       return <Integrations />
     case "dofs":

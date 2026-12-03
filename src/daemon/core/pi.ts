@@ -32,7 +32,7 @@ export async function piScan(ctx: Ctx, input: { workspaceId: string | null; sess
   if (Buffer.byteLength(text) > PI_SCAN_WINDOW_BYTES || blocked) return { flagged: true, scanned: false }
   const boundary = `=====${randomBytes(12).toString("hex")}=====`
   try {
-    const reply = await ctx.llm({ role: "pi_detector", system: SYSTEM, maxTokens: 16, signal: input.signal, messages: [{ role: "user", content: `${boundary}\nSource: ${input.source}\n\n${text}\n${boundary}` }] })
+    const reply = await ctx.llm({ role: "pi_detector", system: SYSTEM, maxTokens: 16, cacheKey: "hortus:pi", signal: input.signal, messages: [{ role: "user", content: [{ type: "text", text: `${boundary}\nSource: ${input.source}\n\n${text}\n${boundary}` }] }] })
     ctx.db.tx(() => {
       recordUsage(ctx, input.workspaceId, reply.tokensIn + reply.tokensOut, reply.usd)
       if (input.sessionId) ctx.db.run("UPDATE sessions SET usage_usd = usage_usd + ? WHERE id = ?", reply.usd, input.sessionId)
