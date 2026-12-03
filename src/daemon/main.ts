@@ -1,0 +1,93 @@
+#!/usr/bin/env node
+import { createAdaptorServer } from "@hono/node-server"
+import { mkdirSync, readFileSync } from "node:fs"
+import type { Server } from "node:http"
+import { createServer as createHttpsServer } from "node:https"
+import { fileURLToPath } from "node:url"
+import { assertSocketPath, claimHome, serveCli } from "./cli-server.ts"
+import { createContext } from "./context.ts"
+import { enforceDisk } from "./core/disk.ts"
+import { refreshHardBlocked } from "./core/egress.ts"
+import { revalidate } from "./core/revalidate.ts"
+import { syncAll } from "./core/sync.ts"
+import { pollDiscord } from "./core/triggers.ts"
+import { sweepTrash } from "./core/workspaces.ts"
+import { closeInactiveSessions, recoverSessions } from "./engine/recovery.ts"
+import { startEngine } from "./engine/run.ts"
+import { createApp } from "./http/app.ts"
+import { serveVnc } from "./http/vnc.ts"
+import { expandHome, resolvePaths } from "./paths.ts"
+import { hostProblems, reapOrphans } from "./vm/vm.ts"
+
+const HARD_BLOCK_REFRESH_MS = 60_000
+const DISK_MONITOR_MS = 15_000
+const INACTIVE_SWEEP_MS = 3_600_000
+
+const refuseToStart = (error: unknown) => {
+  console.error(`hortusd: ${error instanceof Error ? error.message : String(error)}`)
+  process.exit(1)
+}
+process.on("uncaughtException", refuseToStart)
+
+const paths = resolvePaths()
+assertSocketPath(paths)
+mkdirSync(paths.home, { recursive: true, mode: 0o700 })
+const homeLock = await claimHome(paths)
+const ctx = createContext()
+reapOrphans(ctx.paths)
+void sweepTrash(ctx).catch((error: Error) => console.error(`hortusd: could not finish removing deleted workspaces: ${error.message}`))
+recoverSessions(ctx)
+revalidate(ctx)
+await refreshHardBlocked(ctx)
+const exclusive = (task: () => Promise<void>) => {
+  let running = false
+  return async () => {
+    if (running) return
+    running = true
+    await task().finally(() => (running = false))
+  }
+}
+const background = (task: () => Promise<void>, everyMs: number) => setInterval(() => void task().catch((e) => console.error("hortusd:", e)), everyMs).unref()
+background(() => refreshHardBlocked(ctx), HARD_BLOCK_REFRESH_MS)
+background(exclusive(() => enforceDisk(ctx)), DISK_MONITOR_MS)
+background(exclusive(() => syncAll(ctx)), ctx.config.integrations.sync_interval_s * 1000)
+background(exclusive(() => pollDiscord(ctx)), ctx.config.integrations.poll_interval_s * 1000)
+background(async () => closeInactiveSessions(ctx), INACTIVE_SWEEP_MS)
+startEngine(ctx)
+for (const problem of hostProblems(ctx)) console.warn(`hortusd: VMs can't start yet: ${problem}`)
+
+const { listen, tls } = ctx.config.console
+const split = listen.lastIndexOf(":")
+const hostname = listen.slice(0, split).replace(/^\[|\]$/g, "")
+const port = Number(listen.slice(split + 1))
+const app = createApp(ctx, fileURLToPath(new URL("../../web/dist", import.meta.url)))
+const server = createAdaptorServer(
+  tls
+    ? {
+        fetch: app.fetch,
+        createServer: createHttpsServer,
+        serverOptions: { cert: readFileSync(expandHome(tls.cert, ctx.paths.home)), key: readFileSync(expandHome(tls.key, ctx.paths.home)) },
+      }
+    : { fetch: app.fetch },
+)
+serveVnc(ctx, server as Server)
+const cli = serveCli(ctx)
+server.listen(port, hostname, () => {
+  console.log(`hortusd listening on ${tls ? "https" : "http"}://${listen} (Console: ${ctx.config.console.base_url})`)
+  process.off("uncaughtException", refuseToStart)
+  process.on("uncaughtException", (error) => console.error("hortusd: uncaught exception", error))
+  process.on("unhandledRejection", (reason) => console.error("hortusd: unhandled rejection", reason))
+})
+
+function shutdown() {
+  ctx.runtime.closeStreams(() => true)
+  ctx.runtime.destroyAllVms()
+  reapOrphans(ctx.paths)
+  server.close()
+  cli.close()
+  ctx.db.close()
+  process.exit(0)
+}
+process.on("exit", () => homeLock.close())
+process.on("SIGINT", shutdown)
+process.on("SIGTERM", shutdown)

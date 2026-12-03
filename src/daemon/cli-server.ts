@@ -1,0 +1,112 @@
+import { createAdaptorServer } from "@hono/node-server"
+import Database from "better-sqlite3"
+import { Hono } from "hono"
+import { chmodSync, existsSync, mkdirSync, unlinkSync } from "node:fs"
+import type { Server as HttpServer } from "node:http"
+import { dirname, join } from "node:path"
+import { z } from "zod"
+import { createCredentialBody, inviteBody, pausedBody, providerBody } from "../shared/api.ts"
+import type { Ctx } from "./context.ts"
+import { newId } from "./crypto.ts"
+import { initAdmin, resetPassword } from "./core/auth.ts"
+import { setPaused } from "./core/egress.ts"
+import { createCredential, minimalState, refreshStorageState } from "./core/resources.ts"
+import { createInvite } from "./core/users.ts"
+import type { CredentialRow, UserRow } from "./db/rows.ts"
+import { ApiError, conflict, notFound } from "./errors.ts"
+import type { Paths } from "./paths.ts"
+import { setProvider } from "./llm/index.ts"
+
+const initBody = z.object({ username: z.string(), password: z.string() })
+const namedProviderBody = providerBody.extend({ name: z.string() })
+const resetBody = z.object({ username: z.string() })
+const importBody = z.object({
+  username: z.string(),
+  name: z.string().optional(),
+  credentialId: z.string().optional(),
+  description: z.string().default(""),
+  targetDomains: z.array(z.string()).min(1, "List at least one site the sign-in is for."),
+  storageState: createCredentialBody.shape.storageState.unwrap(),
+})
+
+const FIELD_NAMES: Record<string, string> = { days: "--days", role: "--role", baseUrl: "--base-url", apiKey: "API key", username: "Username", password: "Password", name: "Name", paused: "State", storageState: "The file", targetDomains: "--domains", credentialId: "--credential", description: "--description" }
+
+export function createCliApp(ctx: Ctx) {
+  const app = new Hono()
+
+  app.onError((e, c) => {
+    if (e instanceof ApiError) return c.json({ error: e.message }, e.status as 400)
+    const issue = e instanceof z.ZodError ? e.issues[0] : undefined
+    if (issue) return c.json({ error: `${FIELD_NAMES[String(issue.path[0])] ?? "Request"}: ${issue.message}` }, 400)
+    if (e instanceof z.ZodError || e instanceof SyntaxError) return c.json({ error: "Invalid request." }, 400)
+    console.error(e)
+    return c.json({ error: "Something went wrong in hortusd." }, 500)
+  })
+
+  app.post("/init", async (c) => {
+    const user = await initAdmin(ctx, initBody.parse(await c.req.json()))
+    return c.json({ username: user.username })
+  })
+  app.post("/invite", async (c) => c.json(createInvite(ctx, "operator", inviteBody.parse(await c.req.json()))))
+  app.post("/reset-password", async (c) => {
+    const { username } = resetBody.parse(await c.req.json())
+    const user = ctx.db.get<UserRow>("SELECT * FROM users WHERE username = ?", username.trim().toLowerCase())
+    if (!user) throw notFound("User")
+    return c.json({ password: await resetPassword(ctx, "operator", user.id) })
+  })
+  app.post("/provider", async (c) => {
+    const { name, ...config } = namedProviderBody.parse(await c.req.json())
+    setProvider(ctx, name, config)
+    return c.json({ ok: true })
+  })
+  app.post("/cred/import-storage-state", async (c) => {
+    const { username, ...rest } = importBody.parse(await c.req.json())
+    const user = ctx.db.get<UserRow>("SELECT * FROM users WHERE username = ?", username.trim().toLowerCase())
+    if (!user) throw notFound("User")
+    if (user.disabled) throw conflict(`${user.username}'s account is disabled.`)
+    const storageState = minimalState(rest.storageState, rest.targetDomains)
+    if (rest.credentialId) {
+      const row = ctx.db.get<CredentialRow>("SELECT * FROM credentials WHERE id = ?", rest.credentialId)
+      if (row?.scope !== `user:${user.id}` || row.kind !== "storage_state") {
+        throw conflict(`That is not a personal browser sign-in of ${user.username}. Group and global sign-ins are refreshed from the Console.`)
+      }
+      refreshStorageState(ctx, user, rest.credentialId, { targetDomains: rest.targetDomains, storageState })
+      return c.json({ id: rest.credentialId })
+    }
+    const input = createCredentialBody.parse({ ...rest, storageState, scope: `user:${user.id}`, kind: "storage_state", confidentiality: "PRIVATE", acl: [{ kind: "user", id: user.id }] })
+    return c.json({ id: createCredential(ctx, user, input) })
+  })
+  app.post("/paused", async (c) => {
+    setPaused(ctx, "operator", pausedBody.parse(await c.req.json()).paused)
+    return c.json({ ok: true })
+  })
+  return app
+}
+
+const MAX_SOCKET_PATH = 107
+
+export function assertSocketPath(paths: Paths): void {
+  const longest = Math.max(...[paths.cliSock, join(paths.vmRun, newId("vm"), "fs.sock")].map((path) => Buffer.byteLength(path)))
+  if (longest > MAX_SOCKET_PATH) throw new Error(`${paths.home} is too long a path for hortus. Choose a shorter HORTUS_HOME.`)
+}
+
+export async function claimHome(paths: Paths): Promise<{ close(): void }> {
+  const lockPath = join(dirname(paths.cliSock), "daemon.lock")
+  mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 })
+  const lock = new Database(lockPath, { timeout: 0 })
+  try {
+    lock.exec("BEGIN EXCLUSIVE")
+  } catch (error) {
+    lock.close()
+    if ((error as { code?: string }).code !== "SQLITE_BUSY") throw error
+    throw new Error(`Another hortusd is already running on ${paths.home}.`, { cause: error })
+  }
+  return lock
+}
+
+export function serveCli(ctx: Ctx): HttpServer {
+  if (existsSync(ctx.paths.cliSock)) unlinkSync(ctx.paths.cliSock)
+  const server = createAdaptorServer({ fetch: createCliApp(ctx).fetch }) as HttpServer
+  server.listen(ctx.paths.cliSock, () => chmodSync(ctx.paths.cliSock, 0o600))
+  return server
+}

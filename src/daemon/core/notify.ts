@@ -1,0 +1,62 @@
+import type { EventType } from "../../shared/model.ts"
+import type { Ctx } from "../context.ts"
+import { nowIso } from "../crypto.ts"
+import type { SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import { activeAdminIds, activeMemberIds } from "./acl.ts"
+import { dispatchExternal } from "./channels.ts"
+
+const APPROVER_EVENTS: EventType[] = ["plan_approval_needed", "credential_approval_needed", "mcp_approval_needed", "rollback_approval_needed", "classifier_halted"]
+const ADMIN_EVENTS: EventType[] = ["schedule_approval_needed", "workspace_config_invalid"]
+const REVOKED_EVENTS: EventType[] = ["resource_revoked", "credential_revoked"]
+
+export function eligibleApprovers(ctx: Ctx, w: WorkspaceRow, session: SessionRow): string[] {
+  if (w.approval_policy === "any_member") return activeMemberIds(ctx, w)
+  const actor = session.current_actor_user_id ?? session.initiator_user_id
+  return [...new Set([...(actor ? [actor] : []), ...activeAdminIds(ctx, w)])]
+}
+
+function recipients(ctx: Ctx, type: EventType, w: WorkspaceRow, session: SessionRow | undefined): string[] {
+  const admins = activeAdminIds(ctx, w)
+  const actor = session && !session.is_scheduled && session.current_actor_user_id ? [session.current_actor_user_id] : []
+  if (type === "turn_completed") return actor
+  if (APPROVER_EVENTS.includes(type)) return session ? eligibleApprovers(ctx, w, session) : admins
+  if (ADMIN_EVENTS.includes(type)) return admins
+  if (REVOKED_EVENTS.includes(type)) return [...admins, ...actor]
+  return session && !session.is_scheduled ? actor : admins
+}
+
+const consoleBase = (ctx: Ctx) => ctx.config.console.base_url.replace(/\/$/, "")
+export const sessionUrl = (ctx: Ctx, workspaceId: string, sessionId: string) => `${consoleBase(ctx)}/w/${workspaceId}/s/${sessionId}`
+
+export function emit(ctx: Ctx, type: EventType, target: { workspaceId: string; sessionId?: string }): void {
+  ctx.db.tx(() => {
+    const w = ctx.db.get<WorkspaceRow>("SELECT * FROM workspaces WHERE id = ?", target.workspaceId)
+    if (!w) return
+    const session = target.sessionId ? ctx.db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", target.sessionId) : undefined
+    const active = new Set(activeMemberIds(ctx, w))
+    const url = session ? sessionUrl(ctx, w.id, session.id) : `${consoleBase(ctx)}/settings/workspace/${w.id}/general`
+    const delivered = [...new Set(recipients(ctx, type, w, session))].filter((userId) => active.has(userId))
+    ctx.db.after(() => void dispatchExternal(ctx, w.id, delivered, { event_type: type, workspace_name: w.name, session_title: session?.title ?? null, console_url: url }))
+    for (const userId of delivered) {
+      ctx.db.run(
+        "INSERT INTO notifications (workspace_id, user_id, session_id, event_type, title, console_url, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        w.id,
+        userId,
+        session?.id ?? null,
+        type,
+        session?.title ?? w.name,
+        url,
+        nowIso(),
+      )
+    }
+  })
+}
+
+export function markNotificationsRead(ctx: Ctx, user: UserRow, input: { ids?: number[]; sessionId?: string; read: boolean }): void {
+  ctx.db.tx(() => {
+    const read = input.read ? 1 : 0
+    if (input.ids) for (const id of input.ids) ctx.db.run("UPDATE notifications SET read = ? WHERE id = ? AND user_id = ?", read, id, user.id)
+    else if (input.sessionId) ctx.db.run("UPDATE notifications SET read = ? WHERE session_id = ? AND user_id = ?", read, input.sessionId, user.id)
+    else ctx.db.run("UPDATE notifications SET read = ? WHERE user_id = ?", read, user.id)
+  })
+}

@@ -1,0 +1,22 @@
+import { expect, test } from "vitest"
+import { createDof, getDof, searchDocuments, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { fold } from "../src/daemon/db/index.ts"
+import { world } from "./helpers.ts"
+
+test("a search for one hit case-folds only the bodies it returns, not every matching document", () => {
+  const { ctx, root } = world()
+  const { id } = createDof(ctx, root, { kind: "push", name: "wiki", integrationId: null, confidentiality: "PUBLIC", integrity: "CLEAN", sourceConfig: "{}", acl: [] })
+  const dof = getDof(ctx, id)!
+  const body = "the quick brown fox jumps over the lazy dog. ".repeat(4000)
+  for (let i = 0; i < 300; i++) upsertDocument(ctx, dof, { docId: `d${i}`, body })
+  let folded = 0
+  ctx.db.raw.function("fold", { deterministic: true }, (text: unknown) => {
+    if (typeof text !== "string") return text
+    folded += text.length
+    return fold(text)
+  })
+
+  expect(searchDocuments(ctx, [id], { q: "quick", limit: 1 })).toHaveLength(1)
+
+  expect(folded).toBeLessThan(10 * body.length)
+})

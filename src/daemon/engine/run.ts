@@ -1,0 +1,360 @@
+import type Anthropic from "@anthropic-ai/sdk"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
+import { capText } from "../../shared/exec.ts"
+import type { EventType } from "../../shared/model.ts"
+import type { Ctx } from "../context.ts"
+import { sessionAuthorized } from "../core/access.ts"
+import { upsertWorkspaceLog } from "../core/logs.ts"
+import { emit } from "../core/notify.ts"
+import { abortSession, appendEvent, closeUnanswered, completeSession, evictSession, failSession, getSession, isTerminal, markWorkspaceMutated } from "../core/sessions.ts"
+import { capMessage, capReached, spend, utcDay } from "../core/usage.ts"
+import { NOT_SHOWN, visionImage } from "../core/vision.ts"
+import { newId, nowIso } from "../crypto.ts"
+import type { SessionRow, SessionStatus, WorkspaceRow } from "../db/rows.ts"
+import { ApiError } from "../errors.ts"
+import { failureText, type LlmReply } from "../llm/index.ts"
+import type { Turn } from "../runtime.ts"
+import { connectorTools } from "./connectors.ts"
+import { allowedOnce, gate, type GatedCall } from "./gates.ts"
+import { COMPACTION_REQUEST, systemPrompt } from "./prompt.ts"
+import { tickSchedules } from "./schedules.ts"
+import { json } from "../db/index.ts"
+import { hideSecretsOf, scrubberOf } from "./scrub.ts"
+import { builtinTools, catalog, type Tool, type ToolResult } from "./tools.ts"
+import { blobPath, buildMessages, retireOldImages, toolResultBlock, type ToolResultPayload, estimateTokens, shorten, contextWindow } from "./transcript.ts"
+import { acquireVm, BootCancelled, guestFor, SecretSyncFailed, sweepIdleVms, type ReadyVm } from "./vms.ts"
+
+const SWEEP_MS = 30_000
+const SCHEDULE_TICK_MS = 20_000
+const TIME_LIMIT = "The time limit was reached, so the agent was stopped."
+const COMPACT_AT = 0.8
+const SLOT_WAIT = "waiting for VM slot"
+const SKIPPED = "skipped: turn paused for approval/classifier"
+const SYNC_FAILED = "The session's credentials could not be delivered to its sandbox, so the agent was stopped. Send a message to try again."
+const CUT_OFF = "The agent's reply reached the output limit and was cut off. It carries on from there in smaller steps."
+
+type Schema = Anthropic.Tool[]
+type Halt = { error: string; notice?: string; event?: EventType; unrun?: true; explains?: true }
+
+function holds(ctx: Ctx, id: string, turn: Turn, statuses: SessionStatus[]): SessionRow | null {
+  if (turn.abort.signal.aborted || ctx.runtime.turns.get(id) !== turn) return null
+  const session = getSession(ctx, id)
+  return session && statuses.includes(session.status) ? session : null
+}
+
+function halt(ctx: Ctx, id: string, turn: Turn, outcome: Halt): void {
+  ctx.db.tx(() => {
+    const session = holds(ctx, id, turn, ["running", "queued"])
+    if (!session) return
+    const target = { workspaceId: session.workspace_id, sessionId: id }
+    if (session.is_scheduled) {
+      if (outcome.notice && outcome.explains) appendEvent(ctx, session, "system_notice", { text: outcome.notice })
+      if (failSession(ctx, id, outcome.error)) emit(ctx, outcome.event ?? "session_failed", target)
+      return
+    }
+    closeUnanswered(ctx, session, outcome.unrun ? SKIPPED : "interrupted")
+    if (outcome.notice) appendEvent(ctx, session, "system_notice", { text: outcome.notice })
+    ctx.db.run("UPDATE sessions SET status = 'waiting', updated = ? WHERE id = ?", nowIso(), id)
+    upsertWorkspaceLog(ctx, id)
+    emit(ctx, outcome.event ?? "turn_completed", target)
+  })
+}
+
+function finish(ctx: Ctx, id: string, turn: Turn): void {
+  ctx.db.tx(() => {
+    const session = holds(ctx, id, turn, ["running"])
+    if (!session) return
+    const target = { workspaceId: session.workspace_id, sessionId: id }
+    if (session.is_scheduled) {
+      completeSession(ctx, id)
+      emit(ctx, "session_completed", target)
+      return
+    }
+    ctx.db.run("UPDATE sessions SET status = 'waiting', updated = ? WHERE id = ?", nowIso(), id)
+    upsertWorkspaceLog(ctx, id)
+    emit(ctx, "turn_completed", target)
+  })
+}
+
+const replyText = (reply: LlmReply) => reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
+const replyCost = (reply: LlmReply) => ({ tokensIn: reply.tokensIn, tokensOut: reply.tokensOut, usd: reply.usd })
+
+export type Compaction = { system: string; schema: Schema; names: ReadonlySet<string>; signal?: AbortSignal; trigger: "auto" | "manual"; still(): SessionRow | null }
+
+const TOO_LONG = /prompt is too long|context (limit|window|length)/i
+
+export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, opts: Compaction): Promise<boolean> {
+  const ask = (share: number) => {
+    const messages = buildMessages(ctx, session, w, opts.names)
+    const request: Anthropic.TextBlockParam = { type: "text", text: COMPACTION_REQUEST }
+    const last = messages.at(-1)!
+    if (last.role === "user") (last.content as Anthropic.ContentBlockParam[]).push(request)
+    else messages.push({ role: "user", content: [request] })
+    const budget = share * contextWindow(ctx) - estimateTokens([opts.system, opts.schema])
+    for (let cap = 16 * 1024; cap >= 256 && estimateTokens(messages) > budget; cap /= 4) shorten(messages, cap)
+    return ctx.llm({ role: "agent", system: opts.system, messages, signal: opts.signal, ...(opts.schema.length ? { tools: opts.schema, toolChoice: { type: "none" } } : {}) })
+  }
+  const reply = await ask(COMPACT_AT).catch((error: Error) => {
+    if (!TOO_LONG.test(error.message)) throw error
+    return ask(COMPACT_AT / 2)
+  })
+  spend(ctx, session, replyCost(reply))
+  const summary = replyText(reply).trim()
+  return ctx.db.tx(() => {
+    const live = opts.still()
+    if (!live || !summary) return false
+    appendEvent(ctx, live, "context_compaction", { summary, trigger: opts.trigger }, replyCost(reply))
+    return true
+  })
+}
+
+export function toolSchema(tools: Tool[]): Schema {
+  return tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: { type: "object", ...tool.inputSchema, $schema: undefined } }))
+}
+
+function record(ctx: Ctx, session: SessionRow, call: GatedCall, result: ToolResult): Anthropic.ToolResultBlockParam {
+  const payload: ToolResultPayload = { callId: call.id, name: call.name, output: capText(scrubberOf(ctx, session.id).scrub(result.text)), isError: !!result.isError }
+  if (result.public) payload.public = true
+  if (result.refused) payload.refused = true
+  if (result.image) {
+    payload.image = { blobId: newId("blob"), mimeType: result.image.mimeType }
+    const file = blobPath(ctx, session.id, payload.image.blobId)
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+    writeFileSync(file, result.image.data, { mode: 0o600 })
+  }
+  appendEvent(ctx, session, "tool_result", payload)
+  return toolResultBlock(ctx, session.id, payload)
+}
+
+async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot: ReadyVm): Promise<void> {
+  const signal = turn.abort.signal
+  const running = () => holds(ctx, id, turn, ["running"])
+  let session = running()
+  if (!session) return
+
+  const connectors = session.mode === "execution" ? await connectorTools(ctx, session, w, signal) : { tools: [], problems: [] }
+  if (!(session = running())) return
+  for (const text of connectors.problems) appendEvent(ctx, session, "system_notice", { text })
+  const tools = [...builtinTools(ctx, session, w), ...connectors.tools]
+  const names = new Set(tools.map((tool) => tool.name))
+  const schema = toolSchema(tools)
+  const system = systemPrompt(session, w, catalog(ctx, w))
+  const guest = guestFor(ctx, id, w, slot, signal)
+  const limit = COMPACT_AT * contextWindow(ctx)
+  const overhead = estimateTokens([system, schema])
+  const execute = async (live: SessionRow, call: GatedCall, checked: boolean): Promise<ToolResult | null> => {
+    const tool = tools.find((candidate) => candidate.name === call.name)
+    if (!tool) return { text: `There is no tool named "${call.name}".`, isError: true }
+    const gated = checked ? "run" : await gate(ctx, live, w, call, signal, running)
+    if (gated === "stopped") return null
+    if (gated !== "run" && "cap" in gated) {
+      halt(ctx, id, turn, { error: gated.cap, notice: capMessage(gated.cap), event: "budget_or_timeout_reached", unrun: true })
+      return null
+    }
+    if (gated !== "run" && "failed" in gated) {
+      halt(ctx, id, turn, { error: "llm_error", notice: `The safety check could not run, so the agent stopped before acting: ${gated.failed}`, unrun: true, explains: true })
+      return null
+    }
+    if (gated !== "run") return gated
+    try {
+      if (live.mode === "execution") hideSecretsOf(ctx, id, json<string[]>(live.approved_credential_ids))
+      const result = await tool.run(call.input, { ctx, sessionId: id, callId: call.id, signal, guest })
+      if (!result.image) return result
+      const image = await visionImage(result.image.data)
+      return image ? { ...result, image } : { ...result, image: undefined, text: `${result.text}\n[The image can't be shown: ${NOT_SHOWN}.]` }
+    } catch (error) {
+      if (error instanceof SecretSyncFailed) throw error
+      return { text: (error as Error).message || "The tool failed.", isError: true }
+    }
+  }
+
+  const overridden = allowedOnce(ctx, id)
+  if (overridden) {
+    const result = await execute(session, overridden, true)
+    if (!(session = running()) || !result) return
+    if (result.paused) return
+    record(ctx, session, overridden, result)
+  }
+  let messages = buildMessages(ctx, session, w, names)
+  let seen = { tokens: overhead, messages: 0 }
+  let compacted = false
+  let overflowed = false
+
+  for (;;) {
+    if (!(session = running())) return
+    if (!sessionAuthorized(ctx, session)) return void abortSession(ctx, id, session.is_scheduled ? "schedule_unauthorized" : "access_revoked")
+    const cap = capReached(ctx, session)
+    if (cap) return halt(ctx, id, turn, { error: cap, notice: capMessage(cap), event: "budget_or_timeout_reached" })
+
+    retireOldImages(messages)
+    const compacting = !compacted && (overflowed || seen.tokens + estimateTokens(messages.slice(seen.messages)) >= limit)
+    const request = compacting
+      ? compact(ctx, session, w, { system, schema, names, signal, trigger: "auto", still: running })
+      : ctx.llm({ role: "agent", system, messages, tools: schema, signal })
+    const reply = await request.catch((error: Error) => {
+      if (!compacted && !compacting && !signal.aborted && TOO_LONG.test(error.message)) return "overflow" as const
+      if (!signal.aborted) console.error(`hortusd: model request failed for session ${id}`, error)
+      halt(ctx, id, turn, { error: "llm_error", notice: `The model request failed: ${failureText(error)}`, explains: true })
+      return null
+    })
+    if (reply === null) return
+    if (reply === "overflow") {
+      overflowed = true
+      continue
+    }
+    if (typeof reply === "boolean") {
+      compacted = true
+      overflowed = false
+      if (reply) messages = buildMessages(ctx, session, w, names)
+      seen = { tokens: overhead, messages: 0 }
+      continue
+    }
+    spend(ctx, session, replyCost(reply), 1)
+    if (!(session = running())) return
+    compacted = false
+    const tokens = reply.tokensIn + reply.tokensOut
+
+    const cut = reply.stopReason === "max_tokens"
+    const calls = cut ? [] : reply.content.filter((block): block is Anthropic.ToolUseBlock => block.type === "tool_use")
+    const live = session
+    ctx.db.tx(() => {
+      appendEvent(ctx, live, "assistant_msg", { text: replyText(reply) }, replyCost(reply))
+      for (const call of calls) appendEvent(ctx, live, "tool_call", { callId: call.id, name: call.name, args: call.input })
+      if (cut) appendEvent(ctx, live, "system_notice", { text: CUT_OFF, forModel: "Your reply was cut off because it reached the output limit. Continue from where you stopped, in smaller steps." })
+      if (reply.stopReason === "refusal") appendEvent(ctx, live, "system_notice", { text: "The model declined to continue with this request." })
+    })
+    if (cut) {
+      messages = buildMessages(ctx, session, w, names)
+      seen = { tokens, messages: messages.length }
+      continue
+    }
+    if (!calls.length) return finish(ctx, id, turn)
+
+    messages.push({ role: "assistant", content: reply.content as Anthropic.ContentBlockParam[] })
+    seen = { tokens, messages: messages.length }
+    const results: Anthropic.ToolResultBlockParam[] = []
+    for (const [index, call] of calls.entries()) {
+      const result = await execute(session, call, false)
+      if (!result || result.paused) {
+        ctx.db.tx(() => {
+          const paused = holds(ctx, id, turn, ["awaiting_approval", "classifier_halted"])
+          for (const rest of paused ? calls.slice(index + 1) : []) {
+            appendEvent(ctx, paused!, "tool_result", { callId: rest.id, name: rest.name, output: SKIPPED, isError: true, synthetic: true })
+          }
+        })
+        return
+      }
+      if (!(session = running())) return
+      results.push(record(ctx, session, call, result))
+    }
+    messages.push({ role: "user", content: results })
+  }
+}
+
+const MAX_TIMER_MS = 2 ** 31 - 1
+
+async function runTurn(ctx: Ctx, id: string, turn: Turn): Promise<void> {
+  const { runtime } = ctx
+  const queued = getSession(ctx, id)
+  runtime.queueReasons.delete(id)
+  if (queued?.status !== "queued") return
+  const w = sessionAuthorized(ctx, queued)
+  if (!w) return void abortSession(ctx, id, queued.is_scheduled ? "schedule_unauthorized" : "access_revoked")
+  const cap = capReached(ctx, queued)
+  if (cap) return halt(ctx, id, turn, { error: cap, notice: capMessage(cap), event: "budget_or_timeout_reached" })
+
+  let slot: ReadyVm | null
+  try {
+    slot = await acquireVm(ctx, queued, w)
+  } catch (error) {
+    if (!holds(ctx, id, turn, ["queued"])) return
+    if (error instanceof BootCancelled) return void (turn.again = true)
+    const admission = error instanceof ApiError && error.status === 507
+    if (!admission) {
+      console.error(`hortusd: could not start a VM for session ${id}`, error)
+      return halt(ctx, id, turn, { error: "vm_boot_failed", notice: `The sandbox could not start: ${(error as Error).message}`, explains: true })
+    }
+    return ctx.db.tx(() => {
+      if (failSession(ctx, id, error.code)) emit(ctx, error.code === "quota_exceeded" ? "quota_exceeded" : "session_failed", { workspaceId: w.id, sessionId: id })
+    })
+  }
+  if (!holds(ctx, id, turn, ["queued"])) return void (runtime.queueReasons.size && runtime.slotFreed())
+  if (!slot) {
+    runtime.queueReasons.set(id, SLOT_WAIT)
+    runtime.broadcast("changed", {})
+    return
+  }
+  runtime.queueReasons.delete(id)
+  ctx.db.tx(() => ctx.db.run("UPDATE sessions SET status = 'running', updated = ? WHERE id = ?", nowIso(), id))
+  const { limits } = ctx.config
+  const minutes = queued.max_runtime_min ?? (queued.mode === "plan" ? limits.default_plan_timeout_min : limits.default_execution_timeout_min)
+  const started = Date.now()
+  const timer = setTimeout(
+    () => {
+      halt(ctx, id, turn, { error: "max_runtime", notice: TIME_LIMIT, event: "budget_or_timeout_reached" })
+      turn.abort.abort()
+    },
+    Math.min(MAX_TIMER_MS, Math.max(0, minutes * 60_000 - (queued.is_scheduled ? queued.active_runtime_s * 1000 : 0))),
+  )
+  try {
+    await converse(ctx, id, turn, w, slot)
+  } catch (error) {
+    if (!(error instanceof SecretSyncFailed)) throw error
+    evictSession(ctx, id, { closeMcp: false })
+    halt(ctx, id, turn, { error: "secret_sync_failed", notice: SYNC_FAILED })
+  } finally {
+    clearTimeout(timer)
+    ctx.db.tx(() => ctx.db.run("UPDATE sessions SET active_runtime_s = active_runtime_s + ? WHERE id = ?", Math.round((Date.now() - started) / 1000), id))
+    const after = getSession(ctx, id)
+    const vm = runtime.sessionVms.get(id)
+    if (vm) vm.lastUsed = Date.now()
+    if (queued.mode === "execution") markWorkspaceMutated(ctx, w.id)
+    else if (after && !isTerminal(after.status) && vm && (vm.bootGen ?? 0) < (runtime.mutationGen.get(w.id) ?? 0)) evictSession(ctx, id, { closeMcp: false })
+    if (runtime.queueReasons.size) runtime.slotFreed()
+  }
+}
+
+export function dispatch(ctx: Ctx, id: string): void {
+  const { turns } = ctx.runtime
+  const active = turns.get(id)
+  if (active) {
+    active.again = true
+    return
+  }
+  const turn: Turn = { abort: new AbortController(), again: false }
+  turns.set(id, turn)
+  turn.done = runTurn(ctx, id, turn)
+    .catch((error: Error) => {
+      console.error(`hortusd: session ${id} stopped unexpectedly`, error)
+      halt(ctx, id, turn, { error: "internal_error", notice: `Something went wrong inside hortus: ${error.message}` })
+    })
+    .finally(() => {
+      if (turns.get(id) === turn) turns.delete(id)
+      if (turn.again) dispatch(ctx, id)
+    })
+}
+
+export async function settled(ctx: Ctx): Promise<void> {
+  for (let turns = [...ctx.runtime.turns.values()]; turns.length; turns = [...ctx.runtime.turns.values()]) {
+    await Promise.all(turns.map((turn) => turn.done))
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+
+export function startEngine(ctx: Ctx): () => void {
+  const { runtime } = ctx
+  runtime.dispatch = (id) => dispatch(ctx, id)
+  runtime.slotFreed = () => setImmediate(() => [...runtime.queueReasons.keys()].forEach((id) => dispatch(ctx, id)))
+  const sweep = setInterval(() => sweepIdleVms(ctx), SWEEP_MS).unref()
+  let day = utcDay()
+  const scheduler = setInterval(() => {
+    tickSchedules(ctx)
+    if (day !== (day = utcDay())) runtime.broadcast("changed", {})
+  }, SCHEDULE_TICK_MS).unref()
+  for (const { id } of ctx.db.all<{ id: string }>("SELECT id FROM sessions WHERE status = 'queued' ORDER BY updated")) dispatch(ctx, id)
+  return () => {
+    clearInterval(sweep)
+    clearInterval(scheduler)
+  }
+}

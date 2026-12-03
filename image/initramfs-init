@@ -1,0 +1,29 @@
+#!/bin/busybox sh
+bb=/bin/busybox
+$bb mount -t devtmpfs dev /dev
+$bb mount -t proc proc /proc
+$bb mount -t sysfs sys /sys
+for module in /lib/modules/*.ko; do $bb insmod "$module"; done
+
+disk() {
+  for attempt in $($bb seq 1 100); do
+    for serial in /sys/block/vd*/serial; do
+      if [ -r "$serial" ] && [ "$($bb cat "$serial")" = "$1" ]; then
+        echo "/dev/$($bb basename "$($bb dirname "$serial")")"
+        return
+      fi
+    done
+    $bb sleep 0.05
+  done
+  echo "hortus: disk $1 not found" >/dev/console
+}
+
+$bb mkdir -p /lower /scratch /newroot
+$bb mount -t ext4 -o ro "$(disk hortus-root)" /lower
+$bb mount -t ext4 -o noatime "$(disk hortus-scratch)" /scratch
+$bb mkdir -p /scratch/root/upper /scratch/root/work
+$bb mount -t overlay overlay -o lowerdir=/lower,upperdir=/scratch/root/upper,workdir=/scratch/root/work /newroot
+$bb mount --move /scratch /newroot/mnt/scratch
+$bb mount --move /dev /newroot/dev
+$bb umount /proc /sys
+exec $bb switch_root /newroot /sbin/hortus-init

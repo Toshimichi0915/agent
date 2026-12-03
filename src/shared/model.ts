@@ -1,0 +1,356 @@
+export type ID = string
+export type Confidentiality = "PUBLIC" | "PRIVATE"
+export type Integrity = "CLEAN" | "TAINTED"
+export type Platform = "slack" | "discord" | "github"
+export type Role = "system_admin" | "member"
+export type Mode = "plan" | "execution"
+export type Scope = "global" | `group:${string}` | `user:${string}`
+export type Principal = { kind: "user" | "group"; id: ID }
+export type ResourceKind = "dof" | "credential" | "mcp_server"
+
+export type User = {
+  id: ID
+  username: string
+  role: Role
+  disabled: boolean
+  hasPassword: boolean | null
+  passkeyCount: number | null
+  externalIds: Partial<Record<Platform, string>>
+  created: string
+}
+
+export type Passkey = { id: ID; userId: ID; device: string; created: string; lastUse: string | null }
+export type EnrollCode = { id: ID; role: Role; createdBy: ID | null; expiresAt: string }
+export type ConsoleSession = { id: ID; userId: ID; device: string; address: string; created: string; lastSeen: string; current: boolean }
+export type Group = { id: ID; name: string; created: string; members: { userId: ID; isAdmin: boolean }[] }
+export type CidrRule = { cidr: string; ports?: number[] }
+
+export type Workspace = {
+  id: ID
+  name: string
+  ownerKind: "user" | "group"
+  ownerId: ID
+  quotaMb: number
+  egressAllowCidrs: CidrRule[]
+  alwaysEnableGateC: boolean
+  approvalPolicy: "actor_or_admin" | "any_member"
+  maxDailyUsd: number
+  dailyUsd: number
+  defaultSessionUsd: number | null
+  defaultMaxTurns: number | null
+  configInvalid: boolean
+  configInvalidReason: string | null
+  created: string
+  spentTodayUsd: number
+  enabledDofIds: ID[]
+  enabledCredentialIds: ID[]
+  enabledMcpServerIds: ID[]
+  ineligibleIds: ID[]
+}
+
+export type EnvEntry = { key: string; value: string | null; secret: boolean }
+export type HeaderEntry = { name: string; value: string | null; secret: boolean }
+export type StorageDomain = { domain: string; cookies: number; origins: number }
+
+export type Credential = {
+  id: ID
+  scope: Scope
+  name: string
+  createdBy: ID | null
+  kind: "env" | "storage_state"
+  description: string
+  confidentiality: Confidentiality
+  targetDomains: string[]
+  env: EnvEntry[]
+  storage: StorageDomain[]
+  acl: Principal[]
+  created: string
+  updated: string
+}
+
+export type McpServer = {
+  id: ID
+  scope: Scope
+  name: string
+  createdBy: ID | null
+  url: string
+  headers: HeaderEntry[]
+  confidentiality: Confidentiality
+  integrity: Integrity
+  description: string
+  acl: Principal[]
+  created: string
+  updated: string
+}
+
+export const EVENT_TYPES = [
+  "turn_completed",
+  "plan_approval_needed",
+  "credential_approval_needed",
+  "mcp_approval_needed",
+  "rollback_approval_needed",
+  "schedule_approval_needed",
+  "classifier_halted",
+  "workspace_config_invalid",
+  "resource_revoked",
+  "credential_revoked",
+  "session_completed",
+  "session_failed",
+  "budget_or_timeout_reached",
+  "quota_exceeded",
+] as const
+export type EventType = (typeof EVENT_TYPES)[number]
+
+export type Notification = {
+  id: number
+  workspaceId: ID | null
+  userId: ID
+  sessionId: ID | null
+  eventType: EventType
+  title: string
+  consoleUrl: string
+  read: boolean
+  created: string
+}
+
+export type FileEntry = { name: string; type: "file" | "dir" | "symlink" | "other"; size: number; modified: string; hasGit: boolean }
+export type FileListing = { path: string; hasGit: boolean; entries: FileEntry[]; truncated: boolean }
+export type GitResult = { output: string; exitCode: number | null; truncated: boolean }
+export type DiskUsage = { workspace: number; cache: number; uploads: number; quotaBytes: number }
+
+export type Upload = {
+  id: ID
+  workspaceId: ID
+  uploadedBy: ID | null
+  filename: string
+  mimeType: string
+  sizeBytes: number
+  piFlagged: boolean
+  created: string
+}
+
+export type DnsZone = { zone: string; resolver: string }
+export type NetworkSettings = { dnsResolvers: string[]; internalDnsZones: DnsZone[]; egressDenyCidrs: string[]; egressAllowCidrs: CidrRule[] }
+export type AdminSettings = { network: NetworkSettings; globalDailyUsd: number; spentTodayUsd: number; paused: boolean; providers: { name: string; updated: string }[] }
+export type Integration = { id: ID; name: string; platform: Platform; config: Record<string, string | null>; created: string; updated: string }
+
+export type Limits = {
+  maxPersonalWorkspacesPerUser: number
+  defaultWorkspaceDailyUsd: number
+  defaultSessionUsd: number
+  defaultMaxTurns: number
+  defaultQuotaMb: number
+  maxUploadMb: number
+}
+
+export type DofKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
+export type Dof = {
+  id: ID
+  name: string
+  kind: DofKind
+  ownerWorkspaceId: ID | null
+  integrationId: ID | null
+  confidentiality: Confidentiality
+  integrity: Integrity
+  sourceConfig: string
+  tokenHint: string | null
+  lastSync: string | null
+  syncError: string | null
+  docCount: number
+  acl: Principal[]
+  created: string
+}
+
+export type TriggerMode = "mention" | "dm" | "all"
+export type TriggerChannel = {
+  id: ID
+  name: string
+  integrationId: ID
+  platform: Platform
+  externalChannelId: string
+  confidentiality: Confidentiality
+  integrity: Integrity
+  triggerMode: TriggerMode
+  workspaceId: ID | null
+  acl: Principal[]
+  created: string
+}
+
+export type NotificationChannel = {
+  id: ID
+  ownerKind: "user" | "workspace"
+  ownerId: ID
+  kind: "slack_dm" | "discord_dm" | "webhook"
+  integrationId: ID | null
+  label: string
+  urlHost: string | null
+  events: string[]
+  enabled: boolean
+}
+
+export type SessionStatus = "queued" | "running" | "awaiting_approval" | "classifier_halted" | "waiting" | "done" | "failed" | "aborted"
+
+export type Session = {
+  id: ID
+  workspaceId: ID
+  initiatorUserId: ID | null
+  currentActorUserId: ID | null
+  triggerChannelId: ID | null
+  scheduleId: ID | null
+  isScheduled: boolean
+  entryMode: "plan" | "direct_execution"
+  mode: Mode
+  status: SessionStatus
+  title: string
+  workspaceRead: boolean
+  approvedPlanMd: string | null
+  approvedCredentialIds: ID[]
+  approvedMcpServerIds: ID[]
+  budgetUsd: number
+  usageUsd: number
+  turns: number
+  maxTurns: number
+  error: string | null
+  created: string
+  updated: string
+  closed: string | null
+  queueReason: string | null
+  vmWarm: boolean
+  clean: boolean
+  schedulePrompt: string | null
+  safetyChecks: boolean
+}
+
+export type EventKind = "user_msg" | "trigger_msg" | "assistant_msg" | "tool_call" | "tool_result" | "classifier_decision" | "mode_transition" | "system_notice" | "context_compaction"
+
+export type EventPayload = {
+  text?: string
+  userId?: ID
+  attachmentIds?: ID[]
+  sourceChannelId?: ID
+  confidentiality?: Confidentiality
+  integrity?: Integrity
+  piFlagged?: boolean
+  callId?: string
+  name?: string
+  args?: Record<string, unknown>
+  output?: string
+  isError?: boolean
+  synthetic?: boolean
+  refused?: boolean
+  image?: { blobId: string; mimeType: string }
+  from?: Mode
+  to?: Mode
+  phaseReset?: boolean
+  reason?: string
+  summary?: string
+  trigger?: "auto" | "manual"
+  gate?: "A" | "B" | "C"
+  stage?: 1 | 2
+  allowed?: boolean
+  reasoning?: string
+  warnings?: number
+  override?: "allow_once"
+  followUpOf?: ID
+  forModel?: string
+}
+
+export type SessionEvent = { seq: number; mode: Mode; kind: EventKind; payload: EventPayload; tokensIn: number; tokensOut: number; usd: number; created: string }
+
+export type SessionAccess = {
+  kind: "dof" | "web" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp"
+  ref: string
+  label: string
+  confidentiality: Confidentiality
+  integrity: Integrity
+  piFlagged: boolean
+  firstSeen: string
+}
+
+export type ApprovalKind = "plan_to_execution" | "add_credential" | "add_mcp_server" | "rollback_to_plan" | "schedule_register" | "classifier_override"
+
+export type ApprovalPayload = {
+  callId?: string
+  planMd?: string
+  credentialIds?: ID[]
+  mcpServerIds?: ID[]
+  credentialId?: ID
+  mcpServerId?: ID
+  reason?: string
+  toolName?: string
+  args?: unknown
+  review?: ApprovalReview
+  schedule?: ScheduleProposal
+}
+
+export type ApprovalReview = { warnings: { issue: string; quote: string }[]; taintedOrigin: boolean }
+export type ScheduleProposal = { name: string; prompt: string; mode: Mode; rrule: string; dtstart: string; tzid: string; maxRuntimeMin: number; fromMode: Mode; upcoming: string[] }
+
+export type Approval = {
+  id: ID
+  kind: ApprovalKind
+  sessionId: ID
+  workspaceId: ID
+  requestedBy: ID | null
+  payload: ApprovalPayload
+  status: "pending" | "approved" | "rejected" | "voided"
+  decidedBy: ID | null
+  reason: string | null
+  created: string
+  decidedAt: string | null
+  canDecide: boolean
+  canApprove: boolean
+}
+
+export type Schedule = {
+  id: ID
+  workspaceId: ID
+  createdByUserId: ID | null
+  name: string
+  mode: Mode
+  prompt: string
+  credentialIds: ID[]
+  mcpServerIds: ID[]
+  rrule: string
+  dtstart: string
+  tzid: string
+  maxRuntimeMin: number
+  enabled: boolean
+  activeSessionId: ID | null
+  lastFireAt: string | null
+  lastSkip: { at: string; reason: string } | null
+  upcoming: string[]
+}
+
+export type SessionDetail = { session: Session; events: SessionEvent[]; hasMore: boolean; accesses: SessionAccess[]; approvals: Approval[] }
+
+export type LoginVm = { id: ID; targetScope: Scope; targetCredentialId: ID | null; workspaceId: ID | null; expiresAt: string }
+export type LoginVmPreview = { domains: StorageDomain[]; captured: StorageDomain[] }
+
+export type Snapshot = {
+  consoleUrl: string
+  me: User
+  users: User[]
+  passkeys: Passkey[]
+  consoleSessions: ConsoleSession[]
+  enrollCodes: EnrollCode[]
+  groups: Group[]
+  workspaces: Workspace[]
+  credentials: Credential[]
+  mcpServers: McpServer[]
+  dofs: Dof[]
+  integrations: Integration[]
+  triggerChannels: TriggerChannel[]
+  notificationChannels: NotificationChannel[]
+  notifications: Notification[]
+  uploads: Upload[]
+  sessions: Session[]
+  approvals: Approval[]
+  schedules: Schedule[]
+  loginVms: LoginVm[]
+  limits: Limits
+  serverBlock: "paused" | "global_daily_usd" | null
+  admin: AdminSettings | null
+}
+
+export type ApiErrorBody = { error: { code: string; message: string; details?: unknown } }

@@ -1,0 +1,91 @@
+#!/bin/sh
+set -u
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sys /sys
+mount -t tmpfs -o nosuid,nodev,mode=0755 tmpfs /run
+mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /tmp
+mkdir -p /dev/pts /dev/shm /dev/virtio-ports
+mount -t devpts -o gid=5,mode=620 devpts /dev/pts
+mount -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm
+ln -sf /proc/self/fd /dev/fd
+hostname hortus
+ip link set lo up
+[ -e /proc/sys/net/ipv6/conf/all/disable_ipv6 ] && echo 1 > /proc/sys/net/ipv6/conf/all/disable_ipv6
+[ -e /proc/sys/kernel/yama/ptrace_scope ] && echo 1 > /proc/sys/kernel/yama/ptrace_scope
+
+kind=execution
+for arg in $(cat /proc/cmdline); do
+  case "$arg" in hortus.kind=*) kind=${arg#hortus.kind=} ;; esac
+done
+
+fail() {
+  echo "hortus-init: $1" >/dev/console
+  echo o >/proc/sysrq-trigger
+  sleep 10
+}
+
+overlay() {
+  mkdir -p "/mnt/scratch/$1/upper" "/mnt/scratch/$1/work"
+  chown 1000:1000 "/mnt/scratch/$1/upper"
+  mount -t overlay overlay -o "lowerdir=/mnt/staging/$1,upperdir=/mnt/scratch/$1/upper,workdir=/mnt/scratch/$1/work" "/$1" || fail "overlay for /$1 failed"
+}
+
+uploads() {
+  mount --bind /mnt/staging/uploads /uploads && mount -o remount,ro,bind /uploads || fail "mounting /uploads failed"
+}
+
+network() {
+  modprobe virtio_net || fail "virtio_net is unavailable"
+  ip link set eth0 up
+  ip addr add 10.0.2.15/24 dev eth0
+  ip route add default via 10.0.2.2
+  echo "nameserver 10.0.2.3" >/etc/resolv.conf
+}
+
+case "$kind" in
+plan)
+  mount -t virtiofs -o ro hortusfs /mnt/staging || fail "mounting the workspace failed"
+  overlay workspace
+  overlay cache
+  uploads
+  umount -l /mnt/staging
+  ;;
+execution)
+  mount -t virtiofs hortusfs /mnt/staging || fail "mounting the workspace failed"
+  mount --bind /mnt/staging/workspace /workspace || fail "mounting /workspace failed"
+  mount --bind /mnt/staging/cache /cache || fail "mounting /cache failed"
+  uploads
+  umount -l /mnt/staging
+  network
+  mkdir -p /run/hortus-secrets
+  mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000 tmpfs /run/hortus-secrets
+  ;;
+inspect)
+  mount -t virtiofs -o ro hortusfs /workspace || fail "mounting the workspace failed"
+  ;;
+login)
+  network
+  mkdir -m 1777 /tmp/.X11-unix
+  ;;
+*)
+  fail "unknown VM kind $kind"
+  ;;
+esac
+
+for port in /sys/class/virtio-ports/*; do
+  name=$(cat "$port/name")
+  [ -n "$name" ] || continue
+  ln -sf "/dev/$(basename "$port")" "/dev/virtio-ports/$name"
+done
+exec 3<>/dev/virtio-ports/hortus.exec || fail "opening the host channel failed"
+if [ "$kind" = login ]; then exec 4<>/dev/virtio-ports/hortus.vnc || fail "opening the screen channel failed"; fi
+
+cd /workspace 2>/dev/null || cd /home/agent
+exec env -i \
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/home/agent USER=agent LOGNAME=agent SHELL=/bin/bash LANG=C.UTF-8 TERM=dumb \
+  XDG_CACHE_HOME=/cache/xdg CARGO_HOME=/cache/cargo GOMODCACHE=/cache/gomod NPM_CONFIG_CACHE=/cache/npm PIP_CACHE_DIR=/cache/pip \
+  HORTUS_VM_KIND="$kind" PLAYWRIGHT_BROWSERS_PATH=/opt/hortus/browsers \
+  setpriv --reuid=1000 --regid=1000 --init-groups \
+  tini -- node --disable-sigusr1 /opt/hortus/src/exec/main.ts

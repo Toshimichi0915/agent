@@ -1,0 +1,92 @@
+import type { Ctx } from "../context.ts"
+import { json } from "../db/index.ts"
+import type { ApprovalRow, ScheduleRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
+import { eligible, getLabeled, getWorkspace, usable, type AclKind } from "./acl.ts"
+import { enforceLoginVms } from "./loginvm.ts"
+import { emit } from "./notify.ts"
+import { abortSession, NON_TERMINAL_SQL, voidApproval } from "./sessions.ts"
+
+type Ref = { kind: "credential" | "mcp_server"; id: string }
+
+const LABELS: Record<AclKind, string> = { dof: "Data source", credential: "Credential", mcp_server: "Connector", trigger_channel: "Chat trigger" }
+const revokedError = (kind: Ref["kind"]) => (kind === "credential" ? "credential_revoked" : "resource_revoked")
+
+const refs = (credentialIds: string[] = [], mcpServerIds: string[] = []): Ref[] => [
+  ...credentialIds.map((id) => ({ kind: "credential" as const, id })),
+  ...mcpServerIds.map((id) => ({ kind: "mcp_server" as const, id })),
+]
+
+export function approvalRefs(approval: Pick<ApprovalRow, "payload">): Ref[] {
+  const p = json<{
+    credentialIds?: string[]
+    mcpServerIds?: string[]
+    credentialId?: string
+    mcpServerId?: string
+    schedule?: { credentialIds?: string[]; mcpServerIds?: string[] }
+  }>(approval.payload)
+  return [
+    ...refs(p.credentialIds, p.mcpServerIds),
+    ...refs(p.credentialId ? [p.credentialId] : [], p.mcpServerId ? [p.mcpServerId] : []),
+    ...refs(p.schedule?.credentialIds, p.schedule?.mcpServerIds),
+  ]
+}
+
+function configProblems(ctx: Ctx, w: WorkspaceRow): string[] {
+  const problems: string[] = []
+  const links = ctx.db.all<{ resource_kind: "dof" | "credential" | "mcp_server"; resource_id: string }>(
+    "SELECT resource_kind, resource_id FROM workspace_resources WHERE workspace_id = ? ORDER BY resource_kind, resource_id",
+    w.id,
+  )
+  for (const link of links) {
+    const resource = getLabeled(ctx, link.resource_kind, link.resource_id)
+    if (!resource) problems.push(`A deleted ${LABELS[link.resource_kind].toLowerCase()} is still turned on.`)
+    else if (!eligible(ctx, w, link.resource_kind, resource))
+      problems.push(`${LABELS[link.resource_kind]} "${resource.name}" is no longer available to every member of this workspace.`)
+  }
+  for (const channel of ctx.db.all<{ id: string }>("SELECT id FROM trigger_channels WHERE workspace_id = ?", w.id)) {
+    const resource = getLabeled(ctx, "trigger_channel", channel.id)!
+    if (!eligible(ctx, w, "trigger_channel", resource)) problems.push(`Chat trigger "${resource.name}" is not available to every member of this workspace.`)
+  }
+  for (const schedule of ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? AND enabled = 1", w.id)) {
+    for (const ref of refs(json(schedule.credential_ids), json(schedule.mcp_server_ids))) {
+      if (!usable(ctx, w, ref.kind, ref.id)) {
+        problems.push(`Schedule "${schedule.name}" uses a ${LABELS[ref.kind].toLowerCase()} that is no longer available.`)
+      }
+    }
+  }
+  return problems
+}
+
+function enforceSessionResources(ctx: Ctx): void {
+  for (const session of ctx.db.all<SessionRow>(`SELECT * FROM sessions WHERE ${NON_TERMINAL_SQL}`)) {
+    const w = getWorkspace(ctx, session.workspace_id)
+    if (!w) continue
+    const unusable = (list: Ref[]) => list.find((ref) => !usable(ctx, w, ref.kind, ref.id))
+    const revoked = session.mode === "execution" ? unusable(refs(json(session.approved_credential_ids), json(session.approved_mcp_server_ids))) : undefined
+    if (revoked) {
+      abortSession(ctx, session.id, revokedError(revoked.kind))
+      emit(ctx, revokedError(revoked.kind), { workspaceId: w.id, sessionId: session.id })
+      continue
+    }
+    const approval = ctx.db.get<ApprovalRow>("SELECT * FROM approvals WHERE session_id = ? AND status = 'pending'", session.id)
+    const voided = approval && unusable(approvalRefs(approval))
+    if (approval && voided) {
+      const after = voidApproval(ctx, approval.id, revokedError(voided.kind))
+      if (after?.status === "aborted") emit(ctx, revokedError(voided.kind), { workspaceId: w.id, sessionId: session.id })
+    }
+  }
+}
+
+export function revalidate(ctx: Ctx): void {
+  ctx.db.tx(() => {
+    for (const w of ctx.db.all<WorkspaceRow>("SELECT * FROM workspaces")) {
+      const problems = configProblems(ctx, w)
+      const reason = problems.length ? problems.join("\n") : null
+      if (reason === w.config_invalid_reason) continue
+      ctx.db.run("UPDATE workspaces SET config_invalid = ?, config_invalid_reason = ? WHERE id = ?", problems.length ? 1 : 0, reason, w.id)
+      if (problems.length && !w.config_invalid) emit(ctx, "workspace_config_invalid", { workspaceId: w.id })
+    }
+    enforceSessionResources(ctx)
+    enforceLoginVms(ctx)
+  })
+}

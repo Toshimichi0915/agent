@@ -1,0 +1,474 @@
+import * as React from "react"
+import { Link, useNavigate } from "react-router"
+import { DatabaseIcon, KeyRoundIcon, PlugIcon, ShieldCheckIcon, Trash2Icon, UserIcon } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
+import { ChannelsManager } from "@/components/channels"
+import { RadioCards } from "@/components/editors"
+import { CredentialsManager, McpManager } from "@/components/resources"
+import { Callout, CommitInput, ConfBadge, DOF_KIND_NAME, EmptyState, IntegrityBadge, KindBadge, Mono, NeedsSetup, PageHeader, Pill, RolePill, Row, Rows, ScopeBadge, Section, toastResult } from "@/components/shared"
+import { useBusy } from "@/hooks/use-busy"
+import { setResourceEnabled, updateWorkspace } from "@/lib/actions"
+import { fullTime, plural, relTime, resetTime, usd } from "@/lib/format"
+import { activeAdmins, isMember, isSysAdmin, isWorkspaceAdmin, ownerLabel, scopeOk, whyIneligible, workspaceMembers } from "@/lib/perms"
+import { useDb, useMe } from "@/lib/store"
+import type { ResourceKind, Scope, Workspace } from "@/lib/types"
+import { cn } from "cn"
+import { confirmDeleteWorkspace } from "./account"
+
+const ADMIN_ONLY = "Only Workspace Admins can change this."
+const SYS_ONLY = "Set by a System Admin."
+
+function ReadOnlyNote({ admin, note }: { admin: boolean; note?: string }) {
+  if (admin) return null
+  return (
+    <div className="mb-5">
+      <Callout>{note ?? "You can view these settings. Only a Workspace Admin can change them."}</Callout>
+    </div>
+  )
+}
+
+function General({ w, admin }: { w: Workspace; admin: boolean }) {
+  const db = useDb()
+  return (
+    <>
+      <PageHeader title="General" description={`Settings for the workspace “${w.name}”.`} />
+      <ReadOnlyNote admin={admin} />
+      <NeedsSetup
+        workspace={w}
+        action={
+          <Button asChild size="sm" variant="outline">
+            <Link to={`/settings/workspace/${w.id}/resources`}>Review</Link>
+          </Button>
+        }
+      />
+      <Section>
+        <Rows>
+          <Row label="Name" htmlFor="ws-name" description={admin ? "Shown in the sidebar and in notifications." : ADMIN_ONLY}>
+            <CommitInput id="ws-name" value={w.name} disabled={!admin} onCommit={(v) => updateWorkspace(w.id, { name: v })} />
+          </Row>
+          <Row label="Owner" description={w.ownerKind === "group" ? "Everyone in this group is a member. Group admins are Workspace Admins." : "A personal workspace. Only its owner can use it."}>
+            <Pill icon={w.ownerKind === "group" ? undefined : <UserIcon />}>{w.ownerKind === "group" ? `Group · ${ownerLabel(db, w)}` : ownerLabel(db, w)}</Pill>
+          </Row>
+          <Row label="Workspace ID" description="Used by the CLI and API.">
+            <Mono>{w.id}</Mono>
+          </Row>
+          <Row label="Created">
+            <span className="text-sm text-muted-foreground" title={fullTime(w.created)}>
+              {relTime(w.created)}
+            </span>
+          </Row>
+        </Rows>
+      </Section>
+    </>
+  )
+}
+
+function ToggleRow({ icon, name, badges, description, meta, checked, disabled, busy, why, onChange }: { icon: React.ReactNode; name: string; badges: React.ReactNode; description: string; meta: React.ReactNode; checked: boolean; disabled: boolean; busy: boolean; why: string | null; onChange?: (v: boolean) => void }) {
+  return (
+    <li className="flex items-start gap-3 px-4 py-3">
+      <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">{icon}</div>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-mono text-sm font-medium">{name}</span>
+          {badges}
+        </div>
+        {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
+        <p className="mt-0.5 text-xs text-muted-foreground">{meta}</p>
+        {why && <p className={cn("mt-1 text-xs", checked ? "font-medium text-amber-800 dark:text-amber-300" : "text-muted-foreground")}>{checked ? `Needs setup: ${why}. Turn it off to fix the workspace.` : `Can't be enabled: ${why}.`}</p>}
+      </div>
+      <Switch className="mt-1" checked={checked} disabled={disabled} aria-disabled={busy || undefined} onCheckedChange={onChange} aria-label={`Use ${name} on this workspace`} />
+    </li>
+  )
+}
+
+function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
+  const db = useDb()
+  const [busy, run] = useBusy()
+  const creds = db.credentials.filter((c) => scopeOk(w, c.scope) || w.enabledCredentialIds.includes(c.id))
+  const mcp = db.mcpServers.filter((m) => scopeOk(w, m.scope) || w.enabledMcpServerIds.includes(m.id))
+  const dofs = db.dofs.filter((d) => d.ownerWorkspaceId === null)
+  const logs = db.dofs.find((d) => d.ownerWorkspaceId === w.id)
+  const toggle = (kind: ResourceKind, id: string, name: string) => (v: boolean) =>
+    void run(async () => toastResult(await setResourceEnabled(w.id, kind, id, v), `${name} turned ${v ? "on" : "off"}`))
+  return (
+    <>
+      <PageHeader title="Data & access" description="Choose which data sources, credentials and connectors sessions in this workspace may use. Only items every member is allowed to use can be enabled." />
+      <ReadOnlyNote admin={admin} />
+      <NeedsSetup workspace={w}>
+        <p className="mt-2">{admin ? "Turn off the items marked “Needs setup” below, or ask a System Admin to fix their access lists. Chat triggers can only be changed by a System Admin." : "Ask a Workspace Admin to resolve this."}</p>
+      </NeedsSetup>
+
+      <Section title="Data sources" description="Read-only knowledge the agent can search while planning. Data sources are created by a System Admin.">
+        <ul className="divide-y rounded-xl border bg-card">
+          {logs && (
+            <ToggleRow
+              icon={<DatabaseIcon />}
+              name={DOF_KIND_NAME[logs.kind]}
+              badges={
+                <>
+                  <ConfBadge value={logs.confidentiality} />
+                  <IntegrityBadge value={logs.integrity} />
+                </>
+              }
+              description="Summaries of earlier sessions in this workspace, readable only by its members."
+              meta={`${plural(logs.docCount, "document")} · built in and always on, so it can't be turned off`}
+              checked
+              disabled
+              busy={false}
+              why={null}
+            />
+          )}
+          {dofs.map((d) => {
+            const on = w.enabledDofIds.includes(d.id)
+            const why = whyIneligible(db, w, d)
+            return (
+              <ToggleRow
+                key={d.id}
+                icon={<DatabaseIcon />}
+                name={d.name}
+                badges={
+                  <>
+                    <Pill>{DOF_KIND_NAME[d.kind]}</Pill>
+                    <ConfBadge value={d.confidentiality} />
+                    <IntegrityBadge value={d.integrity} />
+                  </>
+                }
+                description=""
+                meta={`${plural(d.docCount, "document")} · ${d.lastSync ? `updated ${relTime(d.lastSync)}` : "nothing indexed yet"}`}
+                checked={on}
+                disabled={!admin || (!on && !!why)}
+                busy={busy}
+                why={why}
+                onChange={toggle("dof", d.id, d.name)}
+              />
+            )
+          })}
+        </ul>
+        {dofs.length === 0 && <p className="mt-2 text-xs text-muted-foreground">No other data sources exist yet.</p>}
+      </Section>
+
+      <Section
+        title="Credentials"
+        description="Enabled credentials can be requested by the agent or added by you. A session never gets one without a person approving it."
+        actions={
+          <Button asChild variant="outline" size="sm">
+            <Link to={w.ownerKind === "group" ? `/settings/workspace/${w.id}/shared` : "/settings/credentials"}>Manage credentials</Link>
+          </Button>
+        }
+      >
+        {creds.length === 0 ? (
+          <EmptyState icon={<KeyRoundIcon />} title="No credentials available" description={w.ownerKind === "group" ? "Create a shared credential for this group, or ask a System Admin for a global one." : "Create a personal credential first."} />
+        ) : (
+          <ul className="divide-y rounded-xl border bg-card">
+            {creds.map((c) => {
+              const on = w.enabledCredentialIds.includes(c.id)
+              const why = whyIneligible(db, w, c)
+              return (
+                <ToggleRow
+                  key={c.id}
+                  icon={<KeyRoundIcon />}
+                  name={c.name}
+                  badges={
+                    <>
+                      <KindBadge kind={c.kind} />
+                      <ScopeBadge scope={c.scope} />
+                    </>
+                  }
+                  description={c.description}
+                  meta={c.kind === "env" ? c.env.map((e) => e.key).join(", ") : c.targetDomains.join(", ")}
+                  checked={on}
+                  disabled={!admin || (!on && !!why)}
+                  busy={busy}
+                  why={why}
+                  onChange={toggle("credential", c.id, c.name)}
+                />
+              )
+            })}
+          </ul>
+        )}
+      </Section>
+
+      <Section
+        title="Connectors"
+        description="Extra tools from other services. Their secrets never reach the agent."
+        actions={
+          <Button asChild variant="outline" size="sm">
+            <Link to={w.ownerKind === "group" ? `/settings/workspace/${w.id}/shared` : "/settings/mcp"}>Manage connectors</Link>
+          </Button>
+        }
+      >
+        {mcp.length === 0 ? (
+          <EmptyState icon={<PlugIcon />} title="No connectors available" />
+        ) : (
+          <ul className="divide-y rounded-xl border bg-card">
+            {mcp.map((m) => {
+              const on = w.enabledMcpServerIds.includes(m.id)
+              const why = whyIneligible(db, w, m)
+              return (
+                <ToggleRow
+                  key={m.id}
+                  icon={<PlugIcon />}
+                  name={m.name}
+                  badges={
+                    <>
+                      <ScopeBadge scope={m.scope} />
+                      <IntegrityBadge value={m.integrity} />
+                    </>
+                  }
+                  description={m.description}
+                  meta={<span className="font-mono">{m.url}</span>}
+                  checked={on}
+                  disabled={!admin || (!on && !!why)}
+                  busy={busy}
+                  why={why}
+                  onChange={toggle("mcp_server", m.id, m.name)}
+                />
+              )
+            })}
+          </ul>
+        )}
+      </Section>
+    </>
+  )
+}
+
+function Shared({ w, admin }: { w: Workspace; admin: boolean }) {
+  const db = useDb()
+  const scope: Scope = `group:${w.ownerId}`
+  return (
+    <>
+      <PageHeader title="Group credentials & connectors" description={`Credentials and connectors owned by the group “${ownerLabel(db, w)}”. They can be enabled on any workspace this group owns, and are always private to the group.`} />
+      <ReadOnlyNote admin={admin} />
+      <CredentialsManager filter={(c) => c.scope === scope} defaultScope={scope} workspaceId={w.id} title="Group credentials" description="After creating one, enable it under Data & access." />
+      <McpManager filter={(m) => m.scope === scope} defaultScope={scope} title="Group connectors" description="After adding one, enable it under Data & access." />
+    </>
+  )
+}
+
+function Safety({ w, admin }: { w: Workspace; admin: boolean }) {
+  const [busy, run] = useBusy()
+  const alwaysOn = w.egressAllowCidrs.length > 0 || w.alwaysEnableGateC
+  return (
+    <>
+      <PageHeader title="Safety & approvals" description="Control who can approve the agent's requests and when its actions get an automatic safety check." />
+      <ReadOnlyNote admin={admin} />
+      <Section title="Who can approve" description="Applies to plans, access requests, going back to Plan and safety pauses. Schedules always need a Workspace Admin.">
+        <RadioCards
+          idPrefix="ap"
+          aria-label="Approval policy"
+          value={w.approvalPolicy}
+          disabled={!admin}
+          aria-disabled={busy || undefined}
+          onChange={(v) => void run(async () => toastResult(await updateWorkspace(w.id, { approvalPolicy: v }), "Approval policy updated"))}
+          options={[
+            ["actor_or_admin", "The person driving the session, or a Workspace Admin", "Recommended. The member who last sent a message decides, with admins as backup."],
+            ["any_member", "Any workspace member", "Faster for small teams that trust each other equally."],
+          ]}
+        />
+      </Section>
+      <Section title="Automatic safety checks" description="In Execution mode, a second AI model checks risky actions (commands, browsing, connector and web requests) before they run. This turns on automatically whenever a session has credentials, connectors, private data or internal network access.">
+        <Rows>
+          <Row label="Always check Execution sessions" htmlFor="gate-c" description="Keep safety checks on even when a session has nothing sensitive. Each action takes slightly longer.">
+            <Switch
+              id="gate-c"
+              checked={w.alwaysEnableGateC}
+              disabled={!admin}
+              aria-disabled={busy || undefined}
+              onCheckedChange={(v) => void run(async () => toastResult(await updateWorkspace(w.id, { alwaysEnableGateC: v }), v ? "Safety checks now run on every Execution session" : "Safety checks now run only when needed"))}
+            />
+          </Row>
+          <Row
+            label="Current behaviour"
+            description={
+              alwaysOn
+                ? w.alwaysEnableGateC
+                  ? "Every Execution session in this workspace is reviewed."
+                  : "Every Execution session is reviewed, because this workspace can reach internal network ranges."
+                : "Sessions with credentials, connectors, private data or internal network access are always reviewed."
+            }
+          >
+            <Pill tone={alwaysOn ? "emerald" : "neutral"} icon={<ShieldCheckIcon />}>
+              {alwaysOn ? "Always on" : "On when needed"}
+            </Pill>
+          </Row>
+        </Rows>
+      </Section>
+    </>
+  )
+}
+
+function Budgets({ w, admin, sys }: { w: Workspace; admin: boolean; sys: boolean }) {
+  const db = useDb()
+  return (
+    <>
+      <PageHeader title="Budgets & limits" description={`Spending caps for this workspace. Budgets reset every day at ${resetTime()}.`} />
+      <ReadOnlyNote admin={admin} note={sys ? "As a System Admin you can change the daily ceiling here. The other settings belong to this workspace's admins." : undefined} />
+      <Section title="Per day">
+        <Rows>
+          <Row label="Daily budget" htmlFor="b-daily" description={`When it's used up, running turns pause until the reset. ${admin ? `Can be anything up to the ceiling of ${usd(w.maxDailyUsd)}.` : ADMIN_ONLY}`}>
+            <CommitInput id="b-daily" type="number" prefix="$" suffix="/ day" value={w.dailyUsd} disabled={!admin} onCommit={(v) => updateWorkspace(w.id, { dailyUsd: Number(v) })} />
+          </Row>
+          <Row label="Daily ceiling" htmlFor="b-max" description={sys ? "The most a Workspace Admin may set as the daily budget. Lowering it also lowers the budget." : SYS_ONLY}>
+            <CommitInput id="b-max" type="number" prefix="$" suffix="/ day" value={w.maxDailyUsd} disabled={!sys} onCommit={(v) => updateWorkspace(w.id, { maxDailyUsd: Number(v) })} />
+          </Row>
+        </Rows>
+      </Section>
+      <Section title="Defaults for new sessions" description="Each session can still be extended later, within the remaining daily budget.">
+        <Rows>
+          <Row label="Budget per session" htmlFor="b-sess" description={`Leave empty to use the system default (${usd(db.limits.defaultSessionUsd)}). Can't exceed the daily budget.`}>
+            <CommitInput
+              id="b-sess"
+              type="number"
+              prefix="$"
+              allowEmpty
+              placeholder={String(db.limits.defaultSessionUsd)}
+              value={w.defaultSessionUsd}
+              disabled={!admin}
+              onCommit={(v) => updateWorkspace(w.id, { defaultSessionUsd: v === "" ? null : Number(v) })}
+            />
+          </Row>
+          <Row label="Max turns per session" htmlFor="b-turns" description={`Leave empty to use the system default (${db.limits.defaultMaxTurns}).`}>
+            <CommitInput
+              id="b-turns"
+              type="number"
+              allowEmpty
+              suffix="turns"
+              placeholder={String(db.limits.defaultMaxTurns)}
+              value={w.defaultMaxTurns}
+              disabled={!admin}
+              onCommit={(v) => updateWorkspace(w.id, { defaultMaxTurns: v === "" ? null : Number(v) })}
+            />
+          </Row>
+        </Rows>
+      </Section>
+    </>
+  )
+}
+
+function Members({ w, sys }: { w: Workspace; sys: boolean }) {
+  const db = useDb()
+  const me = useMe()
+  const ids = workspaceMembers(db, w)
+  const members = db.users.filter((u) => ids.includes(u.id))
+  return (
+    <>
+      <PageHeader title="Members" description={w.ownerKind === "group" ? `Everyone in the group “${ownerLabel(db, w)}” can use this workspace. Membership is managed on the group by a System Admin.` : "Personal workspaces have exactly one member: their owner."} />
+      <Section
+        actions={
+          sys && w.ownerKind === "group" ? (
+            <Button asChild variant="outline">
+              <Link to="/settings/admin/groups">Manage group</Link>
+            </Button>
+          ) : undefined
+        }
+      >
+        <ul className="divide-y rounded-xl border bg-card">
+          {members.map((u) => {
+            const admin = isWorkspaceAdmin(db, u, w)
+            return (
+              <li key={u.id} className="flex items-center gap-3 px-4 py-3">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium uppercase">{u.username.slice(0, 2)}</div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">
+                    {u.username} {u.id === me.id && <span className="font-normal text-muted-foreground">(you)</span>}
+                  </p>
+                  <p className="text-xs text-muted-foreground">{admin ? "Can change settings, manage schedules and approve everything" : w.approvalPolicy === "any_member" ? "Can run sessions and approve requests" : "Can run sessions and approve requests in sessions they drive"}</p>
+                </div>
+                {u.disabled && <Pill tone="amber">Disabled</Pill>}
+                <RolePill admin={admin} />
+              </li>
+            )
+          })}
+          {members.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">This group has no members.</li>}
+        </ul>
+        {w.ownerKind === "group" && activeAdmins(db, w.ownerId).length === 0 && (
+          <div className="mt-3">
+            <Callout tone="amber" title="No active Workspace Admin">
+              Scheduled runs are blocked and settings can't be changed until a System Admin makes someone a group admin.
+            </Callout>
+          </div>
+        )}
+      </Section>
+    </>
+  )
+}
+
+function Danger({ w, sys }: { w: Workspace; sys: boolean }) {
+  const db = useDb()
+  const me = useMe()
+  const navigate = useNavigate()
+  const [, run] = useBusy()
+  const can = sys || (w.ownerKind === "user" && w.ownerId === me.id)
+  return (
+    <>
+      <PageHeader title="Delete workspace" description="Permanently remove this workspace and everything in it." />
+      <div className="rounded-xl border border-destructive/40 bg-card p-4">
+        <p className="text-sm font-medium">Delete “{w.name}”</p>
+        <p className="mt-1 text-sm text-muted-foreground">Files, caches, uploads, session history, logs, schedules and settings are deleted. Active sessions are aborted. This cannot be undone.</p>
+        {!can && <p className="mt-2 text-[0.8125rem] text-muted-foreground">{w.ownerKind === "group" ? "Only a System Admin can delete a group workspace." : "Only the owner can delete a personal workspace."}</p>}
+        <Button
+          variant="destructive"
+          className="mt-3"
+          disabled={!can}
+          onClick={() =>
+            void run(async () => {
+              const outsider = !isMember(db, me, w)
+              if (await confirmDeleteWorkspace(w)) navigate(outsider ? "/settings/admin/workspaces" : "/")
+            })
+          }
+        >
+          <Trash2Icon /> Delete workspace
+        </Button>
+      </div>
+    </>
+  )
+}
+
+export function WorkspaceSection({ workspace: w, section }: { workspace: Workspace; section: string }) {
+  const db = useDb()
+  const me = useMe()
+  const admin = isWorkspaceAdmin(db, me, w)
+  const sys = isSysAdmin(me)
+  const body = (() => {
+    switch (section) {
+      case "general":
+        return <General w={w} admin={admin} />
+      case "resources":
+        return <Resources w={w} admin={admin} />
+      case "shared":
+        return <Shared w={w} admin={admin || sys} />
+      case "safety":
+        return <Safety w={w} admin={admin} />
+      case "budgets":
+        return <Budgets w={w} admin={admin} sys={sys} />
+      case "notifications":
+        return (
+          <>
+            <PageHeader title="Notifications" description="Send this workspace's events to a shared webhook, for example an on-call pager or a chat channel. Members also get their own notifications in the inbox." />
+            {admin ? (
+              <ChannelsManager ownerKind="workspace" ownerId={w.id} title="Workspace webhooks" description="New webhooks start with all events selected." />
+            ) : (
+              <Callout>Only Workspace Admins can see and change this workspace's webhooks. Your own notification channels are under Account → Notifications.</Callout>
+            )}
+          </>
+        )
+      case "members":
+        return <Members w={w} sys={sys} />
+      case "danger":
+        return <Danger w={w} sys={sys} />
+      default:
+        return null
+    }
+  })()
+  return (
+    <>
+      {!isMember(db, me, w) && (
+        <div className="mb-5">
+          <Callout title="You're viewing this workspace as a System Admin">You aren't a member, so you can't change its workspace-level settings. You can set its quota, daily ceiling and network rules in Admin → Workspaces, and delete it.</Callout>
+        </div>
+      )}
+      {body}
+    </>
+  )
+}

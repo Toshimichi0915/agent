@@ -1,0 +1,506 @@
+import { getConnInfo } from "@hono/node-server/conninfo"
+import { serveStatic } from "@hono/node-server/serve-static"
+import { zValidator } from "@hono/zod-validator"
+import { Hono, type Context } from "hono"
+import { deleteCookie, getCookie, setCookie } from "hono/cookie"
+import { HTTPException } from "hono/http-exception"
+import { streamSSE } from "hono/streaming"
+import ipaddr from "ipaddr.js"
+import { bodyLimit } from "hono/body-limit"
+import { closeSync, createReadStream, existsSync, fstatSync } from "node:fs"
+import { extname, join } from "node:path"
+import { Readable } from "node:stream"
+import type { z } from "zod"
+import * as schema from "../../shared/api.ts"
+import type { ApiErrorBody, DiskUsage, Platform, ResourceKind } from "../../shared/model.ts"
+import type { Ctx } from "../context.ts"
+import { accessibleWorkspace, requireSysAdmin } from "../core/acl.ts"
+import * as auth from "../core/auth.ts"
+import * as channels from "../core/channels.ts"
+import * as dofs from "../core/dofs.ts"
+import * as integrations from "../core/integrations.ts"
+import * as loginVms from "../core/loginvm.ts"
+import { syncNow } from "../core/sync.ts"
+import * as triggers from "../core/triggers.ts"
+import { workspaceUsage } from "../core/disk.ts"
+import * as egress from "../core/egress.ts"
+import * as files from "../core/files.ts"
+import * as groups from "../core/groups.ts"
+import { gitInspect } from "../core/inspect.ts"
+import { markNotificationsRead } from "../core/notify.ts"
+import * as resources from "../core/resources.ts"
+import * as uploads from "../core/uploads.ts"
+import * as users from "../core/users.ts"
+import * as workspaces from "../core/workspaces.ts"
+import type { UserRow } from "../db/rows.ts"
+import * as sessions from "../engine/actions.ts"
+import { decideApproval } from "../engine/approvals.ts"
+import * as schedules from "../engine/schedules.ts"
+import { sessionDetail } from "../engine/views.ts"
+import { ApiError, forbidden, invalid, notFound, unauthorized } from "../errors.ts"
+import { setProvider } from "../llm/index.ts"
+import type { Stream } from "../runtime.ts"
+import { buildSnapshot } from "./snapshot.ts"
+
+type Env = { Variables: { user: UserRow; sessionHash: string } }
+type C = Context<Env>
+
+export function contentSecurityPolicy(baseUrl: string): string {
+  const url = new URL(baseUrl)
+  const ws = `${url.protocol === "https:" ? "wss" : "ws"}://${url.host}`
+  return `default-src 'self'; connect-src 'self' ${ws}; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'`
+}
+
+function describeDevice(userAgent = ""): string {
+  const browser = /Edg\//.test(userAgent) ? "Edge" : /Firefox\//.test(userAgent) ? "Firefox" : /Chrome\//.test(userAgent) ? "Chrome" : /Safari\//.test(userAgent) ? "Safari" : ""
+  const os = /Android/.test(userAgent) ? "Android" : /iPhone|iPad/.test(userAgent) ? "iOS" : /Mac OS X/.test(userAgent) ? "macOS" : /Windows/.test(userAgent) ? "Windows" : /Linux/.test(userAgent) ? "Linux" : ""
+  return browser && os ? `${browser} on ${os}` : browser || os || userAgent.slice(0, 64) || "Unknown device"
+}
+
+const INLINE_IMAGES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" }
+const VIEW_MAX_BYTES = 1024 * 1024
+const UNTRUSTED_CSP = "sandbox; default-src 'none'"
+
+function sendFile(c: C, fd: number, opts: { type: string; attachment?: string; maxBytes?: number }): Response {
+  const { size } = fstatSync(fd)
+  const length = Math.min(size, opts.maxBytes ?? size)
+  c.header("Content-Type", opts.type)
+  c.header("Content-Length", String(length))
+  c.header("Content-Security-Policy", UNTRUSTED_CSP)
+  if (length < size) c.header("X-Hortus-Truncated", "1")
+  if (opts.attachment !== undefined) c.header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(opts.attachment)}`)
+  if (length === 0 || c.req.method === "HEAD") {
+    closeSync(fd)
+    return c.body(null)
+  }
+  const whole = async function* () {
+    let sent = 0
+    for await (const chunk of createReadStream("", { fd, start: 0, end: length - 1, autoClose: true })) {
+      sent += (chunk as Buffer).length
+      yield chunk as Buffer
+    }
+    if (sent < length) throw new Error("the file became shorter while it was being sent")
+  }
+  return c.body(Readable.toWeb(Readable.from(whole())) as ReadableStream)
+}
+
+const LARGE_BODY_ROUTE = /^\/api\/(dofs\/[^/]+\/documents|workspaces\/[^/]+\/uploads)$/
+
+const body = <T extends z.ZodType>(s: T) => {
+  const validate = zValidator("json", s, (result) => {
+    if (result.success) return
+    const issue = result.error.issues[0]
+    throw invalid(!issue ? "Invalid request." : issue.code === "custom" ? issue.message : `${issue.path.join(".") || "request"}: ${issue.message}`)
+  })
+  return ((c, next) => {
+    if (!/^application\/([\w.-]+\+)?json\b/i.test(c.req.header("content-type") ?? "")) throw new ApiError(415, "not_json", "Send the request body as JSON (Content-Type: application/json).")
+    return validate(c, next)
+  }) as typeof validate
+}
+
+export function createApp(ctx: Ctx, webDist?: string) {
+  const app = new Hono<Env>()
+  const base = () => new URL(ctx.config.console.base_url)
+  const cookieName = () => auth.sessionCookieName(ctx)
+
+  let proxyWarned = false
+  function clientMeta(c: C): auth.ClientMeta {
+    const { listen, tls, trust_proxy } = ctx.config.console
+    const host = listen.slice(0, listen.lastIndexOf(":")).replace(/^\[|\]$/g, "")
+    const loopback = host === "localhost" || (ipaddr.isValid(host) && ipaddr.process(host).range() === "loopback")
+    let address = "unknown"
+    try {
+      address = getConnInfo(c).remote.address ?? address
+    } catch {
+      /* no socket (in-process request) */
+    }
+    const forwarded = c.req.header("x-forwarded-for")?.split(",").pop()?.trim()
+    const local = ipaddr.isValid(address) && ipaddr.process(address).range() === "loopback"
+    if (trust_proxy && !tls && loopback) {
+      if (forwarded && ipaddr.isValid(forwarded)) address = forwarded
+    } else if (forwarded && !proxyWarned && (trust_proxy || local)) {
+      proxyWarned = true
+      const why = trust_proxy
+        ? `console.trust_proxy is on but is being ignored, because ${tls ? "hortusd serves TLS itself" : "console.listen is not a loopback address"} (a proxy is only trusted on this machine, in front of plain HTTP)`
+        : "console.trust_proxy is off (set it to true in hortusd.json)"
+      console.warn(`hortusd: requests arrive through a reverse proxy, but ${why}, so every visitor shares one address for sign-in limits.`)
+    }
+    return { address, device: describeDevice(c.req.header("user-agent")) }
+  }
+
+  const setSessionCookie = (c: C, token: string) =>
+    setCookie(c, cookieName(), token, { httpOnly: true, secure: base().protocol === "https:", sameSite: "Lax", path: "/", maxAge: 30 * 24 * 3600 })
+  function startSession(c: C, token: string) {
+    setSessionCookie(c, token)
+    return c.json({ ok: true })
+  }
+
+  const endStreams = (sessionHash: string) => ctx.runtime.closeStreams((s) => s.sessionHash === sessionHash)
+
+  app.use(async (c, next) => {
+    await next()
+    if (!c.res.headers.has("Content-Security-Policy")) c.header("Content-Security-Policy", contentSecurityPolicy(ctx.config.console.base_url))
+    c.header("Referrer-Policy", "no-referrer")
+    c.header("X-Content-Type-Options", "nosniff")
+  })
+
+  app.onError((e, c) => {
+    if (e instanceof ApiError) {
+      return c.json<ApiErrorBody>({ error: { code: e.code, message: e.message, details: e.details } }, e.status as 400)
+    }
+    if (e instanceof HTTPException) {
+      return c.json<ApiErrorBody>({ error: { code: e.status === 400 ? "invalid" : "http_error", message: e.message || "The request could not be processed." } }, e.status)
+    }
+    console.error(e)
+    return c.json<ApiErrorBody>({ error: { code: "internal", message: "Something went wrong on the server." } }, 500)
+  })
+
+  const defaultLimit = bodyLimit({
+    maxSize: 1024 * 1024,
+    onError: () => {
+      throw new ApiError(413, "request_too_large", "That request is too large.")
+    },
+  })
+  app.use("/api/*", (c, next) => (LARGE_BODY_ROUTE.test(c.req.path) ? next() : defaultLimit(c, next)))
+
+  const pushLimit = bodyLimit({
+    maxSize: 48 * 1024 * 1024,
+    onError: () => {
+      throw new ApiError(413, "document_too_large", "That request is too large.")
+    },
+  })
+  app.use("/api/dofs/:id/documents", async (c, next) => {
+    dofs.dofForToken(ctx, c.req.param("id"), c.req.header("authorization"))
+    await next()
+  })
+  app.post("/api/dofs/:id/documents", pushLimit, body(schema.pushDocumentBody), (c) => {
+    const dof = dofs.dofForToken(ctx, c.req.param("id"), c.req.header("authorization"))
+    const doc = c.req.valid("json")
+    dofs.upsertDocument(ctx, dof, {
+      docId: doc.doc_id,
+      title: doc.title,
+      author: doc.author,
+      ts: doc.ts,
+      integrity: doc.integrity,
+      body: doc.body,
+      metadata: doc.metadata,
+      attachments: doc.attachments?.map((a) => ({ filename: a.filename, mimeType: a.mime_type, data: Buffer.from(a.content_base64, "base64") })),
+    })
+    return c.json({ ok: true })
+  })
+  app.delete("/api/dofs/:id/documents/:docId{.+}", (c) => {
+    const dof = dofs.dofForToken(ctx, c.req.param("id"), c.req.header("authorization"))
+    if (!dofs.deleteDocument(ctx, dof.id, c.req.param("docId").trim())) throw notFound("Document")
+    return c.json({ ok: true })
+  })
+
+  const hookLimit = bodyLimit({ maxSize: 1024 * 1024 })
+  const hook = (c: C, result: { status: 200 | 401; body: object; work?: Promise<unknown> }) => {
+    void result.work?.catch((error: Error) => console.error(`hortusd: chat trigger failed: ${error.message}`))
+    return c.json(result.body, result.status)
+  }
+  app.post("/api/hooks/slack", hookLimit, async (c) =>
+    hook(c, triggers.slackWebhook(ctx, await c.req.text(), { timestamp: c.req.header("x-slack-request-timestamp"), signature: c.req.header("x-slack-signature") })),
+  )
+  app.post("/api/hooks/github", hookLimit, async (c) =>
+    hook(c, triggers.githubWebhook(ctx, await c.req.text(), { event: c.req.header("x-github-event"), signature: c.req.header("x-hub-signature-256") })),
+  )
+
+  app.use("/api/*", async (c, next) => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+      const fetchSite = c.req.header("sec-fetch-site")
+      const host = c.req.header("host")
+      const origin = c.req.header("origin")
+      if (origin && origin !== base().origin && fetchSite === "same-origin") {
+        throw forbidden(`This Console was opened at ${origin}, but console.base_url is ${base().origin}. Open ${base().origin}, or change console.base_url in hortusd.json.`)
+      }
+      const crossSite = origin !== base().origin || (fetchSite !== undefined && fetchSite !== "same-origin") || c.req.header("x-hortus") !== "1"
+      if (crossSite) throw forbidden("Cross-site request blocked.")
+      if (host !== base().host) throw forbidden(`This request's Host (${host ?? "none"}) doesn't match console.base_url (${base().host}). If hortus is behind a reverse proxy, make it pass the original Host header.`)
+    }
+    c.header("Cache-Control", "no-store")
+    await next()
+  })
+
+  const currentSession = (c: C) => {
+    const token = getCookie(c, cookieName())
+    const session = token ? auth.authenticate(ctx, token) : undefined
+    if (session?.renewed) setSessionCookie(c, token!)
+    return session
+  }
+  app.get("/api/auth/state", (c) => c.json({ initialized: !!ctx.db.get("SELECT 1 FROM users"), authenticated: !!currentSession(c) }))
+  app.post("/api/auth/login", body(schema.loginBody), async (c) => startSession(c, await auth.login(ctx, { ...c.req.valid("json"), ...clientMeta(c) })))
+  app.post("/api/auth/enroll/passkey-options", body(schema.enrollOptionsBody), async (c) => c.json(await auth.enrollPasskeyOptions(ctx, { ...c.req.valid("json"), ...clientMeta(c) })))
+  app.post("/api/auth/enroll", body(schema.enrollBody), async (c) => startSession(c, await auth.enroll(ctx, { ...c.req.valid("json"), ...clientMeta(c) })))
+  app.post("/api/auth/passkey/options", async (c) => c.json(await auth.passkeyLoginOptions(ctx, clientMeta(c))))
+  app.post("/api/auth/passkey/login", body(schema.passkeyLoginBody), async (c) =>
+    startSession(c, await auth.passkeyLogin(ctx, { ...c.req.valid("json"), ...clientMeta(c) })),
+  )
+
+  app.use("/api/*", async (c, next) => {
+    const session = currentSession(c)
+    if (!session) throw unauthorized()
+    c.set("user", session.user)
+    c.set("sessionHash", session.sessionHash)
+    await next()
+  })
+
+  app.post("/api/auth/logout", (c) => {
+    auth.logout(ctx, c.var.sessionHash)
+    endStreams(c.var.sessionHash)
+    deleteCookie(c, cookieName(), { path: "/", secure: base().protocol === "https:" })
+    return c.json({ ok: true })
+  })
+
+  app.get("/api/snapshot", (c) => c.json(buildSnapshot(ctx, c.var.user, c.var.sessionHash)))
+
+  app.get("/api/events", (c) => {
+    if (c.req.method === "HEAD") return c.body(null)
+    const { user, sessionHash } = c.var
+    return streamSSE(c, (stream) => {
+      return new Promise<void>((resolve) => {
+        const ping = setInterval(() => void stream.writeSSE({ event: "ping", data: "" }), 25_000)
+        const end = () => {
+          clearInterval(ping)
+          ctx.runtime.streams.delete(entry)
+          resolve()
+        }
+        const entry: Stream = {
+          userId: user.id,
+          sessionHash,
+          send: (event, data) => void stream.writeSSE({ event, data: JSON.stringify(data) }),
+          close: end,
+        }
+        ctx.runtime.streams.add(entry)
+        stream.onAbort(end)
+        void stream.writeSSE({ event: "ready", data: "{}" })
+      })
+    })
+  })
+
+  app.put("/api/me/password", body(schema.passwordBody), async (c) => {
+    await auth.setPassword(ctx, c.var.user, { ...c.req.valid("json"), keepSessionHash: c.var.sessionHash })
+    ctx.runtime.closeStreams((s) => s.userId === c.var.user.id && s.sessionHash !== c.var.sessionHash)
+    return c.json({ ok: true })
+  })
+  app.delete("/api/me/password", body(schema.removePasswordBody), async (c) => {
+    await auth.removePassword(ctx, c.var.user, { ...c.req.valid("json"), sessionHash: c.var.sessionHash })
+    return c.json({ ok: true })
+  })
+  app.post("/api/me/passkeys/options", async (c) => c.json(await auth.passkeyRegistrationOptions(ctx, c.var.user, c.var.sessionHash)))
+  app.post("/api/me/passkeys", body(schema.addPasskeyBody), async (c) => {
+    await auth.addPasskey(ctx, c.var.user, { ...c.req.valid("json"), sessionHash: c.var.sessionHash })
+    return c.json({ ok: true })
+  })
+  app.patch("/api/me/passkeys/:id", body(schema.renamePasskeyBody), (c) => (auth.renamePasskey(ctx, c.var.user, c.req.param("id"), c.req.valid("json").device), c.json({ ok: true })))
+  app.delete("/api/me/passkeys/:id", (c) => (auth.removePasskey(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.delete("/api/me/console-sessions/:id", (c) => {
+    auth.revokeConsoleSession(ctx, c.var.user, c.req.param("id"))
+    return c.json({ ok: true })
+  })
+  app.post("/api/me/console-sessions/revoke-others", (c) => {
+    auth.revokeOtherConsoleSessions(ctx, c.var.user, c.var.sessionHash)
+    ctx.runtime.closeStreams((s) => s.userId === c.var.user.id && s.sessionHash !== c.var.sessionHash)
+    return c.json({ ok: true })
+  })
+  app.post("/api/notifications/read", body(schema.notificationsReadBody), (c) => (markNotificationsRead(ctx, c.var.user, c.req.valid("json")), c.json({ ok: true })))
+
+  app.patch("/api/users/:id", body(schema.userPatchBody), (c) => {
+    const patch = c.req.valid("json")
+    if (patch.role === undefined && patch.disabled === undefined) throw invalid("Nothing to change.")
+    ctx.db.tx(() => {
+      if (patch.role !== undefined) users.setUserRole(ctx, c.var.user, c.req.param("id"), patch.role)
+      if (patch.disabled !== undefined) users.setUserDisabled(ctx, c.var.user, c.req.param("id"), patch.disabled)
+    })
+    return c.json({ ok: true })
+  })
+  app.post("/api/users/:id/reset-password", async (c) => c.json({ password: await auth.resetPassword(ctx, c.var.user, c.req.param("id")) }))
+  app.put("/api/users/:id/external-ids/:platform", body(schema.externalIdBody), (c) => {
+    const platform = c.req.param("platform")
+    if (!["slack", "discord", "github"].includes(platform)) throw notFound("Platform")
+    users.setExternalId(ctx, c.var.user, c.req.param("id"), platform as Platform, c.req.valid("json").externalId)
+    return c.json({ ok: true })
+  })
+  app.post("/api/invites", body(schema.inviteBody), (c) => c.json(users.createInvite(ctx, c.var.user, c.req.valid("json"))))
+  app.delete("/api/invites/:id", (c) => (users.revokeInvite(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+
+  app.post("/api/groups", body(schema.groupBody), (c) => c.json({ id: groups.createGroup(ctx, c.var.user, c.req.valid("json").name) }))
+  app.patch("/api/groups/:id", body(schema.groupBody), (c) => (groups.renameGroup(ctx, c.var.user, c.req.param("id"), c.req.valid("json").name), c.json({ ok: true })))
+  app.delete("/api/groups/:id", (c) => (groups.deleteGroup(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.put("/api/groups/:id/members/:userId", body(schema.groupMemberBody), (c) => {
+    groups.setGroupMember(ctx, c.var.user, c.req.param("id"), c.req.param("userId"), c.req.valid("json").isAdmin)
+    return c.json({ ok: true })
+  })
+  app.delete("/api/groups/:id/members/:userId", (c) => (groups.removeGroupMember(ctx, c.var.user, c.req.param("id"), c.req.param("userId")), c.json({ ok: true })))
+
+  app.post("/api/workspaces", body(schema.workspaceBody), (c) => c.json({ id: workspaces.createWorkspace(ctx, c.var.user, c.req.valid("json")) }))
+  app.patch("/api/workspaces/:id", body(schema.workspacePatchBody), (c) => (workspaces.updateWorkspace(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.delete("/api/workspaces/:id", async (c) => (await workspaces.deleteWorkspace(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+
+  const subPath = (c: C, prefix: string) => {
+    const marker = `/${prefix}`
+    const raw = c.req.path.slice(c.req.path.indexOf(marker, "/api/workspaces/".length) + marker.length)
+    try {
+      return decodeURIComponent(raw)
+    } catch {
+      throw invalid("That path is not valid.")
+    }
+  }
+  app.get("/api/workspaces/:id/files/*", (c) => {
+    const opened = files.openWorkspacePath(ctx, c.var.user, c.req.param("id"), subPath(c, "files"))
+    if (opened.kind === "dir") return c.json(opened.listing)
+    return sendFile(c, opened.fd, { type: INLINE_IMAGES[extname(opened.name).toLowerCase()] ?? "text/plain; charset=utf-8", maxBytes: VIEW_MAX_BYTES })
+  })
+  app.get("/api/workspaces/:id/download/*", (c) => {
+    const opened = files.openWorkspacePath(ctx, c.var.user, c.req.param("id"), subPath(c, "download"))
+    if (opened.kind === "dir") throw invalid("Folders can't be downloaded. Pick a file.")
+    return sendFile(c, opened.fd, { type: "application/octet-stream", attachment: opened.name })
+  })
+  app.delete("/api/workspaces/:id/files/*", async (c) => (await files.deleteWorkspacePath(ctx, c.var.user, c.req.param("id"), subPath(c, "files")), c.json({ ok: true })))
+  app.post("/api/workspaces/:id/cache/clear", async (c) => (await files.clearCache(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.get("/api/workspaces/:id/usage", async (c) => {
+    const w = accessibleWorkspace(ctx, c.var.user, c.req.param("id"))
+    return c.json<DiskUsage>({ ...(await workspaceUsage(ctx, w)), quotaBytes: w.quota_mb * 1024 * 1024 })
+  })
+  for (const kind of ["status", "diff"] as const) {
+    app.get(`/api/workspaces/:id/git/${kind}`, async (c) => c.json(await gitInspect(ctx, c.var.user, c.req.param("id"), c.req.query("repo") ?? ".", kind)))
+  }
+
+  app.post(
+    "/api/workspaces/:id/uploads",
+    (c, next) =>
+      bodyLimit({
+        maxSize: ctx.config.workspaces.max_upload_mb * 1024 * 1024 + 64 * 1024,
+        onError: () => {
+          throw new ApiError(413, "upload_too_large", `Files can be up to ${ctx.config.workspaces.max_upload_mb} MB.`)
+        },
+      })(c, next),
+    async (c) => {
+      accessibleWorkspace(ctx, c.var.user, c.req.param("id"))
+      const file = (await c.req.parseBody()).file
+      if (!(file instanceof File)) throw invalid("Attach a file in the \"file\" field.")
+      const data = Buffer.from(await file.arrayBuffer())
+      return c.json({ id: await uploads.createUpload(ctx, c.var.user, c.req.param("id"), { filename: file.name, mimeType: file.type, data }) })
+    },
+  )
+  app.get("/api/workspaces/:id/uploads/:uploadId", (c) => {
+    const { fd, row } = uploads.openUpload(ctx, c.var.user, c.req.param("id"), c.req.param("uploadId"))
+    return sendFile(c, fd, { type: "application/octet-stream", attachment: row.filename })
+  })
+  app.delete("/api/workspaces/:id/uploads/:uploadId", (c) => {
+    uploads.deleteUpload(ctx, c.var.user, c.req.param("id"), c.req.param("uploadId"))
+    return c.json({ ok: true })
+  })
+
+  app.post("/api/workspaces/:id/sessions", body(schema.createSessionBody), async (c) => c.json({ id: await sessions.startSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }))
+  app.get("/api/sessions/:id", (c) => c.json(sessionDetail(ctx, c.var.user, c.req.param("id"), Number(c.req.query("after") ?? 0))))
+  app.patch("/api/sessions/:id", body(schema.sessionPatchBody), (c) => (sessions.renameSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json").title), c.json({ ok: true })))
+  app.post("/api/sessions/:id/messages", body(schema.messageBody), async (c) => (await sessions.postMessage(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.post("/api/sessions/:id/interrupt", (c) => (sessions.interruptSession(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/sessions/:id/close", (c) => (sessions.closeSession(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/sessions/:id/abort", (c) => (sessions.abortByUser(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/sessions/:id/compact", async (c) => (await sessions.compactByUser(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/sessions/:id/enter-execution", body(schema.enterExecutionBody), async (c) => {
+    await sessions.enterExecution(ctx, c.var.user, c.req.param("id"), c.req.valid("json"))
+    return c.json({ ok: true })
+  })
+  app.post("/api/sessions/:id/credentials", body(schema.addSessionCredentialBody), (c) => {
+    sessions.addCredential(ctx, c.var.user, c.req.param("id"), c.req.valid("json").credentialId)
+    return c.json({ ok: true })
+  })
+  app.post("/api/sessions/:id/mcp-servers", body(schema.addSessionMcpServerBody), (c) => {
+    sessions.addMcpServer(ctx, c.var.user, c.req.param("id"), c.req.valid("json").mcpServerId)
+    return c.json({ ok: true })
+  })
+  app.post("/api/sessions/:id/rollback", (c) => (sessions.rollbackByUser(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/sessions/:id/extend", body(schema.extendSessionBody), (c) => (sessions.extendSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.post("/api/sessions/:id/follow-up", (c) => c.json({ id: sessions.followUp(ctx, c.var.user, c.req.param("id")) }))
+  app.post("/api/workspaces/:id/schedules", body(schema.scheduleBody), (c) => c.json({ id: schedules.createSchedule(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }))
+  app.put("/api/workspaces/:id/schedules/:sid", body(schema.scheduleUpdateBody), (c) => (schedules.updateSchedule(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.valid("json")), c.json({ ok: true })))
+  app.delete("/api/workspaces/:id/schedules/:sid", (c) => (schedules.deleteSchedule(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.query("abort_active") === "true"), c.json({ ok: true })))
+  app.get("/api/sessions/:id/blobs/:blobId", (c) => {
+    const blob = sessions.openBlob(ctx, c.var.user, c.req.param("id"), c.req.param("blobId"))
+    return sendFile(c, blob.fd, { type: blob.type })
+  })
+  app.post("/api/approvals/:id/decide", body(schema.decideApprovalBody), async (c) => {
+    await decideApproval(ctx, c.var.user, c.req.param("id"), c.req.valid("json"))
+    return c.json({ ok: true })
+  })
+
+  app.put("/api/admin/network", body(schema.networkBody), (c) => (egress.updateNetwork(ctx, c.var.user, c.req.valid("json")), c.json({ ok: true })))
+  app.put("/api/admin/limits", body(schema.adminLimitsBody), (c) => (egress.updateGlobalDailyUsd(ctx, c.var.user, c.req.valid("json").globalDailyUsd), c.json({ ok: true })))
+  app.put("/api/admin/paused", body(schema.pausedBody), (c) => (egress.setPaused(ctx, c.var.user, c.req.valid("json").paused), c.json({ ok: true })))
+  app.put("/api/admin/providers/:name", body(schema.providerBody), (c) => {
+    requireSysAdmin(ctx, c.var.user)
+    setProvider(ctx, c.req.param("name"), c.req.valid("json"))
+    return c.json({ ok: true })
+  })
+
+  app.post("/api/integrations", body(schema.createIntegrationBody), (c) => c.json({ id: integrations.createIntegration(ctx, c.var.user, c.req.valid("json")) }))
+  app.put("/api/integrations/:id", body(schema.integrationBody), (c) => (integrations.updateIntegration(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.delete("/api/integrations/:id", (c) => (integrations.deleteIntegration(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/dofs", body(schema.createDofBody), (c) => c.json(dofs.createDof(ctx, c.var.user, c.req.valid("json"))))
+  app.put("/api/dofs/:id", body(schema.dofBody), (c) => (dofs.updateDof(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.delete("/api/dofs/:id", (c) => (dofs.deleteDof(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/dofs/:id/token", (c) => c.json({ token: dofs.rotateDofToken(ctx, c.var.user, c.req.param("id")) }))
+  app.post("/api/dofs/:id/sync", async (c) => (await syncNow(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/trigger-channels", body(schema.triggerChannelBody), (c) => c.json({ id: triggers.createTrigger(ctx, c.var.user, c.req.valid("json")) }))
+  app.put("/api/trigger-channels/:id", body(schema.triggerChannelBody), (c) => (triggers.updateTrigger(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.delete("/api/trigger-channels/:id", (c) => (triggers.deleteTrigger(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/notification-channels", body(schema.createNotificationChannelBody), (c) => c.json({ id: channels.createChannel(ctx, c.var.user, c.req.valid("json")) }))
+  app.put("/api/notification-channels/:id", body(schema.notificationChannelBody), (c) => (channels.updateChannel(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.delete("/api/notification-channels/:id", (c) => (channels.deleteChannel(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/notification-channels/:id/test", async (c) => (await channels.testChannel(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+
+  const resourceKind = (c: C): ResourceKind => {
+    const kind = c.req.param("kind")
+    if (kind !== "dof" && kind !== "credential" && kind !== "mcp_server") throw notFound("Resource kind")
+    return kind
+  }
+  app.put("/api/workspaces/:id/resources/:kind/:rid", (c) => {
+    resources.setResourceEnabled(ctx, c.var.user, c.req.param("id"), resourceKind(c), c.req.param("rid"), true)
+    return c.json({ ok: true })
+  })
+  app.delete("/api/workspaces/:id/resources/:kind/:rid", (c) => {
+    resources.setResourceEnabled(ctx, c.var.user, c.req.param("id"), resourceKind(c), c.req.param("rid"), false)
+    return c.json({ ok: true })
+  })
+
+  const minimal = <T extends { storageState?: resources.StorageState; targetDomains: string[] }>(input: T): T =>
+    input.storageState ? { ...input, storageState: resources.minimalState(input.storageState, input.targetDomains) } : input
+  app.post("/api/credentials", body(schema.createCredentialBody), (c) => c.json({ id: resources.createCredential(ctx, c.var.user, minimal(c.req.valid("json"))) }))
+  app.put("/api/credentials/:id", body(schema.credentialBody), (c) => (resources.updateCredential(ctx, c.var.user, c.req.param("id"), minimal(c.req.valid("json"))), c.json({ ok: true })))
+  app.delete("/api/credentials/:id", (c) => (resources.deleteScoped(ctx, c.var.user, "credential", c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/mcp-servers", body(schema.createMcpServerBody), (c) => c.json({ id: resources.createMcpServer(ctx, c.var.user, c.req.valid("json")) }))
+  app.put("/api/mcp-servers/:id", body(schema.mcpServerBody), (c) => (resources.updateMcpServer(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.delete("/api/mcp-servers/:id", (c) => (resources.deleteScoped(ctx, c.var.user, "mcp_server", c.req.param("id")), c.json({ ok: true })))
+
+  app.post("/api/login-vms", body(schema.loginVmBody), async (c) => {
+    const { startUrl, ...target } = c.req.valid("json")
+    const vm = loginVms.startLoginVm(ctx, c.var.user, target, () => loginVms.bootLoginVm(ctx, target, startUrl))
+    await vm.guest
+    return c.json({ id: vm.id, expiresAt: new Date(vm.expiresAt).toISOString() })
+  })
+  app.post("/api/login-vms/:id/ticket", (c) => c.json({ ticket: loginVms.issueLoginVmTicket(ctx, c.var.user, c.req.param("id"), c.var.sessionHash) }))
+  app.post("/api/login-vms/:id/preview", body(schema.loginVmPreviewBody), async (c) =>
+    c.json(await loginVms.previewLoginVm(ctx, c.var.user, c.req.param("id"), c.req.valid("json").targetDomains)),
+  )
+  app.post("/api/login-vms/:id/save", body(schema.loginVmSaveBody), async (c) => c.json({ credentialId: await loginVms.saveLoginVm(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }))
+  app.delete("/api/login-vms/:id", (c) => (loginVms.closeLoginVm(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+
+  app.all("/api/*", () => {
+    throw notFound("That endpoint")
+  })
+
+  if (webDist && existsSync(join(webDist, "index.html"))) {
+    app.use("*", async (c, next) => {
+      await next()
+      c.header("Cache-Control", c.req.path.startsWith("/assets/") && c.res.ok ? "public, max-age=31536000, immutable" : "no-cache")
+    })
+    app.use("*", serveStatic({ root: webDist }))
+    app.get("/assets/*", (c) => c.notFound())
+    app.get("*", serveStatic({ root: webDist, path: "index.html" }))
+  }
+
+  return app
+}

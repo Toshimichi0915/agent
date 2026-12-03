@@ -1,0 +1,369 @@
+-- Auth & Tenancy
+CREATE TABLE users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT,               -- Argon2id (nullable if passkey-only)
+  role TEXT NOT NULL CHECK (role IN ('system_admin', 'member')),
+  disabled INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL
+);
+CREATE TABLE passkeys (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  public_key TEXT NOT NULL,
+  counter INTEGER NOT NULL,
+  device TEXT,
+  created TEXT NOT NULL,
+  last_use TEXT
+);
+CREATE TABLE enroll_codes (
+  code_hash TEXT PRIMARY KEY,       -- SHA-256 hex (never store plaintext)
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('system_admin', 'member')),
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE TABLE console_sessions (
+  hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device TEXT,
+  address TEXT,
+  created TEXT NOT NULL,
+  last_seen TEXT NOT NULL
+);
+-- 1-to-1 per-platform mapping (paired with integrations UNIQUE(platform))
+CREATE TABLE user_external_ids (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  platform TEXT NOT NULL CHECK (platform IN ('slack', 'discord', 'github')),
+  external_id TEXT NOT NULL,
+  PRIMARY KEY (platform, external_id),
+  UNIQUE (user_id, platform)
+);
+CREATE TABLE groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  created TEXT NOT NULL
+);
+CREATE TABLE group_members (
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (group_id, user_id)
+);
+
+-- Encrypted Providers, Integrations & Unified ACLs (AES-256-GCM via ~/.hortus/master.key)
+-- llm_providers includes web search keys under 'search:<provider>' (e.g., 'anthropic', 'search:brave')
+CREATE TABLE llm_providers (
+  name TEXT PRIMARY KEY,
+  encrypted_config BLOB NOT NULL,
+  updated TEXT NOT NULL
+);
+-- At most 1 integration per platform (1 Slack workspace, 1 Discord bot, 1 GitHub App)
+CREATE TABLE integrations (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  platform TEXT NOT NULL CHECK (platform IN ('slack', 'discord', 'github')),
+  encrypted_config BLOB NOT NULL,
+  created TEXT NOT NULL,
+  updated TEXT NOT NULL,
+  UNIQUE(platform)
+);
+-- Single-resource deletion atomically removes polymorphic resource_acls & workspace_resources rows
+CREATE TABLE resource_acls (
+  resource_kind TEXT NOT NULL CHECK (resource_kind IN ('dof', 'trigger_channel', 'credential', 'mcp_server')),
+  resource_id TEXT NOT NULL,
+  principal_kind TEXT NOT NULL CHECK (principal_kind IN ('user', 'group')),
+  principal_id TEXT NOT NULL,
+  PRIMARY KEY (resource_kind, resource_id, principal_kind, principal_id)
+);
+
+-- Workspaces & Flat Uploads
+CREATE TABLE workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  owner_kind TEXT NOT NULL CHECK (owner_kind IN ('user', 'group')),
+  owner_id TEXT NOT NULL,
+  fs_path TEXT NOT NULL UNIQUE,
+  quota_mb INTEGER NOT NULL DEFAULT 10240 CHECK (quota_mb > 0), -- System Admin ceiling
+  egress_allow_cidrs TEXT NOT NULL DEFAULT '[]', -- System Admin only: [{ "cidr": "...", "ports"?: [...] }]
+  always_enable_gate_c INTEGER NOT NULL DEFAULT 0,
+  approval_policy TEXT NOT NULL DEFAULT 'actor_or_admin' CHECK (approval_policy IN ('actor_or_admin', 'any_member')),
+  max_daily_usd REAL NOT NULL DEFAULT 20 CHECK (max_daily_usd > 0), -- System Admin ceiling
+  daily_usd REAL NOT NULL DEFAULT 20,      -- Workspace Admin adjusts freely (<= max_daily_usd)
+  default_session_usd REAL,                -- Optional Workspace Admin per-session default (<= daily_usd)
+  default_max_turns INTEGER,               -- Optional Workspace Admin per-session default
+  config_invalid INTEGER NOT NULL DEFAULT 0,
+  config_invalid_reason TEXT,
+  created TEXT NOT NULL,
+  CHECK (daily_usd > 0 AND daily_usd <= max_daily_usd),
+  CHECK (default_session_usd IS NULL OR (default_session_usd > 0 AND default_session_usd <= daily_usd)),
+  CHECK (default_max_turns IS NULL OR default_max_turns > 0),
+  UNIQUE(owner_kind, owner_id, name)
+);
+CREATE TABLE workspace_uploads (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  uploaded_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  filename TEXT NOT NULL,
+  stored_name TEXT NOT NULL,        -- '<id>_<sanitized_filename>'
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  pi_flagged INTEGER NOT NULL DEFAULT 0,
+  vision_type TEXT,                 -- sniffed image type when the bytes can be shown to the model, else NULL
+  created TEXT NOT NULL,
+  UNIQUE(workspace_id, stored_name)
+);
+
+-- DOFs, External-Content FTS5 & Trigger Channels
+-- Pinned workspace_logs DOF uses name = 'workspace-logs:' || owner_workspace_id; write-time check ensures synced dofs.kind matches integrations.platform
+CREATE TABLE dofs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('slack','discord','github','push','workspace_logs')),
+  owner_workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+  integration_id TEXT REFERENCES integrations(id) ON DELETE RESTRICT,
+  confidentiality TEXT NOT NULL CHECK (confidentiality IN ('PUBLIC', 'PRIVATE')),
+  integrity TEXT NOT NULL CHECK (integrity IN ('CLEAN', 'TAINTED')),
+  source_config TEXT NOT NULL DEFAULT '{}',
+  ingest_token_hash TEXT,           -- SHA-256 hex bearer token for kind='push'
+  cursor TEXT,
+  last_sync TEXT,
+  created TEXT NOT NULL,
+  CHECK ((kind = 'workspace_logs') = (owner_workspace_id IS NOT NULL)),
+  CHECK ((kind IN ('slack', 'discord', 'github')) = (integration_id IS NOT NULL)),
+  CHECK ((kind = 'push') = (ingest_token_hash IS NOT NULL))
+);
+CREATE UNIQUE INDEX dofs_workspace_logs_unique ON dofs(owner_workspace_id) WHERE owner_workspace_id IS NOT NULL;
+-- Upserts MUST use INSERT ... ON CONFLICT(dof_id, doc_id) DO UPDATE (never INSERT OR REPLACE, which cascade-deletes dof_attachments and desyncs FTS5 under default recursive_triggers=OFF)
+CREATE TABLE dof_documents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  dof_id TEXT NOT NULL REFERENCES dofs(id) ON DELETE CASCADE,
+  doc_id TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT '',
+  ts TEXT NOT NULL DEFAULT '',
+  integrity TEXT NOT NULL CHECK (integrity IN ('CLEAN', 'TAINTED')),
+  body TEXT NOT NULL,
+  metadata TEXT NOT NULL DEFAULT '{}',
+  updated TEXT NOT NULL,
+  UNIQUE(dof_id, doc_id)
+);
+CREATE VIRTUAL TABLE dof_search_fts USING fts5(title, author, body, content='dof_documents', content_rowid='id', tokenize='trigram');
+CREATE TRIGGER dof_documents_ai AFTER INSERT ON dof_documents BEGIN
+  INSERT INTO dof_search_fts(rowid, title, author, body) VALUES (new.id, new.title, new.author, new.body);
+END;
+CREATE TRIGGER dof_documents_ad AFTER DELETE ON dof_documents BEGIN
+  INSERT INTO dof_search_fts(dof_search_fts, rowid, title, author, body) VALUES ('delete', old.id, old.title, old.author, old.body);
+END;
+CREATE TRIGGER dof_documents_au AFTER UPDATE OF title, author, body ON dof_documents BEGIN
+  INSERT INTO dof_search_fts(dof_search_fts, rowid, title, author, body) VALUES ('delete', old.id, old.title, old.author, old.body);
+  INSERT INTO dof_search_fts(rowid, title, author, body) VALUES (new.id, new.title, new.author, new.body);
+END;
+CREATE TABLE dof_attachments (
+  id TEXT PRIMARY KEY,
+  dof_id TEXT NOT NULL,
+  doc_id TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  blob_path TEXT NOT NULL,
+  created TEXT NOT NULL,
+  FOREIGN KEY (dof_id, doc_id) REFERENCES dof_documents(dof_id, doc_id) ON DELETE CASCADE
+);
+-- Trigger Channel binding (workspace_id) is System Admin only (max 1 workspace per channel, BLP-checked); write-time check ensures trigger_channels.platform equals its referenced integrations.platform
+CREATE TABLE trigger_channels (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  integration_id TEXT NOT NULL REFERENCES integrations(id) ON DELETE RESTRICT,
+  platform TEXT NOT NULL CHECK (platform IN ('slack', 'discord', 'github')),
+  external_channel_id TEXT NOT NULL,
+  confidentiality TEXT NOT NULL CHECK (confidentiality IN ('PUBLIC', 'PRIVATE')),
+  integrity TEXT NOT NULL CHECK (integrity IN ('CLEAN', 'TAINTED')),
+  trigger_mode TEXT NOT NULL DEFAULT 'mention' CHECK (trigger_mode IN ('mention', 'dm', 'all')),
+  workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+  created TEXT NOT NULL,
+  UNIQUE(platform, external_channel_id)
+);
+-- Signed GitHub webhook bodies already handled; a row lives for the replay window after the event's own timestamp (expires = epoch ms)
+CREATE TABLE github_deliveries (
+  signature TEXT PRIMARY KEY,
+  expires INTEGER NOT NULL
+);
+
+-- Credentials, Host-Executed Remote-HTTP MCP Servers & Workspace Resource Links
+-- Edit/refresh/delete of PRIVATE entries authorized strictly by live scope (independent of created_by_user_id); 'global'/PUBLIC/non-administered-ACL entries require System Admin
+-- env keys validated against [A-Za-z_][A-Za-z0-9_]* (stored at /run/hortus-secrets/env/<credential_id>.json); storage_state at /run/hortus-secrets/storage/<credential_id>.json
+CREATE TABLE credentials (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL CHECK (scope = 'global' OR scope GLOB 'group:?*' OR scope GLOB 'user:?*'), -- 'global' | 'group:<id>' | 'user:<id>'
+  name TEXT NOT NULL CHECK (length(name) > 0 AND name NOT GLOB '*[^a-zA-Z0-9_-]*'),
+  created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('env', 'storage_state')),
+  description TEXT NOT NULL DEFAULT '',
+  confidentiality TEXT NOT NULL CHECK (confidentiality IN ('PUBLIC', 'PRIVATE')),
+  target_domains TEXT NOT NULL DEFAULT '[]', -- suffix-matched Login VM export filter
+  encrypted_blob BLOB NOT NULL,     -- AES-256-GCM: env = [{key,value,secret}], storage_state = Playwright JSON
+  created TEXT NOT NULL,
+  updated TEXT NOT NULL,
+  UNIQUE(scope, name)
+);
+-- encrypted_headers: AES-256-GCM [{ "name", "value", "secret": true }] (CR/LF rejected; never enters VM tmpfs)
+CREATE TABLE mcp_servers (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL CHECK (scope = 'global' OR scope GLOB 'group:?*' OR scope GLOB 'user:?*'), -- 'global' | 'group:<id>' | 'user:<id>'
+  name TEXT NOT NULL CHECK (length(name) > 0 AND name NOT GLOB '*[^a-zA-Z0-9_-]*' AND instr(name, '__') = 0),
+  created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  url TEXT NOT NULL CHECK (url GLOB 'http://?*' OR url GLOB 'https://?*'), -- scheme normalized lowercase at write-time
+  encrypted_headers BLOB NOT NULL,  -- AES-256-GCM ('[]' if none)
+  confidentiality TEXT NOT NULL CHECK (confidentiality IN ('PUBLIC', 'PRIVATE')),
+  integrity TEXT NOT NULL DEFAULT 'TAINTED' CHECK (integrity IN ('CLEAN', 'TAINTED')),
+  description TEXT NOT NULL DEFAULT '',
+  created TEXT NOT NULL,
+  updated TEXT NOT NULL,
+  UNIQUE(scope, name)
+);
+CREATE TABLE workspace_resources (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  resource_kind TEXT NOT NULL CHECK (resource_kind IN ('dof', 'credential', 'mcp_server')),
+  resource_id TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, resource_kind, resource_id)
+);
+
+-- Schedules, Sessions, Events, Accesses & Approvals
+CREATE TABLE schedules (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL, -- Console creator or decided_by_user_id on schedule_register approval
+  name TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('plan', 'execution')),
+  prompt TEXT NOT NULL CHECK (length(trim(prompt, char(9, 10, 13, 32))) > 0), -- non-blank, <= 32 KB
+  credential_ids TEXT NOT NULL DEFAULT '[]',
+  mcp_server_ids TEXT NOT NULL DEFAULT '[]',
+  rrule TEXT NOT NULL,
+  dtstart TEXT NOT NULL,
+  tzid TEXT NOT NULL,
+  max_runtime_min INTEGER NOT NULL DEFAULT 30 CHECK (max_runtime_min > 0),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  active_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+  next_fire_at TEXT NOT NULL,
+  last_fire_at TEXT,
+  last_skip_at TEXT,
+  last_skip_reason TEXT,
+  created TEXT NOT NULL,
+  CHECK (mode != 'plan' OR (credential_ids = '[]' AND mcp_server_ids = '[]'))
+);
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  initiator_user_id TEXT REFERENCES users(id) ON DELETE SET NULL, -- NULL when is_scheduled = 1
+  current_actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL, -- updated on Console turns, waiting-only Trigger replies, Enter Execution & Console waiting actions; NULL when is_scheduled = 1
+  trigger_channel_id TEXT REFERENCES trigger_channels(id) ON DELETE SET NULL,
+  trigger_thread_ref TEXT,
+  schedule_id TEXT REFERENCES schedules(id) ON DELETE SET NULL,
+  is_scheduled INTEGER NOT NULL DEFAULT 0 CHECK (is_scheduled IN (0, 1)), -- immutable scheduled flag
+  schedule_prompt TEXT,             -- immutable non-blank snapshot of schedules.prompt when is_scheduled = 1 (seeds turn 1; survives schedule edits/ON DELETE SET NULL)
+  entry_mode TEXT NOT NULL CHECK (entry_mode IN ('plan', 'direct_execution')),
+  mode TEXT NOT NULL CHECK (mode IN ('plan', 'execution')),
+  status TEXT NOT NULL CHECK (status IN ('queued', 'running', 'awaiting_approval', 'classifier_halted', 'waiting', 'done', 'failed', 'aborted')),
+  title TEXT NOT NULL,
+  workspace_read INTEGER NOT NULL DEFAULT 0,
+  approved_plan_md TEXT,
+  approved_credential_ids TEXT NOT NULL DEFAULT '[]',
+  approved_mcp_server_ids TEXT NOT NULL DEFAULT '[]',
+  classifier_consecutive_denies INTEGER NOT NULL DEFAULT 0,
+  classifier_total_denies INTEGER NOT NULL DEFAULT 0,
+  classifier_deny_cap INTEGER NOT NULL DEFAULT 20,
+  scrub_sources TEXT NOT NULL DEFAULT '[]',
+  budget_usd REAL NOT NULL DEFAULT 5,
+  usage_usd REAL NOT NULL DEFAULT 0,
+  turns INTEGER NOT NULL DEFAULT 0,
+  max_turns INTEGER NOT NULL DEFAULT 50,
+  max_runtime_min INTEGER,          -- NULL resolves per current mode when is_scheduled = 0; copied from schedules.max_runtime_min when is_scheduled = 1
+  active_runtime_s INTEGER NOT NULL DEFAULT 0 CHECK (active_runtime_s >= 0), -- accumulated across active running spans (preserves scheduled total active runtime across awaiting_approval & daemon restarts)
+  error TEXT,                       -- e.g., 'quota_exceeded', 'host_disk_low', 'credential_revoked', 'resource_revoked', 'user_disabled', 'access_revoked', 'schedule_unauthorized', 'schedule_deleted', 'daemon_restarted', 'classifier_halted', 'secret_sync_failed'
+  created TEXT NOT NULL,
+  updated TEXT NOT NULL,
+  closed TEXT,
+  CHECK (schedule_id IS NULL OR is_scheduled = 1),
+  CHECK (is_scheduled = 0 OR (schedule_prompt IS NOT NULL AND length(trim(schedule_prompt, char(9, 10, 13, 32))) > 0)),
+  CHECK (schedule_prompt IS NULL OR is_scheduled = 1),
+  CHECK (is_scheduled = 0 OR (initiator_user_id IS NULL AND current_actor_user_id IS NULL AND status NOT IN ('waiting', 'classifier_halted')))
+);
+CREATE INDEX sessions_thread ON sessions(trigger_channel_id, trigger_thread_ref);
+-- Scrubbed transcript (64 KB tool-result cap), context_compaction checkpoints, classifier decisions, mode transitions & per-event cost (screenshots stored by blob_id)
+CREATE TABLE session_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  seq INTEGER NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('plan', 'execution')),
+  kind TEXT NOT NULL CHECK (kind IN ('user_msg', 'trigger_msg', 'assistant_msg', 'tool_call', 'tool_result', 'classifier_decision', 'mode_transition', 'system_notice', 'context_compaction')),
+  payload TEXT NOT NULL,            -- JSON (monotonic secret-scrubbed; 64 KB head+tail cap on all text tool_result; 'trigger_msg' carries source_channel_id, confidentiality, integrity; 'mode_transition' marks phase-reset [submit_plan Declassification, Rollback] vs non-resetting [Clean Plan Fast-Switch]; 'context_compaction' & agent replay strictly consider seq > latest phase-reset mode_transition and are excluded from Gates A/B/C)
+  tokens_in INTEGER NOT NULL DEFAULT 0,
+  tokens_out INTEGER NOT NULL DEFAULT 0,
+  usd REAL NOT NULL DEFAULT 0,
+  created TEXT NOT NULL,
+  UNIQUE(session_id, seq)
+);
+-- Monotonic upsert: PRIVATE wins over PUBLIC, TAINTED wins over CLEAN, MAX(pi_flagged)
+CREATE TABLE session_accesses (
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('dof', 'web', 'trigger_channel', 'rollback', 'upload', 'browser', 'mcp')),
+  source_ref TEXT NOT NULL,
+  confidentiality TEXT NOT NULL CHECK (confidentiality IN ('PUBLIC', 'PRIVATE')),
+  integrity TEXT NOT NULL CHECK (integrity IN ('CLEAN', 'TAINTED')),
+  pi_flagged INTEGER NOT NULL DEFAULT 0,
+  first_seen TEXT NOT NULL,
+  PRIMARY KEY (session_id, source_kind, source_ref)
+);
+-- Agent-initiated & classifier approvals only (Console waiting Execution actions apply synchronously with zero approvals row)
+CREATE TABLE approvals (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('plan_to_execution', 'add_credential', 'add_mcp_server', 'rollback_to_plan', 'schedule_register', 'classifier_override')),
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  requested_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  payload TEXT NOT NULL,            -- JSON
+  status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'voided')),
+  decided_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  reason TEXT,
+  created TEXT NOT NULL,
+  decided_at TEXT
+);
+CREATE UNIQUE INDEX approvals_one_pending ON approvals(session_id) WHERE status = 'pending';
+
+-- Notifications & Daily Usage
+-- Per-recipient fan-out (independent read state); inbox reads & external dispatch filter users.disabled = 0 and live V(W); group removal deletes removed user's rows for G's workspaces
+CREATE TABLE notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+  event_type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  console_url TEXT NOT NULL,
+  read INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL
+);
+CREATE INDEX notifications_user_ws ON notifications(user_id, workspace_id, read);
+-- slack_dm / discord_dm are user-owned only (workspaces use webhook); recipients derive strictly & unambiguously from verified user_external_ids (config_encrypted = '{}');
+-- write-time check ensures integrations.platform matches slack_dm ('slack') / discord_dm ('discord') and events is ["*"] or a non-empty list of known event_types (rejecting []; use enabled = 0 to mute)
+CREATE TABLE notification_channels (
+  id TEXT PRIMARY KEY,
+  owner_kind TEXT NOT NULL CHECK (owner_kind IN ('user', 'workspace')),
+  owner_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('slack_dm', 'discord_dm', 'webhook')),
+  integration_id TEXT REFERENCES integrations(id) ON DELETE CASCADE,
+  config_encrypted BLOB NOT NULL,   -- AES-256-GCM
+  events TEXT NOT NULL DEFAULT '["*"]', -- JSON array: '["*"]' or non-empty event_type allowlist
+  enabled INTEGER NOT NULL DEFAULT 1,
+  CHECK ((kind = 'webhook') = (integration_id IS NULL)),
+  CHECK (kind = 'webhook' OR owner_kind = 'user'),
+  CHECK (json_valid(events) AND json_type(events) = 'array' AND json_array_length(events) > 0)
+);
+CREATE TABLE usage_daily (
+  day TEXT NOT NULL,                -- UTC YYYY-MM-DD
+  bucket TEXT NOT NULL,             -- 'global' | 'workspace:<id>'
+  tokens INTEGER NOT NULL DEFAULT 0,
+  usd REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, bucket)
+);

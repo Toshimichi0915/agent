@@ -1,0 +1,173 @@
+import type { ApprovalPayload, EventType } from "../../shared/model.ts"
+import type { Ctx } from "../context.ts"
+import { recordAccess } from "../core/access.ts"
+import { accessibleWorkspace, getLabeled, isWorkspaceAdmin } from "../core/acl.ts"
+import { admitWorkspaceVm } from "../core/disk.ts"
+import { eligibleApprovers, emit } from "../core/notify.ts"
+import { piFlagged } from "../core/pi.ts"
+import { appendEvent, evictSession, getSession } from "../core/sessions.ts"
+import { capMessage, spendBlocked } from "../core/usage.ts"
+import { newId, nowIso } from "../crypto.ts"
+import { json } from "../db/index.ts"
+import type { ApprovalKind, ApprovalRow, SessionRow, UserRow } from "../db/rows.ts"
+import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
+import { DENIAL } from "./classifier.ts"
+import { assertMountable, MAX_PLAN_BYTES } from "./mounts.ts"
+import { insertSchedule } from "./schedules.ts"
+import { scrubberOf } from "./scrub.ts"
+
+export type Decision = { decision: "approve" | "reject"; reason?: string; planMd?: string; prompt?: string; credentialIds?: string[]; mcpServerIds?: string[] }
+
+const NEEDED: Record<ApprovalKind, EventType> = {
+  plan_to_execution: "plan_approval_needed",
+  add_credential: "credential_approval_needed",
+  add_mcp_server: "mcp_approval_needed",
+  rollback_to_plan: "rollback_approval_needed",
+  schedule_register: "schedule_approval_needed",
+  classifier_override: "classifier_halted",
+}
+const DENY_CAP_EXTENSION = 5
+const TOOL: Partial<Record<ApprovalKind, string>> = {
+  plan_to_execution: "submit_plan",
+  add_credential: "request_credential",
+  add_mcp_server: "request_mcp_server",
+  rollback_to_plan: "request_plan_rollback",
+  schedule_register: "request_schedule",
+}
+
+export function openApproval(ctx: Ctx, session: SessionRow, kind: ApprovalKind, payload: ApprovalPayload): string {
+  return ctx.db.tx(() => {
+    const id = newId("a")
+    const status = kind === "classifier_override" ? "classifier_halted" : "awaiting_approval"
+    const paused = ctx.db.run("UPDATE sessions SET status = ?, updated = ? WHERE id = ? AND status = 'running'", status, nowIso(), session.id)
+    if (!paused.changes) throw new Error("The session is no longer running.")
+    ctx.db.run(
+      "INSERT INTO approvals (id, kind, session_id, requested_by_user_id, payload, status, created) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+      id,
+      kind,
+      session.id,
+      session.current_actor_user_id,
+      JSON.stringify(scrubberOf(ctx, session.id).scrub(payload)),
+      nowIso(),
+    )
+    emit(ctx, NEEDED[kind], { workspaceId: session.workspace_id, sessionId: session.id })
+    if (kind === "plan_to_execution") evictSession(ctx, session.id, { closeMcp: false })
+    return id
+  })
+}
+
+export function rollbackToPlan(ctx: Ctx, session: SessionRow, by: { userId: string } | { text: string; flagged: boolean }): void {
+  const agentReason = "text" in by ? by : undefined
+  ctx.db.tx(() => {
+    appendEvent(ctx, { id: session.id, mode: "plan" }, "mode_transition", {
+      from: "execution",
+      to: "plan",
+      phaseReset: true,
+      ...("text" in by ? { reason: by.text, piFlagged: by.flagged } : { userId: by.userId }),
+    })
+    ctx.db.run(
+      "UPDATE sessions SET mode = 'plan', approved_plan_md = NULL, approved_credential_ids = '[]', approved_mcp_server_ids = '[]', classifier_consecutive_denies = 0, updated = ? WHERE id = ?",
+      nowIso(),
+      session.id,
+    )
+    if (agentReason) recordAccess(ctx, session.id, { kind: "rollback", ref: "agent", confidentiality: "PUBLIC", integrity: "TAINTED", piFlagged: agentReason.flagged })
+    evictSession(ctx, session.id, { closeMcp: true })
+  })
+}
+
+function subset(requested: string[] | undefined, chosen: string[] | undefined): string[] {
+  const allowed = requested ?? []
+  if (chosen?.some((id) => !allowed.includes(id))) throw invalid("Only resources the plan asked for can be approved here.")
+  return chosen ?? allowed
+}
+
+export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: string, input: Decision): Promise<void> {
+  const load = () => {
+    const approval = ctx.db.get<ApprovalRow>("SELECT * FROM approvals WHERE id = ?", approvalId)
+    const session = approval && getSession(ctx, approval.session_id)
+    if (!approval || !session) throw notFound("Approval")
+    const w = accessibleWorkspace(ctx, actor, session.workspace_id)
+    if (approval.status !== "pending") throw conflict("This request was already decided.")
+    if (!eligibleApprovers(ctx, w, session).includes(actor.id)) throw forbidden("This request has to be decided by the person driving the session or a Workspace Admin.")
+    return { approval, session, w, payload: json<ApprovalPayload>(approval.payload) }
+  }
+  const first = load()
+  const kind = first.approval.kind
+  const approve = input.decision === "approve"
+  const reason = input.reason?.trim() ?? ""
+  if (kind === "schedule_register" && approve && !isWorkspaceAdmin(ctx, actor.id, first.w)) throw forbidden("Only a Workspace Admin can approve a schedule. You can still reject it.")
+  if (kind === "plan_to_execution" && !approve && !reason) throw invalid("Say what should change so the agent can revise the plan.")
+  const block = kind === "plan_to_execution" && (approve || first.session.is_scheduled) ? spendBlocked(ctx, first.w.id) : null
+  if (block) throw new ApiError(409, "limit_reached", `The plan was not ${approve ? "approved" : "sent back"}, because the agent can't start right now. ${capMessage(block)}`)
+  await admitWorkspaceVm(ctx, first.w)
+  const rollbackFlagged =
+    approve && kind === "rollback_to_plan"
+      ? await piFlagged(ctx, { workspaceId: first.w.id, sessionId: first.session.id, source: "the agent's rollback reason", text: first.payload.reason ?? "", integrity: "TAINTED" })
+      : false
+
+  ctx.db.tx(() => {
+    const { approval, session, w, payload } = load()
+    const now = nowIso()
+    const answer = (output: string, isError = false) => appendEvent(ctx, session, "tool_result", { callId: payload.callId, name: TOOL[kind] ?? payload.toolName, output, isError })
+    ctx.db.run("UPDATE approvals SET status = ?, decided_by_user_id = ?, reason = ?, decided_at = ? WHERE id = ?", approve ? "approved" : "rejected", actor.id, reason || null, now, approval.id)
+
+    if (kind === "classifier_override") {
+      if (approve) {
+        appendEvent(ctx, session, "classifier_decision", { callId: payload.callId, name: payload.toolName, args: payload.args, override: "allow_once", userId: actor.id })
+        ctx.db.run("UPDATE sessions SET classifier_consecutive_denies = 0, classifier_deny_cap = classifier_deny_cap + ? WHERE id = ?", DENY_CAP_EXTENSION, session.id)
+      } else {
+        answer(DENIAL, true)
+        ctx.db.run("UPDATE sessions SET classifier_consecutive_denies = 0 WHERE id = ?", session.id)
+      }
+    } else if (!approve) {
+      if (kind === "plan_to_execution") {
+        answer("Plan rejected by user", true)
+        appendEvent(ctx, session, "user_msg", { text: reason, userId: actor.id })
+      } else {
+        answer(`Rejected by the user${reason ? `: ${reason}` : "."}`, true)
+      }
+    } else if (kind === "plan_to_execution") {
+      const planMd = (input.planMd ?? payload.planMd ?? "").trim()
+      if (!planMd) throw invalid("The plan can't be empty.")
+      if (Buffer.byteLength(planMd) > MAX_PLAN_BYTES) throw invalid("Plans can be up to 32 KB.")
+      const credentialIds = subset(payload.credentialIds, input.credentialIds)
+      const mcpServerIds = subset(payload.mcpServerIds, input.mcpServerIds)
+      assertMountable(ctx, w, credentialIds, mcpServerIds)
+      answer("Plan approved.")
+      appendEvent(ctx, { id: session.id, mode: "execution" }, "mode_transition", { from: "plan", to: "execution", phaseReset: true })
+      ctx.db.run(
+        "UPDATE sessions SET mode = 'execution', approved_plan_md = ?, approved_credential_ids = ?, approved_mcp_server_ids = ?, classifier_consecutive_denies = 0 WHERE id = ?",
+        planMd,
+        JSON.stringify(credentialIds),
+        JSON.stringify(mcpServerIds),
+        session.id,
+      )
+    } else if (kind === "add_credential") {
+      const mounted = [...json<string[]>(session.approved_credential_ids), payload.credentialId!]
+      assertMountable(ctx, w, mounted, [])
+      ctx.db.run("UPDATE sessions SET approved_credential_ids = ? WHERE id = ?", JSON.stringify(mounted), session.id)
+      answer(`Approved. Credential "${getLabeled(ctx, "credential", payload.credentialId!)!.name}" is now available.`)
+    } else if (kind === "add_mcp_server") {
+      assertMountable(ctx, w, [], [payload.mcpServerId!])
+      ctx.db.run("UPDATE sessions SET approved_mcp_server_ids = ? WHERE id = ?", JSON.stringify([...json<string[]>(session.approved_mcp_server_ids), payload.mcpServerId!]), session.id)
+      const name = getLabeled(ctx, "mcp_server", payload.mcpServerId!)!.name
+      answer(`Approved. Connector "${name}" is connected; its tools are named mcp__${name}__<tool>.`)
+    } else if (kind === "schedule_register") {
+      const proposal = payload.schedule!
+      const scheduleId = insertSchedule(ctx, w, actor.id, {
+        ...proposal,
+        prompt: input.prompt ?? proposal.prompt,
+        credentialIds: payload.credentialIds ?? [],
+        mcpServerIds: payload.mcpServerIds ?? [],
+        enabled: true,
+      })
+      const next = ctx.db.get<{ next_fire_at: string }>("SELECT next_fire_at FROM schedules WHERE id = ?", scheduleId)!.next_fire_at
+      answer(`Approved. The schedule "${proposal.name}" was created; its first run is at ${next}.`)
+    } else {
+      answer("Rollback approved.")
+      rollbackToPlan(ctx, session, { text: payload.reason ?? "", flagged: rollbackFlagged })
+    }
+    ctx.db.run("UPDATE sessions SET status = 'queued', updated = ? WHERE id = ?", now, session.id)
+    ctx.db.after(() => ctx.runtime.dispatch(session.id))
+  })
+}

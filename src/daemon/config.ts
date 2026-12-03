@@ -1,0 +1,128 @@
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs"
+import { z } from "zod"
+import { normalCidr, parseEndpoint, settingIp, zoneName } from "./net/firewall.ts"
+import type { Paths } from "./paths.ts"
+
+const model = z.object({
+  provider: z.string(),
+  model: z.string(),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  reasoning: z.boolean().optional(),
+  max_tokens: z.number().int().positive().optional(),
+  context_tokens: z.number().int().positive().optional(),
+  usd_per_mtok: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
+})
+
+const cidr = z.string().refine((value) => normalCidr(value) !== null, "Write a CIDR range in full, such as 10.0.0.0/8 or 203.0.113.7/32.")
+const address = z.string().refine((value) => settingIp(value) !== null, "Write an IP address such as 1.1.1.1.")
+const endpoint = z.string().refine((value) => parseEndpoint(value) !== null, "Write an IP address with an optional port, such as 10.0.0.53:5353 or [fd00::53]:5353.")
+
+const MAX_TIMER_S = 2_147_460
+
+export const cidrRule = z.object({
+  cidr,
+  ports: z.array(z.number().int().min(1).max(65535)).min(1, "List at least one port, or leave ports out to allow every port.").refine((ports) => !ports.includes(53), "Port 53 can't be opened: DNS always goes through hortus's own resolver.").optional(),
+})
+
+export const configSchema = z.object({
+  console: z
+    .object({
+      listen: z.string().regex(/^(\[[0-9a-fA-F:.]+\]|[^\s:[\]]+):\d{1,5}$/, "console.listen must look like 127.0.0.1:7443 or [::1]:7443.").default("127.0.0.1:7443"),
+      base_url: z.url({ protocol: /^https?$/, error: "console.base_url must start with http:// or https://." }).default("http://localhost:7443"),
+      tls: z.object({ cert: z.string(), key: z.string() }).nullable().default(null),
+      trust_proxy: z.boolean().default(false),
+    })
+    .prefault({}),
+  models: z
+    .object({
+      agent: model.default({ provider: "anthropic", model: "claude-opus-5-5", effort: "high" }),
+      classifier_stage1: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false, max_tokens: 8 }),
+      classifier_stage2: model.default({ provider: "anthropic", model: "claude-sonnet-5-5", reasoning: true }),
+      pi_detector: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false }),
+    })
+    .prefault({}),
+  search: z
+    .object({
+      provider: z.string().default("brave"),
+      endpoint: z.string().nullable().default(null),
+      max_results: z.number().int().positive().default(10),
+    })
+    .prefault({}),
+  vm: z
+    .object({
+      cpus: z.number().int().positive().default(2),
+      mem_mb: z.number().int().positive().default(4096),
+      scratch_mb: z.number().int().positive().default(8192),
+      max_concurrent: z.number().int().positive().default(8),
+      max_login: z.number().int().positive().default(2),
+      max_inspect: z.number().int().positive().default(2),
+      inspect_idle_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
+      idle_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(15),
+      boot_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
+      image_dir: z.string().default("~/.hortus/images/current"),
+    })
+    .prefault({}),
+  workspaces: z
+    .object({
+      root_dir: z.string().default("~/.hortus/workspaces"),
+      default_quota_mb: z.number().int().positive().default(10240),
+      min_free_disk_mb: z.number().int().nonnegative().default(4096),
+      max_upload_mb: z.number().int().positive().default(50),
+    })
+    .prefault({}),
+  network: z
+    .object({
+      dns_resolvers: z.array(address).min(1).default(["1.1.1.1", "8.8.8.8"]),
+      internal_dns_zones: z.array(z.object({ zone: z.string().refine((value) => zoneName(value) !== null, "Write a DNS zone such as corp.internal."), resolver: endpoint })).default([]),
+      egress_deny_cidrs: z.array(cidr).default([]),
+      egress_allow_cidrs: z.array(cidrRule).default([]),
+    })
+    .prefault({}),
+  integrations: z
+    .object({
+      sync_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(300),
+      poll_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(15),
+      backfill_days: z.number().int().positive().default(30),
+    })
+    .prefault({}),
+  limits: z
+    .object({
+      global_daily_usd: z.number().positive().default(100),
+      default_workspace_daily_usd: z.number().positive().default(20),
+      default_session_usd: z.number().positive().default(5),
+      default_max_turns: z.number().int().positive().default(50),
+      default_plan_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(15),
+      default_execution_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(30),
+      min_schedule_interval_min: z.number().int().positive().default(5),
+      inactive_session_close_days: z.number().int().positive().default(7),
+      max_personal_workspaces_per_user: z.number().int().nonnegative().default(5),
+    })
+    .prefault({}),
+})
+
+export type Config = z.infer<typeof configSchema>
+
+export function loadConfig(paths: Paths): Config {
+  if (!existsSync(paths.config)) {
+    const config = configSchema.parse({})
+    saveConfig(paths, config)
+    return config
+  }
+  try {
+    return configSchema.parse(JSON.parse(readFileSync(paths.config, "utf8")))
+  } catch (error) {
+    throw new Error(`${paths.config} can't be used:\n${error instanceof z.ZodError ? z.prettifyError(error) : (error as Error).message}`, { cause: error })
+  }
+}
+
+export function saveConfig(paths: Paths, config: Config): void {
+  const tmp = `${paths.config}.tmp`
+  const fd = openSync(tmp, "w", 0o600)
+  try {
+    writeSync(fd, JSON.stringify(config, null, 2) + "\n")
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+  renameSync(tmp, paths.config)
+}

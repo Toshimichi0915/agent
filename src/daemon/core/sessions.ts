@@ -1,0 +1,170 @@
+import type { Mode } from "../../shared/model.ts"
+import type { Ctx } from "../context.ts"
+import { newId, nowIso } from "../crypto.ts"
+import type { ApprovalRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import { ApiError } from "../errors.ts"
+import { upsertWorkspaceLog } from "./logs.ts"
+
+export const TERMINAL = ["done", "failed", "aborted"] as const
+export const isTerminal = (status: string) => (TERMINAL as readonly string[]).includes(status)
+export const NON_TERMINAL_SQL = "status NOT IN ('done', 'failed', 'aborted')"
+
+export type EventKind =
+  | "user_msg"
+  | "trigger_msg"
+  | "assistant_msg"
+  | "tool_call"
+  | "tool_result"
+  | "classifier_decision"
+  | "mode_transition"
+  | "system_notice"
+  | "context_compaction"
+
+export const NOT_STARTED = "skipped: the turn stopped before this call started"
+export type SyntheticResult = "interrupted" | "voided" | "skipped: turn paused for approval/classifier" | typeof NOT_STARTED
+
+export function getSession(ctx: Ctx, id: string): SessionRow | undefined {
+  return ctx.db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", id)
+}
+
+export type NewSession = { workspace: WorkspaceRow; actor: UserRow; entryMode: "plan" | "direct_execution"; title: string; trigger?: { channelId: string; threadRef: string }; status?: "queued" | "waiting" }
+
+export function createSession(ctx: Ctx, input: NewSession): SessionRow {
+  return ctx.db.tx(() => {
+    const w = input.workspace
+    if (w.config_invalid) throw new ApiError(409, "config_invalid", "This workspace needs attention from an admin before new sessions can start.")
+    const id = newId("s")
+    const now = nowIso()
+    ctx.db.run(
+      `INSERT INTO sessions (id, workspace_id, initiator_user_id, current_actor_user_id, trigger_channel_id, trigger_thread_ref, entry_mode, mode, status, title,
+         budget_usd, max_turns, created, updated)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id,
+      w.id,
+      input.actor.id,
+      input.actor.id,
+      input.trigger?.channelId ?? null,
+      input.trigger?.threadRef ?? null,
+      input.entryMode,
+      input.entryMode === "plan" ? "plan" : "execution",
+      input.status ?? "queued",
+      input.title.trim().split("\n")[0]!.slice(0, 80) || "New session",
+      Math.min(w.default_session_usd ?? ctx.config.limits.default_session_usd, w.daily_usd),
+      w.default_max_turns ?? ctx.config.limits.default_max_turns,
+      now,
+      now,
+    )
+    if (input.status !== "waiting") ctx.db.after(() => ctx.runtime.dispatch(id))
+    return getSession(ctx, id)!
+  })
+}
+
+export function queueTurn(ctx: Ctx, sessionId: string, actorId: string): void {
+  ctx.db.tx(() => {
+    ctx.db.run("UPDATE sessions SET status = 'queued', current_actor_user_id = ?, updated = ? WHERE id = ? AND status = 'waiting'", actorId, nowIso(), sessionId)
+    ctx.db.after(() => ctx.runtime.dispatch(sessionId))
+  })
+}
+
+export function appendEvent(
+  ctx: Ctx,
+  session: { id: string; mode: Mode },
+  kind: EventKind,
+  payload: Record<string, unknown>,
+  cost: { tokensIn?: number; tokensOut?: number; usd?: number } = {},
+): number {
+  return ctx.db.tx(() => {
+    const seq = ctx.db.get<{ seq: number }>("SELECT coalesce(max(seq), 0) + 1 AS seq FROM session_events WHERE session_id = ?", session.id)!.seq
+    const scrubbed = ctx.runtime.scrubbers.get(session.id)?.scrub(payload) ?? payload
+    ctx.db.run(
+      "INSERT INTO session_events (session_id, seq, mode, kind, payload, tokens_in, tokens_out, usd, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      session.id,
+      seq,
+      session.mode,
+      kind,
+      JSON.stringify(scrubbed),
+      cost.tokensIn ?? 0,
+      cost.tokensOut ?? 0,
+      cost.usd ?? 0,
+      nowIso(),
+    )
+    return seq
+  })
+}
+
+export function closeUnanswered(ctx: Ctx, session: { id: string; mode: Mode }, output: SyntheticResult): void {
+  const open = ctx.db.all<{ call_id: string; name: string; blocked: number }>(
+    `SELECT json_extract(c.payload, '$.callId') AS call_id, json_extract(c.payload, '$.name') AS name,
+       (SELECT json_extract(d.payload, '$.allowed') = 0 AND json_extract(d.payload, '$.override') IS NULL FROM session_events d
+        WHERE d.session_id = c.session_id AND d.kind = 'classifier_decision' AND json_extract(d.payload, '$.callId') = json_extract(c.payload, '$.callId')
+        ORDER BY d.seq DESC LIMIT 1) AS blocked
+     FROM session_events c
+     WHERE c.session_id = ? AND c.kind = 'tool_call'
+       AND json_extract(c.payload, '$.callId') NOT IN (SELECT json_extract(payload, '$.callId') FROM session_events WHERE session_id = ? AND kind = 'tool_result')
+     ORDER BY c.seq`,
+    session.id,
+    session.id,
+  )
+  for (const [index, call] of open.entries()) {
+    appendEvent(ctx, session, "tool_result", { callId: call.call_id, name: call.name, output: output === "interrupted" && (index > 0 || call.blocked) ? NOT_STARTED : output, isError: true, synthetic: true })
+  }
+}
+
+export function markWorkspaceMutated(ctx: Ctx, workspaceId: string, opts: { evictExecution?: boolean } = {}): void {
+  ctx.runtime.bumpMutation(workspaceId)
+  for (const [sessionId, slot] of [...ctx.runtime.sessionVms.entries()]) {
+    const session = getSession(ctx, sessionId)
+    if (!slot.vm || session?.workspace_id !== workspaceId || session.status === "running") continue
+    if (session.mode === "plan" || opts.evictExecution) evictSession(ctx, sessionId, { closeMcp: false })
+  }
+}
+
+function endSession(ctx: Ctx, sessionId: string, status: "done" | "aborted" | "failed", error: string | null): boolean {
+  return ctx.db.tx(() => {
+    const session = getSession(ctx, sessionId)
+    if (!session || isTerminal(session.status)) return false
+    const now = nowIso()
+    ctx.db.run("UPDATE approvals SET status = 'voided', decided_at = ? WHERE session_id = ? AND status = 'pending'", now, sessionId)
+    closeUnanswered(ctx, session, "interrupted")
+    ctx.db.run("UPDATE sessions SET status = ?, error = ?, closed = ?, updated = ? WHERE id = ?", status, error, now, now, sessionId)
+    ctx.db.run("UPDATE schedules SET active_session_id = NULL WHERE active_session_id = ?", sessionId)
+    upsertWorkspaceLog(ctx, sessionId)
+    ctx.db.after(() => {
+      ctx.runtime.killSession(sessionId)
+      if (session.mode === "execution" && session.status === "running") markWorkspaceMutated(ctx, session.workspace_id)
+    })
+    return true
+  })
+}
+
+export const completeSession = (ctx: Ctx, sessionId: string) => endSession(ctx, sessionId, "done", null)
+export const abortSession = (ctx: Ctx, sessionId: string, error: string | null) => endSession(ctx, sessionId, "aborted", error)
+export const failSession = (ctx: Ctx, sessionId: string, error: string) => endSession(ctx, sessionId, "failed", error)
+
+export function voidApproval(ctx: Ctx, approvalId: string, error: string): SessionRow | undefined {
+  return ctx.db.tx(() => {
+    const approval = ctx.db.get<ApprovalRow>("SELECT * FROM approvals WHERE id = ? AND status = 'pending'", approvalId)
+    if (!approval) return undefined
+    const session = getSession(ctx, approval.session_id)!
+    const now = nowIso()
+    ctx.db.run("UPDATE approvals SET status = 'voided', decided_at = ? WHERE id = ?", now, approvalId)
+    if (approval.kind === "plan_to_execution" || session.is_scheduled) {
+      abortSession(ctx, session.id, error)
+    } else {
+      closeUnanswered(ctx, session, "voided")
+      ctx.db.run("UPDATE sessions SET status = 'waiting', classifier_consecutive_denies = 0, updated = ? WHERE id = ?", now, session.id)
+      upsertWorkspaceLog(ctx, session.id)
+    }
+    return getSession(ctx, session.id)
+  })
+}
+
+export function evictSession(ctx: Ctx, sessionId: string, opts: { closeMcp: boolean }): void {
+  ctx.db.tx(() => {
+    upsertWorkspaceLog(ctx, sessionId)
+    ctx.db.after(() => {
+      ctx.runtime.evictSessionVm(sessionId)
+      if (opts.closeMcp) ctx.runtime.closeSessionMcp(sessionId)
+    })
+  })
+}

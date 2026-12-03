@@ -1,0 +1,202 @@
+import {
+  startAuthentication,
+  startRegistration,
+  type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from "@simplewebauthn/browser"
+import { api, encodePath, type Result } from "./api"
+import { disconnect, refresh, signedOut } from "./store"
+import type {
+  CreateCredentialBody,
+  CreateDofBody,
+  CreateIntegrationBody,
+  CreateMcpServerBody,
+  CreateNotificationChannelBody,
+  CreateSessionBody,
+  CredentialBody,
+  DecideApprovalBody,
+  DofBody,
+  EnrollBody,
+  EnterExecutionBody,
+  ID,
+  IntegrationBody,
+  InviteBody,
+  LoginBody,
+  LoginVmBody,
+  LoginVmPreview,
+  LoginVmSaveBody,
+  McpServerBody,
+  MessageBody,
+  NotificationChannelBody,
+  Platform,
+  ResourceKind,
+  Role,
+  ScheduleBody,
+  Scope,
+  TriggerChannelBody,
+  WorkspaceBody,
+  WorkspacePatchBody,
+} from "./types"
+
+export type { Result }
+
+async function call<T = unknown>(method: string, path: string, body?: unknown): Promise<Result<T>> {
+  const r = await api<T>(method, path, body)
+  if (r.ok) await refresh()
+  return r
+}
+
+async function field<K extends string>(pending: Promise<Result<Record<K, string>>>, key: K): Promise<Result<string>> {
+  const r = await pending
+  return r.ok ? { ok: true, value: r.value[key] } : r
+}
+
+type Ceremony<O> = { ceremonyId: string; options: O }
+
+async function passkey<O, R>(options: Promise<Result<Ceremony<O>>>, prompt: (optionsJSON: O) => Promise<R>): Promise<Result<{ ceremonyId: string; response: R }>> {
+  const r = await options
+  if (!r.ok) return r
+  try {
+    return { ok: true, value: { ceremonyId: r.value.ceremonyId, response: await prompt(r.value.options) } }
+  } catch (e) {
+    const cancelled = !(e instanceof Error) || e.name === "NotAllowedError" || e.name === "AbortError"
+    return { ok: false, error: cancelled ? "The passkey prompt was cancelled or timed out." : e.message }
+  }
+}
+
+const registerPasskey = (path: string, body?: unknown) =>
+  passkey(api<Ceremony<PublicKeyCredentialCreationOptionsJSON>>("POST", path, body), (optionsJSON) => startRegistration({ optionsJSON }))
+
+export const authState = () => api<{ initialized: boolean }>("GET", "/api/auth/state")
+
+export const login = (username: string, password: string) => call("POST", "/api/auth/login", { username, password } satisfies LoginBody)
+
+export async function loginWithPasskey(): Promise<Result> {
+  const p = await passkey(api<Ceremony<PublicKeyCredentialRequestOptionsJSON>>("POST", "/api/auth/passkey/options"), (optionsJSON) => startAuthentication({ optionsJSON }))
+  return p.ok ? call("POST", "/api/auth/passkey/login", p.value) : p
+}
+
+export async function logout(): Promise<Result> {
+  disconnect()
+  const r = await api("POST", "/api/auth/logout")
+  if (r.ok) signedOut()
+  else void refresh()
+  return r
+}
+
+export async function enroll(code: string, username: string, password?: string): Promise<Result> {
+  if (password !== undefined) return call("POST", "/api/auth/enroll", { code, username, password } satisfies EnrollBody)
+  const p = await registerPasskey("/api/auth/enroll/passkey-options", { code, username })
+  return p.ok ? call("POST", "/api/auth/enroll", { code, username, passkey: p.value } satisfies EnrollBody) : p
+}
+
+export const setPassword = (next: string, current?: string) => call("PUT", "/api/me/password", { current, next })
+export const removePassword = (current: string) => call("DELETE", "/api/me/password", { current })
+
+export async function addPasskey(device: string): Promise<Result> {
+  const p = await registerPasskey("/api/me/passkeys/options")
+  return p.ok ? call("POST", "/api/me/passkeys", { ...p.value, device }) : p
+}
+export const renamePasskey = (id: ID, device: string) => call("PATCH", `/api/me/passkeys/${encodeURIComponent(id)}`, { device })
+export const removePasskey = (id: ID) => call("DELETE", `/api/me/passkeys/${encodeURIComponent(id)}`)
+
+export const revokeConsoleSession = (id: ID) => call("DELETE", `/api/me/console-sessions/${id}`)
+export const revokeOtherConsoleSessions = () => call("POST", "/api/me/console-sessions/revoke-others")
+
+export const markNotificationsRead = (read: boolean, ids?: number[]) => call("POST", "/api/notifications/read", { ids, read })
+export const markSessionNotificationsRead = (sessionId: ID) => call("POST", "/api/notifications/read", { sessionId, read: true })
+
+export const setUserRole = (userId: ID, role: Role) => call("PATCH", `/api/users/${userId}`, { role })
+export const setUserDisabled = (userId: ID, disabled: boolean) => call("PATCH", `/api/users/${userId}`, { disabled })
+export const resetUserPassword = (userId: ID) => field(call<{ password: string }>("POST", `/api/users/${userId}/reset-password`), "password")
+export const setExternalId = (userId: ID, platform: Platform, value: string) =>
+  call("PUT", `/api/users/${userId}/external-ids/${platform}`, { externalId: value.trim() || null })
+
+export const createInvite = (role: Role, days: number) => field(call<{ code: string }>("POST", "/api/invites", { role, days } satisfies InviteBody), "code")
+export const revokeInvite = (id: ID) => call("DELETE", `/api/invites/${id}`)
+
+export const saveGroup = (id: ID | null, name: string) => (id ? call("PATCH", `/api/groups/${id}`, { name }) : call("POST", "/api/groups", { name }))
+export const deleteGroup = (id: ID) => call("DELETE", `/api/groups/${id}`)
+export const setGroupAdmin = (groupId: ID, userId: ID, isAdmin: boolean) => call("PUT", `/api/groups/${groupId}/members/${userId}`, { isAdmin })
+export const addGroupMember = (groupId: ID, userId: ID) => setGroupAdmin(groupId, userId, false)
+export const removeGroupMember = (groupId: ID, userId: ID) => call("DELETE", `/api/groups/${groupId}/members/${userId}`)
+
+export const setGlobalDailyUsd = (globalDailyUsd: number) => call("PUT", "/api/admin/limits", { globalDailyUsd })
+export const setPaused = (paused: boolean) => call("PUT", "/api/admin/paused", { paused })
+
+export const createWorkspace = (input: WorkspaceBody) => field(call<{ id: ID }>("POST", "/api/workspaces", input), "id")
+export const updateWorkspace = (id: ID, patch: WorkspacePatchBody) => call("PATCH", `/api/workspaces/${id}`, patch)
+export const deleteWorkspace = (id: ID) => call("DELETE", `/api/workspaces/${id}`)
+
+export const deletePath = (workspaceId: ID, path: string) => call("DELETE", `/api/workspaces/${workspaceId}/files/${encodePath(path)}`)
+export const clearCache = (workspaceId: ID) => call("POST", `/api/workspaces/${workspaceId}/cache/clear`)
+export function uploadFile(workspaceId: ID, file: File) {
+  const body = new FormData()
+  body.append("file", file)
+  return call<{ id: ID }>("POST", `/api/workspaces/${workspaceId}/uploads`, body)
+}
+export const deleteUpload = (workspaceId: ID, uploadId: ID) => call("DELETE", `/api/workspaces/${workspaceId}/uploads/${uploadId}`)
+
+export const setResourceEnabled = (workspaceId: ID, kind: ResourceKind, resourceId: ID, enabled: boolean) =>
+  call(enabled ? "PUT" : "DELETE", `/api/workspaces/${workspaceId}/resources/${kind}/${resourceId}`)
+
+export function saveCredential({ id, scope, ...body }: CredentialBody & { id: ID | null; scope: Scope }) {
+  return id ? call("PUT", `/api/credentials/${id}`, body) : call("POST", "/api/credentials", { ...body, scope, kind: "env" } satisfies CreateCredentialBody)
+}
+export const deleteCredential = (id: ID) => call("DELETE", `/api/credentials/${id}`)
+
+export function saveMcpServer({ id, scope, ...body }: McpServerBody & { id: ID | null; scope: Scope }) {
+  return id ? call("PUT", `/api/mcp-servers/${id}`, body) : call("POST", "/api/mcp-servers", { ...body, scope } satisfies CreateMcpServerBody)
+}
+export const deleteMcpServer = (id: ID) => call("DELETE", `/api/mcp-servers/${id}`)
+
+export function saveIntegration({ id, platform, ...body }: IntegrationBody & { id: ID | null; platform: Platform }) {
+  return id ? call("PUT", `/api/integrations/${id}`, body) : call("POST", "/api/integrations", { ...body, platform } satisfies CreateIntegrationBody)
+}
+export const deleteIntegration = (id: ID) => call("DELETE", `/api/integrations/${id}`)
+
+export function saveDof({ id, kind, ...body }: DofBody & { id: ID | null; kind: CreateDofBody["kind"] }) {
+  return id ? call<{ id?: ID; token?: string | null }>("PUT", `/api/dofs/${id}`, body) : call<{ id?: ID; token?: string | null }>("POST", "/api/dofs", { ...body, kind } satisfies CreateDofBody)
+}
+export const deleteDof = (id: ID) => call("DELETE", `/api/dofs/${id}`)
+export const rotateDofToken = (id: ID) => field(call<{ token: string }>("POST", `/api/dofs/${id}/token`), "token")
+export async function syncDof(id: ID): Promise<Result> {
+  const r = await api("POST", `/api/dofs/${id}/sync`)
+  await refresh()
+  return r
+}
+
+export const saveTriggerChannel = ({ id, ...body }: TriggerChannelBody & { id: ID | null }) => (id ? call("PUT", `/api/trigger-channels/${id}`, body) : call("POST", "/api/trigger-channels", body))
+export const deleteTriggerChannel = (id: ID) => call("DELETE", `/api/trigger-channels/${id}`)
+
+export const createNotificationChannel = (body: CreateNotificationChannelBody) => call("POST", "/api/notification-channels", body)
+export const updateNotificationChannel = (id: ID, body: NotificationChannelBody) => call("PUT", `/api/notification-channels/${id}`, body)
+export const deleteNotificationChannel = (id: ID) => call("DELETE", `/api/notification-channels/${id}`)
+export const testNotificationChannel = (id: ID) => api("POST", `/api/notification-channels/${id}/test`)
+
+const session = (id: ID, verb: string, body?: unknown) => call("POST", `/api/sessions/${id}/${verb}`, body)
+
+export const createSession = (workspaceId: ID, body: CreateSessionBody) => field(call<{ id: ID }>("POST", `/api/workspaces/${workspaceId}/sessions`, body), "id")
+export const renameSession = (id: ID, title: string) => call("PATCH", `/api/sessions/${id}`, { title })
+export const sendMessage = (id: ID, body: MessageBody) => session(id, "messages", body)
+export const interruptSession = (id: ID) => session(id, "interrupt")
+export const closeSession = (id: ID) => session(id, "close")
+export const abortSession = (id: ID) => session(id, "abort")
+export const compactSession = (id: ID) => session(id, "compact")
+export const rollbackSession = (id: ID) => session(id, "rollback")
+export const enterExecution = (id: ID, body: EnterExecutionBody) => session(id, "enter-execution", body)
+export const addSessionCredential = (id: ID, credentialId: ID) => session(id, "credentials", { credentialId })
+export const addSessionConnector = (id: ID, mcpServerId: ID) => session(id, "mcp-servers", { mcpServerId })
+export const extendSession = (id: ID, body: { budgetUsd?: number; turns?: number }) => session(id, "extend", body)
+export const followUpSession = (id: ID) => field(call<{ id: ID }>("POST", `/api/sessions/${id}/follow-up`), "id")
+export const decideApproval = (id: ID, body: DecideApprovalBody) => call("POST", `/api/approvals/${id}/decide`, body)
+
+export const saveSchedule = (workspaceId: ID, id: ID | null, body: ScheduleBody & { enabled: boolean; maxRuntimeMin: number }) =>
+  id ? call("PUT", `/api/workspaces/${workspaceId}/schedules/${id}`, body) : call("POST", `/api/workspaces/${workspaceId}/schedules`, body)
+export const deleteSchedule = (workspaceId: ID, id: ID, abortActive = false) => call("DELETE", `/api/workspaces/${workspaceId}/schedules/${id}${abortActive ? "?abort_active=true" : ""}`)
+
+export const startLoginVm = (body: LoginVmBody) => call<{ id: ID; expiresAt: string }>("POST", "/api/login-vms", body)
+export const loginVmTicket = (id: ID) => field(api<{ ticket: string }>("POST", `/api/login-vms/${id}/ticket`), "ticket")
+export const previewLoginVm = (id: ID, targetDomains: string[]) => api<LoginVmPreview>("POST", `/api/login-vms/${id}/preview`, { targetDomains })
+export const saveLoginVm = (id: ID, body: LoginVmSaveBody) => call<{ credentialId: ID }>("POST", `/api/login-vms/${id}/save`, body)
+export const closeLoginVm = (id: ID) => call("DELETE", `/api/login-vms/${id}`)

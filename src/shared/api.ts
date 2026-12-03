@@ -1,0 +1,204 @@
+import { z } from "zod"
+
+const principal = z.object({ kind: z.enum(["user", "group"]), id: z.string().min(1) })
+const scope = z.custom<"global" | `group:${string}` | `user:${string}`>((v) => typeof v === "string" && /^(global|group:.+|user:.+)$/.test(v), "scope must be global, group:<id> or user:<id>.")
+const confidentiality = z.enum(["PUBLIC", "PRIVATE"])
+const role = z.enum(["system_admin", "member"])
+const passkeyResponse = z.custom<any>((v) => typeof v === "object" && v !== null && typeof (v as { id?: unknown }).id === "string", "The passkey response is missing or malformed.")
+
+const password = z.string().max(1024)
+
+export const loginBody = z.object({ username: z.string().min(1).max(256), password: password.min(1) })
+export const enrollOptionsBody = z.object({ code: z.string().min(1), username: z.string().min(1) })
+export const enrollBody = z.object({
+  code: z.string().min(1),
+  username: z.string().min(1),
+  password: password.optional(),
+  passkey: z.object({ ceremonyId: z.string().max(1024), response: passkeyResponse }).optional(),
+})
+export const passkeyLoginBody = z.object({ ceremonyId: z.string().max(1024), response: passkeyResponse })
+export const addPasskeyBody = z.object({ ceremonyId: z.string().max(1024), response: passkeyResponse, device: z.string().max(64).default("") })
+export const renamePasskeyBody = z.object({ device: z.string().min(1).max(64) })
+export const passwordBody = z.object({ current: password.optional(), next: password })
+export const removePasswordBody = z.object({ current: password })
+
+export const notificationsReadBody = z.object({ ids: z.array(z.number().int()).optional(), sessionId: z.string().optional(), read: z.boolean().default(true) })
+
+export const userPatchBody = z.object({ role: role.optional(), disabled: z.boolean().optional() })
+export const externalIdBody = z.object({ externalId: z.string().max(200).nullable() })
+export const inviteBody = z.object({ role: role.default("member"), days: z.number().int().min(1).max(30).default(7) })
+export const groupBody = z.object({ name: z.string() })
+export const groupMemberBody = z.object({ isAdmin: z.boolean() })
+
+const port = z.number().refine((n) => Number.isInteger(n) && n >= 1 && n <= 65535, "Ports must be whole numbers from 1 to 65535.")
+const cidrRules = z.array(z.object({ cidr: z.string(), ports: z.array(port).optional() }))
+
+export const workspaceBody = z.object({ name: z.string(), ownerKind: z.enum(["user", "group"]), ownerId: z.string().min(1) })
+export const workspacePatchBody = z.object({
+  name: z.string().optional(),
+  alwaysEnableGateC: z.boolean().optional(),
+  approvalPolicy: z.enum(["actor_or_admin", "any_member"]).optional(),
+  dailyUsd: z.number().optional(),
+  defaultSessionUsd: z.number().nullable().optional(),
+  defaultMaxTurns: z.number().nullable().optional(),
+  quotaMb: z.number().optional(),
+  maxDailyUsd: z.number().optional(),
+  egressAllowCidrs: cidrRules.optional(),
+})
+export const networkBody = z.object({
+  dnsResolvers: z.array(z.string()).max(8),
+  internalDnsZones: z.array(z.object({ zone: z.string(), resolver: z.string() })).max(64),
+  egressDenyCidrs: z.array(z.string()).max(256),
+  egressAllowCidrs: cidrRules.max(256),
+})
+export const adminLimitsBody = z.object({ globalDailyUsd: z.number() })
+export const pausedBody = z.object({ paused: z.boolean() })
+export const providerBody = z.object({ apiKey: z.string().min(1).max(4096), baseUrl: z.url().optional() })
+
+const scoped = {
+  name: z.string().min(1).max(64),
+  description: z.string().max(2000).default(""),
+  confidentiality,
+  acl: z.array(principal).default([]),
+}
+
+export const storageState = z.object({
+  cookies: z.array(z.looseObject({ name: z.string(), value: z.string(), domain: z.string(), path: z.string() })).default([]),
+  origins: z.array(z.object({ origin: z.string(), localStorage: z.array(z.object({ name: z.string(), value: z.string() })).default([]) })).default([]),
+})
+
+export const credentialBody = z.object({
+  ...scoped,
+  targetDomains: z.array(z.string()).default([]),
+  env: z.array(z.object({ key: z.string(), value: z.string().nullable(), secret: z.boolean().default(true) })).optional(),
+  storageState: storageState.optional(),
+})
+export const createCredentialBody = credentialBody.extend({ scope, kind: z.enum(["env", "storage_state"]) })
+
+export const mcpServerBody = z.object({
+  ...scoped,
+  url: z.string().min(1).max(2000),
+  headers: z.array(z.object({ name: z.string(), value: z.string().nullable(), secret: z.boolean().default(true) })).default([]),
+  integrity: z.enum(["CLEAN", "TAINTED"]).default("TAINTED"),
+})
+export const createMcpServerBody = mcpServerBody.extend({ scope })
+
+export const loginVmBody = z.object({
+  targetScope: scope,
+  targetCredentialId: z.string().max(64).nullable().default(null),
+  workspaceId: z.string().max(64).nullable().default(null),
+  startUrl: z.httpUrl().max(2000).optional(),
+})
+const targetDomains = z.array(z.string().max(253)).max(64)
+export const loginVmPreviewBody = z.object({ targetDomains })
+export const loginVmSaveBody = z.object({
+  name: z.string().max(64).default(""),
+  description: z.string().max(2000).default(""),
+  targetDomains,
+  confidentiality: confidentiality.default("PRIVATE"),
+  acl: z.array(principal).default([]),
+})
+
+const platform = z.enum(["slack", "discord", "github"])
+export const integrationBody = z.object({ name: z.string(), config: z.record(z.string(), z.string().nullable()) })
+export const createIntegrationBody = integrationBody.extend({ platform })
+export const dofBody = z.object({
+  name: z.string(),
+  integrationId: z.string().nullable().default(null),
+  confidentiality,
+  integrity: z.enum(["CLEAN", "TAINTED"]),
+  sourceConfig: z.string().max(16384).default("{}"),
+  acl: z.array(principal).default([]),
+})
+export const createDofBody = dofBody.extend({ kind: z.enum(["slack", "discord", "github", "push"]) })
+export const pushDocumentBody = z.object({
+  doc_id: z.string().min(1).max(512),
+  title: z.string().optional(),
+  author: z.string().optional(),
+  ts: z.iso.datetime({ offset: true }).optional(),
+  integrity: z.enum(["CLEAN", "TAINTED"]).optional(),
+  body: z.string(),
+  metadata: z.record(z.string(), z.unknown()).refine((value) => JSON.stringify(value).length <= 64 * 1024, "metadata can be up to 64 KB.").optional(),
+  attachments: z.array(z.object({ filename: z.string().min(1), mime_type: z.string().default("application/octet-stream"), content_base64: z.base64() })).max(32).optional(),
+})
+
+export const triggerChannelBody = z.object({
+  name: z.string(),
+  integrationId: z.string(),
+  externalChannelId: z.string().max(200).default(""),
+  confidentiality,
+  integrity: z.enum(["CLEAN", "TAINTED"]),
+  triggerMode: z.enum(["mention", "dm", "all"]),
+  acl: z.array(principal).default([]),
+  workspaceId: z.string().nullable().default(null),
+})
+export const notificationChannelBody = z.object({
+  label: z.string().max(64).default(""),
+  url: z.string().max(2048).nullable().default(null),
+  events: z.array(z.string()).min(1).max(32),
+  enabled: z.boolean().default(true),
+})
+export const createNotificationChannelBody = notificationChannelBody.extend({
+  ownerKind: z.enum(["user", "workspace"]),
+  workspaceId: z.string().nullable().default(null),
+  kind: z.enum(["slack_dm", "discord_dm", "webhook"]),
+})
+
+const idList = z.array(z.string().max(64)).max(64).default([])
+const messageText = z.string().max(200_000).default("")
+export const messageBody = z.object({ text: messageText, attachmentIds: idList })
+export const createSessionBody = messageBody.extend({ entryMode: z.enum(["plan", "direct_execution"]).default("plan"), credentialIds: idList, mcpServerIds: idList })
+export const enterExecutionBody = z.object({ text: messageText, credentialIds: idList, mcpServerIds: idList })
+export const sessionPatchBody = z.object({ title: z.string().trim().min(1).max(80) })
+export const addSessionCredentialBody = z.object({ credentialId: z.string().max(64) })
+export const addSessionMcpServerBody = z.object({ mcpServerId: z.string().max(64) })
+export const decideApprovalBody = z.object({
+  decision: z.enum(["approve", "reject"]),
+  reason: z.string().max(4000).optional(),
+  planMd: z.string().max(64 * 1024).optional(),
+  prompt: z.string().max(64 * 1024).optional(),
+  credentialIds: z.array(z.string().max(64)).max(64).optional(),
+  mcpServerIds: z.array(z.string().max(64)).max(64).optional(),
+})
+
+export const extendSessionBody = z.object({ budgetUsd: z.number().positive().max(10_000).optional(), turns: z.number().int().positive().max(1000).optional() })
+
+const maxRuntimeMin = z.number().int().positive().max(24 * 60)
+export const scheduleUpdateBody = z.object({
+  name: z.string().max(200),
+  prompt: z.string().max(64 * 1024),
+  mode: z.enum(["plan", "execution"]),
+  credentialIds: idList,
+  mcpServerIds: idList,
+  rrule: z.string().max(1000),
+  dtstart: z.string().max(40),
+  tzid: z.string().max(64),
+  maxRuntimeMin,
+  enabled: z.boolean(),
+})
+export const scheduleBody = scheduleUpdateBody.extend({ maxRuntimeMin: maxRuntimeMin.default(30), enabled: z.boolean().default(true) })
+
+export type ScheduleBody = z.input<typeof scheduleBody>
+export type LoginVmBody = z.input<typeof loginVmBody>
+export type LoginVmSaveBody = z.input<typeof loginVmSaveBody>
+export type MessageBody = z.input<typeof messageBody>
+export type CreateSessionBody = z.input<typeof createSessionBody>
+export type EnterExecutionBody = z.input<typeof enterExecutionBody>
+export type DecideApprovalBody = z.input<typeof decideApprovalBody>
+export type TriggerChannelBody = z.input<typeof triggerChannelBody>
+export type NotificationChannelBody = z.input<typeof notificationChannelBody>
+export type CreateNotificationChannelBody = z.input<typeof createNotificationChannelBody>
+export type IntegrationBody = z.input<typeof integrationBody>
+export type CreateIntegrationBody = z.input<typeof createIntegrationBody>
+export type DofBody = z.input<typeof dofBody>
+export type CreateDofBody = z.input<typeof createDofBody>
+export type LoginBody = z.input<typeof loginBody>
+export type EnrollBody = z.input<typeof enrollBody>
+export type WorkspaceBody = z.input<typeof workspaceBody>
+export type WorkspacePatchBody = z.input<typeof workspacePatchBody>
+export type CredentialBody = z.input<typeof credentialBody>
+export type CreateCredentialBody = z.input<typeof createCredentialBody>
+export type McpServerBody = z.input<typeof mcpServerBody>
+export type CreateMcpServerBody = z.input<typeof createMcpServerBody>
+export type NetworkInput = z.output<typeof networkBody>
+export type InviteBody = z.input<typeof inviteBody>

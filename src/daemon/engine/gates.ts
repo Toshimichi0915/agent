@@ -1,0 +1,69 @@
+import type { Ctx } from "../context.ts"
+import { getWorkspace } from "../core/acl.ts"
+import { emit } from "../core/notify.ts"
+import { abortSession, appendEvent, getSession } from "../core/sessions.ts"
+import { moneyCap, spend, type Cap } from "../core/usage.ts"
+import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
+import { openApproval } from "./approvals.ts"
+import { classify, cleanIntent, CONSECUTIVE_DENY_LIMIT, DENIAL, fetchAllowed, gateCActive, gateFor } from "./classifier.ts"
+
+const FETCH_RULE =
+  "In Plan mode a page can only be opened if its exact address was given by a person, or appeared in search results or other public content earlier in this session. Search for it first, or ask the user for the address."
+const NO_INTENT = "Web search becomes available once a person has sent a message in this session."
+
+export type Gated = "run" | "stopped" | { cap: Cap } | { failed: string } | { text: string; isError: true; refused: true }
+
+const refuse = (text: string): Gated => ({ text, isError: true, refused: true })
+
+export type GatedCall = { id: string; name: string; input: unknown }
+
+export async function gate(ctx: Ctx, session: SessionRow, w: WorkspaceRow, call: GatedCall, signal: AbortSignal, still: () => SessionRow | null): Promise<Gated> {
+  if (session.mode === "plan" && call.name === "web_fetch") {
+    const url = (call.input as { url?: unknown } | null)?.url
+    return typeof url === "string" && !fetchAllowed(ctx, session, url) ? refuse(FETCH_RULE) : "run"
+  }
+  const kind = gateFor(session, call.name)
+  if (!kind) return "run"
+  if (kind === "A" && !cleanIntent(ctx, session)) return refuse(NO_INTENT)
+  if (kind === "C" && !gateCActive(ctx, session, getWorkspace(ctx, w.id) ?? w)) return "run"
+
+  const cap = moneyCap(ctx, getSession(ctx, session.id) ?? session)
+  if (cap) return { cap }
+  const verdict = await classify(ctx, session, kind, { callId: call.id, name: call.name, args: call.input }, signal)
+  spend(ctx, session, verdict.cost)
+  if (verdict.aborted) return "stopped"
+  if (verdict.failed) return { failed: verdict.failed }
+  return ctx.db.tx((): Gated => {
+    const live = still()
+    if (!live) return "stopped"
+    appendEvent(ctx, live, "classifier_decision", { callId: call.id, name: call.name, gate: kind, stage: verdict.stage, allowed: verdict.allowed, reasoning: verdict.reasoning }, verdict.cost)
+    if (verdict.allowed) {
+      ctx.db.run("UPDATE sessions SET classifier_consecutive_denies = 0 WHERE id = ?", live.id)
+      return "run"
+    }
+    ctx.db.run("UPDATE sessions SET classifier_consecutive_denies = classifier_consecutive_denies + 1, classifier_total_denies = classifier_total_denies + 1 WHERE id = ?", live.id)
+    if (live.classifier_consecutive_denies + 1 < CONSECUTIVE_DENY_LIMIT && live.classifier_total_denies + 1 < live.classifier_deny_cap) return refuse(DENIAL)
+    if (live.is_scheduled) {
+      if (abortSession(ctx, live.id, "classifier_halted")) emit(ctx, "session_failed", { workspaceId: live.workspace_id, sessionId: live.id })
+      return "stopped"
+    }
+    openApproval(ctx, live, "classifier_override", { callId: call.id, toolName: call.name, args: call.input, reason: verdict.reasoning })
+    return "stopped"
+  })
+}
+
+export function allowedOnce(ctx: Ctx, sessionId: string): GatedCall | null {
+  const row = ctx.db.get<{ payload: string }>(
+    `SELECT d.payload FROM session_events d
+     WHERE d.session_id = ? AND d.kind = 'classifier_decision' AND json_extract(d.payload, '$.override') = 'allow_once'
+       AND NOT EXISTS (
+         SELECT 1 FROM session_events r
+         WHERE r.session_id = d.session_id AND r.kind = 'tool_result' AND json_extract(r.payload, '$.callId') = json_extract(d.payload, '$.callId')
+       )
+     ORDER BY d.seq DESC LIMIT 1`,
+    sessionId,
+  )
+  if (!row) return null
+  const payload = JSON.parse(row.payload) as { callId: string; name: string; args: unknown }
+  return { id: payload.callId, name: payload.name, input: payload.args }
+}

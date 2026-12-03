@@ -1,0 +1,301 @@
+import { openSync } from "node:fs"
+import { capText } from "../../shared/exec.ts"
+import type { Ctx } from "../context.ts"
+import { recordAccess } from "../core/access.ts"
+import { accessibleWorkspace, getLabeled } from "../core/acl.ts"
+import { admitWorkspaceVm } from "../core/disk.ts"
+import { upsertWorkspaceLog } from "../core/logs.ts"
+import { abortSession, appendEvent, closeUnanswered, completeSession, createSession, evictSession, getSession, isTerminal, queueTurn } from "../core/sessions.ts"
+import type { UploadRow } from "../core/uploads.ts"
+import { capMessage, capReached, spentToday } from "../core/usage.ts"
+import { nowIso } from "../crypto.ts"
+import { json } from "../db/index.ts"
+import type { SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import { ApiError, conflict, invalid, notFound } from "../errors.ts"
+import type { Turn } from "../runtime.ts"
+import { rollbackToPlan } from "./approvals.ts"
+import { bindConnectors } from "./connectors.ts"
+import { assertMountable } from "./mounts.ts"
+import { systemPrompt } from "./prompt.ts"
+import { failureText } from "../llm/index.ts"
+import { compact, dispatch, toolSchema } from "./run.ts"
+import { builtinTools, catalog } from "./tools.ts"
+import { blobPath, type ToolResultPayload } from "./transcript.ts"
+
+export type Message = { text: string; attachmentIds: string[] }
+export type Mounts = { credentialIds: string[]; mcpServerIds: string[] }
+
+const STATUS_HINT: Partial<Record<SessionRow["status"], string>> = {
+  running: "The agent is still working. Wait for it to finish or stop it first.",
+  queued: "The agent is about to start. Wait for it to finish or stop it first.",
+  awaiting_approval: "Decide the pending request first.",
+  classifier_halted: "Decide the pending safety check first.",
+}
+
+function load(ctx: Ctx, actor: UserRow, id: string): { session: SessionRow; w: WorkspaceRow } {
+  const session = getSession(ctx, id)
+  if (!session) throw notFound("Session")
+  return { session, w: accessibleWorkspace(ctx, actor, session.workspace_id) }
+}
+
+function waiting(ctx: Ctx, actor: UserRow, id: string, mode?: SessionRow["mode"]): { session: SessionRow; w: WorkspaceRow } {
+  const found = load(ctx, actor, id)
+  const { session } = found
+  if (isTerminal(session.status)) throw conflict("This session has ended.")
+  if (session.is_scheduled) throw conflict("Scheduled runs can't be changed while they run.")
+  if (session.status !== "waiting") throw conflict(STATUS_HINT[session.status]!)
+  if (mode && session.mode !== mode) throw conflict(mode === "execution" ? "This is only possible in Execution mode." : "This is only possible in Plan mode.")
+  return found
+}
+
+function assertSpendable(ctx: Ctx, session: SessionRow): void {
+  const cap = capReached(ctx, session)
+  if (cap) throw new ApiError(409, "limit_reached", capMessage(cap))
+}
+
+function addUserMessage(ctx: Ctx, session: SessionRow, actor: UserRow, message: Message): void {
+  const attachmentIds = [...new Set(message.attachmentIds)]
+  for (const id of attachmentIds) {
+    const upload = ctx.db.get<UploadRow>("SELECT * FROM workspace_uploads WHERE id = ? AND workspace_id = ?", id, session.workspace_id)
+    if (!upload) throw invalid("An attached file no longer exists. Remove it and try again.")
+    recordAccess(ctx, session.id, { kind: "upload", ref: upload.id, confidentiality: "PUBLIC", integrity: "TAINTED", piFlagged: !!upload.pi_flagged })
+  }
+  appendEvent(ctx, session, "user_msg", { text: message.text.trim(), userId: actor.id, attachmentIds })
+}
+
+const isEmpty = (message: Message) => !message.text.trim() && !message.attachmentIds.length
+
+export async function startSession(ctx: Ctx, actor: UserRow, workspaceId: string, input: Message & Mounts & { entryMode: "plan" | "direct_execution" }): Promise<string> {
+  if (isEmpty(input)) throw invalid("Type a message to start a session.")
+  await admitWorkspaceVm(ctx, accessibleWorkspace(ctx, actor, workspaceId))
+  return ctx.db.tx(() => {
+    const w = accessibleWorkspace(ctx, actor, workspaceId)
+    const direct = input.entryMode === "direct_execution"
+    if (!direct && (input.credentialIds.length || input.mcpServerIds.length)) throw invalid("Credentials and connectors are chosen when a plan is approved.")
+    assertMountable(ctx, w, input.credentialIds, input.mcpServerIds)
+    const session = createSession(ctx, { workspace: w, actor, entryMode: input.entryMode, title: input.text.trim() || "New session" })
+    assertSpendable(ctx, session)
+    ctx.db.run("UPDATE sessions SET approved_credential_ids = ?, approved_mcp_server_ids = ? WHERE id = ?", JSON.stringify(input.credentialIds), JSON.stringify(input.mcpServerIds), session.id)
+    addUserMessage(ctx, session, actor, input)
+    return session.id
+  })
+}
+
+export async function postMessage(ctx: Ctx, actor: UserRow, id: string, message: Message): Promise<void> {
+  if (isEmpty(message)) throw invalid("Type a message first.")
+  await admitWorkspaceVm(ctx, waiting(ctx, actor, id).w)
+  ctx.db.tx(() => {
+    const { session } = waiting(ctx, actor, id)
+    assertSpendable(ctx, session)
+    addUserMessage(ctx, session, actor, message)
+    queueTurn(ctx, id, actor.id)
+  })
+}
+
+export function interruptSession(ctx: Ctx, actor: UserRow, id: string): void {
+  ctx.db.tx(() => {
+    const { session } = load(ctx, actor, id)
+    if (session.is_scheduled) throw conflict("Scheduled runs can't be stopped and continued. Abort the run instead.")
+    if (session.status !== "running" && session.status !== "queued") throw conflict("Nothing is running in this session.")
+    closeUnanswered(ctx, session, "interrupted")
+    ctx.db.run("UPDATE sessions SET status = 'waiting', updated = ? WHERE id = ?", nowIso(), id)
+    upsertWorkspaceLog(ctx, id)
+    ctx.db.after(() => {
+      ctx.runtime.queueReasons.delete(id)
+      ctx.runtime.turns.get(id)?.abort.abort()
+    })
+  })
+}
+
+export function closeSession(ctx: Ctx, actor: UserRow, id: string): void {
+  ctx.db.tx(() => {
+    waiting(ctx, actor, id)
+    completeSession(ctx, id)
+  })
+}
+
+export function abortByUser(ctx: Ctx, actor: UserRow, id: string): void {
+  ctx.db.tx(() => {
+    const { session } = load(ctx, actor, id)
+    if (isTerminal(session.status)) throw conflict("This session has already ended.")
+    abortSession(ctx, id, null)
+  })
+}
+
+export function renameSession(ctx: Ctx, actor: UserRow, id: string, title: string): void {
+  ctx.db.tx(() => {
+    load(ctx, actor, id)
+    ctx.db.run("UPDATE sessions SET title = ? WHERE id = ?", title.trim(), id)
+  })
+}
+
+const actorActs = (ctx: Ctx, id: string, actor: UserRow) => ctx.db.run("UPDATE sessions SET current_actor_user_id = ?, updated = ? WHERE id = ?", actor.id, nowIso(), id)
+
+export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input: Mounts & { text: string }): Promise<void> {
+  const prompt = input.text.trim()
+  if (prompt) await admitWorkspaceVm(ctx, waiting(ctx, actor, id, "plan").w)
+  ctx.db.tx(() => {
+    const { session, w } = waiting(ctx, actor, id, "plan")
+    if (ctx.db.get("SELECT 1 FROM session_accesses WHERE session_id = ? AND (confidentiality = 'PRIVATE' OR integrity = 'TAINTED')", id)) {
+      throw conflict("This session has read private or untrusted content, so Execution needs an approved plan. Ask the agent to submit one.")
+    }
+    assertMountable(ctx, w, input.credentialIds, input.mcpServerIds)
+    if (prompt) assertSpendable(ctx, session)
+    ctx.db.run(
+      "UPDATE sessions SET mode = 'execution', approved_credential_ids = ?, approved_mcp_server_ids = ?, classifier_consecutive_denies = 0 WHERE id = ?",
+      JSON.stringify(input.credentialIds),
+      JSON.stringify(input.mcpServerIds),
+      id,
+    )
+    actorActs(ctx, id, actor)
+    const live = getSession(ctx, id)!
+    appendEvent(ctx, live, "mode_transition", { from: "plan", to: "execution", phaseReset: false, userId: actor.id })
+    evictSession(ctx, id, { closeMcp: false })
+    if (prompt) {
+      addUserMessage(ctx, live, actor, { text: prompt, attachmentIds: [] })
+      queueTurn(ctx, id, actor.id)
+    } else {
+      ctx.db.after(() => bindConnectors(ctx, live, w))
+    }
+  })
+}
+
+export function addCredential(ctx: Ctx, actor: UserRow, id: string, credentialId: string): void {
+  ctx.db.tx(() => {
+    const { session, w } = waiting(ctx, actor, id, "execution")
+    const mounted = json<string[]>(session.approved_credential_ids)
+    if (!getLabeled(ctx, "credential", credentialId)) throw notFound("Credential")
+    if (mounted.includes(credentialId)) throw conflict("That credential is already available to this session.")
+    assertMountable(ctx, w, [...mounted, credentialId], [])
+    ctx.db.run("UPDATE sessions SET approved_credential_ids = ? WHERE id = ?", JSON.stringify([...mounted, credentialId]), id)
+    actorActs(ctx, id, actor)
+    appendEvent(ctx, session, "system_notice", { text: `Credential "${getLabeled(ctx, "credential", credentialId)!.name}" is now available.`, userId: actor.id })
+  })
+}
+
+export function addMcpServer(ctx: Ctx, actor: UserRow, id: string, mcpServerId: string): void {
+  ctx.db.tx(() => {
+    const { session, w } = waiting(ctx, actor, id, "execution")
+    const mounted = json<string[]>(session.approved_mcp_server_ids)
+    if (!getLabeled(ctx, "mcp_server", mcpServerId)) throw notFound("Connector")
+    if (mounted.includes(mcpServerId)) throw conflict("That connector is already connected to this session.")
+    assertMountable(ctx, w, [], [mcpServerId])
+    ctx.db.run("UPDATE sessions SET approved_mcp_server_ids = ? WHERE id = ?", JSON.stringify([...mounted, mcpServerId]), id)
+    actorActs(ctx, id, actor)
+    const name = getLabeled(ctx, "mcp_server", mcpServerId)!.name
+    appendEvent(ctx, session, "system_notice", { text: `Connector "${name}" is now connected.`, forModel: `Connector "${name}" is now connected. Its tools are named mcp__${name}__<tool>.`, userId: actor.id })
+    ctx.db.after(() => bindConnectors(ctx, getSession(ctx, id)!, w))
+  })
+}
+
+export function rollbackByUser(ctx: Ctx, actor: UserRow, id: string): void {
+  ctx.db.tx(() => {
+    const { session } = waiting(ctx, actor, id, "execution")
+    actorActs(ctx, id, actor)
+    rollbackToPlan(ctx, session, { userId: actor.id })
+  })
+}
+
+export async function compactByUser(ctx: Ctx, actor: UserRow, id: string): Promise<void> {
+  const { session, w } = waiting(ctx, actor, id)
+  assertSpendable(ctx, session)
+  const { turns } = ctx.runtime
+  if (turns.has(id)) throw conflict("The agent is busy. Try again in a moment.")
+  const turn: Turn = { abort: new AbortController(), again: false }
+  turns.set(id, turn)
+  const lastSeq = () => ctx.db.get<{ seq: number | null }>("SELECT max(seq) AS seq FROM session_events WHERE session_id = ?", id)!.seq
+  const before = lastSeq()
+  const still = () => {
+    const live = getSession(ctx, id)
+    return !turn.abort.signal.aborted && live?.status === "waiting" && lastSeq() === before ? live : null
+  }
+  const work = (async () => {
+    actorActs(ctx, id, actor)
+    const tools = builtinTools(ctx, session, w)
+    const done = await compact(ctx, session, w, {
+      system: systemPrompt(session, w, catalog(ctx, w)),
+      schema: toolSchema(tools),
+      names: new Set(tools.map((tool) => tool.name)),
+      signal: turn.abort.signal,
+      trigger: "manual",
+      still,
+    })
+    if (!done) throw conflict("The earlier conversation could not be summarized because the session changed. Try again.")
+  })()
+  turn.done = work.then(
+    () => {},
+    () => {},
+  )
+  try {
+    await work
+  } catch (error) {
+    if (error instanceof ApiError) throw error
+    if (turn.abort.signal.aborted) throw conflict("The session was stopped while the earlier conversation was being summarized.")
+    throw new ApiError(502, "llm_error", `The model request failed: ${failureText(error)}`)
+  } finally {
+    turns.delete(id)
+    if (turn.again) dispatch(ctx, id)
+    if (ctx.runtime.queueReasons.size) ctx.runtime.slotFreed()
+  }
+}
+
+export function extendSession(ctx: Ctx, actor: UserRow, id: string, extra: { budgetUsd?: number; turns?: number }): void {
+  ctx.db.tx(() => {
+    const { session, w } = waiting(ctx, actor, id)
+    if (extra.budgetUsd) {
+      const headroom = Math.min(w.daily_usd - spentToday(ctx, `workspace:${w.id}`), ctx.config.limits.global_daily_usd - spentToday(ctx, "global"))
+      if (headroom <= 0) throw new ApiError(409, "limit_reached", "Today's spending limit has been reached, so the budget can't be raised until tomorrow (UTC) or until an admin raises the limit.")
+      if (extra.budgetUsd > headroom) throw invalid(`At most $${headroom.toFixed(2)} can be added today.`)
+    }
+    if (!extra.budgetUsd && !extra.turns) throw invalid("Nothing to add.")
+    ctx.db.run("UPDATE sessions SET budget_usd = budget_usd + ?, max_turns = max_turns + ?, updated = ? WHERE id = ?", extra.budgetUsd ?? 0, extra.turns ?? 0, nowIso(), session.id)
+  })
+}
+
+const FOLLOW_UP_BYTES = 16 * 1024
+
+export function followUp(ctx: Ctx, actor: UserRow, id: string): string {
+  return ctx.db.tx(() => {
+    const { session: source, w } = load(ctx, actor, id)
+    if (!source.is_scheduled) throw conflict("Only scheduled runs can be followed up this way.")
+    if (!isTerminal(source.status)) throw conflict("The run is still going. Wait for it to finish or abort it first.")
+    const existing = ctx.db
+      .all<{ id: string; status: string }>(
+        `SELECT s.id, s.status FROM sessions s JOIN session_events e ON e.session_id = s.id
+         WHERE s.workspace_id = ? AND s.initiator_user_id = ? AND e.kind = 'system_notice' AND json_extract(e.payload, '$.followUpOf') = ?
+         ORDER BY s.created DESC`,
+        w.id,
+        actor.id,
+        source.id,
+      )
+      .find((session) => !isTerminal(session.status))
+    if (existing) return existing.id
+    const session = createSession(ctx, { workspace: w, actor, entryMode: "plan", title: `Follow-up: ${source.title}`, status: "waiting" })
+    const logs = ctx.db.get<{ id: string }>("SELECT id FROM dofs WHERE owner_workspace_id = ?", w.id)
+    const log = ctx.db.get<{ body: string }>("SELECT body FROM dof_documents WHERE dof_id = ? AND doc_id = ?", logs?.id ?? null, source.id)
+    const flagged = !!ctx.db.get("SELECT 1 FROM session_accesses WHERE session_id = ? AND pi_flagged = 1", source.id)
+    const summary = capText(log?.body ?? `Scheduled run "${source.title}" ended as ${source.status}.`, 0, FOLLOW_UP_BYTES)
+    appendEvent(ctx, session, "system_notice", { text: summary, followUpOf: source.id, piFlagged: flagged })
+    ctx.db.run(
+      `INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, pi_flagged, first_seen)
+       SELECT ?, source_kind, source_ref, confidentiality, integrity, pi_flagged, ? FROM session_accesses WHERE session_id = ?`,
+      session.id,
+      nowIso(),
+      source.id,
+    )
+    if (logs) recordAccess(ctx, session.id, { kind: "dof", ref: logs.id, confidentiality: "PRIVATE", integrity: "TAINTED", piFlagged: flagged })
+    return session.id
+  })
+}
+
+export function openBlob(ctx: Ctx, actor: UserRow, id: string, blobId: string): { fd: number; type: string } {
+  load(ctx, actor, id)
+  const event = ctx.db.get<{ payload: string }>("SELECT payload FROM session_events WHERE session_id = ? AND kind = 'tool_result' AND json_extract(payload, '$.image.blobId') = ?", id, blobId)
+  const image = event && (JSON.parse(event.payload) as ToolResultPayload).image
+  if (!image) throw notFound("Image")
+  try {
+    return { fd: openSync(blobPath(ctx, id, image.blobId), "r"), type: /^image\/(png|jpeg|gif|webp)$/.test(image.mimeType) ? image.mimeType : "application/octet-stream" }
+  } catch {
+    throw notFound("Image")
+  }
+}

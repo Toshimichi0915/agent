@@ -1,0 +1,157 @@
+#!/usr/bin/env node
+import { Command } from "commander"
+import { readFileSync } from "node:fs"
+import { request } from "node:http"
+import { createInterface } from "node:readline/promises"
+import { Writable } from "node:stream"
+import { text } from "node:stream/consumers"
+import { loadConfig } from "../daemon/config.ts"
+import { expandHome, resolvePaths } from "../daemon/paths.ts"
+import { buildImage } from "../daemon/vm/image.ts"
+
+function call<T>(path: string, payload: unknown): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const req = request({ socketPath: resolvePaths().cliSock, path, method: "POST", headers: { "content-type": "application/json" } }, (res) => {
+      let text = ""
+      res.on("data", (chunk) => (text += chunk))
+      res.on("end", () => {
+        const data = JSON.parse(text || "{}") as T & { error?: string }
+        if (res.statusCode === 200) resolve(data)
+        else reject(new Error(data.error ?? `hortusd answered ${res.statusCode}`))
+      })
+    })
+    req.on("error", (e: NodeJS.ErrnoException) =>
+      reject(e.code === "ENOENT" || e.code === "ECONNREFUSED" ? new Error("hortusd is not running. Start it with `hortusd` first.") : e),
+    )
+    req.end(JSON.stringify(payload))
+  })
+}
+
+let piped: Promise<string[]> | undefined
+
+async function ask(question: string, hidden = false): Promise<string> {
+  if (!process.stdin.isTTY) {
+    piped ??= text(process.stdin).then((input) => input.replace(/\n$/, "").split("\n"))
+    const answer = (await piped).shift()
+    if (answer === undefined) throw new Error(`No answer was given for "${question.trim()}"`)
+    return answer.replace(/\r$/, "")
+  }
+  let muted = false
+  const output = new Writable({
+    write(chunk, _encoding, done) {
+      if (!muted) process.stdout.write(chunk)
+      done()
+    },
+  })
+  const rl = createInterface({ input: process.stdin, output, terminal: true })
+  try {
+    const answer = rl.question(question)
+    muted = hidden
+    return await answer
+  } finally {
+    rl.close()
+    if (hidden) process.stdout.write("\n")
+  }
+}
+
+const program = new Command("hortus").description("hortus admin CLI (talks to the local hortusd)")
+
+program
+  .command("init")
+  .description("create the first System Admin")
+  .option("-u, --username <name>")
+  .action(async (opts: { username?: string }) => {
+    const username = opts.username ?? (await ask("Admin username: "))
+    const password = await ask("Password (12+ characters): ", true)
+    if (process.stdin.isTTY && password !== (await ask("Repeat password: ", true))) throw new Error("The two passwords don't match.")
+    const created = await call<{ username: string }>("/init", { username, password })
+    console.log(`Created System Admin "${created.username}". Sign in at the Console to continue.`)
+  })
+
+program
+  .command("invite")
+  .description("manage invite codes")
+  .command("create")
+  .option("--role <role>", "member or system_admin", "member")
+  .option("--days <days>", "days until the code expires", "7")
+  .action(async (opts: { role: string; days: string }) => {
+    const invite = await call<{ code: string; expiresAt: string }>("/invite", { role: opts.role, days: Number(opts.days) })
+    console.log(`Invite code (shown once): ${invite.code}\nExpires: ${invite.expiresAt}`)
+  })
+
+program
+  .command("user")
+  .description("manage users")
+  .command("reset-password <username>")
+  .action(async (username: string) => {
+    const reset = await call<{ password: string }>("/reset-password", { username })
+    console.log(`Temporary password for ${username} (shown once): ${reset.password}\nAll of their Console sessions were signed out.`)
+  })
+
+program
+  .command("provider")
+  .description("manage LLM provider API keys")
+  .command("set <name>")
+  .description("store an API key (encrypted) for a provider, e.g. anthropic")
+  .option("--base-url <url>", "override the provider's API endpoint")
+  .action(async (name: string, opts: { baseUrl?: string }) => {
+    const apiKey = process.env.HORTUS_PROVIDER_KEY ?? (await ask(`API key for ${name}: `, true))
+    await call("/provider", { name, apiKey, baseUrl: opts.baseUrl })
+    console.log(`Saved the API key for "${name}".`)
+  })
+
+program
+  .command("cred")
+  .description("manage credentials")
+  .command("import-storage-state <file>")
+  .description("store a Playwright storageState JSON file (cookies and local storage) as a user's personal browser sign-in; only data for --domains is kept")
+  .requiredOption("--user <username>", "the user who owns the credential (the import runs with their permissions)")
+  .requiredOption("--domains <list>", "comma-separated sites the sign-in is for, e.g. github.com,gist.github.com")
+  .option("--name <name>", "name for a new credential")
+  .option("--credential <id>", "replace the sign-in of this existing credential instead of creating one")
+  .option("--description <text>", "what the sign-in is for", "")
+  .action(async (file: string, opts: { user: string; name?: string; credential?: string; description: string; domains: string }) => {
+    if (!opts.name === !opts.credential) throw new Error("Give either --name (new credential) or --credential (replace an existing one).")
+    let storageState: unknown
+    try {
+      storageState = JSON.parse(readFileSync(file, "utf8"))
+    } catch (error) {
+      throw new Error(`${file} could not be read as JSON: ${(error as Error).message}`, { cause: error })
+    }
+    const targetDomains = opts.domains.split(",").map((domain) => domain.trim()).filter(Boolean)
+    await call("/cred/import-storage-state", { username: opts.user, name: opts.name, credentialId: opts.credential, description: opts.description, targetDomains, storageState })
+    console.log(opts.credential ? "Replaced the stored sign-in." : `Saved "${opts.name}" as a personal browser sign-in of ${opts.user}. Enable it in a workspace to use it.`)
+  })
+
+program
+  .command("image")
+  .description("manage the microVM image")
+  .command("build")
+  .description("build the guest kernel, initramfs and root filesystem (needs docker or podman)")
+  .action(async () => {
+    const paths = resolvePaths()
+    const imageDir = expandHome(loadConfig(paths).vm.image_dir, paths.home)
+    await buildImage(imageDir, (line) => console.log(line))
+    console.log(`Image ready in ${imageDir}. New VMs use it immediately.`)
+  })
+
+program
+  .command("pause")
+  .description("stop all LLM spending: running turns halt at the next step and nothing new starts")
+  .action(async () => {
+    await call("/paused", { paused: true })
+    console.log("hortus is paused. Run `hortus resume` to continue.")
+  })
+
+program
+  .command("resume")
+  .description("resume after `hortus pause`")
+  .action(async () => {
+    await call("/paused", { paused: false })
+    console.log("hortus resumed.")
+  })
+
+program.parseAsync().catch((e: Error) => {
+  console.error(`hortus: ${e.message}`)
+  process.exit(1)
+})

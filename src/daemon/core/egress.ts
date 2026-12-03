@@ -1,0 +1,81 @@
+import { closeSync, existsSync, openSync, rmSync } from "node:fs"
+import { lookup } from "node:dns/promises"
+import type { Agent } from "undici"
+import type { NetworkInput } from "../../shared/api.ts"
+import type { CidrRule } from "../../shared/model.ts"
+import { saveConfig } from "../config.ts"
+import type { Ctx } from "../context.ts"
+import { json } from "../db/index.ts"
+import type { UserRow } from "../db/rows.ts"
+import { invalid } from "../errors.ts"
+import { buildPolicy, canonical, localAddresses, normalCidr, parseEndpoint, settingIp, zoneName, type EgressScope } from "../net/firewall.ts"
+import { createDispatcher, type Egress } from "../net/http.ts"
+import { getWorkspace, requireSysAdmin } from "./acl.ts"
+import { normalizeCidrs, NOT_A_CIDR } from "./workspaces.ts"
+
+export type EgressTarget = { allow: "none" } | { allow: "global" } | { allow: "workspace"; workspaceId: string }
+
+export function egressFor(ctx: Ctx, target: EgressTarget): Egress {
+  const scope = (): EgressScope =>
+    target.allow === "workspace" ? { allow: "workspace", rules: json<CidrRule[]>(getWorkspace(ctx, target.workspaceId)?.egress_allow_cidrs ?? "[]") } : target
+  return { policy: () => buildPolicy(ctx.config.network, ctx.runtime.hardBlocked, scope()), connections: ctx.runtime.connections, ...ctx.runtime.egressOverrides }
+}
+
+export function dispatcherFor(ctx: Ctx, target: EgressTarget): Agent {
+  const key = target.allow === "workspace" ? `workspace:${target.workspaceId}` : target.allow
+  let dispatcher = ctx.runtime.dispatchers.get(key)
+  if (!dispatcher) ctx.runtime.dispatchers.set(key, (dispatcher = createDispatcher(egressFor(ctx, target))))
+  return dispatcher
+}
+
+export async function refreshHardBlocked(ctx: Ctx): Promise<void> {
+  const blocked = localAddresses()
+  const host = new URL(ctx.config.console.base_url).hostname.replace(/^\[|\]$/g, "")
+  try {
+    for (const { address } of await lookup(host, { all: true })) blocked.add(canonical(address)!.toString())
+  } catch {
+    for (const address of ctx.runtime.hardBlocked) blocked.add(address)
+  }
+  ctx.runtime.hardBlocked = blocked
+  ctx.runtime.connections.reevaluate()
+}
+
+export function updateNetwork(ctx: Ctx, actor: UserRow, input: NetworkInput): void {
+  requireSysAdmin(ctx, actor)
+  const resolvers = input.dnsResolvers.map((resolver) => {
+    const address = settingIp(resolver.trim())
+    if (!address) throw invalid(`"${resolver}" is not an IP address. DNS resolvers must be IP addresses.`)
+    return address.toString()
+  })
+  if (!resolvers.length) throw invalid("At least one DNS resolver is required.")
+  const zones = input.internalDnsZones.map(({ zone, resolver }) => {
+    const name = zoneName(zone.trim())
+    if (!name) throw invalid(`"${zone}" is not a valid DNS zone.`)
+    if (!parseEndpoint(resolver.trim())) throw invalid(`"${resolver}" is not a valid resolver. Use an IP address with an optional port, like 10.0.0.53:5353 or [fd00::53]:5353.`)
+    return { zone: name, resolver: resolver.trim() }
+  })
+  const deny = input.egressDenyCidrs.map((cidr) => {
+    const range = normalCidr(cidr.trim())
+    if (!range) throw invalid(NOT_A_CIDR(cidr))
+    return range
+  })
+  ctx.config.network = { dns_resolvers: resolvers, internal_dns_zones: zones, egress_deny_cidrs: deny, egress_allow_cidrs: normalizeCidrs(input.egressAllowCidrs) }
+  saveConfig(ctx.paths, ctx.config)
+  ctx.runtime.connections.reevaluate()
+  ctx.runtime.broadcast("changed", {})
+}
+
+export function updateGlobalDailyUsd(ctx: Ctx, actor: UserRow, usd: number): void {
+  requireSysAdmin(ctx, actor)
+  if (!(Number.isFinite(usd) && usd > 0)) throw invalid("The server-wide daily limit must be greater than zero.")
+  ctx.config.limits.global_daily_usd = usd
+  saveConfig(ctx.paths, ctx.config)
+  ctx.runtime.broadcast("changed", {})
+}
+
+export function setPaused(ctx: Ctx, actor: UserRow | "operator", paused: boolean): void {
+  if (actor !== "operator") requireSysAdmin(ctx, actor)
+  if (paused && !existsSync(ctx.paths.paused)) closeSync(openSync(ctx.paths.paused, "w", 0o600))
+  if (!paused) rmSync(ctx.paths.paused, { force: true })
+  ctx.runtime.broadcast("changed", {})
+}

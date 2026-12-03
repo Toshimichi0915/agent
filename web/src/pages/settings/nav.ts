@@ -1,0 +1,59 @@
+import {
+  BellIcon,
+  BlocksIcon,
+  CircleDollarSignIcon,
+  DatabaseIcon,
+  FolderKanbanIcon,
+  HashIcon,
+  KeyRoundIcon,
+  LockKeyholeIcon,
+  PaletteIcon,
+  PlugIcon,
+  SettingsIcon,
+  ShieldCheckIcon,
+  TicketIcon,
+  ToggleRightIcon,
+  TriangleAlertIcon,
+  UserIcon,
+  UsersIcon,
+  type LucideIcon,
+} from "lucide-react"
+import type { Workspace } from "@/lib/types"
+
+export type NavItem = { id: string; label: string; icon: LucideIcon }
+
+export const ACCOUNT: NavItem[] = [
+  { id: "profile", label: "Profile", icon: UserIcon },
+  { id: "security", label: "Security", icon: LockKeyholeIcon },
+  { id: "notifications", label: "Notifications", icon: BellIcon },
+  { id: "appearance", label: "Appearance", icon: PaletteIcon },
+]
+export const MINE: NavItem[] = [
+  { id: "credentials", label: "Credentials", icon: KeyRoundIcon },
+  { id: "mcp", label: "Connectors", icon: PlugIcon },
+  { id: "workspaces", label: "Workspaces", icon: FolderKanbanIcon },
+]
+const WORKSPACE: NavItem[] = [
+  { id: "general", label: "General", icon: SettingsIcon },
+  { id: "resources", label: "Data & access", icon: ToggleRightIcon },
+  { id: "shared", label: "Group credentials & connectors", icon: KeyRoundIcon },
+  { id: "safety", label: "Safety & approvals", icon: ShieldCheckIcon },
+  { id: "budgets", label: "Budgets & limits", icon: CircleDollarSignIcon },
+  { id: "notifications", label: "Notifications", icon: BellIcon },
+  { id: "members", label: "Members", icon: UsersIcon },
+  { id: "danger", label: "Delete workspace", icon: TriangleAlertIcon },
+]
+export const workspaceNav = (w: Workspace) => WORKSPACE.filter((i) => i.id !== "shared" || w.ownerKind === "group")
+
+export const ADMIN: NavItem[] = [
+  { id: "users", label: "Users", icon: UserIcon },
+  { id: "invites", label: "Invites", icon: TicketIcon },
+  { id: "groups", label: "Groups", icon: UsersIcon },
+  { id: "workspaces", label: "Workspaces", icon: FolderKanbanIcon },
+  { id: "integrations", label: "Integrations", icon: BlocksIcon },
+  { id: "dofs", label: "Data sources", icon: DatabaseIcon },
+  { id: "triggers", label: "Chat triggers", icon: HashIcon },
+  { id: "credentials", label: "Credentials", icon: KeyRoundIcon },
+  { id: "mcp", label: "Connectors", icon: PlugIcon },
+  { id: "spending", label: "Spending & pause", icon: CircleDollarSignIcon },
+]

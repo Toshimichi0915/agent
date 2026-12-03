@@ -1,0 +1,134 @@
+import type { Agent } from "undici"
+import type { Mode, Scope } from "../shared/model.ts"
+import type { DnsTransport } from "./net/dns.ts"
+import { Connections } from "./net/http.ts"
+import type { Vm } from "./vm/vm.ts"
+
+export type SessionVm = { destroy(): void; bootGen?: number; kind?: Mode; vm?: Vm; exited?: boolean; lastUsed?: number; secrets?: string }
+export type McpBinding = { signature: string; connection: { close(): void } }
+export type SessionMcp = { close(): void; servers?: Map<string, McpBinding> }
+export type Turn = { abort: AbortController; again: boolean; done?: Promise<void> }
+export type Scrubber = { add(label: string, values: string[]): void; scrub<T>(value: T): T }
+export type InspectSlot = { vm: Promise<Vm>; booted: Vm | null; lastUsed: number; busy: number; timer: NodeJS.Timeout | null }
+export type DiskUsage = { workspace: number; cache: number; uploads: number }
+
+export type LoginVm = {
+  id: string
+  startedByUserId: string
+  workspaceId: string | null
+  targetCredentialId: string | null
+  targetScope: Scope
+  expiresAt: number
+  guest: Promise<Pick<Vm, "exec" | "vnc" | "exited">> | null
+  ticket: { value: string; sessionHash: string; expires: number } | null
+  viewer: { close(): void } | null
+  destroy(): void
+}
+
+export type Stream = {
+  userId: string
+  sessionHash: string
+  send(event: string, data: unknown): void
+  close(): void
+}
+
+export class Runtime {
+  readonly sessionVms = new Map<string, SessionVm>()
+  readonly inspectVms = new Map<string, InspectSlot>()
+  readonly connections = new Connections()
+  readonly dispatchers = new Map<string, Agent>()
+  readonly platformTokens = new Map<string, { token: string; expires: number }>()
+  readonly platformNames = new Map<string, string>()
+  readonly dofGenerations = new Map<string, number>()
+  readonly threadAliases = new Map<string, string>()
+  readonly triggerCursors = new Map<string, string>()
+  readonly syncErrors = new Map<string, string>()
+  readonly seenMessages = new Set<string>()
+  readonly turns = new Map<string, Turn>()
+  readonly scrubbers = new Map<string, Scrubber>()
+  readonly queueReasons = new Map<string, string>()
+  dispatch: (sessionId: string) => void = () => {}
+  slotFreed: () => void = () => {}
+  readonly mutationGen = new Map<string, number>()
+  readonly usage = new Map<string, { at: number; value: Promise<DiskUsage> }>()
+  readonly arrivingUploadBytes = new Map<string, number>()
+  hardBlocked: ReadonlySet<string> = new Set()
+  egressOverrides: { transport?: DnsTransport; route?: (ip: string, port: number) => { host: string; port: number } } = {}
+  readonly sessionMcp = new Map<string, SessionMcp>()
+  readonly loginVms = new Map<string, LoginVm>()
+  readonly loginBoots = new Map<string, string>()
+  readonly streams = new Set<Stream>()
+  readonly deletingWorkspaces = new Set<string>()
+
+  evictSessionVm(sessionId: string): void {
+    const vm = this.sessionVms.get(sessionId)
+    if (!vm) return
+    this.sessionVms.delete(sessionId)
+    vm.destroy()
+    this.slotFreed()
+  }
+
+  closeSessionMcp(sessionId: string): void {
+    const mcp = this.sessionMcp.get(sessionId)
+    this.sessionMcp.delete(sessionId)
+    mcp?.close()
+  }
+
+  destroyInspectVm(workspaceId: string): void {
+    const slot = this.inspectVms.get(workspaceId)
+    if (!slot) return
+    this.inspectVms.delete(workspaceId)
+    if (slot.timer) clearTimeout(slot.timer)
+    if (slot.booted) slot.booted.destroy()
+    else void slot.vm.then((vm) => vm.destroy(), () => {})
+  }
+
+  destroyAllVms(): void {
+    for (const sessionId of [...this.sessionVms.keys()]) this.evictSessionVm(sessionId)
+    for (const workspaceId of [...this.inspectVms.keys()]) this.destroyInspectVm(workspaceId)
+    this.destroyLoginVms(() => true)
+  }
+
+  bumpMutation(workspaceId: string): number {
+    const next = (this.mutationGen.get(workspaceId) ?? 0) + 1
+    this.mutationGen.set(workspaceId, next)
+    return next
+  }
+
+  forgetPlatform(integrationId: string): void {
+    for (const cache of [this.platformTokens, this.platformNames]) {
+      for (const key of [...cache.keys()]) if (key.startsWith(`${integrationId}:`)) cache.delete(key)
+    }
+  }
+
+  killSession(sessionId: string): void {
+    this.turns.get(sessionId)?.abort.abort()
+    this.evictSessionVm(sessionId)
+    this.closeSessionMcp(sessionId)
+    this.scrubbers.delete(sessionId)
+    this.queueReasons.delete(sessionId)
+  }
+
+  destroyLoginVms(match: (vm: LoginVm) => boolean): void {
+    for (const vm of [...this.loginVms.values()]) {
+      if (!match(vm)) continue
+      this.loginVms.delete(vm.id)
+      vm.ticket = null
+      vm.viewer?.close()
+      vm.destroy()
+      this.broadcast("changed", {}, (stream) => stream.userId === vm.startedByUserId)
+    }
+  }
+
+  closeStreams(match: (stream: Stream) => boolean): void {
+    for (const stream of [...this.streams]) {
+      if (!match(stream)) continue
+      this.streams.delete(stream)
+      stream.close()
+    }
+  }
+
+  broadcast(event: string, data: unknown, match: (stream: Stream) => boolean = () => true): void {
+    for (const stream of this.streams) if (match(stream)) stream.send(event, data)
+  }
+}
