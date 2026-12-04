@@ -1,6 +1,16 @@
 # AGENTS.md
 
-Guidance for coding agents working in this repository. [README.md](README.md) explains what hortus is, how to run it and how the source is laid out. [DECISIONS.md](DECISIONS.md) records design choices, deviations from the v10 spec and known limits; read the relevant section before changing behaviour, and add an entry when you make a decision a later reader would need.
+Guidance for coding agents working in this repository. [README.md](README.md) explains what hortus is, how to run it and how the source is laid out. [DECISIONS.md](DECISIONS.md) records design choices an agent made on its own, deviations from the v10 spec and known limits; read the relevant section before changing behaviour.
+
+## What goes in DECISIONS.md
+
+DECISIONS.md lists only choices that no person made or approved, so that a person can find and review them. Add an entry when you choose between real alternatives on your own: a deviation from the spec, a concrete approach or limit the spec leaves open, a library, a security or usability trade-off, an accepted risk. Leave out:
+
+- what the spec already says, or what the user explicitly asked for in the conversation;
+- choices with no real alternative, descriptions of where code lives, and status reports;
+- anything already covered by README.md or this file.
+
+When a person later confirms or overrides an entry, remove it.
 
 ## Hard rules
 

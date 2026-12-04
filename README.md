@@ -14,7 +14,7 @@ The web Console (`web/`, React + shadcn) is where users sign in, manage workspac
 
 Members can also open a workspace in their own terminal, code editor or file-transfer app over SSH and SFTP. `hortusd` runs its own SSH server: the user name is the workspace ID and people sign in with the SSH keys they add in the Console. Each person gets a private **SSH sandbox** per workspace, a microVM with the workspace folder at `/workspace`, a home folder of their own that is kept between connections, and none of the workspace's credentials, connectors or data sources.
 
-Design choices, deviations from the spec and known limits are recorded in [DECISIONS.md](DECISIONS.md).
+Design choices made without a person's review, deviations from the spec and known limits are recorded in [DECISIONS.md](DECISIONS.md).
 
 ## Requirements
 
