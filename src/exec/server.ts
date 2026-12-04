@@ -1,5 +1,5 @@
 import { StringDecoder } from "node:string_decoder"
-import { capText, EXEC_PROTOCOL, type ExecMethod, type ExecReady, type ExecRequest, type ExecResponse } from "../shared/exec.ts"
+import { capText, EXEC_PROTOCOL, type ExecEvent, type ExecMethod, type ExecReady, type ExecRequest, type ExecResponse } from "../shared/exec.ts"
 import type { Handlers } from "./tools.ts"
 
 export type Wire = { onData: (listener: (chunk: Buffer) => void) => void; write: (text: string) => void }
@@ -8,9 +8,9 @@ const MAX_REPLY_BYTES = 16 * 1024 * 1024
 const MAX_ERROR_BYTES = 4096
 const TOO_LARGE = "The answer was too large to send back."
 
-export function serve(wire: Wire, handlers: Partial<Handlers>, kind: string): void {
+export function serve(wire: Wire, handlers: Partial<Handlers>, kind: string): { emit(event: ExecEvent): void } {
   const running = new Map<number, AbortController>()
-  const send = (message: ExecResponse | ExecReady) => {
+  const send = (message: ExecResponse | ExecReady | ExecEvent) => {
     const line = JSON.stringify(message)
     wire.write(`${Buffer.byteLength(line) > MAX_REPLY_BYTES && "id" in message ? JSON.stringify({ id: message.id, error: { message: TOO_LARGE } }) : line}\n`)
   }
@@ -41,4 +41,5 @@ export function serve(wire: Wire, handlers: Partial<Handlers>, kind: string): vo
     }
   })
   send({ event: "ready", kind, protocol: EXEC_PROTOCOL })
+  return { emit: send }
 }

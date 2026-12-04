@@ -8,6 +8,7 @@ import { text } from "node:stream/consumers"
 import { loadConfig } from "../daemon/config.ts"
 import { expandHome, resolvePaths } from "../daemon/paths.ts"
 import { buildImage } from "../daemon/vm/image.ts"
+import { webErrorText } from "../shared/wording.ts"
 
 function call<T>(path: string, payload: unknown): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -145,6 +146,29 @@ program
     const { fingerprint } = await call<{ fingerprint: string }>("/ssh/fingerprint", {})
     console.log(`ED25519 ${fingerprint}`)
   })
+
+const web = program.command("web").description("web app sandboxes")
+web
+  .command("status")
+  .description("list workspaces that host web apps and the state of their web sandboxes")
+  .action(async () => {
+    const { baseDomain, workspaces } = await call<{ baseDomain: string | null; workspaces: { id: string; name: string; sites: number; enabled: number; status: string; error: string | null }[] }>("/web/status", {})
+    console.log(baseDomain ? `Web hosting is on for *.${baseDomain}.` : "Web hosting is off (web.base_domain is not set).")
+    for (const w of workspaces) console.log(`${w.id}  ${w.name}  ${w.enabled}/${w.sites} apps on  ${w.status}${w.error ? `  ${webErrorText(w.error)}` : ""}`)
+  })
+for (const [action, description, done] of [
+  ["start", "start the web sandbox of a workspace", "Started"],
+  ["stop", "stop the web sandbox of a workspace; its apps stay stopped until someone starts it again", "Stopped"],
+  ["reboot", "restart the web sandbox of a workspace (starts it if it is stopped)", "Restarted"],
+] as const) {
+  web
+    .command(`${action} <workspace_id>`)
+    .description(description)
+    .action(async (workspaceId: string) => {
+      await call(`/web/${action}`, { workspaceId })
+      console.log(`${done} the web sandbox of ${workspaceId}.`)
+    })
+}
 
 program
   .command("pause")

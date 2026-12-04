@@ -25,6 +25,10 @@ const TOOLS: Record<string, [done: string, now: string, base: string, arg?: stri
   request_credential: ["Asked for a credential", "Asking for a credential", "ask for a credential", "name"],
   request_mcp_server: ["Asked for a connector", "Asking for a connector", "ask for a connector", "name"],
   request_plan_rollback: ["Asked to go back to Plan mode", "Asking to go back to Plan mode", "ask to go back to Plan mode"],
+  request_web_site: ["Asked to host a web app", "Asking to host a web app", "ask to host a web app", "name"],
+  web_list: ["Listed web apps", "Listing web apps", "list web apps"],
+  web_logs: ["Read the logs of web app", "Reading the logs of web app", "read the logs of web app", "site"],
+  web_restart: ["Restarted web app", "Restarting web app", "restart web app", "site"],
 }
 
 function verb(form: Form, [done, now, base]: [string, string, string, string?]): string {
@@ -63,3 +67,20 @@ const ERROR_TEXT: Record<string, string> = {
 }
 
 export const errorText = (error: string) => ERROR_TEXT[error] ?? error.replaceAll("_", " ")
+
+const WEB_ERROR_TEXT: Record<string, string> = {
+  credential_revoked: "A credential it uses was turned off or deleted, so hortus turned the app off. Check its credentials, then turn it back on.",
+  quota_exceeded: "The workspace ran out of disk space. Free up space, then start the web sandbox again.",
+  host_disk_low: "The hortus server is low on disk space. Ask a System Admin to free some up, then start the web sandbox again.",
+  vm_crash_loop: "The web sandbox crashed several times in a row and was stopped. Check the app logs, then start it again.",
+  mux_protocol_violation: "The web sandbox sent unexpected data and was stopped as a precaution. Start it again; if it happens again, check what the apps run.",
+  user_disabled: "The workspace owner's account was disabled, so its apps can't run.",
+  no_active_admin: "This group has no active Workspace Admin, so its apps can't run until a System Admin assigns one.",
+  stopped_manually: "A Workspace Admin stopped it.",
+  stopped_by_system_admin: "A System Admin stopped it.",
+  hosting_off: "Web hosting is turned off on this hortus server. A System Admin can turn it on by setting web.base_domain in hortusd.json.",
+  pool_full: "All web sandboxes on this server are in use, so these apps can't start. Try again later, or ask a System Admin to raise vm.max_web.",
+  boot_failed: "The web sandbox could not start. Try again; if it keeps failing, ask a System Admin to check the hortusd log.",
+}
+
+export const webErrorText = (error: string) => WEB_ERROR_TEXT[error] ?? `It stopped because ${errorText(error)}.`

@@ -8,6 +8,7 @@ import { RadioCards } from "@/components/editors"
 import { CredentialsManager, McpManager } from "@/components/resources"
 import { safetyReasonList } from "@/components/sessions"
 import { HomesList, ShellsList } from "@/components/ssh"
+import { WebSandboxPanel, WebSitesList } from "@/components/web"
 import { Callout, CommitInput, ConfBadge, DOF_KIND_NAME, EmptyState, IntegrityBadge, KindBadge, Mono, NeedsSetup, PageHeader, Pill, RolePill, Row, Rows, ScopeBadge, Section, toastResult } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import { setResourceEnabled, updateWorkspace } from "@/lib/actions"
@@ -15,6 +16,8 @@ import { fullTime, plural, relTime, resetTime, usd } from "@/lib/format"
 import { activeAdmins, isMember, isSysAdmin, isWorkspaceAdmin, ownerLabel, scopeOk, whyIneligible, workspaceMembers } from "@/lib/perms"
 import { confirm, useDb, useMe } from "@/lib/store"
 import type { ResourceKind, Scope, Workspace } from "@/lib/types"
+import { hostingOn } from "@/lib/web"
+import { HostingOffNote } from "@/pages/web"
 import { cn } from "cn"
 import { confirmDeleteWorkspace } from "./account"
 
@@ -92,7 +95,20 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
   const dofs = db.dofs.filter((d) => d.ownerWorkspaceId === null)
   const logs = db.dofs.find((d) => d.ownerWorkspaceId === w.id)
   const toggle = (kind: ResourceKind, id: string, name: string) => (v: boolean) =>
-    void run(async () => toastResult(await setResourceEnabled(w.id, kind, id, v), `${name} turned ${v ? "on" : "off"}`))
+    void run(async () => {
+      const apps = kind === "credential" && !v ? db.webSites.filter((s) => s.workspaceId === w.id && s.enabled && s.credentialIds.includes(id)) : []
+      if (
+        apps.length &&
+        !(await confirm({
+          title: `Turn off ${name}?`,
+          description: `${plural(apps.length, "web app")} use${apps.length === 1 ? "s" : ""} it and will be turned off: ${apps.map((s) => s.name).join(", ")}. The other web apps in this workspace restart.`,
+          confirmText: "Turn off",
+          destructive: true,
+        }))
+      )
+        return
+      toastResult(await setResourceEnabled(w.id, kind, id, v), `${name} turned ${v ? "on" : "off"}`)
+    })
   return (
     <>
       <PageHeader title="Data & access" description="Choose which data sources, credentials and connectors sessions in this workspace may use. Only items every member is allowed to use can be enabled." />
@@ -415,6 +431,55 @@ function SshAccess({ w, admin, sys }: { w: Workspace; admin: boolean; sys: boole
   )
 }
 
+function WebApps({ w, sys }: { w: Workspace; sys: boolean }) {
+  const db = useDb()
+  const me = useMe()
+  const [busy, run] = useBusy()
+  const member = isMember(db, me, w)
+  const hosting = hostingOn(db)
+  const noRanges = w.egressAllowCidrs.length === 0 && !db.admin?.network.egressAllowCidrs.length
+  const setInternal = (on: boolean) => run(async () => void toastResult(await updateWorkspace(w.id, { webAllowInternalEgress: on }), on ? "Web apps can now reach internal networks" : "Web apps now reach the public internet only"))
+  return (
+    <>
+      <PageHeader
+        title="Web apps"
+        description="Web apps, APIs and dashboards this workspace hosts from its files. Workspace Admins add, change and turn off apps; any member can restart them and read their logs."
+        actions={
+          member && hosting ? (
+            <Button asChild variant="outline">
+              <Link to={`/w/${w.id}/apps`}>Open Web apps</Link>
+            </Button>
+          ) : undefined
+        }
+      />
+      {!hosting && (
+        <div className="mb-5">
+          <HostingOffNote w={w} />
+        </div>
+      )}
+      <Section title="Apps">
+        {member ? <WebSitesList w={w} /> : <Callout>You aren't a member of this workspace, so you can't see its apps.</Callout>}
+      </Section>
+      {hosting && (member || sys) && (
+        <Section>
+          <WebSandboxPanel w={w} />
+        </Section>
+      )}
+      <Section title="Network">
+        <Rows>
+          <Row
+            label="Let web apps reach internal networks"
+            htmlFor="web-internal"
+            description={`${sys ? "" : `${SYS_ONLY} `}When off, apps reach the public internet only. When on, they can also reach the internal networks this workspace is allowed to reach, such as a company database. Nothing apps do gets automatic safety checks, so leave this off unless an app needs it.${sys && noRanges ? " No internal networks are allowed for this workspace yet, so this has no effect for now." : ""}`}
+          >
+            <Switch id="web-internal" checked={w.webAllowInternalEgress} disabled={!sys || busy} onCheckedChange={(v) => void setInternal(v)} />
+          </Row>
+        </Rows>
+      </Section>
+    </>
+  )
+}
+
 function Members({ w, sys }: { w: Workspace; sys: boolean }) {
   const db = useDb()
   const me = useMe()
@@ -524,6 +589,8 @@ export function WorkspaceSection({ workspace: w, section }: { workspace: Workspa
         )
       case "ssh":
         return <SshAccess w={w} admin={admin} sys={sys} />
+      case "web":
+        return <WebApps w={w} sys={sys} />
       case "members":
         return <Members w={w} sys={sys} />
       case "danger":
@@ -536,7 +603,7 @@ export function WorkspaceSection({ workspace: w, section }: { workspace: Workspa
     <>
       {!isMember(db, me, w) && (
         <div className="mb-5">
-          <Callout title="You're viewing this workspace as a System Admin">You aren't a member, so you can't change its workspace-level settings. You can set its quota, daily ceiling and network rules in Admin → Workspaces, let its SSH sandboxes reach internal networks under SSH access, and delete it.</Callout>
+          <Callout title="You're viewing this workspace as a System Admin">You aren't a member, so you can't change its workspace-level settings. You can set its quota, daily ceiling and network rules in Admin → Workspaces, let its SSH sandboxes and web apps reach internal networks, stop or restart its web sandbox, and delete it.</Callout>
         </div>
       )}
       {body}

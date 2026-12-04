@@ -23,6 +23,7 @@ export const APPROVAL_TITLE: Record<ApprovalKind, string> = {
   add_mcp_server: "Connector request",
   rollback_to_plan: "Request to return to Plan mode",
   schedule_register: "Schedule request",
+  web_site_register: "Request to host a web app",
   classifier_override: "Paused by a safety check",
 }
 
@@ -33,6 +34,7 @@ export function approvalSummary(a: Approval, db: Pick<Snapshot, "credentials" | 
   const asked = (p.credentialIds?.length ?? 0) + (p.mcpServerIds?.length ?? 0)
   if (a.kind === "plan_to_execution") return asked ? `${plural(asked, "credential or connector", "credentials or connectors")} requested` : "No access requested"
   if (a.kind === "schedule_register") return p.schedule?.name ?? ""
+  if (a.kind === "web_site_register") return p.site?.name ?? ""
   if (a.kind === "classifier_override") return truncate(triedText(p.toolName ?? "", p.args), 120)
   return ""
 }
@@ -72,6 +74,7 @@ export const wasRead = (a: SessionAccess) => a.kind !== "rollback" || a.ref !== 
 export const SOURCE_LABEL: Record<Exclude<SessionAccess["kind"], "rollback">, string> = {
   dof: "data source",
   web: "web page",
+  web_logs: "web app logs",
   upload: "uploaded file",
   trigger_channel: "chat channel",
   mcp: "connector",

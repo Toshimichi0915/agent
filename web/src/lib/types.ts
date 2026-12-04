@@ -25,6 +25,7 @@ export type {
   ScheduleBody,
   SshKeyBody,
   TriggerChannelBody,
+  WebSiteBody,
   WorkspaceBody,
   WorkspacePatchBody,
 } from "@shared/api"

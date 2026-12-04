@@ -6,7 +6,8 @@ import { activeAdminIds, activeMemberIds } from "./acl.ts"
 import { dispatchExternal } from "./channels.ts"
 
 const APPROVER_EVENTS: EventType[] = ["plan_approval_needed", "credential_approval_needed", "mcp_approval_needed", "rollback_approval_needed", "classifier_halted"]
-const ADMIN_EVENTS: EventType[] = ["schedule_approval_needed", "workspace_config_invalid"]
+const ADMIN_EVENTS: EventType[] = ["schedule_approval_needed", "web_site_approval_needed", "workspace_config_invalid", "web_site_crashed", "web_vm_stopped"]
+const WEB_EVENTS: EventType[] = ["web_site_crashed", "web_vm_stopped"]
 const REVOKED_EVENTS: EventType[] = ["resource_revoked", "credential_revoked"]
 
 export function eligibleApprovers(ctx: Ctx, w: WorkspaceRow, session: SessionRow): string[] {
@@ -34,7 +35,11 @@ export function emit(ctx: Ctx, type: EventType, target: { workspaceId: string; s
     if (!w) return
     const session = target.sessionId ? ctx.db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", target.sessionId) : undefined
     const active = new Set(activeMemberIds(ctx, w))
-    const url = session ? sessionUrl(ctx, w.id, session.id) : `${consoleBase(ctx)}/settings/workspace/${w.id}/general`
+    const url = session
+      ? sessionUrl(ctx, w.id, session.id)
+      : WEB_EVENTS.includes(type)
+        ? `${consoleBase(ctx)}/w/${w.id}/apps`
+        : `${consoleBase(ctx)}/settings/workspace/${w.id}/general`
     const delivered = [...new Set([...recipients(ctx, type, w, session), ...(target.alsoUserIds ?? [])])].filter((userId) => active.has(userId))
     ctx.db.after(() => void dispatchExternal(ctx, w.id, delivered, { event_type: type, workspace_name: w.name, session_title: session?.title ?? null, console_url: url }))
     for (const userId of delivered) {

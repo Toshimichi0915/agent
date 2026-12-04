@@ -17,10 +17,13 @@ import { ApiError, conflict, notFound } from "./errors.ts"
 import type { Paths } from "./paths.ts"
 import { setProvider } from "./llm/index.ts"
 import { hostKeyFingerprint } from "./ssh/keys.ts"
+import { webVmOf } from "./web/sandbox.ts"
+import { rebootWebSandbox, startWebSandbox, stopWebSandbox } from "./web/sites.ts"
 
 const initBody = z.object({ username: z.string(), password: z.string() })
 const namedProviderBody = providerBody.extend({ name: z.string(), apiKey: z.string().trim().min(1, "The API key can't be empty.").max(4096) })
 const resetBody = z.object({ username: z.string() })
+const workspaceBody = z.object({ workspaceId: z.string() })
 const importBody = z.object({
   username: z.string(),
   name: z.string().optional(),
@@ -77,6 +80,21 @@ export function createCliApp(ctx: Ctx) {
     const input = createCredentialBody.parse({ ...rest, storageState, scope: `user:${user.id}`, kind: "storage_state", confidentiality: "PRIVATE", acl: [{ kind: "user", id: user.id }] })
     return c.json({ id: createCredential(ctx, user, input) })
   })
+  app.post("/web/status", (c) => {
+    const rows = ctx.db.all<{ id: string; name: string; sites: number; enabled: number }>(
+      "SELECT w.id, w.name, COUNT(s.id) AS sites, COALESCE(SUM(s.enabled), 0) AS enabled FROM workspaces w JOIN workspace_web_sites s ON s.workspace_id = w.id GROUP BY w.id ORDER BY w.name",
+    )
+    return c.json({
+      baseDomain: ctx.config.web.base_domain,
+      workspaces: rows.map((row) => {
+        const state = webVmOf(ctx, row.id)
+        return { ...row, status: state?.status ?? "stopped", error: state?.error ?? null }
+      }),
+    })
+  })
+  app.post("/web/start", async (c) => (await startWebSandbox(ctx, "operator", workspaceBody.parse(await c.req.json()).workspaceId), c.json({ ok: true })))
+  app.post("/web/stop", async (c) => (await stopWebSandbox(ctx, "operator", workspaceBody.parse(await c.req.json()).workspaceId), c.json({ ok: true })))
+  app.post("/web/reboot", async (c) => (await rebootWebSandbox(ctx, "operator", workspaceBody.parse(await c.req.json()).workspaceId), c.json({ ok: true })))
   app.post("/ssh/fingerprint", (c) => {
     const fingerprint = ctx.config.ssh.listen ? hostKeyFingerprint(ctx) : null
     if (!fingerprint) throw conflict("SSH is turned off on this server. Set ssh.listen in hortusd.json and restart hortusd to turn it on.")

@@ -4,7 +4,7 @@ import { nowIso } from "../crypto.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { activeAdminIds, getUser, getWorkspace, isMember } from "./acl.ts"
 
-export type SourceKind = "dof" | "web" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp"
+export type SourceKind = "dof" | "web" | "web_logs" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp"
 export type Access = { kind: SourceKind; ref: string; confidentiality: Confidentiality; integrity: Integrity; piFlagged?: boolean }
 
 export function recordAccess(ctx: Ctx, sessionId: string, access: Access): void {

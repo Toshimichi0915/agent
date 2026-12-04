@@ -1,7 +1,7 @@
 import * as React from "react"
 import { Link } from "react-router"
 import { cn } from "cn"
-import { KeyRoundIcon, PencilIcon, PlusIcon, RotateCwIcon, SettingsIcon, SlidersHorizontalIcon, SquareTerminalIcon, TicketIcon, Trash2Icon, UserIcon, UsersIcon } from "lucide-react"
+import { GlobeIcon, KeyRoundIcon, PencilIcon, PlusIcon, RotateCwIcon, SettingsIcon, SlidersHorizontalIcon, SquareTerminalIcon, TicketIcon, Trash2Icon, UserIcon, UsersIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -14,6 +14,7 @@ import { CidrEditor, DialogForm, FieldBlock, FormDialog, RadioCards, useEdit, ty
 import { CredentialsManager, McpManager } from "@/components/resources"
 import { BlockedNotice } from "@/components/sessions"
 import { ShellsList, SshKeysList } from "@/components/ssh"
+import { WebSandboxesList } from "@/components/web"
 import { BlockedDialog, Callout, CommitInput, CopyField, EmptyState, NOT_BLOCKED, PageHeader, Pill, PLATFORM_NAME, PLATFORMS, RevealDialog, Row, RowButton, RowMenu, Rows, Section, toastResult, UnavailableMenuItem, type Reveal } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import {
@@ -667,7 +668,7 @@ function AdminWorkspaces() {
     <>
       <PageHeader
         title="Workspaces"
-        description="Every workspace on this instance. You can create and delete them and set their quota, daily ceiling, network and SSH rules; workspace-level settings belong to each workspace's admins."
+        description="Every workspace on this instance. You can create and delete them and set their quota, daily ceiling, network, SSH and web app rules; workspace-level settings belong to each workspace's admins."
         actions={
           <Button onClick={() => setOpen(true)}>
             <PlusIcon /> New workspace
@@ -700,6 +701,8 @@ function AdminWorkspaces() {
                       {w.configInvalid && <Pill tone="amber">Needs setup</Pill>}
                       {w.egressAllowCidrs.length > 0 && <Pill>Internal network</Pill>}
                       {!w.sshEnabled ? <Pill>SSH off</Pill> : w.sshAllowInternalEgress && <Pill>SSH reaches internal network</Pill>}
+                      {w.publicWebApps > 0 && <Pill tone="amber">Public web app</Pill>}
+                      {w.webAllowInternalEgress && <Pill>Web apps reach internal network</Pill>}
                     </div>
                     <p className="truncate text-xs text-muted-foreground">{w.ownerKind === "group" ? `Group · ${ownerLabel(db, w)}` : `Personal · ${ownerLabel(db, w)}`}</p>
                   </TableCell>
@@ -715,6 +718,11 @@ function AdminWorkspaces() {
                       <DropdownMenuItem asChild>
                         <Link to={`/settings/workspace/${w.id}/ssh`}>
                           <SquareTerminalIcon /> SSH access
+                        </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <Link to={`/settings/workspace/${w.id}/web`}>
+                          <GlobeIcon /> Web apps
                         </Link>
                       </DropdownMenuItem>
                       <DropdownMenuItem asChild>
@@ -736,6 +744,9 @@ function AdminWorkspaces() {
       )}
       <Section className="mt-8" title="SSH sandboxes" description={`Private sandboxes of people working on a workspace through SSH, SFTP or a code editor. Each stops by itself ${plural(db.limits.sshIdleMin, "minute")} after its last connection closes.`}>
         <ShellsList />
+      </Section>
+      <Section title="Web sandboxes" description={db.webHosting.baseDomain ? "One per workspace that hosts web apps. They keep running until their apps are turned off or someone stops them." : "Web hosting is turned off. To turn it on, set web.base_domain in hortusd.json and restart hortusd."}>
+        <WebSandboxesList />
       </Section>
       <FormDialog {...limits.dialog}>{limits.item && <WorkspaceLimitsForm workspace={limits.item} onDone={limits.close} />}</FormDialog>
       <FormDialog className="sm:max-w-md" open={open} onOpenChange={setOpen}>

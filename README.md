@@ -68,6 +68,8 @@ On first start, `hortusd` creates its home directory (`~/.hortus` by default) wi
 | `hortus provider set <name> [--api <format>] [--base-url <url>]`            | Store an encrypted API key for an LLM provider (`anthropic`, `openai_responses`, `openai_chat`) or `search:brave`. Reads `HORTUS_PROVIDER_KEY` if it is set. |
 | `hortus cred import-storage-state <file> --user <u> --domains <list> (--name <n> \| --credential <id>)` | Import a Playwright `storageState` JSON as a user's personal browser sign-in. Only data for the listed domains is kept.      |
 | `hortus ssh fingerprint`                                                    | Print the SSH server's host key fingerprint, so you can tell people what their SSH client should show on first connect.   |
+| `hortus web status`                                                         | List workspaces that host web apps and the state of their web sandboxes.                                                   |
+| `hortus web start\|stop\|reboot <workspace_id>`                              | Start, stop or restart a workspace's web sandbox. `reboot` starts a stopped sandbox.                                        |
 | `hortus image build`                                                        | Rebuild the VM image. New VMs use it immediately, and running VMs keep the image they started with.                         |
 | `hortus pause` / `hortus resume`                                            | Emergency stop for all LLM spending. Running turns halt at their next step, and nothing new starts until you resume.        |
 
@@ -90,7 +92,8 @@ Settings live in `~/.hortus/hortusd.json`. The file is created with every defaul
 | `models`       | `agent` (`claude-opus-5-5`, effort `high`), `classifier_stage1` and `pi_detector` (`claude-haiku-5-5`), `classifier_stage2` (`claude-sonnet-5-5`). A model missing from the built-in price table needs `usd_per_mtok: { input, output }`. |
 | `search`       | `provider` (`brave`), `endpoint`, `max_results` (`10`)                                                                                                                                                         |
 | `ssh`          | `listen` (`127.0.0.1:2222`, `null` turns SSH off), `public_host` (host and optional port shown in the Console, default: the Console's host and the listen port), `proxy_protocol` (`false`; only with a loopback `listen`), `keepalive_interval_s` (`30`), `keepalive_count_max` (`3`) |
-| `vm`           | `cpus` (`2`), `mem_mb` (`4096`), `scratch_mb` (`8192`), `max_concurrent` (`8`), `max_login` (`2`), `max_inspect` (`2`), `max_shell` (`4`), `idle_timeout_min` (`15`), `shell_idle_timeout_min` (`10`), `boot_timeout_s` (`60`), `image_dir` (`~/.hortus/images/current`) |
+| `vm`           | `cpus` (`2`), `mem_mb` (`4096`), `scratch_mb` (`8192`), `max_concurrent` (`8`), `max_login` (`2`), `max_inspect` (`2`), `max_shell` (`4`), `max_web` (`4`), `web_cpus` (`2`), `web_mem_mb` (`2048`), `web_scratch_mb` (`4096`), `idle_timeout_min` (`15`), `shell_idle_timeout_min` (`10`), `boot_timeout_s` (`60`), `image_dir` (`~/.hortus/images/current`) |
+| `web`          | `base_domain` (`null` turns web hosting off), `max_sites_per_workspace` (`5`), `max_conns_per_site` (`128`), `max_request_body_mb` (`25`), `request_timeout_s` (`60`), `stream_idle_timeout_s` (`300`), `public_rate_limit_rpm` (`600`), `public_max_conns_per_ip` (`48`), `public_max_stream_min` (`60`) |
 | `workspaces`   | `root_dir` (`~/.hortus/workspaces`), `default_quota_mb` (`10240`), `min_free_disk_mb` (`4096`), `max_upload_mb` (`50`)                                                                                         |
 | `network`      | `dns_resolvers` (`1.1.1.1`, `8.8.8.8`), `internal_dns_zones`, `egress_deny_cidrs`, `egress_allow_cidrs`. Write addresses and ranges in full, such as `10.0.0.0/8`.                                              |
 | `integrations` | `sync_interval_s` (`300`), `poll_interval_s` (`15`), `backfill_days` (`30`)                                                                                                                                    |
@@ -100,6 +103,8 @@ Settings live in `~/.hortus/hortusd.json`. The file is created with every defaul
 Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or with `~/`. The full schema is in [`src/daemon/config.ts`](src/daemon/config.ts).
 
 **SSH beyond localhost:** set `ssh.listen` to an address other machines can reach, such as `0.0.0.0:2222`, or keep it on loopback behind a TCP proxy that sends PROXY headers and set `proxy_protocol: true`. Set `ssh.public_host` when people connect through a different name or port than the Console's. `hortusd` warns at startup when SSH listens only on loopback while the Console is served to other machines.
+
+**Web apps:** set `web.base_domain` to a domain whose subdomains all point at this server, such as `apps.example.net` with a wildcard DNS record `*.apps.example.net`. Each app is served at `<name>.apps.example.net` on the same port and scheme as the Console, so a TLS certificate or reverse proxy must also cover `*.apps.example.net`. The Console must not live under that domain (use a sibling such as `hortus.example.net`). With `base_domain` set, requests whose `Host` is neither the Console nor an app get `421`. Sandboxes can't look up or reach names under `base_domain`.
 
 **Serving beyond localhost:** set `console.listen` and `console.base_url` to the public address. Then either give `console.tls` a certificate and key, or put a reverse proxy in front and set `trust_proxy: true`. `base_url` must match the address users' browsers use: the CSRF check compares `Origin`/`Host` against it, and passkeys are bound to its host name. Passkeys don't work when `base_url` is an IP address.
 
@@ -117,7 +122,7 @@ Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or w
 ```
 ~/.hortus/
 ├── hortusd.json      configuration
-├── db.sqlite         database (schema version 12; other versions are refused, never migrated)
+├── db.sqlite         database (schema version 13; other versions are refused, never migrated)
 ├── master.key        encryption key for stored secrets: back it up, without it they can't be read
 ├── PAUSED            present while `hortus pause` is in effect
 ├── images/current    symlink to the active VM image build
@@ -157,6 +162,7 @@ src/
 │   ├── net/         user-space TCP/IP stack, DNS proxy, egress firewall
 │   ├── ssh/         SSH server, SSH keys, SSH sandboxes and the channel protocol to them
 │   ├── vm/          QEMU microVM lifecycle, image build, guest channel
+│   ├── web/         web app hosting: web sandboxes, app settings, sign-in for private apps, reverse proxy
 │   └── db/          schema.sql and data access
 ├── exec/            hortus-exec (guest agent)
 ├── cli/             hortus admin CLI

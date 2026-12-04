@@ -173,10 +173,12 @@ export class ShellMux {
   private readonly waitingControls = new Set<MuxChannel>()
   private nextId = 1
   private broken = false
+  private readonly maxChannels: number
   onAgent: (conn: number, channel: MuxChannel) => Promise<boolean> = async () => false
 
-  constructor(stream: Duplex, onViolation: (reason: string) => void) {
+  constructor(stream: Duplex, onViolation: (reason: string) => void, maxChannels = MAX_CHANNELS) {
     this.stream = stream
+    this.maxChannels = maxChannels
     this.onViolation = onViolation
     stream.on("data", (chunk: Buffer) => this.read(chunk))
     stream.on("error", () => {})
@@ -194,7 +196,7 @@ export class ShellMux {
 
   open(request: Omit<OpenRequest, "window">): Promise<MuxChannel> {
     if (this.broken) return Promise.reject(new Error("Your SSH sandbox stopped. Connect again to start a new one."))
-    if (this.channels.size >= MAX_CHANNELS) return Promise.reject(new Error(`An SSH sandbox can have at most ${MAX_CHANNELS} terminals, transfers and port forwards open at once. Close some and try again.`))
+    if (this.channels.size >= this.maxChannels) return Promise.reject(new Error(`An SSH sandbox can have at most ${this.maxChannels} terminals, transfers and port forwards open at once. Close some and try again.`))
     const id = this.nextId++
     const window = windowFor(this.channels.size + 1)
     let frame: Buffer

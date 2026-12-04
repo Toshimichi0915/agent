@@ -2,7 +2,7 @@ import { ApiError } from "../errors.ts"
 import dnsPacket, { type Answer, type Packet } from "dns-packet"
 import { createSocket } from "node:dgram"
 import { connect } from "node:net"
-import { canonical, permits, zoneFor, type Policy } from "./firewall.ts"
+import { canonical, inBlockedDomain, permits, zoneFor, type Policy } from "./firewall.ts"
 
 export type DnsServer = { ip: string; port: number }
 export type DnsTransport = (server: DnsServer, query: Buffer, tcp: boolean) => Promise<Buffer>
@@ -11,6 +11,7 @@ const TIMEOUT_MS = 3000
 const ZONE_QTYPES = new Set(["A", "AAAA", "CNAME", "SRV"])
 const SERVFAIL = 2
 const NOTIMP = 4
+const NXDOMAIN = 3
 
 export const networkTransport: DnsTransport = (server, query, tcp) =>
   new Promise((resolve, reject) => {
@@ -72,6 +73,7 @@ export async function dnsExchange(policy: Policy, query: Buffer, tcp = false, tr
   if (request.type !== "query" || !question) return null
   if ((request as { opcode?: string }).opcode !== "QUERY") return withRcode(reply(request, 0), NOTIMP)
 
+  if (inBlockedDomain(policy, question.name)) return withRcode(reply(request, 0), NXDOMAIN)
   const zone = zoneFor(policy, question.name)
   if (zone && !ZONE_QTYPES.has(question.type)) return reply(request, 0)
   const servers = zone ? [zone] : policy.resolvers.flatMap((ip) => (canonical(ip) ? [{ ip: canonical(ip)!.toString(), port: 53 }] : []))

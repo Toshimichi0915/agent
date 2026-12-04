@@ -14,7 +14,7 @@ import type { z } from "zod"
 import * as schema from "../../shared/api.ts"
 import type { ApiErrorBody, DiskUsage, Platform, ResourceKind } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
-import { accessibleWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
+import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
 import * as auth from "../core/auth.ts"
 import * as channels from "../core/channels.ts"
 import * as dofs from "../core/dofs.ts"
@@ -42,6 +42,9 @@ import * as llm from "../llm/index.ts"
 import type { Stream } from "../runtime.ts"
 import { addSshKey, removeSshKey } from "../ssh/keys.ts"
 import { resetShellHome, stopShellFromConsole } from "../ssh/shells.ts"
+import { validReturnTo } from "../../shared/web.ts"
+import { mintTicket, originOf, siteViewer } from "../web/auth.ts"
+import * as sites from "../web/sites.ts"
 import { buildSnapshot } from "./snapshot.ts"
 
 type Env = { Variables: { user: UserRow; sessionHash: string } }
@@ -107,20 +110,17 @@ export function createApp(ctx: Ctx, webDist?: string) {
 
   let proxyWarned = false
   function clientMeta(c: C): auth.ClientMeta {
-    const { listen, tls, trust_proxy } = ctx.config.console
-    const host = listen.slice(0, listen.lastIndexOf(":")).replace(/^\[|\]$/g, "")
-    const loopback = host === "localhost" || (ipaddr.isValid(host) && ipaddr.process(host).range() === "loopback")
-    let address = "unknown"
+    const { tls, trust_proxy } = ctx.config.console
+    let peer: string | undefined
     try {
-      address = getConnInfo(c).remote.address ?? address
+      peer = getConnInfo(c).remote.address
     } catch {
       /* no socket (in-process request) */
     }
-    const forwarded = c.req.header("x-forwarded-for")?.split(",").pop()?.trim()
-    const local = ipaddr.isValid(address) && ipaddr.process(address).range() === "loopback"
-    if (trust_proxy && !tls && loopback) {
-      if (forwarded && ipaddr.isValid(forwarded)) address = forwarded
-    } else if (forwarded && !proxyWarned && (trust_proxy || local)) {
+    const forwarded = c.req.header("x-forwarded-for")
+    const address = auth.clientAddress(ctx, peer, forwarded)
+    const local = !!peer && ipaddr.isValid(peer) && ipaddr.process(peer).range() === "loopback"
+    if (forwarded && !auth.trustsProxy(ctx) && !proxyWarned && (trust_proxy || local)) {
       proxyWarned = true
       const why = trust_proxy
         ? `console.trust_proxy is on but is being ignored, because ${tls ? "hortusd serves TLS itself" : "console.listen is not a loopback address"} (a proxy is only trusted on this machine, in front of plain HTTP)`
@@ -238,6 +238,21 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.post("/api/auth/passkey/login", body(schema.passkeyLoginBody), async (c) =>
     startSession(c, await auth.passkeyLogin(ctx, { ...c.req.valid("json"), ...clientMeta(c) })),
   )
+
+  app.get("/auth/web", (c) => {
+    c.header("Cache-Control", "no-store")
+    c.header("Referrer-Policy", "no-referrer")
+    const site = sites.getSite(ctx, c.req.query("site") ?? "")
+    if (!ctx.config.web.base_domain || !site || !site.enabled || site.visibility !== "private" || !getWorkspace(ctx, site.workspace_id)) {
+      return c.text("There is no web app at this address, or it is turned off.", 404)
+    }
+    const returnTo = validReturnTo(c.req.query("return_to"), originOf(ctx, site))
+    const session = currentSession(c)
+    if (!session) return c.redirect(`/login?${new URLSearchParams({ next: `/auth/web?${new URLSearchParams({ site: site.id, return_to: returnTo })}` })}`, 302)
+    if (!siteViewer(ctx, session.sessionHash, site)) return c.text("You can't open this app, because you are not a member of its workspace. Ask a Workspace Admin to add you.", 403)
+    const ticket = mintTicket(ctx, { sessionHash: session.sessionHash, userId: session.user.id, siteId: site.id, returnTo })
+    return c.redirect(`${originOf(ctx, site)}/__hortus_auth/callback?${new URLSearchParams({ ticket, return_to: returnTo })}`, 302)
+  })
 
   app.use("/api/*", async (c, next) => {
     const session = currentSession(c)
@@ -369,6 +384,18 @@ export function createApp(ctx: Ctx, webDist?: string) {
     const homes = Object.entries(shellHomes).filter(([userId]) => admin || userId === c.var.user.id)
     return c.json<DiskUsage>({ ...usage, shellHomes: homes.map(([userId, bytes]) => ({ userId, bytes })), quotaBytes: w.quota_mb * 1024 * 1024 })
   })
+  app.post("/api/workspaces/:id/web-sites", body(schema.webSiteBody), async (c) => c.json({ id: await sites.createSite(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }))
+  app.put("/api/web-sites/:id", body(schema.webSiteBody), async (c) => (await sites.updateSite(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.post("/api/web-sites/:id/enabled", body(schema.webSiteEnabledBody), async (c) => {
+    await sites.setSiteEnabled(ctx, c.var.user, c.req.param("id"), c.req.valid("json").enabled)
+    return c.json({ ok: true })
+  })
+  app.delete("/api/web-sites/:id", (c) => (sites.deleteSite(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/web-sites/:id/restart", async (c) => c.json({ state: await sites.restartSite(ctx, c.var.user, c.req.param("id")) }))
+  app.get("/api/web-sites/:id/logs", (c) => c.json(sites.siteLogs(ctx, c.var.user, c.req.param("id"), Number(c.req.query("after") ?? 0) || 0)))
+  app.post("/api/workspaces/:id/web-sandbox/start", async (c) => (await sites.startWebSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/workspaces/:id/web-sandbox/stop", async (c) => (await sites.stopWebSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/workspaces/:id/web-sandbox/reboot", async (c) => (await sites.rebootWebSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.delete("/api/workspaces/:id/shells/:userId", (c) => (stopShellFromConsole(ctx, c.var.user, c.req.param("id"), c.req.param("userId")), c.json({ ok: true })))
   app.post("/api/workspaces/:id/shell/home/reset", body(schema.resetShellHomeBody), async (c) => {
     await resetShellHome(ctx, c.var.user, c.req.param("id"), { userId: c.req.valid("json").userId, disconnect: c.req.query("disconnect") === "true" })

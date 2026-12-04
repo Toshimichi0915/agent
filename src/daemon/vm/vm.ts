@@ -13,23 +13,25 @@ import { expandHome, type Paths } from "../paths.ts"
 import { ExecChannel } from "./channel.ts"
 import { imageProblem } from "./image.ts"
 
-export type VmKind = "plan" | "execution" | "inspect" | "login" | "shell"
-export type VmSpec = { kind: VmKind; share?: string; home?: string; egress?: Egress }
+export type VmKind = "plan" | "execution" | "inspect" | "login" | "shell" | "web"
+export type VmSpec = { kind: VmKind; share?: string; home?: string; egress?: Egress; signal?: AbortSignal }
 export type VmHost = { config: Config; paths: Paths; workspacesRoot(): string }
 
 const MACHINES: Partial<Record<NodeJS.Architecture, { binary: string; machine: string; console: string }>> = {
   x64: { binary: "qemu-system-x86_64", machine: "microvm,rtc=on", console: "ttyS0" },
   arm64: { binary: "qemu-system-aarch64", machine: "virt", console: "ttyAMA0" },
 }
+const INITRD_CLASH_MB = 2048
 const SHARE_FLAGS: Record<VmKind, string[] | null> = {
   plan: ["--readonly", "--cache=auto"],
   execution: ["--cache=auto"],
   inspect: ["--readonly", "--cache=never"],
   login: null,
   shell: ["--cache=auto"],
+  web: ["--cache=auto"],
 }
-const HAS_NETWORK: Record<VmKind, boolean> = { plan: false, execution: true, inspect: false, login: true, shell: true }
-const SIDE_PORT: Partial<Record<VmKind, string>> = { login: "hortus.vnc", shell: "hortus.ssh" }
+const HAS_NETWORK: Record<VmKind, boolean> = { plan: false, execution: true, inspect: false, login: true, shell: true, web: true }
+const SIDE_PORT: Partial<Record<VmKind, string>> = { login: "hortus.vnc", shell: "hortus.ssh", web: "hortus.web" }
 const CONSOLE_TAIL_BYTES = 16 * 1024
 
 const MIN_VIRTIOFSD = [1, 12]
@@ -70,6 +72,7 @@ export class Vm {
   readonly exec: ExecChannel
   readonly vnc: Duplex | null
   readonly ssh: Duplex | null
+  readonly web: Duplex | null
   readonly exited: Promise<void>
   private readonly processes: ChildProcess[]
   private readonly dir: string
@@ -85,6 +88,7 @@ export class Vm {
     this.stack = stack
     this.vnc = kind === "login" ? side : null
     this.ssh = kind === "shell" ? side : null
+    this.web = kind === "web" ? side : null
     side?.on("error", () => {})
     this.exec = new ExecChannel(exec, () => this.destroy())
     const collect = (chunk: Buffer) => (this.consoleTail = (this.consoleTail + chunk.toString("utf8")).slice(-CONSOLE_TAIL_BYTES))
@@ -136,7 +140,9 @@ function waitFor(path: string, child: ChildProcess, timeoutMs: number): Promise<
 }
 
 export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
-  const { vm: settings } = host.config
+  const { vm: config } = host.config
+  const settings = spec.kind === "web" ? { ...config, cpus: config.web_cpus, mem_mb: config.web_mem_mb, scratch_mb: config.web_scratch_mb } : config
+  const memMb = settings.mem_mb === INITRD_CLASH_MB ? INITRD_CLASH_MB - 1 : settings.mem_mb
   const arch = MACHINES[process.arch]
   if (!arch) throw new ApiError(500, "unsupported_host", `hortus can't run sandboxes on ${process.arch}.`)
   const imageDir = expandHome(settings.image_dir, host.paths.home)
@@ -148,16 +154,22 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
   const dir = join(host.paths.vmRun, id)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const helpers: ChildProcess[] = []
+  let qemu: ChildProcess | undefined
+  const cancel = () => {
+    for (const child of [...helpers, ...(qemu ? [qemu] : [])]) child.kill("SIGKILL")
+  }
+  spec.signal?.addEventListener("abort", cancel)
   try {
+    if (spec.signal?.aborted) throw new ApiError(503, "vm_boot_cancelled", "Starting the sandbox was cancelled.")
     const scratch = join(dir, "scratch.ext4")
     execFileSync("truncate", ["-s", `${settings.scratch_mb}M`, scratch])
     execFileSync("mke2fs", ["-q", "-t", "ext4", "-O", "^has_journal", "-m", "0", "-E", "lazy_itable_init=1,nodiscard", scratch], { stdio: "ignore" })
 
     const args = [
       "-name", `hortus-${id}`,
-      "-M", arch.machine, "-accel", "kvm", "-cpu", "host", "-smp", String(settings.cpus), "-m", String(settings.mem_mb),
+      "-M", arch.machine, "-accel", "kvm", "-cpu", "host", "-smp", String(settings.cpus), "-m", String(memMb),
       "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
-      "-object", `memory-backend-memfd,id=mem,size=${settings.mem_mb}M,share=on`, "-numa", "node,memdev=mem",
+      "-object", `memory-backend-memfd,id=mem,size=${memMb}M,share=on`, "-numa", "node,memdev=mem",
       "-nodefaults", "-no-user-config", "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
       "-kernel", join(imageDir, "vmlinuz"), "-initrd", join(imageDir, "initramfs.img"),
       "-append", `console=${arch.console} quiet panic=-1 hortus.kind=${spec.kind}`,
@@ -184,6 +196,7 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
           { stdio: ["ignore", "ignore", "pipe"] },
         )
         helpers.push(virtiofsd)
+        if (spec.signal?.aborted) cancel()
         recordPids(dir, helpers)
         await waitFor(socket, virtiofsd, 5000)
         args.push("-chardev", `socket,id=${share.tag},path=${socket}`, "-device", `vhost-user-fs-device,chardev=${share.tag},tag=${share.tag}`)
@@ -197,7 +210,8 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
     const sidePort = SIDE_PORT[spec.kind]
     if (sidePort) args.push("-chardev", "socket,id=side,fd=5", "-device", `virtserialport,chardev=side,name=${sidePort}`)
 
-    const qemu = spawn(arch.binary, args, { stdio: ["ignore", "pipe", "pipe", "pipe", HAS_NETWORK[spec.kind] ? "pipe" : "ignore", sidePort ? "pipe" : "ignore"] })
+    qemu = spawn(arch.binary, args, { stdio: ["ignore", "pipe", "pipe", "pipe", HAS_NETWORK[spec.kind] ? "pipe" : "ignore", sidePort ? "pipe" : "ignore"] })
+    if (spec.signal?.aborted) cancel()
     recordPids(dir, [qemu, ...helpers])
     const [, , , exec, net, side] = qemu.stdio as unknown as Duplex[]
     const stack = HAS_NETWORK[spec.kind] ? new NetStack(net!, spec.egress!) : null
@@ -208,13 +222,15 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
       vm.destroy()
       const detail = outcome instanceof Error ? outcome.message : outcome === "timeout" ? "It took too long to start." : "It stopped while starting."
       console.error(`hortusd: ${spec.kind} VM ${id} failed to boot (${outcome instanceof Error ? outcome.message : outcome})\n${vm.console}`)
-      throw new ApiError(503, "vm_boot_failed", detail)
+      throw new ApiError(503, spec.signal?.aborted ? "vm_boot_cancelled" : "vm_boot_failed", spec.signal?.aborted ? "Starting the sandbox was cancelled." : detail)
     }
     return vm
   } catch (error) {
     for (const child of helpers) child.kill("SIGKILL")
     rmSync(dir, { recursive: true, force: true })
     throw error
+  } finally {
+    spec.signal?.removeEventListener("abort", cancel)
   }
 }
 

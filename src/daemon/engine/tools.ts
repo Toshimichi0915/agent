@@ -12,6 +12,7 @@ import type { UploadRow } from "../core/uploads.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, McpServerRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
 import type { ApprovalReview } from "../../shared/model.ts"
+import { webErrorText } from "../../shared/wording.ts"
 import { spend } from "../core/usage.ts"
 import { openApproval } from "./approvals.ts"
 import { cleanIntent, prescan, type Subject } from "./classifier.ts"
@@ -20,6 +21,11 @@ import { checkSchedule, nextRuns } from "./schedules.ts"
 import { SecretSyncFailed } from "./vms.ts"
 import { scrubberOf } from "./scrub.ts"
 import { webFetch, webSearch } from "./web.ts"
+import { ApiError } from "../errors.ts"
+import type { WebSiteRow } from "../db/rows.ts"
+import { webVmOf, readLog, restartSiteProcess } from "../web/sandbox.ts"
+import { siteUrl } from "../web/auth.ts"
+import { checkSite, credentialNames, findSite, logsArePrivate, siteView } from "../web/sites.ts"
 
 export type ToolResult = { text: string; isError?: boolean; refused?: boolean; invalid?: boolean; image?: { mimeType: string; data: Buffer }; paused?: boolean; public?: boolean }
 export type Call = {
@@ -383,11 +389,125 @@ const REQUEST_TOOLS: Tool[] = [
   ),
 ]
 
+const siteRef = z.string().min(1).describe("The app's name or id, as web_list shows it.")
+
+function siteOf(call: Call, ref: string): WebSiteRow {
+  const site = findSite(call.ctx, live(call).workspace_id, ref)
+  if (!site) throw new Error(`There is no web app named "${ref}" in this workspace. Use web_list to see the apps.`)
+  return site
+}
+
+const STATE_TEXT: Record<string, string> = {
+  starting: "starting",
+  running: "running",
+  exited: "stopped unexpectedly and will be restarted",
+  restarting: "stopped unexpectedly and will be restarted",
+  crash_loop: "keeps crashing and was not restarted again",
+}
+
+const WEB_LIST = tool("web_list", "List the web apps hosted from this workspace, with their addresses and whether they are running.", z.object({}), (_args, call) => {
+  const { ctx } = call
+  const w = getWorkspace(ctx, live(call).workspace_id)!
+  const rows = ctx.db.all<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE workspace_id = ? ORDER BY created, id", w.id)
+  const sandbox = webVmOf(ctx, w.id)
+  const lines = rows.map((row) => {
+    const view = siteView(ctx, row)
+    const state = !row.enabled ? "turned off" : view.process ? STATE_TEXT[view.process.state] : sandbox?.status === "starting" ? "starting" : "not running"
+    const credentials = credentialNames(ctx, w, row)
+    return [
+      `- ${row.name} (id ${row.id}): ${state}${row.last_error ? `. ${webErrorText(row.last_error)}` : ""}`,
+      `  address: ${view.url} (${row.visibility === "public" ? "anyone on the internet can open it" : "only workspace members can open it"})`,
+      `  command: ${row.command}`,
+      `  folder: /workspace/${row.cwd === "." ? "" : row.cwd}, port ${row.port}`,
+      ...(credentials.length ? [`  credentials: ${credentials.join(", ")}`] : []),
+    ].join("\n")
+  })
+  const status = sandbox?.status ?? "stopped"
+  return { text: `${lines.join("\n") || "This workspace hosts no web apps yet."}\n\nWeb sandbox: ${status}${status === "stopped" && sandbox?.error ? `. ${webErrorText(sandbox.error)}` : ""}` }
+})
+
+const WEB_LOGS = tool(
+  "web_logs",
+  "Read the most recent output (stdout and stderr) of a web app.",
+  z.object({ site: siteRef, lines: z.number().int().min(1).max(500).default(100).describe("How many of the latest lines to return (default 100, at most 500).") }),
+  async (args, call) => {
+    const site = siteOf(call, args.site)
+    const lines = readLog(call.ctx, site.id).lines.slice(-args.lines)
+    const text = lines.map((line) => `${line.at.slice(11, 19)} ${line.stream === "err" ? "!" : " "} ${line.text}`).join("\n") || "(no output yet)"
+    const access = { kind: "web_logs" as const, ref: site.id, confidentiality: logsArePrivate(call.ctx, site) ? ("PRIVATE" as const) : ("PUBLIC" as const), integrity: "TAINTED" as const }
+    return { text: await untrusted(call, access, `the output of web app ${site.name}`, text) }
+  },
+)
+
+const WEB_RESTART = tool("web_restart", "Restart a web app so it picks up code changes. Waits up to 10 seconds for it to accept connections.", z.object({ site: siteRef }), async (args, call) => {
+  const site = siteOf(call, args.site)
+  if (!site.enabled) return fail(`${site.name} is turned off. A Workspace Admin can turn it on in the Console.`)
+  let status
+  try {
+    status = await restartSiteProcess(call.ctx, site.workspace_id, site.id, call.signal)
+  } catch (error) {
+    if (call.signal.aborted) throw error
+    return fail(error instanceof ApiError ? error.message : `${site.name} could not be restarted: ${(error as Error).message}`)
+  }
+  const url = siteUrl(call.ctx, site)
+  if (status.state === "running") return { text: `Restarted ${site.name}. It is running at ${url}` }
+  if (status.state === "starting") return { text: `Restarted ${site.name}. It has not started accepting connections on port ${site.port} yet; check web_logs.` }
+  return fail(`${site.name} stopped right after starting${status.exitCode !== null ? ` (exit code ${status.exitCode})` : status.signal ? ` (killed by ${status.signal})` : ""}. Read its output with web_logs.`)
+})
+
+const REQUEST_WEB_SITE = tool(
+  "request_web_site",
+  "Ask a Workspace Admin to host a web app from this workspace. The app runs in its own sandbox with /workspace, started by command with the PORT environment variable set, and must listen on that port.",
+  z.object({
+    name: z.string().min(1).max(64).describe("Short name: letters, digits, - and _."),
+    subdomain: z.string().max(63).optional().describe("The first part of the address. Leave out to pick one automatically."),
+    command: z.string().min(1).describe("Shell command that starts the app, for example npm start."),
+    port: z.number().int().min(1024).max(65535).describe("Port the app listens on."),
+    cwd: z.string().default(".").describe("Folder inside /workspace to run the command in, for example web."),
+    visibility: z.enum(["private", "public"]).describe("private: only workspace members can open it. public: anyone on the internet can."),
+    credentials: z.array(z.string()).default([]).describe("Names of credentials whose environment variables the app needs."),
+    reason,
+  }),
+  async (args, call) => {
+    const { ctx } = call
+    const session = live(call)
+    const w = getWorkspace(ctx, session.workspace_id)!
+    const available = catalog(ctx, w)
+    const credentialIds = byName(available.credentials, args.credentials, "credential").map((row) => row.id)
+    const spec = { name: args.name, subdomain: (args.subdomain ?? "").trim().toLowerCase(), command: args.command, port: args.port, cwd: args.cwd, visibility: args.visibility, credentialIds }
+    try {
+      checkSite(ctx, w, spec)
+    } catch (error) {
+      if (error instanceof ApiError) return fail(error.message)
+      throw error
+    }
+    const review = await reviewed(call, available, {
+      kind: "web-app",
+      text: [
+        `name: ${args.name}`,
+        `command: ${args.command}`,
+        `folder: /workspace/${args.cwd}`,
+        `port: ${args.port}`,
+        `who can open it: ${args.visibility === "public" ? "anyone on the internet" : "workspace members"}`,
+      ].join("\n"),
+      credentials: args.credentials,
+      connectors: [],
+    })
+    openApproval(ctx, live(call), "web_site_register", { callId: call.callId, site: { ...spec, fromMode: session.mode }, reason: args.reason, review })
+    return { text: "", paused: true }
+  },
+)
+
+function webTools(ctx: Ctx, session: SessionRow): Tool[] {
+  if (!ctx.config.web.base_domain) return []
+  return [WEB_LIST, WEB_LOGS, ...(session.mode === "execution" ? [WEB_RESTART] : []), ...(session.is_scheduled ? [] : [REQUEST_WEB_SITE])]
+}
+
 export function builtinTools(ctx: Ctx, session: SessionRow, w: WorkspaceRow): Tool[] {
   const schedule = maySchedule(ctx, session, w) ? [REQUEST_SCHEDULE] : []
   if (session.mode === "plan") {
     const web = cleanIntent(ctx, session) ? WEB_TOOLS : WEB_TOOLS.filter((tool) => tool.name !== "web_search")
-    return [...READ_TOOLS, ...DOF_TOOLS, ...web, SUBMIT_PLAN, ...schedule]
+    return [...READ_TOOLS, ...DOF_TOOLS, ...web, SUBMIT_PLAN, ...schedule, ...webTools(ctx, session)]
   }
-  return [...READ_TOOLS, ...WRITE_TOOLS, ...WEB_TOOLS, ...BROWSER_TOOLS, ...(session.is_scheduled ? [] : REQUEST_TOOLS), ...schedule]
+  return [...READ_TOOLS, ...WRITE_TOOLS, ...WEB_TOOLS, ...BROWSER_TOOLS, ...(session.is_scheduled ? [] : REQUEST_TOOLS), ...schedule, ...webTools(ctx, session)]
 }

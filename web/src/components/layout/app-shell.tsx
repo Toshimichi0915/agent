@@ -1,7 +1,7 @@
 import { ACCOUNT, ADMIN, MINE, workspaceNav } from "@/pages/settings/nav"
 import * as React from "react"
 import { Link, Outlet, useLocation, useMatch, useNavigate } from "react-router"
-import { CalendarClockIcon, CheckIcon, ChevronsUpDownIcon, FolderIcon, InboxIcon, KeyboardIcon, LayoutDashboardIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, SquarePenIcon, SquareTerminalIcon, SettingsIcon, ShieldIcon, SunIcon, TriangleAlertIcon, UserIcon, UsersIcon } from "lucide-react"
+import { CalendarClockIcon, CheckIcon, ChevronsUpDownIcon, FolderIcon, GlobeIcon, InboxIcon, KeyboardIcon, LayoutDashboardIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, SquarePenIcon, SquareTerminalIcon, SettingsIcon, ShieldIcon, SunIcon, TriangleAlertIcon, UserIcon, UsersIcon } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -54,6 +54,7 @@ import { useTheme } from "@/lib/theme"
 import { toast } from "@/lib/toast"
 import type { Session, Workspace } from "@/lib/types"
 import { lastWorkspaceId, MOD, openNewWorkspace, openPalette, openShortcuts, rememberWorkspace, useUi } from "@/lib/ui"
+import { showWebApps } from "@/lib/web"
 import { cn } from "cn"
 
 function useCurrentWorkspace(): Workspace | undefined {
@@ -292,7 +293,8 @@ function SessionList({ workspace }: { workspace: Workspace }) {
 
 function AppSidebar({ current }: { current: Workspace | undefined }) {
   const location = useLocation()
-  const unread = useDb().notifications.filter((n) => !n.read).length
+  const db = useDb()
+  const unread = db.notifications.filter((n) => !n.read).length
   const { setOpenMobile } = useSidebar()
   React.useEffect(() => setOpenMobile(false), [location, setOpenMobile])
   const overview = current ? `/w/${current.id}` : "/"
@@ -358,6 +360,16 @@ function AppSidebar({ current }: { current: Workspace | undefined }) {
                     <Link to={`${overview}/ssh`}>
                       <SquareTerminalIcon />
                       <span>SSH & SFTP</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
+              {current && showWebApps(db, current) && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild tooltip="Web apps" isActive={location.pathname === `${overview}/apps`}>
+                    <Link to={`${overview}/apps`}>
+                      <GlobeIcon />
+                      <span>Web apps</span>
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
@@ -472,6 +484,11 @@ function CommandPalette({ current }: { current: Workspace | undefined }) {
             {current && (
               <CommandItem value={`connect ssh sftp terminal code editor ${current.name}`} onSelect={() => go(`/w/${current.id}/ssh`)}>
                 <SquareTerminalIcon /> Connect with SSH or SFTP <span className="text-muted-foreground">· {current.name}</span>
+              </CommandItem>
+            )}
+            {current && showWebApps(db, current) && (
+              <CommandItem value={`web apps hosting sites ${current.name}`} onSelect={() => go(`/w/${current.id}/apps`)}>
+                <GlobeIcon /> Web apps <span className="text-muted-foreground">· {current.name}</span>
               </CommandItem>
             )}
           </CommandGroup>

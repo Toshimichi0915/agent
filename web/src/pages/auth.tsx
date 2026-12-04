@@ -4,6 +4,7 @@ import { FingerprintIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Spinner } from "@/components/ui/spinner"
 import { RadioCards } from "@/components/editors"
 import { Logo } from "@/components/layout/app-shell"
 import { Callout, Mono, toastResult } from "@/components/shared"
@@ -41,12 +42,15 @@ export function LoginPage() {
   const signedIn = useStore((s) => !!s.snapshot)
   const ended = useStore((s) => s.ended)
   const location = useLocation()
+  const [params] = useSearchParams()
   const [username, setUsername] = React.useState("")
   const [password, setPassword] = React.useState("")
   const [error, setError] = React.useState<string | null>(null)
   const [initialized, setInitialized] = React.useState(true)
   const [busy, run] = useBusy()
   const from = (location.state as { from?: string } | null)?.from ?? "/"
+  const next = params.get("next")
+  const webApp = next?.startsWith("/auth/web?") ? next : null
 
   const check = React.useCallback(async () => {
     const r = await authState()
@@ -55,7 +59,16 @@ export function LoginPage() {
   React.useEffect(() => {
     if (!signedIn) void check()
   }, [signedIn, check])
+  React.useEffect(() => {
+    if (signedIn && webApp) window.location.replace(webApp)
+  }, [signedIn, webApp])
 
+  if (signedIn && webApp)
+    return (
+      <main className="flex h-svh items-center justify-center gap-2 text-sm text-muted-foreground">
+        <Spinner decorative /> <span role="status">Opening the web app…</span>
+      </main>
+    )
   if (signedIn) return <Navigate to={from} replace />
 
   const attempt = (signIn: () => ReturnType<typeof login>) =>
@@ -74,7 +87,7 @@ export function LoginPage() {
   return (
     <AuthFrame
       title="Sign in to hortus"
-      subtitle="Your team's sandboxed coding agent"
+      subtitle={webApp ? "Sign in to open the web app" : "Your team's sandboxed coding agent"}
       footer={
         <>
           Have an invite code?{" "}

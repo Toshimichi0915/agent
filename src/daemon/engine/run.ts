@@ -139,7 +139,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
   const tools = [...builtinTools(ctx, session, w), ...connectors.tools]
   const names = new Set(tools.map((tool) => tool.name))
   const schema = toolSchema(tools)
-  const system = systemPrompt(session, w, catalog(ctx, w))
+  const system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain)
   const guest = guestFor(ctx, id, w, slot, signal)
   const limit = COMPACT_AT * contextWindow(ctx)
   const overhead = estimateTokens([system, schema])

@@ -20,6 +20,12 @@ const address = z.string().refine((value) => settingIp(value) !== null, "Write a
 const endpoint = z.string().refine((value) => parseEndpoint(value) !== null, "Write an IP address with an optional port, such as 10.0.0.53:5353 or [fd00::53]:5353.")
 
 const MAX_TIMER_S = 2_147_460
+
+export function baseDomain(value: string): string | null {
+  const name = value.toLowerCase()
+  if (ipaddr.isValid(name.replace(/^\[|\]$/g, ""))) return null
+  return /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name) && name.length <= 253 ? name : null
+}
 const LISTEN = /^(\[[0-9a-fA-F:.]+\]|[^\s:[\]]+):\d{1,5}$/
 const listenAddress = (value: string) => LISTEN.test(value) && splitHostPort(value, 0) !== null
 
@@ -72,6 +78,28 @@ export const configSchema = z.object({
       path: ["proxy_protocol"],
     })
     .prefault({}),
+  web: z
+    .object({
+      base_domain: z
+        .string()
+        .transform((value, issue) => {
+          const name = baseDomain(value)
+          if (name) return name
+          issue.addIssue({ code: "custom", message: "web.base_domain must be a domain name such as apps.example.net or localhost, without a scheme, port, path or IP address, or null to turn web hosting off." })
+          return z.NEVER
+        })
+        .nullable()
+        .default(null),
+      max_sites_per_workspace: z.number().int().positive().max(100).default(5),
+      max_conns_per_site: z.number().int().positive().default(128),
+      max_request_body_mb: z.number().int().positive().default(25),
+      request_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
+      stream_idle_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(300),
+      public_rate_limit_rpm: z.number().int().positive().default(600),
+      public_max_conns_per_ip: z.number().int().positive().default(48),
+      public_max_stream_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(60),
+    })
+    .prefault({}),
   models: z
     .object({
       agent: model.default({ provider: "anthropic", model: "claude-opus-5-5", effort: "high" }),
@@ -99,6 +127,10 @@ export const configSchema = z.object({
       idle_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(15),
       max_shell: z.number().int().positive().default(4),
       shell_idle_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(10),
+      max_web: z.number().int().positive().default(4),
+      web_cpus: z.number().int().positive().default(2),
+      web_mem_mb: z.number().int().positive().default(2048),
+      web_scratch_mb: z.number().int().positive().default(4096),
       boot_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
       image_dir: z.string().default("~/.hortus/images/current"),
     })
@@ -140,6 +172,9 @@ export const configSchema = z.object({
       max_personal_workspaces_per_user: z.number().int().nonnegative().default(5),
     })
     .prefault({}),
+}).refine((config) => !config.web.base_domain || !new URL(config.console.base_url).hostname.toLowerCase().endsWith(`.${config.web.base_domain}`), {
+  message: "console.base_url can't be under web.base_domain, because web apps would then share the Console's address. Use a sibling domain, such as hortus.example.net for the Console and apps.example.net for web apps.",
+  path: ["web", "base_domain"],
 })
 
 export type Config = z.infer<typeof configSchema>

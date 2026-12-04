@@ -47,9 +47,21 @@ export const workspacePatchBody = z.object({
   egressAllowCidrs: cidrRules.optional(),
   sshEnabled: z.boolean().optional(),
   sshAllowInternalEgress: z.boolean().optional(),
+  webAllowInternalEgress: z.boolean().optional(),
 })
 export const sshKeyBody = z.object({ name: z.string().max(200).default(""), publicKey: z.string().max(16384) })
 export const resetShellHomeBody = z.object({ userId: z.string().optional() })
+export const webSiteSpec = z.object({
+  name: z.string().trim().max(64),
+  subdomain: z.string().trim().toLowerCase().max(63).default(""),
+  command: z.string().max(8192),
+  port: z.number().int(),
+  cwd: z.string().trim().max(1024).default("."),
+  visibility: z.enum(["private", "public"]).default("private"),
+  credentialIds: z.array(z.string().max(64)).max(32).default([]),
+})
+export const webSiteBody = webSiteSpec.extend({ enabled: z.boolean().default(true) })
+export const webSiteEnabledBody = z.object({ enabled: z.boolean() })
 export const networkBody = z.object({
   dnsResolvers: z.array(z.string()).max(8),
   internalDnsZones: z.array(z.object({ zone: z.string(), resolver: z.string() })).max(64),
@@ -193,6 +205,7 @@ export const decideApprovalBody = z.object({
   prompt: z.string().max(64 * 1024).optional(),
   credentialIds: z.array(z.string().max(64)).max(64).optional(),
   mcpServerIds: z.array(z.string().max(64)).max(64).optional(),
+  site: webSiteSpec.optional(),
 })
 
 export const extendSessionBody = z.object({ budgetUsd: z.number().positive().max(10_000).optional(), turns: z.number().int().positive().max(1000).optional() })
@@ -231,6 +244,8 @@ export type EnrollBody = z.input<typeof enrollBody>
 export type WorkspaceBody = z.input<typeof workspaceBody>
 export type WorkspacePatchBody = z.input<typeof workspacePatchBody>
 export type SshKeyBody = z.input<typeof sshKeyBody>
+export type WebSiteBody = z.input<typeof webSiteBody>
+export type WebSiteInput = z.output<typeof webSiteSpec>
 export type CredentialBody = z.input<typeof credentialBody>
 export type CreateCredentialBody = z.input<typeof createCredentialBody>
 export type McpServerBody = z.input<typeof mcpServerBody>

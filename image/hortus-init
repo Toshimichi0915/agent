@@ -71,6 +71,16 @@ shell)
   mount -t virtiofs hortushome /home/agent || fail "mounting the home folder failed"
   network
   ;;
+web)
+  mount -t virtiofs hortusfs /mnt/staging || fail "mounting the workspace failed"
+  mount --bind /mnt/staging/workspace /workspace || fail "mounting /workspace failed"
+  umount -l /mnt/staging
+  chown 1000:1000 /cache
+  [ -e /proc/sys/net/ipv6/conf/lo/disable_ipv6 ] && echo 0 > /proc/sys/net/ipv6/conf/lo/disable_ipv6
+  network
+  mkdir -p /run/hortus-secrets
+  mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000 tmpfs /run/hortus-secrets
+  ;;
 inspect)
   mount -t virtiofs -o ro hortusfs /workspace || fail "mounting the workspace failed"
   ;;
@@ -91,6 +101,7 @@ done
 exec 3<>/dev/virtio-ports/hortus.exec || fail "opening the host channel failed"
 if [ "$kind" = login ]; then exec 4<>/dev/virtio-ports/hortus.vnc || fail "opening the screen channel failed"; fi
 if [ "$kind" = shell ]; then exec 4<>/dev/virtio-ports/hortus.ssh || fail "opening the SSH channel failed"; fi
+if [ "$kind" = web ]; then exec 4<>/dev/virtio-ports/hortus.web || fail "opening the web channel failed"; fi
 
 cd /workspace 2>/dev/null || cd /home/agent
 exec env -i \

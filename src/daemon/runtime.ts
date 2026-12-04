@@ -4,12 +4,13 @@ import type { DnsTransport } from "./net/dns.ts"
 import { Connections } from "./net/http.ts"
 import type { Shell } from "./ssh/shells.ts"
 import type { Vm } from "./vm/vm.ts"
+import type { SiteLog, WebStream, WebTicket, WebVm } from "./web/sandbox.ts"
 
 export type SessionVm = { destroy(): void; bootGen?: number; kind?: Mode; vm?: Vm; exited?: boolean; lastUsed?: number; secrets?: string }
 export type McpBinding = { signature: string; connection: { close(): void } }
 export type SessionMcp = { close(): void; servers?: Map<string, McpBinding> }
 export type Turn = { abort: AbortController; again: boolean; done?: Promise<void> }
-export type Scrubber = { add(label: string, values: string[]): void; scrub<T>(value: T): T }
+export type Scrubber = { add(label: string, values: string[]): void; scrub<T>(value: T): T; longest(): number }
 export type InspectSlot = { vm: Promise<Vm>; booted: Vm | null; lastUsed: number; busy: number; timer: NodeJS.Timeout | null }
 export type DiskUsage = { workspace: number; cache: number; uploads: number; shell: number; shellHomes: Record<string, number> }
 
@@ -62,6 +63,12 @@ export class Runtime {
   readonly deletingWorkspaces = new Set<string>()
   readonly shells = new Map<string, Shell>()
   shellSlots = 0
+  readonly webVms = new Map<string, WebVm>()
+  readonly webLocks = new Map<string, Promise<unknown>>()
+  readonly siteLogs = new Map<string, SiteLog>()
+  readonly webStreams = new Set<WebStream>()
+  readonly webTickets = new Map<string, WebTicket>()
+  webSlots = 0
 
   evictSessionVm(sessionId: string): void {
     const vm = this.sessionVms.get(sessionId)

@@ -26,6 +26,8 @@ import { json } from "../db/index.ts"
 import type { ApprovalRow, CredentialRow, McpServerRow, ScheduleRow, SessionRow, SshKeyRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { sshServerView } from "../ssh/server.ts"
 import { shellViews } from "../ssh/shells.ts"
+import { webSandboxViews } from "../web/sandbox.ts"
+import { siteViews, webHosting } from "../web/sites.ts"
 import { listProviders, modelsView } from "../llm/index.ts"
 import { scheduleView } from "../engine/schedules.ts"
 import { approvalView, sessionView } from "../engine/views.ts"
@@ -105,6 +107,11 @@ function workspaceView(ctx: Ctx, w: WorkspaceRow): Workspace {
     configInvalidReason: w.config_invalid_reason,
     sshEnabled: !!w.ssh_enabled,
     sshAllowInternalEgress: !!w.ssh_allow_internal_egress,
+    webAllowInternalEgress: !!w.web_allow_internal_egress,
+    ...ctx.db.get<{ webAppsOn: number; publicWebApps: number }>(
+      "SELECT COUNT(*) AS webAppsOn, COUNT(*) FILTER (WHERE visibility = 'public') AS publicWebApps FROM workspace_web_sites WHERE workspace_id = ? AND enabled = 1",
+      w.id,
+    )!,
     created: w.created,
     spentTodayUsd: spentToday(ctx, `workspace:${w.id}`),
     enabledDofIds: enabled("dof"),
@@ -288,6 +295,9 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
       .map((k): SshKey => ({ id: k.id, userId: k.user_id, name: k.name, type: k.public_key.split(" ")[0]!, fingerprint: k.fingerprint, created: k.created, lastUse: k.last_use })),
     ssh: sshServerView(ctx),
     shells: shellViews(ctx, me),
+    webHosting: webHosting(ctx),
+    webSites: siteViews(ctx, [...mineIds]),
+    webSandboxes: webSandboxViews(ctx, me),
     limits: {
       maxPersonalWorkspacesPerUser: ctx.config.limits.max_personal_workspaces_per_user,
       defaultWorkspaceDailyUsd: ctx.config.limits.default_workspace_daily_usd,

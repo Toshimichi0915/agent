@@ -8,6 +8,7 @@ import type { UserRow } from "../db/rows.ts"
 import { conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { now, paced, removeTree } from "../fs-safe.ts"
 import { removeHomes, SAY, stopShells } from "../ssh/shells.ts"
+import { forgetLogs, stopWebVm } from "../web/sandbox.ts"
 import { getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, requireActive, requireSysAdmin } from "./acl.ts"
 
 export const CACHE_DIRS = ["xdg", "cargo", "gomod", "npm", "pip"]
@@ -85,10 +86,11 @@ export type WorkspacePatch = {
   egressAllowCidrs?: CidrRule[]
   sshEnabled?: boolean
   sshAllowInternalEgress?: boolean
+  webAllowInternalEgress?: boolean
 }
 
 const ADMIN_FIELDS = ["name", "alwaysEnableSafetyChecks", "approvalPolicy", "dailyUsd", "defaultSessionUsd", "defaultMaxTurns", "sshEnabled"] as const
-const SYSADMIN_FIELDS = ["quotaMb", "maxDailyUsd", "egressAllowCidrs", "sshAllowInternalEgress"] as const
+const SYSADMIN_FIELDS = ["quotaMb", "maxDailyUsd", "egressAllowCidrs", "sshAllowInternalEgress", "webAllowInternalEgress"] as const
 
 export const NOT_A_CIDR = (text: string) => `"${text}" is not a CIDR range. Write it in full, like 10.0.0.0/8 or 203.0.113.7/32.`
 
@@ -130,10 +132,11 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
     const egress = patch.egressAllowCidrs === undefined ? w.egress_allow_cidrs : JSON.stringify(normalizeCidrs(patch.egressAllowCidrs))
     const sshEnabled = patch.sshEnabled === undefined ? w.ssh_enabled : patch.sshEnabled ? 1 : 0
     const sshInternal = patch.sshAllowInternalEgress === undefined ? w.ssh_allow_internal_egress : patch.sshAllowInternalEgress ? 1 : 0
+    const webInternal = patch.webAllowInternalEgress === undefined ? w.web_allow_internal_egress : patch.webAllowInternalEgress ? 1 : 0
 
     ctx.db.run(
       `UPDATE workspaces SET name = ?, always_enable_safety_checks = ?, approval_policy = ?, max_daily_usd = ?, daily_usd = ?, default_session_usd = ?,
-         default_max_turns = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ? WHERE id = ?`,
+         default_max_turns = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ?, web_allow_internal_egress = ? WHERE id = ?`,
       patch.name === undefined ? w.name : workspaceName(ctx, patch.name, { kind: w.owner_kind, id: w.owner_id }, w.id),
       (patch.alwaysEnableSafetyChecks ?? !!w.always_enable_safety_checks) ? 1 : 0,
       patch.approvalPolicy ?? w.approval_policy,
@@ -145,9 +148,10 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
       egress,
       sshEnabled,
       sshInternal,
+      webInternal,
       id,
     )
-    if (egress !== w.egress_allow_cidrs || sshInternal !== w.ssh_allow_internal_egress) ctx.db.after(() => ctx.runtime.connections.reevaluate())
+    if (egress !== w.egress_allow_cidrs || sshInternal !== w.ssh_allow_internal_egress || webInternal !== w.web_allow_internal_egress) ctx.db.after(() => ctx.runtime.connections.reevaluate())
     if (!sshEnabled && w.ssh_enabled) ctx.db.after(() => stopShells(ctx, (shell) => shell.workspaceId === id, SAY.sshOff))
   })
 }
@@ -174,6 +178,9 @@ export async function deleteWorkspace(ctx: Ctx, actor: UserRow, id: string): Pro
     runtime.destroyInspectVm(id)
     runtime.destroyLoginVms((vm) => vm.workspaceId === id)
     stopShells(ctx, (shell) => shell.workspaceId === id, SAY.workspaceDeleted)
+    void stopWebVm(ctx, id, null)
+    runtime.webVms.delete(id)
+    forgetLogs(ctx, (_, log) => log.workspaceId === id)
     db.tx(() => {
       db.run("DELETE FROM workspaces WHERE id = ?", id)
       db.run("DELETE FROM workspace_resources WHERE workspace_id = ? OR (resource_kind = 'dof' AND resource_id = ?)", id, dof?.id ?? "")

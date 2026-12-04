@@ -38,8 +38,11 @@ import type {
   Role,
   ScheduleBody,
   Scope,
+  SiteLogs,
+  SiteProcess,
   SshKeyBody,
   TriggerChannelBody,
+  WebSiteBody,
   WorkspaceBody,
   WorkspacePatchBody,
 } from "./types"
@@ -219,3 +222,10 @@ export const addSshKey = (body: SshKeyBody) => call("POST", "/api/me/ssh-keys", 
 export const deleteSshKey = (id: ID) => call("DELETE", `/api/ssh-keys/${id}`)
 export const stopShell = (workspaceId: ID, userId: ID) => call("DELETE", `/api/workspaces/${workspaceId}/shells/${userId}`)
 export const resetShellHome = (workspaceId: ID, userId: ID, disconnect: boolean) => call("POST", `/api/workspaces/${workspaceId}/shell/home/reset${disconnect ? "?disconnect=true" : ""}`, { userId })
+
+export const saveSite = (workspaceId: ID, id: ID | null, body: WebSiteBody) => (id ? call("PUT", `/api/web-sites/${id}`, body) : call("POST", `/api/workspaces/${workspaceId}/web-sites`, body))
+export const setSiteEnabled = (id: ID, enabled: boolean) => call("POST", `/api/web-sites/${id}/enabled`, { enabled })
+export const deleteSite = (id: ID) => call("DELETE", `/api/web-sites/${id}`)
+export const restartSite = (id: ID) => call<{ state: SiteProcess["state"] }>("POST", `/api/web-sites/${id}/restart`)
+export const siteLogs = (id: ID, after: number) => api<SiteLogs>("GET", `/api/web-sites/${id}/logs?after=${after}`)
+export const webSandbox = (workspaceId: ID, action: "start" | "stop" | "reboot") => call("POST", `/api/workspaces/${workspaceId}/web-sandbox/${action}`)

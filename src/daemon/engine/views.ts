@@ -10,7 +10,7 @@ import { fromChatOnly, safetyReasons } from "./classifier.ts"
 
 const MAX_EVENTS = 500
 const MAX_EVENT_BYTES = 2 * 1024 * 1024
-const SOURCE_TABLES: Partial<Record<SessionAccess["kind"], string>> = { dof: "dofs", trigger_channel: "trigger_channels", mcp: "mcp_servers", upload: "workspace_uploads" }
+const SOURCE_TABLES: Partial<Record<SessionAccess["kind"], string>> = { dof: "dofs", trigger_channel: "trigger_channels", mcp: "mcp_servers", upload: "workspace_uploads", web_logs: "workspace_web_sites" }
 
 export function sessionView(ctx: Ctx, row: SessionRow): Session {
   const w = getWorkspace(ctx, row.workspace_id)
@@ -70,7 +70,7 @@ export function approvalView(ctx: Ctx, row: ApprovalRow, me: UserRow): Approval 
     created: row.created,
     decidedAt: row.decided_at,
     canDecide: row.status === "pending" && eligibleApprovers(ctx, w, session).includes(me.id),
-    canApprove: row.status === "pending" && (row.kind === "schedule_register" ? isWorkspaceAdmin(ctx, me.id, w) : eligibleApprovers(ctx, w, session).includes(me.id)),
+    canApprove: row.status === "pending" && (row.kind === "schedule_register" || row.kind === "web_site_register" ? isWorkspaceAdmin(ctx, me.id, w) : eligibleApprovers(ctx, w, session).includes(me.id)),
   }
 }
 

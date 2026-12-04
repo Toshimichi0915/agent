@@ -112,6 +112,7 @@ CREATE TABLE workspaces (
   config_invalid_reason TEXT,
   ssh_enabled INTEGER NOT NULL DEFAULT 1 CHECK (ssh_enabled IN (0, 1)),
   ssh_allow_internal_egress INTEGER NOT NULL DEFAULT 0 CHECK (ssh_allow_internal_egress IN (0, 1)), -- System Admin only
+  web_allow_internal_egress INTEGER NOT NULL DEFAULT 0 CHECK (web_allow_internal_egress IN (0, 1)), -- System Admin only
   created TEXT NOT NULL,
   CHECK (daily_usd > 0 AND daily_usd <= max_daily_usd),
   CHECK (default_session_usd IS NULL OR (default_session_usd > 0 AND default_session_usd <= daily_usd)),
@@ -132,6 +133,40 @@ CREATE TABLE workspace_uploads (
   created TEXT NOT NULL,
   UNIQUE(workspace_id, stored_name)
 );
+-- Web apps hosted from a workspace. Start commands live only here, never in workspace files.
+CREATE TABLE workspace_web_sites (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64 AND name NOT GLOB '*[^a-zA-Z0-9_-]*'),
+  subdomain TEXT NOT NULL UNIQUE CHECK (
+    length(subdomain) BETWEEN 1 AND 63
+    AND subdomain NOT GLOB '*[^a-z0-9-]*'
+    AND substr(subdomain, 1, 1) != '-'
+    AND substr(subdomain, length(subdomain), 1) != '-'
+  ),
+  command TEXT NOT NULL CHECK (length(trim(command, char(9, 10, 13, 32))) > 0 AND length(CAST(command AS BLOB)) <= 4096 AND instr(command, char(0)) = 0),
+  port INTEGER NOT NULL CHECK (port BETWEEN 1024 AND 65535),
+  cwd TEXT NOT NULL DEFAULT '.' CHECK (
+    length(trim(cwd, char(9, 10, 13, 32))) > 0
+    AND substr(cwd, 1, 1) != '/'
+    AND cwd != '..'
+    AND cwd NOT GLOB '../*'
+    AND cwd NOT GLOB '*/..'
+    AND cwd NOT GLOB '*/../*'
+    AND instr(cwd, char(92)) = 0
+    AND instr(cwd, char(0)) = 0
+  ),
+  visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private', 'public')),
+  credential_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(credential_ids) AND json_type(credential_ids) = 'array'),
+  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+  last_error TEXT,
+  created TEXT NOT NULL,
+  updated TEXT NOT NULL,
+  UNIQUE(workspace_id, name),
+  UNIQUE(workspace_id, port)
+);
+CREATE INDEX workspace_web_sites_ws ON workspace_web_sites(workspace_id, enabled);
 
 -- DOFs, External-Content FTS5 & Trigger Channels
 -- Pinned workspace_logs DOF uses name = 'workspace-logs:' || owner_workspace_id; write-time check ensures synced dofs.kind matches integrations.platform
@@ -328,7 +363,7 @@ CREATE INDEX session_events_kind ON session_events(session_id, kind);
 -- Monotonic upsert: PRIVATE wins over PUBLIC, TAINTED wins over CLEAN, MAX(pi_flagged)
 CREATE TABLE session_accesses (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  source_kind TEXT NOT NULL CHECK (source_kind IN ('dof', 'web', 'trigger_channel', 'rollback', 'upload', 'browser', 'mcp')),
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('dof', 'web', 'web_logs', 'trigger_channel', 'rollback', 'upload', 'browser', 'mcp')),
   source_ref TEXT NOT NULL,
   confidentiality TEXT NOT NULL CHECK (confidentiality IN ('PUBLIC', 'PRIVATE')),
   integrity TEXT NOT NULL CHECK (integrity IN ('CLEAN', 'TAINTED')),
@@ -339,7 +374,7 @@ CREATE TABLE session_accesses (
 -- Agent-initiated & classifier approvals only (Console waiting Execution actions apply synchronously with zero approvals row)
 CREATE TABLE approvals (
   id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('plan_to_execution', 'add_credential', 'add_mcp_server', 'rollback_to_plan', 'schedule_register', 'classifier_override')),
+  kind TEXT NOT NULL CHECK (kind IN ('plan_to_execution', 'add_credential', 'add_mcp_server', 'rollback_to_plan', 'schedule_register', 'web_site_register', 'classifier_override')),
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   requested_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   payload TEXT NOT NULL,            -- JSON

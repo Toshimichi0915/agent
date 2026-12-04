@@ -6,6 +6,7 @@ export type Port = { onData(listener: (chunk: Buffer) => void): void; write(data
 export const EXEC_FD = 3
 export const VNC_FD = 4
 export const SSH_FD = 4
+export const WEB_FD = 4
 
 export function openPort(fd: number): Port {
   let writes = Promise.resolve()

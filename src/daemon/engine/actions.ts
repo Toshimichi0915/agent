@@ -220,7 +220,7 @@ export async function compactByUser(ctx: Ctx, actor: UserRow, id: string): Promi
     actorActs(ctx, id, actor)
     const tools = builtinTools(ctx, session, w)
     const done = await compact(ctx, session, w, {
-      system: systemPrompt(session, w, catalog(ctx, w)),
+      system: systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain),
       schema: toolSchema(tools),
       names: new Set(tools.map((tool) => tool.name)),
       signal: turn.abort.signal,

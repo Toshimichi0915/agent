@@ -15,7 +15,14 @@ export type ExecMethods = {
   login_start: { params: { url?: string }; result: { ok: true } }
   vnc_connect: { params: { marker: string }; result: { ok: true } }
   storage_state: { params: Record<string, never>; result: { cookies: unknown[]; origins: unknown[] } }
+  web_sites: { params: { sites: GuestSite[] }; result: { sites: Record<string, SiteStatus> } }
+  web_restart: { params: { id: string; waitMs: number }; result: SiteStatus }
+  web_shutdown: { params: Record<string, never>; result: { ok: true } }
 }
+
+export type GuestSite = { id: string; port: number; command: string; cwd: string; env: Record<string, string> }
+export type SiteStatus = { state: "starting" | "running" | "crash_loop" | "exited"; exitCode: number | null; signal: string | null }
+export type ExecEvent = ({ event: "site"; id: string } & SiteStatus) | { event: "log"; id: string; stream: "out" | "err"; text: string }
 
 export type GuestSecrets = { env: Record<string, { key: string; value: string }[]>; storage: Record<string, unknown> }
 
@@ -33,7 +40,7 @@ export type ExecRequest = { id: number; method: ExecMethod | "cancel"; params: u
 export type ExecResponse = { id: number; result?: unknown; error?: { message: string } }
 export type ExecReady = { event: "ready"; kind: string; protocol: number }
 
-export const EXEC_PROTOCOL = 3
+export const EXEC_PROTOCOL = 4
 
 export type PageSnapshot = { title: string; text: string; omittedBytes: number; elements: { selector: string; kind: string; label: string; value: string }[] }
 

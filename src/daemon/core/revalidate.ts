@@ -1,6 +1,7 @@
 import type { Ctx } from "../context.ts"
 import { json } from "../db/index.ts"
-import type { ApprovalRow, ScheduleRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
+import type { ApprovalRow, ScheduleRow, SessionRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
+import { relaunch, stopWebVm, webVmOf } from "../web/sandbox.ts"
 import { eligible, getLabeled, getWorkspace, usable, type AclKind } from "./acl.ts"
 import { enforceLoginVms } from "./loginvm.ts"
 import { emit } from "./notify.ts"
@@ -23,11 +24,13 @@ export function approvalRefs(approval: Pick<ApprovalRow, "payload">): Ref[] {
     credentialId?: string
     mcpServerId?: string
     schedule?: { credentialIds?: string[]; mcpServerIds?: string[] }
+    site?: { credentialIds?: string[] }
   }>(approval.payload)
   return [
     ...refs(p.credentialIds, p.mcpServerIds),
     ...refs(p.credentialId ? [p.credentialId] : [], p.mcpServerId ? [p.mcpServerId] : []),
     ...refs(p.schedule?.credentialIds, p.schedule?.mcpServerIds),
+    ...refs(p.site?.credentialIds),
   ]
 }
 
@@ -77,6 +80,24 @@ function enforceSessionResources(ctx: Ctx): void {
   }
 }
 
+function revokeSiteCredentials(ctx: Ctx): void {
+  const affected = new Set<string>()
+  for (const site of ctx.db.all<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE enabled = 1")) {
+    const w = getWorkspace(ctx, site.workspace_id)
+    if (!w || json<string[]>(site.credential_ids).every((id) => usable(ctx, w, "credential", id))) continue
+    ctx.db.run("UPDATE workspace_web_sites SET enabled = 0, last_error = 'credential_revoked', updated = ? WHERE id = ?", new Date().toISOString(), site.id)
+    emit(ctx, "credential_revoked", { workspaceId: w.id })
+    affected.add(w.id)
+  }
+  for (const workspaceId of affected) {
+    ctx.db.after(() => {
+      if (!webVmOf(ctx, workspaceId)?.handle) return
+      void stopWebVm(ctx, workspaceId, null)
+      void relaunch(ctx, workspaceId)
+    })
+  }
+}
+
 export function revalidate(ctx: Ctx): void {
   ctx.db.tx(() => {
     for (const w of ctx.db.all<WorkspaceRow>("SELECT * FROM workspaces")) {
@@ -88,5 +109,6 @@ export function revalidate(ctx: Ctx): void {
     }
     enforceSessionResources(ctx)
     enforceLoginVms(ctx)
+    revokeSiteCredentials(ctx)
   })
 }

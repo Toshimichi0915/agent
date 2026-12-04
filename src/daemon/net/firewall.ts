@@ -16,6 +16,7 @@ export type Policy = {
   zones: DnsZone[]
   resolverEndpoints: ReadonlySet<string>
   resolvers: string[]
+  blockedDomain: string | null
 }
 
 const HARD_BLOCKED_RANGES = new Set(["loopback", "unspecified", "linkLocal"])
@@ -59,7 +60,7 @@ export function localAddresses(): Set<string> {
 
 export type EgressScope = { allow: "none" } | { allow: "global" } | { allow: "workspace"; rules: CidrRule[] }
 
-export function buildPolicy(network: Config["network"], hardBlocked: ReadonlySet<string>, scope: EgressScope): Policy {
+export function buildPolicy(network: Config["network"], hardBlocked: ReadonlySet<string>, scope: EgressScope, blockedDomain: string | null = null): Policy {
   const rules = scope.allow === "none" ? [] : [...network.egress_allow_cidrs, ...(scope.allow === "workspace" ? scope.rules : [])]
   const zones = rules.length ? network.internal_dns_zones.flatMap((z) => (parseEndpoint(z.resolver) ? [{ zone: z.zone.toLowerCase().replace(/^\.|\.$/g, ""), ...parseEndpoint(z.resolver)! }] : [])) : []
   return {
@@ -69,6 +70,7 @@ export function buildPolicy(network: Config["network"], hardBlocked: ReadonlySet
     zones,
     resolverEndpoints: new Set(network.internal_dns_zones.flatMap((z) => (parseEndpoint(z.resolver) ? [endpointKey(parseEndpoint(z.resolver)!)] : []))),
     resolvers: network.dns_resolvers,
+    blockedDomain,
   }
 }
 
@@ -88,6 +90,11 @@ export function check(policy: Policy, ip: string, port: number | null): Verdict 
 }
 
 export const permits = (policy: Policy, ip: string, port: number | null) => check(policy, ip, port) === "allowed"
+
+export function inBlockedDomain(policy: Policy, name: string): boolean {
+  const host = name.toLowerCase().replace(/\.$/, "")
+  return !!policy.blockedDomain && (host === policy.blockedDomain || host.endsWith(`.${policy.blockedDomain}`))
+}
 
 export function zoneFor(policy: Policy, name: string): DnsZone | undefined {
   const host = name.toLowerCase().replace(/\.$/, "")

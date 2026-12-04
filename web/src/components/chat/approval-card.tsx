@@ -1,5 +1,5 @@
 import * as React from "react"
-import { BanIcon, CalendarClockIcon, CheckIcon, CircleCheckIcon, CircleXIcon, ClipboardCheckIcon, FolderOpenIcon, InfoIcon, KeyRoundIcon, PlugIcon, ShieldAlertIcon, TriangleAlertIcon, Undo2Icon, XIcon } from "lucide-react"
+import { BanIcon, CalendarClockIcon, CheckIcon, CircleCheckIcon, CircleXIcon, ClipboardCheckIcon, FolderOpenIcon, GlobeIcon, InfoIcon, KeyRoundIcon, PlugIcon, ShieldAlertIcon, TriangleAlertIcon, Undo2Icon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Markdown } from "@/components/chat/markdown"
 import { BlockedNotice, confirmAbort, envClashes, ModeBadge, ResourceChecklist } from "@/components/sessions"
 import { Callout, ConfBadge, IntegrityBadge, KindBadge, PiBadge, Pill, RowButton, toastResult } from "@/components/shared"
+import { confirmPublic, SiteFields } from "@/components/web"
 import { useBusy } from "@/hooks/use-busy"
 import { decideApproval } from "@/lib/actions"
 import { plural, relTime } from "@/lib/format"
@@ -14,7 +15,8 @@ import { userName, workspaceAdminNames } from "@/lib/perms"
 import { describeRule, nextRuns, NO_RUNS, ruleReadable, runTime, startText } from "@/lib/rrule"
 import { actionText, APPROVAL_TITLE, SOURCE_LABEL, startBlocked, triedText, wasRead } from "@/lib/sessions"
 import { setDraft, useDb, useDraft } from "@/lib/store"
-import type { Approval, ApprovalKind, ApprovalReview, DecideApprovalBody, Session, SessionAccess } from "@/lib/types"
+import type { Approval, ApprovalKind, ApprovalReview, DecideApprovalBody, Session, SessionAccess, WebSiteSpec } from "@/lib/types"
+import { hasProblems, hostingOn, specOf, specProblems } from "@/lib/web"
 import { cn } from "cn"
 
 const ICON: Record<ApprovalKind, typeof KeyRoundIcon> = {
@@ -23,6 +25,7 @@ const ICON: Record<ApprovalKind, typeof KeyRoundIcon> = {
   add_mcp_server: PlugIcon,
   rollback_to_plan: Undo2Icon,
   schedule_register: CalendarClockIcon,
+  web_site_register: GlobeIcon,
   classifier_override: ShieldAlertIcon,
 }
 const PLAN_LIMIT = 32 * 1024
@@ -103,7 +106,7 @@ function outcome(a: Approval): string {
 function whoDecides(a: Approval, session: Session, actor: string, admins: string[]): string | null {
   const adminText = admins.length ? `a Workspace Admin (${admins.join(", ")})` : "a Workspace Admin"
   if (!a.canDecide) return `You can view this request but not decide it. It is waiting for ${session.currentActorUserId || session.initiatorUserId ? `${actor}, who is driving this session, or ` : ""}${adminText}.`
-  if (!a.canApprove) return `Only ${adminText} can approve a schedule. You can still reject it.`
+  if (!a.canApprove) return `Only ${adminText} can approve ${a.kind === "web_site_register" ? "a web app" : "a schedule"}. You can still reject it.`
   return null
 }
 
@@ -118,6 +121,7 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
   const [credentialIds, setCredentialIds] = React.useState(a.payload.credentialIds ?? [])
   const [mcpServerIds, setMcpServerIds] = React.useState(a.payload.mcpServerIds ?? [])
   const [prompt, setPrompt] = React.useState(a.payload.schedule?.prompt ?? "")
+  const [site, setSite] = React.useState<WebSiteSpec | null>(() => (a.payload.site ? specOf(a.payload.site) : null))
   const [rejecting, setRejecting] = React.useState(false)
   const [reason, setReason] = React.useState("")
   const [busy, run] = useBusy()
@@ -168,6 +172,7 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
   const schedule = a.payload.schedule
   const promptBytes = new Blob([prompt]).size
   const promptProblem = !!schedule && (!prompt.trim() || promptBytes > PLAN_LIMIT)
+  const siteProblem = a.kind === "web_site_register" && (!site || !hostingOn(db) || hasProblems(specProblems(db, w, site)))
   const actor = userName(db, session.currentActorUserId ?? session.initiatorUserId)
   const note = whoDecides(a, session, actor, workspaceAdminNames(db, w))
   const blocked = plan ? startBlocked(db, w) : null
@@ -178,7 +183,10 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
       setRejecting(false)
       root.current?.focus()
     })
-  const approve = () => decide({ decision: "approve", ...(plan ? { planMd, credentialIds, mcpServerIds } : {}), ...(schedule ? { prompt } : {}) }, override ? "Allowed once" : plan ? "Plan approved. The agent is starting." : "Approved")
+  const approve = async () => {
+    if (site?.visibility === "public" && !(await confirmPublic())) return
+    await decide({ decision: "approve", ...(plan ? { planMd, credentialIds, mcpServerIds } : {}), ...(schedule ? { prompt } : {}), ...(site ? { site } : {}) }, override ? "Allowed once" : plan ? "Plan approved. The agent is starting." : site ? "Approved. The app is starting." : "Approved")
+  }
 
   return (
     <section ref={root} id={`${id}-card`} tabIndex={-1} data-pending-approval aria-labelledby={`${id}-title`} className="overflow-hidden rounded-2xl border bg-card shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -310,6 +318,25 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
         </>
       )}
 
+      {a.kind === "web_site_register" && site && (
+        <>
+          <Review review={a.payload.review} subject="request" />
+          <div className="space-y-5 border-t px-4 py-3.5">
+            <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+              Asked from a session in <ModeBadge mode={a.payload.site?.fromMode ?? session.mode} plain /> mode.
+            </p>
+            <AgentReason text={a.payload.reason} />
+            {!hostingOn(db) && <Callout tone="amber">Web hosting is turned off on this hortus server, so this request can't be approved.</Callout>}
+            <p className="text-xs text-muted-foreground">Check what the app will run and who can open it.{a.canApprove ? " You can change the settings before approving, and remove credentials the agent asked for." : ""} Approving starts the app right away.</p>
+            <SiteFields w={w} value={site} onChange={setSite} idPrefix={`${id}-site`} disabled={!a.canApprove} offered={a.payload.site?.credentialIds ?? []} />
+          </div>
+          <div className="border-t px-4 py-3.5">
+            <h3 className={HEADING}>What the agent read before asking</h3>
+            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} empty="Nothing private or untrusted." />
+          </div>
+        </>
+      )}
+
       {override && (
         <div className="space-y-3 border-t px-4 py-3.5">
           <p className="text-sm">The automatic safety check blocked several of the agent's actions in a row, so the session is paused until a person decides. This is what the agent last tried to do:</p>
@@ -356,8 +383,8 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
           </form>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant={override ? "outline" : "default"} onClick={() => void approve()} disabled={busy || !a.canApprove || planProblem || promptProblem || !!blocked} aria-describedby={blocked ? `${id}-blocked` : undefined}>
-              <CheckIcon /> {override ? "Allow this once" : plan ? "Approve and start" : schedule ? "Approve schedule" : "Approve"}
+            <Button variant={override ? "outline" : "default"} onClick={() => void approve()} disabled={busy || !a.canApprove || planProblem || promptProblem || siteProblem || !!blocked} aria-describedby={blocked ? `${id}-blocked` : undefined}>
+              <CheckIcon /> {override ? "Allow this once" : plan ? "Approve and start" : schedule ? "Approve schedule" : site ? "Approve and start app" : "Approve"}
             </Button>
             {override ? (
               <Button onClick={() => void decide({ decision: "reject" }, "Kept blocked. The agent continues.")} disabled={busy || !a.canDecide}>

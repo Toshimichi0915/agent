@@ -27,11 +27,25 @@ function catalogText(catalog: Catalog): string {
   return `Credentials enabled in this workspace:\n${credentials.join("\n") || "- none"}\n\nConnectors (MCP servers) enabled in this workspace:\n${connectors.join("\n") || "- none"}`
 }
 
-export function systemPrompt(session: SessionRow, w: WorkspaceRow, catalog: Catalog): string {
+const webApps = (domain: string, session: SessionRow) =>
+  [
+    `Web apps: a workspace can host web apps at addresses under ${domain}. They run in a separate web sandbox that shares /workspace with you. Use web_list to see them and web_logs to read their output.`,
+    ...(session.is_scheduled ? [] : ["To host a new app, ask with request_web_site; a Workspace Admin approves it."]),
+    ...(session.mode === "execution"
+      ? [
+          "After you change an app's code, call web_restart so the app picks up the change.",
+          "Don't write to a SQLite database file that a running app has open: both sandboxes see the same file and writing it from two places can corrupt it. Restart the app around such changes, or change the data through the app.",
+        ]
+      : []),
+    `Addresses under ${domain} can't be reached from inside sandboxes or with web_fetch; check an app with web_logs instead.`,
+  ].join("\n")
+
+export function systemPrompt(session: SessionRow, w: WorkspaceRow, catalog: Catalog, webDomain: string | null = null): string {
   const parts = [COMMON, `Workspace: ${w.name}`]
   if (session.mode === "plan") parts.push(PLAN, catalogText(catalog))
   else if (session.is_scheduled) parts.push(EXECUTION)
   else parts.push(`${EXECUTION}\n${INTERACTIVE_EXECUTION}`, catalogText(catalog))
+  if (webDomain) parts.push(webApps(webDomain, session))
   if (session.is_scheduled) parts.push("This is an unattended scheduled run: nobody will answer questions. Finish the task and end with a short report.")
   return parts.join("\n\n")
 }

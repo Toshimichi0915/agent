@@ -45,6 +45,19 @@ export const createAuthState = (): AuthState => ({
 const badCredentials = () => new ApiError(401, "bad_credentials", "Incorrect username or password.")
 const disabledAccount = () => new ApiError(403, "disabled", "This account is disabled. Contact a System Admin.")
 
+export function trustsProxy(ctx: Ctx): boolean {
+  const { listen, tls, trust_proxy } = ctx.config.console
+  const host = listen.slice(0, listen.lastIndexOf(":")).replace(/^\[|\]$/g, "")
+  const loopback = host === "localhost" || (ipaddr.isValid(host) && ipaddr.process(host).range() === "loopback")
+  return trust_proxy && !tls && loopback
+}
+
+export function clientAddress(ctx: Ctx, peer: string | undefined, forwardedFor: string | undefined): string {
+  const forwarded = forwardedFor?.split(",").pop()?.trim()
+  if (trustsProxy(ctx) && forwarded && ipaddr.isValid(forwarded)) return forwarded
+  return peer ?? "unknown"
+}
+
 export function ipKey(address: string): string {
   if (!ipaddr.isValid(address)) return address
   const ip = ipaddr.process(address)
@@ -96,7 +109,10 @@ function openSession(ctx: Ctx, userId: string, meta: ClientMeta, stillValid: (li
 }
 
 export function authenticate(ctx: Ctx, token: string): { user: UserRow; sessionHash: string; renewed: boolean } | undefined {
-  const sessionHash = sha256hex(token)
+  return authenticateHash(ctx, sha256hex(token))
+}
+
+export function authenticateHash(ctx: Ctx, sessionHash: string): { user: UserRow; sessionHash: string; renewed: boolean } | undefined {
   const row = ctx.db.get<{ user_id: string; last_seen: string }>("SELECT user_id, last_seen FROM console_sessions WHERE hash = ?", sessionHash)
   if (!row) return undefined
   const idle = Date.now() - Date.parse(row.last_seen)

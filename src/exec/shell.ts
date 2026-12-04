@@ -5,8 +5,9 @@ import { join } from "node:path"
 import * as pty from "node-pty"
 import { chunks, encodeFrame, FIRST_GUEST_ID, FRAME, FrameReader, GUEST_WINDOW, SIGNALS, u32, type ExitStatus, type FrameType, type OpenRequest } from "../shared/ssh-mux.ts"
 import type { Port } from "./port.ts"
+import { dialLoopback } from "./web.ts"
 
-export type ShellEnv = { cwd: string; sftpServer: string; agentDir: string; env: NodeJS.ProcessEnv }
+export type ShellEnv = { cwd: string; sftpServer: string; agentDir: string; env: NodeJS.ProcessEnv; appPorts?: () => Set<number> }
 
 type Source = { pause(): void; resume(): void }
 type Channel = {
@@ -251,7 +252,10 @@ export function serveShell(port: Port, options: ShellEnv): { stop(): void } {
     const channel: Channel = { id, credit: request.window, queue: [], unacked: 0, sentClose: false }
     channels.set(id, channel)
     try {
-      if (request.kind === "tcp" || request.kind === "unix") {
+      if (options.appPorts) {
+        if (request.kind !== "tcp" || !options.appPorts().has(request.port!)) throw new Error("No app here listens on that port.")
+        bridgeSocket(channel, await dialLoopback(request.port!))
+      } else if (request.kind === "tcp" || request.kind === "unix") {
         const socket = request.kind === "tcp" ? connect({ host: "127.0.0.1", port: request.port! }) : connect(request.path!)
         await new Promise<void>((resolve, reject) => socket.once("connect", resolve).once("error", reject))
         bridgeSocket(channel, socket)

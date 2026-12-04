@@ -13,6 +13,7 @@ import { InboxPage } from "@/pages/inbox"
 import { NewSessionPage } from "@/pages/new-session"
 import { SettingsPage } from "@/pages/settings"
 import { SshPage } from "@/pages/ssh"
+import { WebAppsPage } from "@/pages/web"
 import { WorkspacePage } from "@/pages/workspace"
 
 const SessionPage = React.lazy(() => import("@/pages/session").then((m) => ({ default: m.SessionPage })))
@@ -100,6 +101,7 @@ export default function App() {
         />
         <Route path="/w/:wid/files/*" element={<FilesPage />} />
         <Route path="/w/:wid/ssh" element={<SshPage />} />
+        <Route path="/w/:wid/apps" element={<WebAppsPage />} />
         <Route path="/settings" element={<Navigate to="/settings/profile" replace />} />
         <Route path="/settings/workspace/:wid/:section" element={<SettingsPage group="workspace" />} />
         <Route path="/settings/admin/:section" element={<SettingsPage group="admin" />} />

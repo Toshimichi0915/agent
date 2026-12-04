@@ -13,16 +13,17 @@ import { createDispatcher, type Egress } from "../net/http.ts"
 import { getWorkspace, requireSysAdmin } from "./acl.ts"
 import { normalizeCidrs, NOT_A_CIDR } from "./workspaces.ts"
 
-export type EgressTarget = { allow: "none" } | { allow: "global" } | { allow: "workspace" | "shell"; workspaceId: string }
+export type EgressTarget = { allow: "none" } | { allow: "global" } | { allow: "workspace" | "shell" | "web"; workspaceId: string }
 
 export function egressFor(ctx: Ctx, target: EgressTarget): Egress {
   const scope = (): EgressScope => {
     if (target.allow === "none" || target.allow === "global") return target
     const w = getWorkspace(ctx, target.workspaceId)
     if (target.allow === "shell" && !w?.ssh_allow_internal_egress) return { allow: "none" }
+    if (target.allow === "web" && !w?.web_allow_internal_egress) return { allow: "none" }
     return { allow: "workspace", rules: json<CidrRule[]>(w?.egress_allow_cidrs ?? "[]") }
   }
-  return { policy: () => buildPolicy(ctx.config.network, ctx.runtime.hardBlocked, scope()), connections: ctx.runtime.connections, ...ctx.runtime.egressOverrides }
+  return { policy: () => buildPolicy(ctx.config.network, ctx.runtime.hardBlocked, scope(), ctx.config.web.base_domain), connections: ctx.runtime.connections, ...ctx.runtime.egressOverrides }
 }
 
 export function dispatcherFor(ctx: Ctx, target: EgressTarget): Agent {
@@ -32,14 +33,25 @@ export function dispatcherFor(ctx: Ctx, target: EgressTarget): Agent {
   return dispatcher
 }
 
+let probeWarned = false
+
 export async function refreshHardBlocked(ctx: Ctx): Promise<void> {
   const blocked = localAddresses()
-  const hosts = [new URL(ctx.config.console.base_url).hostname, ...(ctx.config.ssh.public_host ? [splitHostPort(ctx.config.ssh.public_host, 22)!.host] : [])]
-  try {
-    for (const host of hosts) for (const { address } of await lookup(host.replace(/^\[|\]$/g, ""), { all: true })) blocked.add(canonical(address)!.toString())
-  } catch {
-    for (const address of ctx.runtime.hardBlocked) blocked.add(address)
+  const probe = ctx.config.web.base_domain ? `_hortus-probe.${ctx.config.web.base_domain}` : null
+  const hosts = [new URL(ctx.config.console.base_url).hostname, ...(ctx.config.ssh.public_host ? [splitHostPort(ctx.config.ssh.public_host, 22)!.host] : []), ...(probe ? [probe] : [])]
+  let failed = false
+  for (const host of hosts) {
+    try {
+      for (const { address } of await lookup(host.replace(/^\[|\]$/g, ""), { all: true })) blocked.add(canonical(address)!.toString())
+    } catch {
+      failed = true
+      if (host === probe && !probeWarned) {
+        probeWarned = true
+        console.warn(`hortusd: ${probe} does not resolve, so web apps may not be reachable. Add a wildcard DNS record for *.${ctx.config.web.base_domain} that points at this server. hortus keeps checking.`)
+      }
+    }
   }
+  if (failed) for (const address of ctx.runtime.hardBlocked) blocked.add(address)
   ctx.runtime.hardBlocked = blocked
   ctx.runtime.connections.reevaluate()
 }

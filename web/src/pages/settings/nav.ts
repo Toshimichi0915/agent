@@ -5,6 +5,7 @@ import {
   CpuIcon,
   DatabaseIcon,
   FolderKanbanIcon,
+  GlobeIcon,
   HashIcon,
   KeyRoundIcon,
   LockKeyholeIcon,
@@ -44,6 +45,7 @@ const WORKSPACE: NavItem[] = [
   { id: "budgets", label: "Budgets & limits", icon: CircleDollarSignIcon },
   { id: "notifications", label: "Notifications", icon: BellIcon },
   { id: "ssh", label: "SSH access", icon: SquareTerminalIcon },
+  { id: "web", label: "Web apps", icon: GlobeIcon },
   { id: "members", label: "Members", icon: UsersIcon },
   { id: "danger", label: "Delete workspace", icon: TriangleAlertIcon },
 ]

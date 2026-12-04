@@ -1,3 +1,4 @@
+import type { WebSiteInput } from "../../shared/api.ts"
 import type { ApprovalPayload, EventType, SafetyReason } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
@@ -15,8 +16,10 @@ import { DENIAL, safetyReasons } from "./classifier.ts"
 import { assertMountable, MAX_PLAN_BYTES } from "./mounts.ts"
 import { insertSchedule } from "./schedules.ts"
 import { scrubberOf } from "./scrub.ts"
+import { siteUrl } from "../web/auth.ts"
+import { addSite, requireHosting } from "../web/sites.ts"
 
-export type Decision = { decision: "approve" | "reject"; reason?: string; planMd?: string; prompt?: string; credentialIds?: string[]; mcpServerIds?: string[] }
+export type Decision = { decision: "approve" | "reject"; reason?: string; planMd?: string; prompt?: string; credentialIds?: string[]; mcpServerIds?: string[]; site?: WebSiteInput }
 
 const NEEDED: Record<ApprovalKind, EventType> = {
   plan_to_execution: "plan_approval_needed",
@@ -24,6 +27,7 @@ const NEEDED: Record<ApprovalKind, EventType> = {
   add_mcp_server: "mcp_approval_needed",
   rollback_to_plan: "rollback_approval_needed",
   schedule_register: "schedule_approval_needed",
+  web_site_register: "web_site_approval_needed",
   classifier_override: "classifier_halted",
 }
 const DENY_CAP_EXTENSION = 5
@@ -34,6 +38,7 @@ const TOOL: Partial<Record<ApprovalKind, string>> = {
   add_mcp_server: "request_mcp_server",
   rollback_to_plan: "request_plan_rollback",
   schedule_register: "request_schedule",
+  web_site_register: "request_web_site",
 }
 
 export function openApproval(ctx: Ctx, session: SessionRow, kind: ApprovalKind, payload: ApprovalPayload): string {
@@ -101,17 +106,22 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
   const approve = input.decision === "approve"
   const reason = input.reason?.trim() ?? ""
   if (kind === "schedule_register" && approve && !isWorkspaceAdmin(ctx, actor.id, first.w)) throw forbidden("Only a Workspace Admin can approve a schedule. You can still reject it.")
+  if (kind === "web_site_register" && approve) {
+    if (!isWorkspaceAdmin(ctx, actor.id, first.w)) throw forbidden("Only a Workspace Admin can approve hosting a web app. You can still reject it.")
+    requireHosting(ctx)
+  }
   if (kind === "plan_to_execution" && !approve && !reason) throw invalid("Say what should change so the agent can revise the plan.")
   const block = kind === "plan_to_execution" && (approve || first.session.is_scheduled) ? spendBlocked(ctx, first.w.id) : null
   if (block) throw new ApiError(409, "limit_reached", `The plan was not ${approve ? "approved" : "sent back"}, because the agent can't start right now. ${capMessage(block)}`)
-  await admitWorkspaceVm(ctx, first.w)
+  if (kind !== "web_site_register") await admitWorkspaceVm(ctx, first.w)
   const rollbackFlagged =
     approve && kind === "rollback_to_plan"
       ? await piFlagged(ctx, { workspaceId: first.w.id, sessionId: first.session.id, source: "the agent's rollback reason", text: first.payload.reason ?? "", integrity: "TAINTED" })
       : false
 
-  ctx.db.tx(() => {
+  const commit = (siteId?: string) => {
     const { approval, session, w, payload } = load()
+    if (kind === "web_site_register" && approve && !isWorkspaceAdmin(ctx, actor.id, w)) throw forbidden("Only a Workspace Admin can approve hosting a web app. You can still reject it.")
     const now = nowIso()
     const answer = (output: string, isError = false) => appendEvent(ctx, session, "tool_result", { callId: payload.callId, name: TOOL[kind] ?? payload.toolName, output, isError })
     ctx.db.run("UPDATE approvals SET status = ?, decided_by_user_id = ?, reason = ?, decided_at = ? WHERE id = ?", approve ? "approved" : "rejected", actor.id, reason || null, now, approval.id)
@@ -157,6 +167,9 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       ctx.db.run("UPDATE sessions SET approved_mcp_server_ids = ? WHERE id = ?", JSON.stringify([...json<string[]>(session.approved_mcp_server_ids), payload.mcpServerId!]), session.id)
       const name = getLabeled(ctx, "mcp_server", payload.mcpServerId!)!.name
       answer(`Approved. Connector "${name}" is connected; its tools are named mcp__${name}__<tool>.`)
+    } else if (kind === "web_site_register") {
+      const site = ctx.db.get<{ name: string; subdomain: string }>("SELECT name, subdomain FROM workspace_web_sites WHERE id = ?", siteId!)!
+      answer(JSON.stringify({ site_id: siteId, name: site.name, url: siteUrl(ctx, site), status: "starting" }))
     } else if (kind === "schedule_register") {
       const proposal = payload.schedule!
       const scheduleId = insertSchedule(ctx, w, actor.id, {
@@ -174,5 +187,10 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
     }
     ctx.db.run("UPDATE sessions SET status = 'queued', updated = ? WHERE id = ?", now, session.id)
     ctx.db.after(() => ctx.runtime.dispatch(session.id))
-  })
+  }
+  if (kind !== "web_site_register" || !approve) return ctx.db.tx(() => commit())
+  const proposal = first.payload.site!
+  const spec: WebSiteInput = input.site ?? proposal
+  if (spec.credentialIds.some((id) => !proposal.credentialIds.includes(id))) throw invalid("Only credentials the agent asked for can be attached here.")
+  await addSite(ctx, first.w, actor.id, spec, true, commit)
 }

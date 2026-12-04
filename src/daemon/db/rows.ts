@@ -29,7 +29,25 @@ export type WorkspaceRow = {
   config_invalid_reason: string | null
   ssh_enabled: number
   ssh_allow_internal_egress: number
+  web_allow_internal_egress: number
   created: string
+}
+
+export type WebSiteRow = {
+  id: string
+  workspace_id: string
+  created_by_user_id: string | null
+  name: string
+  subdomain: string
+  command: string
+  port: number
+  cwd: string
+  visibility: "private" | "public"
+  credential_ids: string
+  enabled: number
+  last_error: string | null
+  created: string
+  updated: string
 }
 
 export type CredentialRow = {

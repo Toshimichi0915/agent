@@ -7,6 +7,8 @@ import { createLlm, type Llm } from "./llm/index.ts"
 import { expandHome, resolvePaths, type Paths } from "./paths.ts"
 import { Runtime } from "./runtime.ts"
 import { bootVm, type Vm, type VmSpec } from "./vm/vm.ts"
+import { recheckWebStreams } from "./web/proxy.ts"
+import { reconcileWeb } from "./web/sandbox.ts"
 
 export type Ctx = {
   paths: Paths
@@ -46,6 +48,8 @@ export function createContext(home?: string): Ctx {
     setImmediate(() => {
       pending = false
       ctx.runtime.broadcast("changed", {})
+      recheckWebStreams(ctx)
+      reconcileWeb(ctx)
     })
   }
   return ctx

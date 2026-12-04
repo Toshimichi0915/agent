@@ -26,6 +26,7 @@ const EVENT_LABELS: Record<EventPayload["event_type"], string> = {
   mcp_approval_needed: "Connector approval needed",
   rollback_approval_needed: "Rollback approval needed",
   schedule_approval_needed: "Schedule approval needed",
+  web_site_approval_needed: "Web app needs approval",
   classifier_halted: "Safety check paused the session",
   workspace_config_invalid: "Workspace needs attention",
   resource_revoked: "Connector access revoked",
@@ -34,6 +35,8 @@ const EVENT_LABELS: Record<EventPayload["event_type"], string> = {
   session_failed: "Session failed",
   budget_or_timeout_reached: "Budget or time limit reached",
   quota_exceeded: "Disk quota exceeded",
+  web_site_crashed: "Web app keeps crashing",
+  web_vm_stopped: "Web apps stopped",
   test: "Test notification",
 }
 const TIMEOUT_MS = 10_000

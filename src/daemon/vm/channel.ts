@@ -1,5 +1,5 @@
 import type { Duplex } from "node:stream"
-import { EXEC_PROTOCOL, type ExecMethods, type ExecReady, type ExecResponse } from "../../shared/exec.ts"
+import { EXEC_PROTOCOL, type ExecEvent, type ExecMethods, type ExecReady, type ExecResponse } from "../../shared/exec.ts"
 
 const MAX_LINE_BYTES = 32 * 1024 * 1024
 const MAX_LINE_VALUES = 200_000
@@ -38,6 +38,7 @@ export class ExecChannel {
   private closed: Error | null = null
   private readonly onBroken: () => void
   cancelGraceMs = CANCEL_GRACE_MS
+  onEvent: (event: ExecEvent) => void = () => {}
 
   constructor(stream: Duplex, onBroken: () => void = () => {}) {
     this.stream = stream
@@ -53,14 +54,15 @@ export class ExecChannel {
     }
     const handle = (line: string) => {
       if (!line.trim()) return
-      let message: ExecResponse | ExecReady | null
+      let message: ExecResponse | ExecReady | ExecEvent | null
       try {
-        message = JSON.parse(line) as ExecResponse | ExecReady | null
+        message = JSON.parse(line) as ExecResponse | ExecReady | ExecEvent | null
       } catch {
         return protocolError()
       }
       if (typeof message !== "object" || message === null) return protocolError()
       if ("event" in message) {
+        if (message.event !== "ready") return this.onEvent(message)
         if (message.protocol === EXEC_PROTOCOL) markReady()
         else failReady(new Error('The VM image is out of date. Run "hortus image build".'))
         return

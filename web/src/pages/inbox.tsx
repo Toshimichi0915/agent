@@ -12,8 +12,8 @@ import { useDb } from "@/lib/store"
 import type { EventType } from "@/lib/types"
 import { cn } from "cn"
 
-const NEEDS_YOU: EventType[] = ["plan_approval_needed", "credential_approval_needed", "mcp_approval_needed", "rollback_approval_needed", "schedule_approval_needed", "classifier_halted"]
-const PROBLEMS: EventType[] = ["session_failed", "budget_or_timeout_reached", "quota_exceeded", "workspace_config_invalid", "resource_revoked", "credential_revoked"]
+const NEEDS_YOU: EventType[] = ["plan_approval_needed", "credential_approval_needed", "mcp_approval_needed", "rollback_approval_needed", "schedule_approval_needed", "web_site_approval_needed", "classifier_halted"]
+const PROBLEMS: EventType[] = ["session_failed", "budget_or_timeout_reached", "quota_exceeded", "workspace_config_invalid", "resource_revoked", "credential_revoked", "web_site_crashed", "web_vm_stopped"]
 const toneOf = (event: EventType): Tone => (NEEDS_YOU.includes(event) ? "amber" : PROBLEMS.includes(event) ? "rose" : "neutral")
 
 function Approvals() {

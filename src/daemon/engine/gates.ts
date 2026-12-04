@@ -6,6 +6,7 @@ import { moneyCap, spend, type Cap } from "../core/usage.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { openApproval } from "./approvals.ts"
 import { classify, cleanIntent, CONSECUTIVE_DENY_LIMIT, DENIAL, gateFor, safetyReasons, urlGiven } from "./classifier.ts"
+import { restartNeedsCheck } from "../web/sites.ts"
 
 const NO_INTENT_FETCH =
   "Until a person has written in this session, a page can only be opened if its exact address appeared in a public message or in public content read earlier in this session. Use such an address, or end your turn and ask a person to reply here."
@@ -26,7 +27,7 @@ export async function gate(ctx: Ctx, session: SessionRow, w: WorkspaceRow, call:
     if (personWrote && !needed()) return "run"
     if (call.name === "web_fetch" && urlGiven(ctx, session, String((call.input as { url?: unknown } | null)?.url))) return "run"
     if (!personWrote) return refuse(call.name === "web_fetch" ? NO_INTENT_FETCH : NO_INTENT_SEARCH)
-  } else if (!needed()) return "run"
+  } else if (call.name === "web_restart" ? !needed() && !restartNeedsCheck(ctx, w.id, call.input) : !needed()) return "run"
 
   const cap = moneyCap(ctx, getSession(ctx, session.id) ?? session)
   if (cap) return { cap }

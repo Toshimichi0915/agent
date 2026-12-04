@@ -1,6 +1,6 @@
 # Implementation decisions
 
-Design choices made while implementing the hortus v10 spec (`hortus_v10.md` and its revisions v10.1 and v10.2) that no person made or approved, so that they can be reviewed. What the spec already says and what was asked for explicitly are not repeated here. Each entry says what was chosen and why, and where it deviates from the spec.
+Design choices made while implementing the hortus v10 spec (`hortus_v10.md` and its revisions v10.1, v10.2 and v10.3) that no person made or approved, so that they can be reviewed. What the spec already says and what was asked for explicitly are not repeated here. Each entry says what was chosen and why, and where it deviates from the spec.
 
 ## Overall shape
 
@@ -57,6 +57,7 @@ Design choices made while implementing the hortus v10 spec (`hortus_v10.md` and 
 
 ## MicroVM runtime
 
+- **A sandbox configured with exactly 2048 MB of memory gets 2047 MB.** At exactly 2 GiB, QEMU's x86 microVM places the initramfs over the ACPI tables at the end of memory, so the guest can't find its disks and never boots; 1 MB less avoids it. 2048 MB is the default for web sandboxes.
 - **The network device is a socketpair inherited by QEMU (fd 4)**, like `hortus.exec` (fd 3), so there is no listening socket for another local user to connect to.
 - **The guest image is built by `hortus image build` with docker or podman** (`image/Dockerfile`: Debian trixie, its `linux-image-cloud` kernel, Node 22, git, ripgrep, python, build tools). The result is three files (`vmlinuz`, `initramfs.img`, read-only `agent.ext4`) in a fresh `images/build-*` directory; `images/current` is swapped atomically, so running VMs keep their image and new VMs use the new one without a daemon restart.
 - **Leftover QEMU/virtiofsd processes are found by VM id** in `/proc/<pid>/cmdline` at startup. Their pids are in `run/vm/<id>/pids`, rewritten each time a child is spawned (virtiofsd first, then QEMU), so a daemon that dies in the middle of a boot leaves nothing behind either.
@@ -265,6 +266,32 @@ Design choices made while implementing the hortus v10 spec (`hortus_v10.md` and 
 - **The guest may hold 256 KiB per channel from the host on `hortus.ssh`**, and a sandbox that sends a frame only the host may send, or a reply for a channel that was never opened, is stopped at once.
 - **In the sandbox, a terminal session runs on a real terminal from `node-pty`** (built into the image and, for the tests, on the host). Besides `LANG`, `LC_*` and `COLORTERM`, `NO_COLOR` is taken from the client.
 - **When adding a key is refused with `reauth_required`**, the Console's dialog switches to "Sign out and sign in again", which comes back to the SSH keys page. The Console does not judge the sign-in's age with the browser's clock, which may be wrong. It does not open a separate "confirm it's you" step as the mockup did, because the server has no such endpoint.
+
+## Web apps
+
+- **The web channel reuses the SSH channel protocol.** `hortus.web` carries the same frames as `hortus.ssh` (`ShellMux` on the host, `serveShell` in the guest with only loopback TCP to the ports of enabled apps), with the channel limit raised to 512. The spec's separate frame set would have meant a second implementation of windows and backpressure for the same job.
+- **Requests are parsed with Node's own HTTP client over a mux channel** (`http.request` with `createConnection` returning a stream over the channel), so response parsing, chunked bodies and the WebSocket `101` hand-off come from Node rather than hand-written code. Every request gets its own channel and `Connection: close` towards the app.
+- **App status and output reach the host as events on the exec channel** (`{"event":"site"|"log",…}` next to the existing `ready` event) instead of a separate stream; the host keeps per-app output in memory (2000 lines / 256 KiB), so it is lost when hortusd restarts.
+- **The web sandbox's settings are pushed as one desired list** (`web_sites`): the guest starts, restarts or stops apps by comparing each app's command, port, folder and variables with what it runs. After every database commit the host compares a signature of the enabled apps and their credentials with what it last pushed, so edits, credential changes and turning apps off need no code of their own; likewise every commit re-checks open private-app connections (sign-out, removal from the group, disabled user, app turned off or made private) and closes those no longer allowed.
+- **A boot is cancelled with an `AbortSignal` passed to `bootVm`**, which kills the helpers and QEMU it has started; the pool slot is released only after that.
+- **A web sandbox that stops unexpectedly is restarted** after 2, 4, 8… up to 30 seconds; 5 stops within 10 minutes leave it stopped as `vm_crash_loop`. A failed boot leaves it stopped as `boot_failed` rather than retrying.
+- **The rate limit for public apps is a fixed window** (`rate-limiter-flexible`, a fifth of `public_rate_limit_rpm` per 12 seconds) rather than a token bucket; the burst it allows is the same 120 requests at the default.
+- **Web apps get a throwaway `/cache` on the sandbox's own scratch disk**, so tools that write `XDG_CACHE_HOME`, `NPM_CONFIG_CACHE` and the like work; the workspace's shared `/cache` is not mounted, as the spec requires.
+- **The app's folder is checked with `realpath` before every start** (it must stay inside `/workspace`); Node has no `openat2`, and the app runs as the same user that could change the folder anyway.
+- **An app counts as running once its port accepts a connection on `127.0.0.1` or `::1`**, polled every 300 ms. The guest re-enables IPv6 on loopback only (the sandbox network stays IPv4).
+- **Sign-in to a private app stores a cookie sealed with a key derived from `master.key`** holding the Console session and the app; the Console session's own idle timeout and revocation apply. `/login?next=/auth/web?…` is the only `next` the Console follows, with a full page load.
+- **The app list for the agent, `web_list`, reports what is configured and running but nothing read from the app**, so it is not marked untrusted; `web_logs` is untrusted output and counts as private when an app of the workspace has, or had, a private credential.
+- **`web_restart` waits for a starting web sandbox and then for the app to listen, up to 10 seconds.** It is checked by the safety check when the session's checks are on, when the sandbox holds any credential, or when the app is public.
+- **Only creating an app that is on, turning an app on, approving a request and Start/Restart start a stopped web sandbox.** Saving changes to an app that is already on updates a running sandbox but leaves a stopped one stopped, so an edit never fails because the sandbox pool is full.
+- **Approving a request to host an app may change its settings in the card**, but only to credentials the agent asked for, as with plans.
+- **A System Admin who isn't a member sees the names and visibility of the apps that are turned on** in the web sandbox overview and a "Public web app" mark in Admin → Workspaces, but not their commands, credentials, logs or addresses. Viewing a sandbox needs to say what it runs; the rest stays with members.
+- **The Console's app log viewer asks for new lines every 2 seconds** instead of keeping a stream open, and does not read new lines aloud to screen readers, so opening a log of thousands of lines is quiet.
+- **Approving a request for a public app asks for the same confirmation as saving one in the app form.**
+- **Requests asking to switch to a protocol other than WebSocket (such as `h2c`) are forwarded as plain HTTP/1.1 only on Node 24.9 or newer**, which lets hortusd decide per request whether Node treats it as an upgrade (`shouldUpgradeCallback`). On older Node, which the project still supports, such requests get 400.
+- **An app output line longer than 8 KiB is split**, but the end of it, as long as the longest secret the sandbox holds, is kept back until more output arrives, so a secret cut in two is still hidden.
+- **Output an app writes faster than 256 KiB per second is dropped in whole pieces.** A secret that a dropped piece cuts in two is no longer recognised, so its two ends can appear in the logs. Only an app that floods its own output can cause this; it is accepted.
+- **When a System Admin, or `hortus web stop`, stops a web sandbox, its Workspace Admins get a "Web apps stopped" notification**; when a Workspace Admin stops it, nobody is told.
+- **Web hosting settings (`web.*`) are only in `hortusd.json`.** The mockup's System config editor for them is not built, because no other server setting is edited from the Console.
 
 ## Review status & known limits
 

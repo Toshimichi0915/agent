@@ -47,6 +47,9 @@ export type Workspace = {
   configInvalidReason: string | null
   sshEnabled: boolean
   sshAllowInternalEgress: boolean
+  webAllowInternalEgress: boolean
+  webAppsOn: number
+  publicWebApps: number
   created: string
   spentTodayUsd: number
   enabledDofIds: ID[]
@@ -97,6 +100,7 @@ export const EVENT_TYPES = [
   "mcp_approval_needed",
   "rollback_approval_needed",
   "schedule_approval_needed",
+  "web_site_approval_needed",
   "classifier_halted",
   "workspace_config_invalid",
   "resource_revoked",
@@ -105,6 +109,8 @@ export const EVENT_TYPES = [
   "session_failed",
   "budget_or_timeout_reached",
   "quota_exceeded",
+  "web_site_crashed",
+  "web_vm_stopped",
 ] as const
 export type EventType = (typeof EVENT_TYPES)[number]
 
@@ -286,7 +292,7 @@ export type EventPayload = {
 export type SessionEvent = { seq: number; mode: Mode; kind: EventKind; payload: EventPayload; tokensIn: number; tokensOut: number; usd: number; created: string }
 
 export type SessionAccess = {
-  kind: "dof" | "web" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp"
+  kind: "dof" | "web" | "web_logs" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp"
   ref: string
   label: string
   confidentiality: Confidentiality
@@ -295,7 +301,7 @@ export type SessionAccess = {
   firstSeen: string
 }
 
-export type ApprovalKind = "plan_to_execution" | "add_credential" | "add_mcp_server" | "rollback_to_plan" | "schedule_register" | "classifier_override"
+export type ApprovalKind = "plan_to_execution" | "add_credential" | "add_mcp_server" | "rollback_to_plan" | "schedule_register" | "web_site_register" | "classifier_override"
 
 export type ApprovalPayload = {
   callId?: string
@@ -309,6 +315,7 @@ export type ApprovalPayload = {
   args?: unknown
   review?: ApprovalReview
   schedule?: ScheduleProposal
+  site?: WebSiteProposal
 }
 
 export type ApprovalReview = { warnings: { issue: string; quote: string }[]; taintedOrigin: boolean }
@@ -360,6 +367,26 @@ export type SshServer = { host: string; port: number; hostKeyFingerprint: string
 export type ShellConnection = { id: number; keyName: string; address: string; since: string }
 export type ShellSandbox = { workspaceId: ID; userId: ID; state: "starting" | "connected" | "idle"; keyIds: ID[]; connections: ShellConnection[]; stopsAt: string | null }
 
+export type WebVisibility = "private" | "public"
+export type WebSiteSpec = { name: string; subdomain: string; command: string; port: number; cwd: string; visibility: WebVisibility; credentialIds: ID[] }
+export type WebSiteProposal = WebSiteSpec & { fromMode: Mode }
+export type SiteProcess = { state: "starting" | "running" | "restarting" | "crash_loop"; exitCode: number | null; signal: string | null }
+export type WebSite = WebSiteSpec & {
+  id: ID
+  workspaceId: ID
+  createdBy: ID | null
+  enabled: boolean
+  lastError: string | null
+  url: string | null
+  process: SiteProcess | null
+  created: string
+  updated: string
+}
+export type WebSandbox = { workspaceId: ID; status: "starting" | "running" | "stopped"; error: string | null; since: string; apps: { name: string; visibility: WebVisibility }[] }
+export type WebHosting = { baseDomain: string | null; maxSitesPerWorkspace: number; maxSandboxes: number; cpus: number; memMb: number }
+export type SiteLogLine = { seq: number; at: string; stream: "out" | "err"; text: string }
+export type SiteLogs = { lines: SiteLogLine[]; next: number }
+
 export type LoginVm = { id: ID; targetScope: Scope; targetCredentialId: ID | null; workspaceId: ID | null; expiresAt: string }
 export type LoginVmPreview = { domains: StorageDomain[]; captured: StorageDomain[] }
 
@@ -387,6 +414,9 @@ export type Snapshot = {
   sshKeys: SshKey[]
   ssh: SshServer | null
   shells: ShellSandbox[]
+  webHosting: WebHosting
+  webSites: WebSite[]
+  webSandboxes: WebSandbox[]
   limits: Limits
   serverBlock: "paused" | "global_daily_usd" | null
   admin: AdminSettings | null

@@ -20,6 +20,9 @@ import { expandHome, resolvePaths } from "./paths.ts"
 import { reachableOnlyHere, startSsh } from "./ssh/server.ts"
 import { sweepShellHomes } from "./ssh/shells.ts"
 import { hostProblems, reapOrphans } from "./vm/vm.ts"
+import { routeByHost } from "./web/proxy.ts"
+import { autoBootWeb, shutdownWeb } from "./web/sandbox.ts"
+import { voidWebApprovals } from "./web/sites.ts"
 
 const HARD_BLOCK_REFRESH_MS = 60_000
 const DISK_MONITOR_MS = 15_000
@@ -41,6 +44,7 @@ void sweepTrash(ctx).catch((error: Error) => console.error(`hortusd: could not f
 void sweepShellHomes(ctx).catch((error: Error) => console.error(`hortusd: could not finish removing old SSH home folders: ${error.message}`))
 recoverSessions(ctx)
 revalidate(ctx)
+voidWebApprovals(ctx)
 await refreshHardBlocked(ctx)
 const exclusive = (task: () => Promise<void>) => {
   let running = false
@@ -73,7 +77,9 @@ const server = createAdaptorServer(
       }
     : { fetch: app.fetch },
 )
+;(server as Server).headersTimeout = 15_000
 serveVnc(ctx, server as Server)
+if (ctx.config.web.base_domain) routeByHost(ctx, server as Server)
 const cli = serveCli(ctx)
 const ssh = await startSsh(ctx)
 if (ssh && reachableOnlyHere(ctx)) {
@@ -87,11 +93,16 @@ server.listen(port, hostname, () => {
   process.off("uncaughtException", refuseToStart)
   process.on("uncaughtException", (error) => console.error("hortusd: uncaught exception", error))
   process.on("unhandledRejection", (reason) => console.error("hortusd: unhandled rejection", reason))
+  void autoBootWeb(ctx).catch((error: Error) => console.error(`hortusd: starting web apps failed: ${error.message}`))
 })
 
-function shutdown() {
+let stopping = false
+async function shutdown() {
+  if (stopping) return
+  stopping = true
   ssh?.close()
   ctx.runtime.closeStreams(() => true)
+  await shutdownWeb(ctx)
   ctx.runtime.destroyAllVms()
   reapOrphans(ctx.paths)
   server.close()
@@ -100,5 +111,5 @@ function shutdown() {
   process.exit(0)
 }
 process.on("exit", () => homeLock.close())
-process.on("SIGINT", shutdown)
-process.on("SIGTERM", shutdown)
+process.on("SIGINT", () => void shutdown())
+process.on("SIGTERM", () => void shutdown())

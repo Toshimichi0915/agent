@@ -22,6 +22,7 @@ function encodings(value: string): string[] {
 export function createScrubber(): Scrubber {
   const labels = new Map<string, string>()
   let pattern: RegExp | null = null
+  let longest = 0
 
   const scrubText = (text: string) => {
     if (!labels.size) return text
@@ -40,11 +41,13 @@ export function createScrubber(): Scrubber {
         for (const needle of encodings(value)) {
           if (labels.has(needle)) continue
           labels.set(needle, label)
+          longest = Math.max(longest, needle.length)
           pattern = null
         }
       }
     },
     scrub: scrub as Scrubber["scrub"],
+    longest: () => longest,
   }
 }
 
