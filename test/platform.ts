@@ -59,7 +59,7 @@ export function fakeLlm(ctx: Ctx, verdict = "CLEAN") {
   const calls: LlmCall[] = []
   ctx.llm = async (call): Promise<LlmReply> => {
     calls.push(call)
-    return { content: [{ type: "text", text: verdict }], stopReason: "end_turn", tokensIn: 10, tokensOut: 1, usd: 0.01 }
+    return { content: [{ type: "text", text: call.cacheKey === "hortus:session-title" ? "" : verdict }], stopReason: "end_turn", tokensIn: 10, tokensOut: 1, usd: 0.01 }
   }
   return calls
 }

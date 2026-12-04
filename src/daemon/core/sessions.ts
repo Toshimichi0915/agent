@@ -1,4 +1,5 @@
 import type { Mode } from "../../shared/model.ts"
+import { MAX_SESSION_TITLE } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso } from "../crypto.ts"
 import type { ApprovalRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
@@ -48,7 +49,7 @@ export function createSession(ctx: Ctx, input: NewSession): SessionRow {
       input.entryMode,
       input.entryMode === "plan" ? "plan" : "execution",
       input.status ?? "queued",
-      input.title.trim().split("\n")[0]!.slice(0, 80) || "New session",
+      Array.from(input.title.trim().split("\n")[0]!).slice(0, MAX_SESSION_TITLE).join("") || "New session",
       Math.min(w.default_session_usd ?? ctx.config.limits.default_session_usd, w.daily_usd),
       w.default_max_turns ?? ctx.config.limits.default_max_turns,
       now,

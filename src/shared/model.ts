@@ -360,6 +360,7 @@ export type Schedule = {
 export type SessionDetail = { session: Session; events: SessionEvent[]; hasMore: boolean; accesses: SessionAccess[]; approvals: Approval[] }
 
 export const MAX_SSH_KEYS = 25
+export const MAX_SESSION_TITLE = 80
 export const FRESH_SIGN_IN_MIN = 10
 
 export type SshKey = { id: ID; userId: ID; name: string; type: string; fingerprint: string; created: string; lastUse: string | null }

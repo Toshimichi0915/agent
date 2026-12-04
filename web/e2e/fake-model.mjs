@@ -17,7 +17,7 @@ const lastText = (body) =>
 export async function startFakeModel() {
   const queue = []
   const requests = []
-  const state = { deny: null, denyReason: "This command is not part of what was asked.", warnings: [], pi: "CLEAN" }
+  const state = { deny: null, denyReason: "This command is not part of what was asked.", warnings: [], pi: "CLEAN", title: "" }
   let calls = 0
 
   const answer = (system, body) => {
@@ -28,6 +28,7 @@ export async function startFakeModel() {
     }
     if (system.startsWith("You review a document")) return { role: "prescan", text: JSON.stringify({ warnings: state.warnings }) }
     if (system.startsWith("You are a prompt-injection detector")) return { role: "pi", text: state.pi }
+    if (system.startsWith("You name conversations")) return { role: "title", text: state.title }
     if (lastText(body).includes("Your context is being compacted.")) return { role: "compaction", text: "Summary: the earlier conversation was about running a few test commands." }
     return { role: "agent", ...(queue.shift() ?? say("Done.")) }
   }

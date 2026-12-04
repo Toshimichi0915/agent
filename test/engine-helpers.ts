@@ -40,6 +40,8 @@ export function scriptedLlm(ctx: Ctx, script: Script[]) {
     calls,
     script,
     detector: "CLEAN",
+    title: "",
+    titles: [] as LlmCall[],
     extractor: "Extracted summary." as string | Error | ((call: LlmCall) => string | LlmReply | Promise<string | LlmReply>),
     extractions: [] as LlmCall[],
     classifier: ["no"] as (string | Error)[],
@@ -53,6 +55,10 @@ export function scriptedLlm(ctx: Ctx, script: Script[]) {
         if (state.extractor instanceof Error) throw state.extractor
         const out = typeof state.extractor === "function" ? await state.extractor(call) : state.extractor
         return typeof out === "string" ? say(out, { usd: 0.002, tokensIn: 50, tokensOut: 20 }) : out
+      }
+      if (call.cacheKey === "hortus:session-title") {
+        state.titles.push(structuredClone({ ...call, signal: undefined }))
+        return say(state.title, { usd: 0 })
       }
       return say(state.detector, { usd: 0 })
     }

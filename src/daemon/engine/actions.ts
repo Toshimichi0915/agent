@@ -6,6 +6,7 @@ import { accessibleWorkspace, getLabeled } from "../core/acl.ts"
 import { admitWorkspaceVm } from "../core/disk.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
 import { abortSession, appendEvent, closeUnanswered, completeSession, createSession, evictSession, getSession, isTerminal, queueTurn } from "../core/sessions.ts"
+import { nameSession } from "../core/titles.ts"
 import type { UploadRow } from "../core/uploads.ts"
 import { capMessage, capReached, moneyCap, spentToday } from "../core/usage.ts"
 import { nowIso } from "../crypto.ts"
@@ -77,6 +78,7 @@ export async function startSession(ctx: Ctx, actor: UserRow, workspaceId: string
     assertSpendable(ctx, session)
     ctx.db.run("UPDATE sessions SET approved_credential_ids = ?, approved_mcp_server_ids = ? WHERE id = ?", JSON.stringify(input.credentialIds), JSON.stringify(input.mcpServerIds), session.id)
     addUserMessage(ctx, session, actor, input)
+    ctx.db.after(() => void nameSession(ctx, session.id, input.text))
     return session.id
   })
 }
@@ -126,6 +128,7 @@ export function renameSession(ctx: Ctx, actor: UserRow, id: string, title: strin
   ctx.db.tx(() => {
     load(ctx, actor, id)
     ctx.db.run("UPDATE sessions SET title = ? WHERE id = ?", title.trim(), id)
+    ctx.runtime.untitled.delete(id)
   })
 }
 

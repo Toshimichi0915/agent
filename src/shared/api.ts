@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { LLM_APIS, LLM_EFFORTS, parseBaseUrl } from "./llm.ts"
+import { MAX_SESSION_TITLE } from "./model.ts"
 
 const principal = z.object({ kind: z.enum(["user", "group"]), id: z.string().min(1) })
 const scope = z.custom<"global" | `group:${string}` | `user:${string}`>((v) => typeof v === "string" && /^(global|group:.+|user:.+)$/.test(v), "scope must be global, group:<id> or user:<id>.")
@@ -196,7 +197,7 @@ const messageText = z.string().max(200_000).default("")
 export const messageBody = z.object({ text: messageText, attachmentIds: idList })
 export const createSessionBody = messageBody.extend({ entryMode: z.enum(["plan", "direct_execution"]).default("plan"), credentialIds: idList, mcpServerIds: idList })
 export const enterExecutionBody = z.object({ text: messageText, credentialIds: idList, mcpServerIds: idList })
-export const sessionPatchBody = z.object({ title: z.string().trim().min(1).max(80) })
+export const sessionPatchBody = z.object({ title: z.string().trim().min(1).max(MAX_SESSION_TITLE) })
 export const addSessionCredentialBody = z.object({ credentialId: z.string().max(64) })
 export const addSessionMcpServerBody = z.object({ mcpServerId: z.string().max(64) })
 export const decideApprovalBody = z.object({

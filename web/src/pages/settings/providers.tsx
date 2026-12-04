@@ -70,7 +70,7 @@ const ROLE_INFO: Record<LlmRole, { description: string; defaultMaxTokens: number
     defaultMaxTokens: 16000,
   },
   pi_detector: {
-    description: "Scans untrusted files, web pages and messages for hidden instructions, and summarizes web pages on request.",
+    description: "Scans untrusted files, web pages and messages for hidden instructions, summarizes web pages on request, and reads the first message of each new session to give it a short title.",
     defaultMaxTokens: 16,
     preferNoReasoning: true,
   },
@@ -674,7 +674,7 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
         <FieldBlock
           label="Max output tokens (optional)"
           htmlFor="mr-max-tok"
-          hint={role === "pi_detector" ? "Leave empty for the default (16 for checks; web summaries always allow at least 4,096)." : `Leave empty for the default (${info.defaultMaxTokens.toLocaleString()}).`}
+          hint={role === "pi_detector" ? "Leave empty for the default (16 for checks; web summaries always allow at least 4,096 and session titles at least 4,096)." : `Leave empty for the default (${info.defaultMaxTokens.toLocaleString()}).`}
           error={maxTokensError}
         >
           <Input

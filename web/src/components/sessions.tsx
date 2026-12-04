@@ -11,6 +11,7 @@ import { errorText, statusLabel, type Block } from "@/lib/sessions"
 import { confirm } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { Credential, ID, McpServer, Mode, SafetyReason, Session, SessionStatus } from "@/lib/types"
+import { MAX_SESSION_TITLE } from "@shared/model"
 import { cn } from "cn"
 
 export const ACCESS_NOTE = "Nothing is selected by default. When a session has access to something, its risky actions get an automatic safety check before they run."
@@ -129,7 +130,8 @@ export function StatusBadge({ session: s, plain }: { session: Pick<Session, "sta
 }
 
 export function RenameSessionForm({ session, onDone }: { session: Session; onDone: () => void }) {
-  const [title, setTitle] = React.useState(session.title)
+  const [draft, setDraft] = React.useState<string | null>(null)
+  const title = draft ?? session.title
   return (
     <DialogForm
       title="Rename session"
@@ -144,7 +146,7 @@ export function RenameSessionForm({ session, onDone }: { session: Session; onDon
       onCancel={onDone}
     >
       <FieldBlock label="Title" htmlFor="session-title">
-        <Input id="session-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={80} autoFocus />
+        <Input id="session-title" value={title} onChange={(e) => setDraft(e.target.value)} maxLength={MAX_SESSION_TITLE} autoFocus />
       </FieldBlock>
     </DialogForm>
   )

@@ -14,6 +14,7 @@ import { sessionUrl } from "./notify.ts"
 import { deterministicPi, piScan } from "./pi.ts"
 import { revalidate } from "./revalidate.ts"
 import { appendEvent, createSession, isTerminal, queueTurn } from "./sessions.ts"
+import { nameSession } from "./titles.ts"
 import { discordSnowflake } from "./sync.ts"
 import { capReached, spendBlocked } from "./usage.ts"
 
@@ -122,6 +123,7 @@ export type Inbound = {
   messageId: string
   externalUserId: string
   text: string
+  title?: string
   mentionsBot: boolean
 }
 export type Outcome = { trigger: TriggerRow; sessionId: string; action: "started" | "appended" | "busy"; url: string }
@@ -185,7 +187,10 @@ export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome
     let action: Outcome["action"] = "busy"
     if (!session) {
       if (w.config_invalid || spendBlocked(ctx, w.id)) return null
-      session = createSession(ctx, { workspace: w, actor: user, entryMode: "plan", title: inbound.text.replace(/<[@!][^>\s]*>\s*/g, "").trim() || inbound.text, trigger: { channelId: trigger.id, threadRef: threadRef(inbound) } })
+      const request = inbound.text.replace(/<[@!][^>\s]*>\s*/g, "").trim() || inbound.text
+      session = createSession(ctx, { workspace: w, actor: user, entryMode: "plan", title: inbound.title ?? request, trigger: { channelId: trigger.id, threadRef: threadRef(inbound) } })
+      const started = session.id
+      if (!flagged && !inbound.title) ctx.db.after(() => void nameSession(ctx, started, request))
       if (scan.usd && !first.session) ctx.db.run("UPDATE sessions SET usage_usd = usage_usd + ? WHERE id = ?", scan.usd, session.id)
       action = "started"
     } else if (steerable(ctx, session, trigger)) {
@@ -339,6 +344,7 @@ export function githubWebhook(ctx: Ctx, raw: string, headers: { event?: string; 
       messageId: payload.comment ? String(payload.comment.id) : `issue-${issue.number}`,
       externalUserId: String(source.user.id),
       text,
+      title: opened ? issue.title?.trim() || undefined : undefined,
       mentionsBot: slug !== null && mentioned(text, slug),
     })
     if (slug === null && !outcome) ctx.db.run("DELETE FROM github_deliveries WHERE signature = ?", headers.signature!)

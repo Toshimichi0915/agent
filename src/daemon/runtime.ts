@@ -52,6 +52,7 @@ export class Runtime {
   readonly webCache = new Map<string, Map<string, CachedWebPage>>()
   webCacheGen = 0
   readonly queueReasons = new Map<string, string>()
+  readonly untitled = new Set<string>()
   dispatch: (sessionId: string) => void = () => {}
   slotFreed: () => void = () => {}
   readonly mutationGen = new Map<string, number>()
