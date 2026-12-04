@@ -6,7 +6,7 @@ import type { Ctx } from "../context.ts"
 import { sessionAuthorized } from "../core/access.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
 import { emit } from "../core/notify.ts"
-import { abortSession, appendEvent, closeUnanswered, completeSession, evictSession, failSession, getSession, isTerminal, markWorkspaceMutated } from "../core/sessions.ts"
+import { abortSession, appendEvent, closeUnanswered, completeSession, evictSession, failSession, getSession, isTerminal, markWorkspaceMutated, NOT_STARTED } from "../core/sessions.ts"
 import { capMessage, capReached, moneyCap, spend, utcDay } from "../core/usage.ts"
 import { NOT_SHOWN, visionImage } from "../core/vision.ts"
 import { newId, nowIso } from "../crypto.ts"
@@ -29,7 +29,7 @@ const SWEEP_MS = 30_000
 const TIME_LIMIT = "The time limit was reached, so the agent was stopped."
 const COMPACT_AT = 0.8
 const SLOT_WAIT = "waiting for VM slot"
-const SKIPPED = "skipped: turn paused for approval/classifier"
+const SKIPPED = "Not run: the turn paused at an earlier call in this reply to wait for a person, so this call never started. Call it again if you still need it."
 const SYNC_FAILED = "The session's credentials could not be delivered to its sandbox, so the agent was stopped. Send a message to try again."
 const CUT_OFF = "The agent's reply reached the output limit and was cut off. It carries on from there in smaller steps."
 
@@ -52,7 +52,7 @@ function halt(ctx: Ctx, id: string, turn: Turn, outcome: Halt): void {
       if (failSession(ctx, id, outcome.error)) emit(ctx, outcome.event ?? "session_failed", target)
       return
     }
-    closeUnanswered(ctx, session, outcome.unrun ? SKIPPED : "interrupted")
+    closeUnanswered(ctx, session, outcome.unrun ? NOT_STARTED : "interrupted")
     if (outcome.notice) appendEvent(ctx, session, "system_notice", { text: outcome.notice })
     ctx.db.run("UPDATE sessions SET status = 'waiting', updated = ? WHERE id = ?", nowIso(), id)
     upsertWorkspaceLog(ctx, id)

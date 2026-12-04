@@ -46,7 +46,7 @@ test("three blocked actions in a row pause the session for a person, who can all
   expect(w.pending(id)).toMatchObject({ kind: "classifier_override" })
   expect(JSON.parse(w.pending(id)!.payload)).toMatchObject({ toolName: "Bash", args: { command: "three" } })
   expect(notified(w, w.alice.id)).toContain("classifier_halted")
-  expect((await w.events(id)).at(-1)).toMatchObject({ kind: "tool_result", output: "skipped: turn paused for approval/classifier", synthetic: true })
+  expect((await w.events(id)).at(-1)).toMatchObject({ kind: "tool_result", output: expect.stringMatching(/^Not run: the turn paused/), synthetic: true })
   expect((await client(w.ctx, w.alice)("POST", `/api/sessions/${id}/messages`, { text: "hello?" })).status).toBe(409)
 
   w.llm.classifier = ["no"]
@@ -324,7 +324,7 @@ test("a safety check that could not run pauses the turn without running or blami
   const events = await w.events(id)
   expect(w.vms.flatMap((vm) => vm.calls)).toEqual([])
   expect(events.filter((e) => e.kind === "classifier_decision")).toEqual([])
-  expect(events.find((e) => e.kind === "tool_result")).toMatchObject({ output: "skipped: turn paused for approval/classifier", synthetic: true })
+  expect(events.find((e) => e.kind === "tool_result")).toMatchObject({ output: "skipped: the turn stopped before this call started", synthetic: true })
   expect(events.at(-1)).toMatchObject({ kind: "system_notice", text: "The safety check could not run, so the agent stopped before acting: overloaded" })
   expect(w.row(id)).toMatchObject({ status: "waiting", classifier_consecutive_denies: 0, classifier_total_denies: 0 })
   expect(w.pending(id)).toBeUndefined()

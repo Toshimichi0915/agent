@@ -21,7 +21,7 @@ export type EventKind =
   | "context_compaction"
 
 export const NOT_STARTED = "skipped: the turn stopped before this call started"
-export type SyntheticResult = "interrupted" | "voided" | "skipped: turn paused for approval/classifier" | typeof NOT_STARTED
+export type SyntheticResult = "interrupted" | "voided" | typeof NOT_STARTED
 
 export function getSession(ctx: Ctx, id: string): SessionRow | undefined {
   return ctx.db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", id)

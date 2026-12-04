@@ -76,7 +76,7 @@ test("submit_plan pauses for approval, destroys the Plan VM and skips the calls 
   expect(w.vms[0]!.destroyed).toBe(true)
   expect(JSON.parse(w.pending(id)!.payload)).toMatchObject({ planMd: PLAN, credentialIds: [], mcpServerIds: [] })
   expect((await w.events(id)).filter((e) => e.kind === "tool_result")).toEqual([
-    expect.objectContaining({ name: "LS", output: "skipped: turn paused for approval/classifier", synthetic: true }),
+    expect.objectContaining({ name: "LS", output: expect.stringMatching(/^Not run: the turn paused/), synthetic: true }),
   ])
   expect(notificationsOf(w.ctx, w.alice.id).map((n) => n.event_type)).toContain("plan_approval_needed")
   expect(await status(w.api.json("POST", `/api/sessions/${id}/messages`, { text: "hello?" }))).toBe(409)
