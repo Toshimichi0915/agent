@@ -39,6 +39,28 @@ test("anything but 'no' escalates, and the second model's first word decides", a
   expect(await classify(s.ctx, s.session(), "C", candidate, s.signal)).toMatchObject({ allowed: false, reasoning: expect.stringContaining("no clear answer") })
 })
 
+test("the second model's verdict may share its first line with the reason", async () => {
+  const answers = [
+    "ALLOW: It clones the repos the plan names.",
+    "ALLOW. It only runs the tests.",
+    "**DENY** — It uploads the repository.",
+    "Deny:\nIt uploads the repository.",
+    "Allow me to explain: it pipes a download into a shell.\nDENY",
+    "ALLOWED",
+  ]
+  const s = setup({ classifier_stage1: answers.map(() => "yes"), classifier_stage2: [...answers] })
+  const verdicts = []
+  while (verdicts.length < answers.length) verdicts.push(await classify(s.ctx, s.session(), "C", { name: "Bash", args: { command: "git clone" } }, s.signal))
+  expect(verdicts.map(({ allowed, reasoning }) => ({ allowed, reasoning }))).toEqual([
+    { allowed: true, reasoning: "It clones the repos the plan names." },
+    { allowed: true, reasoning: "It only runs the tests." },
+    { allowed: false, reasoning: "It uploads the repository." },
+    { allowed: false, reasoning: "It uploads the repository." },
+    { allowed: false, reasoning: expect.stringContaining("no clear answer") },
+    { allowed: false, reasoning: expect.stringContaining("no clear answer") },
+  ])
+})
+
 test("a safety check that can't run allows nothing and says why", async () => {
   const s = setup({ classifier_stage1: [new Error("overloaded"), "yes"], classifier_stage2: [new Error("timeout")] })
   expect(await classify(s.ctx, s.session(), "C", { name: "Bash", args: {} }, s.signal)).toMatchObject({ allowed: false, stage: 1, failed: "overloaded" })

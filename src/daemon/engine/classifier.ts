@@ -246,6 +246,8 @@ function promptBuilder(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Can
   return { messages, shrink: (all = false) => compactBatch(entries, all) }
 }
 
+const VERDICT = /^[^\p{L}\p{N}]*(ALLOW|DENY)[*_]*(?:[ \t]*(?:\r?\n|$)|[ \t]*[:.][ \t]*|[ \t]+[-\u2013\u2014][ \t]+)/iu
+
 const textOf = (reply: LlmReply) => reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
 
 function add(cost: Cost, reply: LlmReply): void {
@@ -278,9 +280,14 @@ export async function classify(ctx: Ctx, session: SessionRow, gate: Gate, candid
     const second = await ask({ role: "classifier_stage2", system: stage2(gate), cacheKey: `hortus:cls2:${gate}:${session.id}`, signal: bounded })
     add(cost, second)
     const answer = textOf(second).trim()
-    const [verdict = "", ...rest] = answer.split("\n")
-    const decision = /^\W*(ALLOW|DENY)\W*$/i.exec(verdict)?.[1]?.toUpperCase()
-    return { allowed: decision === "ALLOW", stage, reasoning: decision ? rest.join("\n").trim() || "The safety check gave no reason." : `The safety check gave no clear answer: ${answer.slice(0, 500)}`, cost }
+    const verdict = VERDICT.exec(answer)
+    const decision = verdict?.[1]?.toUpperCase()
+    return {
+      allowed: decision === "ALLOW",
+      stage,
+      reasoning: verdict ? answer.slice(verdict[0].length).trim() || "The safety check gave no reason." : `The safety check gave no clear answer: ${answer.slice(0, 500)}`,
+      cost,
+    }
   } catch (error) {
     if (signal.aborted) return { allowed: false, stage, reasoning: "", cost, aborted: true }
     if (error instanceof Overflow) return { allowed: false, stage, reasoning: "The call or the session's history is too large for the safety check to read in full.", cost }
