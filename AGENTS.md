@@ -19,7 +19,7 @@ When a person later confirms or overrides an entry, remove it.
 - **Temporary files go under `.tmp/`** (git-ignored), not `/tmp`.
 - **No comments unless absolutely necessary.** Behaviour is documented by tests. Don't add planning or analysis documents either; `DECISIONS.md` is the only such file.
 - **Keep it simple.** Prefer a well-known library over a lot of hand-written code, and don't add abstractions for one caller.
-- **Breaking changes are fine.** There is no migration path: the database refuses any schema version but its own.
+- **Breaking changes are fine,** except in the database: a change to `schema.sql` comes with a migration (see Server below).
 
 ## Commands
 
@@ -53,6 +53,12 @@ Rebuild after any change under `src/exec/`, `src/shared/exec.ts` or `image/`: th
 - **Style** is Prettier's: no semicolons, double quotes, 160 columns.
 - **Everything hangs off `Ctx`** (`src/daemon/context.ts`): config, paths, database, runtime state and the two test seams, `ctx.llm` and `ctx.bootVm`.
 - **Database:** better-sqlite3, synchronous. Wrap multi-statement changes in `ctx.db.tx(() => …)`, and schedule side effects that must follow the commit with `ctx.db.after(…)`. Every commit broadcasts `changed`, which makes Consoles refetch their snapshot. The schema is `src/daemon/db/schema.sql`; row types are in `rows.ts`.
+- **Schema changes** go in two places: `schema.sql`, which creates new databases, and a new `src/daemon/db/migrations/NNNN-what-it-changes.sql`, which upgrades existing ones when the daemon starts.
+  - `NNNN` is the schema version the file produces. Files are numbered one after another from `OLDEST_SCHEMA_VERSION + 1` (`src/daemon/db/index.ts`).
+  - `test/migrations.test.ts` upgrades `test/fixtures/schema-<OLDEST_SCHEMA_VERSION>.sql` and checks that the result matches `schema.sql` exactly, column order included. So add a column after the last column of its table, where `ADD COLUMN` puts it.
+  - SQLite can't change a CHECK or a column type in place. Create `x_new`, copy the rows, drop `x`, rename `x_new` to `x`, then recreate `x`'s indexes and triggers.
+  - Pending migrations run in one transaction with foreign keys off, so `ON DELETE CASCADE` doesn't fire. `PRAGMA foreign_key_check` must pass before the commit, and a failed upgrade changes nothing. Don't end the transaction in a migration (`COMMIT`, `END`, `ROLLBACK`); a trigger's `BEGIN … END` is fine.
+  - To drop support for older databases, delete the migrations, raise `OLDEST_SCHEMA_VERSION` to the current version and replace the fixture with a copy of `schema.sql` named `schema-<new OLDEST_SCHEMA_VERSION>.sql`.
 - **Errors a person can see** are thrown with the helpers in `src/daemon/errors.ts` (`invalid`, `forbidden`, `notFound`, `conflict`, `ApiError`). Write the message as a full sentence that says what to do next.
 - **Request and response shapes** are zod schemas in `src/shared/api.ts`; domain types are in `src/shared/model.ts`. The Console imports both, so a change there is a change to the Console.
 - **Access checks** go through `src/daemon/core/acl.ts`. Don't query workspaces, sessions or resources for a user without them.

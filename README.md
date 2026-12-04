@@ -122,7 +122,7 @@ Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or w
 ```
 ~/.hortus/
 ├── hortusd.json      configuration
-├── db.sqlite         database (schema version 13; other versions are refused, never migrated)
+├── db.sqlite         database: upgraded when hortusd starts, after which an older hortus can't open it, so back it up before upgrading
 ├── master.key        encryption key for stored secrets: back it up, without it they can't be read
 ├── PAUSED            present while `hortus pause` is in effect
 ├── images/current    symlink to the active VM image build
@@ -163,7 +163,7 @@ src/
 │   ├── ssh/         SSH server, SSH keys, SSH sandboxes and the channel protocol to them
 │   ├── vm/          QEMU microVM lifecycle, image build, guest channel
 │   ├── web/         web app hosting: web sandboxes, app settings, sign-in for private apps, reverse proxy
-│   └── db/          schema.sql and data access
+│   └── db/          schema.sql, migrations and data access
 ├── exec/            hortus-exec (guest agent)
 ├── cli/             hortus admin CLI
 └── shared/          types and wording shared by the daemon, guest and Console

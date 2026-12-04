@@ -10,6 +10,9 @@ Design choices made while implementing the hortus v10 spec (`hortus_v10.md` and 
 ## Data & transactions
 
 - **`schema.sql` is the spec's SQL verbatim** (extracted from the document, not retyped). The only additions are the `github_deliveries` table (webhook replay protection, see Integrations) and the `session_events(session_id, kind)` index, which keeps "has a person written here?" cheap for every session in the snapshot.
+- **Migrations are SQL files only.** A data change that SQLite's own functions (JSON, string) can't express would need TypeScript migrations, which the runner doesn't support. Versions continue from 13, the schema version before migrations existed, so existing schema-13 databases need no upgrade.
+- **All pending migrations run in one transaction.** An upgrade either reaches the latest version or leaves the database where it was, never between two versions; a long data migration holds the write lock until it finishes.
+- **An upgraded database must match a new one exactly, column order included,** so new columns go last in `schema.sql`. Comparing columns as a set would let `SELECT *` and the `sqlite_master` text differ between installations.
 - **`Db.tx()` nests by joining the outer transaction** and collects `db.after()` callbacks that run only after a successful commit. Side effects that must not happen on rollback (killing VMs, closing streams, destroying Login VMs) are always registered through `db.after()`.
 - **Every committed transaction broadcasts one coalesced `changed` SSE event**; each Console refetches its own server-filtered snapshot. This is deliberately coarse: one read endpoint (`GET /api/snapshot`), no per-entity cache invalidation, no presence tracking.
 - **IDs** are `<prefix>_<12 random chars>`; they are safe in paths, URLs and `scope` strings.
