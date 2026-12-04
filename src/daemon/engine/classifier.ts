@@ -246,7 +246,18 @@ function promptBuilder(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Can
   return { messages, shrink: (all = false) => compactBatch(entries, all) }
 }
 
-const VERDICT = /^[^\p{L}\p{N}]*(ALLOW|DENY)[*_]*(?:[ \t]*(?:\r?\n|$)|[ \t]*[:.][ \t]*|[ \t]+[-\u2013\u2014][ \t]+)/iu
+const VERDICT = /^[^\p{L}\p{N}\n]*(ALLOW|DENY)[*_]*(?:[ \t]*(?:\r?\n|$)|[ \t]*[:.][ \t]*|[ \t]+[-\u2013\u2014][ \t]+)/gimu
+
+function readVerdict(answer: string): { decision: string; reasoning: string } | null {
+  const found = [...answer.matchAll(VERDICT)]
+  const decisions = new Set(found.map((match) => match[1]!.toUpperCase()))
+  const lastParagraph = [...answer.matchAll(/\n[ \t\r]*\n/g)].at(-1)
+  const places = [0, lastParagraph ? lastParagraph.index + lastParagraph[0].length : 0, answer.lastIndexOf("\n") + 1]
+  const verdict = found.findLast((match) => places.includes(match.index))
+  if (decisions.size !== 1 || !verdict) return null
+  const end = verdict.index + verdict[0].length
+  return { decision: verdict[1]!.toUpperCase(), reasoning: answer.slice(end).trim() || answer.slice(0, verdict.index).trim() }
+}
 
 const textOf = (reply: LlmReply) => reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
 
@@ -280,12 +291,15 @@ export async function classify(ctx: Ctx, session: SessionRow, gate: Gate, candid
     const second = await ask({ role: "classifier_stage2", system: stage2(gate), cacheKey: `hortus:cls2:${gate}:${session.id}`, signal: bounded })
     add(cost, second)
     const answer = textOf(second).trim()
-    const verdict = VERDICT.exec(answer)
-    const decision = verdict?.[1]?.toUpperCase()
+    const verdict = readVerdict(answer)
     return {
-      allowed: decision === "ALLOW",
+      allowed: verdict?.decision === "ALLOW",
       stage,
-      reasoning: verdict ? answer.slice(verdict[0].length).trim() || "The safety check gave no reason." : `The safety check gave no clear answer: ${answer.slice(0, 500)}`,
+      reasoning: verdict
+        ? verdict.reasoning || "The safety check gave no reason."
+        : second.stopReason === "refusal"
+          ? "The safety check refused to judge this call, which usually means the call looks harmful."
+          : `The safety check gave no clear answer: ${answer.slice(0, 500)}`,
       cost,
     }
   } catch (error) {
