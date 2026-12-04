@@ -1,3 +1,5 @@
+import { webServiceOf } from "./search.ts"
+
 export const LLM_APIS = ["anthropic", "openai_chat", "openai_responses"] as const
 export type LlmApi = (typeof LLM_APIS)[number]
 
@@ -6,8 +8,6 @@ export type LlmRole = (typeof LLM_ROLES)[number]
 
 export const LLM_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const
 export type LlmEffort = (typeof LLM_EFFORTS)[number]
-
-export const SEARCH_PROVIDERS = ["search:brave"] as const
 
 export type ModelPrice = { input: number; output: number; cacheRead?: number; cacheWrite?: number }
 
@@ -34,7 +34,7 @@ function hasControlChar(text: string): boolean {
   return false
 }
 
-export const isSearchProvider = (name: string): boolean => (SEARCH_PROVIDERS as readonly string[]).includes(name)
+export const isSearchProvider = (name: string): boolean => webServiceOf(name) !== null
 export const isValidLlmProviderName = (name: string): boolean => PROVIDER_NAME.test(name)
 export const isValidProviderName = (name: string): boolean => isSearchProvider(name) || isValidLlmProviderName(name)
 

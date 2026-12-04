@@ -9,6 +9,7 @@ import { loadConfig } from "../daemon/config.ts"
 import { expandHome, resolvePaths } from "../daemon/paths.ts"
 import { buildImage } from "../daemon/vm/image.ts"
 import { webErrorText } from "../shared/wording.ts"
+import { WEB_SERVICE_IDS } from "../shared/search.ts"
 
 function call<T>(path: string, payload: unknown): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -93,12 +94,16 @@ program
   .command("provider")
   .description("manage LLM provider API keys")
   .command("set <name>")
-  .description("store an API key (encrypted) for a provider, e.g. anthropic, openai, openrouter, or search:brave")
+  .description(
+    `store an API key (encrypted) for a provider, e.g. anthropic, openai, openrouter, or a web search service: ${WEB_SERVICE_IDS.map((id) => `search:${id}`).join(", ")}`,
+  )
   .option("--api <format>", "API format: anthropic, openai_chat, or openai_responses")
   .option("--base-url <url>", "override the provider's API endpoint")
-  .action(async (name: string, opts: { api?: string; baseUrl?: string }) => {
+  .option("--read-pages", "web search services only: also read pages that refuse hortus, need JavaScript or are PDFs")
+  .option("--no-read-pages", "web search services only: stop reading pages through this service")
+  .action(async (name: string, opts: { api?: string; baseUrl?: string; readPages?: boolean }) => {
     const apiKey = process.env.HORTUS_PROVIDER_KEY ?? (await ask(`API key for ${name}: `, true))
-    await call("/provider", { name, api: opts.api, apiKey, baseUrl: opts.baseUrl })
+    await call("/provider", { name, api: opts.api, apiKey, baseUrl: opts.baseUrl, readPages: opts.readPages })
     console.log(`Saved the API key for "${name}".`)
   })
 

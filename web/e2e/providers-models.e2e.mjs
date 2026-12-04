@@ -167,18 +167,45 @@ try {
     await toast("Provider “openrouter” deleted")
     assert(!(await snapshot()).admin.providers.some((p) => p.name === "openrouter"), "provider was not deleted")
 
-    // Brave Search API key set and remove (focus returns to Set API key, not BODY)
-    await A.getByRole("button", { name: "Set API key" }).click()
-    await form.getByLabel("Brave Search API key").fill("BSA-e2e-key")
-    await form.getByRole("button", { name: "Save API key", exact: true }).click()
-    await toast("Brave Search API key saved")
+    // Web search services: add with a key, with page reading, with a required base URL; remove one (focus stays in the page)
+    const addService = async (service) => {
+      await A.getByRole("button", { name: "Add service" }).click()
+      await form.getByLabel("Service").selectOption(service)
+    }
+    await addService("brave")
+    await form.getByLabel("API key").fill("BSA-e2e-key")
+    await form.getByRole("button", { name: "Add service", exact: true }).click()
+    await toast("Brave Search added")
     await form.waitFor({ state: "hidden" })
     assert(!(await A.content()).includes("BSA-e2e-key"), "Brave Search key must not appear in page")
-    await A.getByRole("button", { name: "Remove" }).click()
-    await confirm("Remove Brave Search API key?", "Remove key")
-    await toast("Brave Search API key removed")
-    const activeId = await A.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)
-    assert(activeId === "brave-key-btn", `focus after removing Brave key should return to Set API key button, got ${activeId}`)
+
+    await addService("exa")
+    await form.getByLabel("API key").fill("exa-e2e-key")
+    await form.getByRole("checkbox", { name: /Also read pages/ }).check()
+    await form.getByRole("button", { name: "Add service", exact: true }).click()
+    await toast("Exa added")
+    await form.waitFor({ state: "hidden" })
+    assert((await snapshot()).admin.providers.find((p) => p.name === "search:exa")?.readPages === true, "Exa should be stored as reading pages")
+    await A.getByText("Reads pages", { exact: true }).waitFor()
+
+    await addService("searxng")
+    const addButton = form.getByRole("button", {
+      name: "Add service",
+      exact: true,
+    })
+    assert(await addButton.isDisabled(), "SearXNG can't be added without a base URL")
+    await form.getByLabel("Base URL").fill("https://searx.e2e.example")
+    await addButton.click()
+    await toast("SearXNG added")
+    await form.waitFor({ state: "hidden" })
+    const names = (await snapshot()).admin.providers.filter((p) => p.kind === "search").map((p) => p.name)
+    assert(JSON.stringify(names.sort()) === JSON.stringify(["search:brave", "search:exa", "search:searxng"]), `unexpected search services: ${names}`)
+
+    await rowMenu("Exa", "Remove")
+    await confirm("Remove Exa?", "Remove service")
+    await toast("Exa removed")
+    const activeTag = await A.evaluate(() => document.activeElement?.tagName)
+    assert(activeTag !== "BODY", "focus after removing a search service should stay in the page")
 
     // 64-character provider name must not overflow at 380 px in dark theme
     await t.api(A, "POST", "/api/admin/providers", { name: "a".repeat(64), api: "openai_chat", apiKey: "sk-long" })

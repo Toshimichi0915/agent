@@ -27,7 +27,7 @@ Design choices made without a person's review, deviations from the spec and know
 - **`truncate`** (coreutils) and **`mke2fs`** (e2fsprogs)
 - **docker or podman**, only to build the VM image
 - An API key for at least one LLM provider: **Anthropic** (Messages API), **OpenAI** (Responses or Chat Completions API), or an OpenAI-compatible service such as OpenRouter or Ollama.
-- Optional: a **Brave Search API key**, which turns on the agent's web search tool
+- Optional: an API key for a **web search service** (Brave Search, Tavily, Exa, Jina, Firecrawl, Kagi, Perplexity, Linkup, Parallel, You.com, Serper, SerpApi, SearchApi) or the address of your own **SearXNG**, which turns on the agent's web search tool
 
 If something is missing, `hortusd` still starts. It prints `VMs can't start yet: …` for each problem, and sessions can't run until the problems are fixed.
 
@@ -65,7 +65,7 @@ On first start, `hortusd` creates its home directory (`~/.hortus` by default) wi
 | `hortus init [-u <name>]`                                                   | Create the first System Admin. Prompts for a password of 12 or more characters.                                            |
 | `hortus invite create [--role member\|system_admin] [--days 7]`             | Create an invite code. The code is shown once. New users enroll at `<base_url>/enroll?code=…`.                              |
 | `hortus user reset-password <username>`                                     | Issue a temporary password (shown once) and sign the user out everywhere.                                                   |
-| `hortus provider set <name> [--api <format>] [--base-url <url>]`            | Store an encrypted API key for an LLM provider (`anthropic`, `openai_responses`, `openai_chat`) or `search:brave`. Reads `HORTUS_PROVIDER_KEY` if it is set. |
+| `hortus provider set <name> [--api <format>] [--base-url <url>] [--[no-]read-pages]` | Store an encrypted API key for an LLM provider (`anthropic`, `openai_responses`, `openai_chat`) or a web search service (`search:brave`, `search:tavily`, `search:searxng`, …; `hortus provider set --help` lists them). `--read-pages` lets Exa, Jina, Firecrawl, Kagi or Parallel also read pages that `web_fetch` can't. Reads `HORTUS_PROVIDER_KEY` if it is set. |
 | `hortus cred import-storage-state <file> --user <u> --domains <list> (--name <n> \| --credential <id>)` | Import a Playwright `storageState` JSON as a user's personal browser sign-in. Only data for the listed domains is kept.      |
 | `hortus ssh fingerprint`                                                    | Print the SSH server's host key fingerprint, so you can tell people what their SSH client should show on first connect.   |
 | `hortus web status`                                                         | List workspaces that host web apps and the state of their web sandboxes.                                                   |
@@ -90,7 +90,7 @@ Settings live in `~/.hortus/hortusd.json`. The file is created with every defaul
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `console`      | `listen` (`127.0.0.1:7443`), `base_url` (`http://localhost:7443`), `tls` (`{ cert, key }` or `null`), `trust_proxy` (`false`)                                                                                 |
 | `models`       | `agent` (`claude-opus-5-5`, effort `high`), `classifier_stage1` and `pi_detector` (`claude-haiku-5-5`), `classifier_stage2` (`claude-sonnet-5-5`). A model missing from the built-in price table needs `usd_per_mtok: { input, output }`. |
-| `search`       | `provider` (`brave`), `endpoint`, `max_results` (`10`)                                                                                                                                                         |
+| `search`       | `max_results` (`10`, at most 20). The services themselves are added under Settings → Admin → AI & models or with `hortus provider set search:<service>`.                                                     |
 | `ssh`          | `listen` (`127.0.0.1:2222`, `null` turns SSH off), `public_host` (host and optional port shown in the Console, default: the Console's host and the listen port), `proxy_protocol` (`false`; only with a loopback `listen`), `keepalive_interval_s` (`30`), `keepalive_count_max` (`3`) |
 | `vm`           | `cpus` (`2`), `mem_mb` (`4096`), `scratch_mb` (`8192`), `max_concurrent` (`8`), `max_login` (`2`), `max_inspect` (`2`), `max_shell` (`4`), `max_web` (`4`), `web_cpus` (`2`), `web_mem_mb` (`2048`), `web_scratch_mb` (`4096`), `idle_timeout_min` (`15`), `shell_idle_timeout_min` (`10`), `boot_timeout_s` (`60`), `image_dir` (`~/.hortus/images/current`) |
 | `web`          | `base_domain` (`null` turns web hosting off), `max_sites_per_workspace` (`5`), `max_conns_per_site` (`128`), `max_request_body_mb` (`25`), `request_timeout_s` (`60`), `stream_idle_timeout_s` (`300`), `public_rate_limit_rpm` (`600`), `public_max_conns_per_ip` (`48`), `public_max_stream_min` (`60`) |

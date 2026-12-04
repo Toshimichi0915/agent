@@ -82,6 +82,7 @@ export const providerBody = z.object({
   api: z.enum(LLM_APIS).optional(),
   apiKey: z.string().max(4096).nullable().optional(),
   baseUrl: optionalBaseUrl.nullable().optional(),
+  readPages: z.boolean().optional(),
 })
 
 export const createProviderBody = providerBody.extend({ name: z.string().trim().min(1).max(64) })

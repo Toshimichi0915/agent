@@ -18,7 +18,9 @@ import {
   type LlmEffort,
   type LlmRole,
 } from "@shared/llm"
+import { keyIsOptional, SEARCH_PREFIX, WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf, type WebServiceId } from "@shared/search"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
@@ -218,24 +220,108 @@ function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | nu
   )
 }
 
-function SearchKeyForm({ configured, onDone }: { configured: boolean; onDone: () => void }) {
+function SearchServiceForm({ item, configured, onDone }: { item: ProviderInfo | null; configured: ReadonlySet<string>; onDone: () => void }) {
+  const available = WEB_SERVICE_IDS.filter((id) => !configured.has(`${SEARCH_PREFIX}${id}`))
+  const [id, setId] = React.useState<WebServiceId>((item && webServiceOf(item.name)) || available[0] || "brave")
+  const service = WEB_SERVICES[id]
   const [apiKey, setApiKey] = React.useState("")
+  const [baseUrl, setBaseUrl] = React.useState(item?.baseUrl ?? "")
+  const [readPages, setReadPages] = React.useState(item?.readPages ?? false)
+  const parsedUrl = parseBaseUrl(baseUrl)
+  const baseUrlError = parsedUrl.ok ? null : parsedUrl.error
+  const endpointChanged = !!item && parsedUrl.ok && (parsedUrl.value ?? null) !== item.baseUrl
+  const keyOptional = parsedUrl.ok && keyIsOptional(service, parsedUrl.value)
+  const keepsKey = !!item?.hasKey && !endpointChanged
+  const needsKey = !keyOptional && !keepsKey
+  const keyHint = keepsKey
+    ? "Leave empty to keep the stored key, or type a new key to replace it."
+    : item?.hasKey && endpointChanged
+      ? keyOptional
+        ? "The stored key is not kept because the address changed. Enter it again if the new server needs one."
+        : "Re-enter the API key because the address changed. Stored keys are never sent to a different server."
+      : keyOptional
+        ? "Only needed if your server asks for one. It is sent as a bearer token."
+        : service.keylessWhenSelfHosted
+          ? `Needed for ${service.label}'s own service. A server you run yourself (enter its base URL below) may not need one.`
+          : undefined
+  const missingBase = service.baseUrl === "required" && !(parsedUrl.ok && parsedUrl.value)
+  const name = `${SEARCH_PREFIX}${id}`
+
   return (
     <DialogForm
-      title={configured ? "Update Brave Search API key" : "Set Brave Search API key"}
-      description="Enables web search in agent sessions. The key is stored encrypted and never shown again."
-      submitLabel="Save API key"
-      canSubmit={!!apiKey.trim()}
-      save={() => saveProvider("search:brave", { apiKey: apiKey.trim() })}
+      title={item ? `Edit ${service.label}` : "Add search service"}
+      description="API keys are stored encrypted and never shown again."
+      submitLabel={item ? "Save changes" : "Add service"}
+      canSubmit={!baseUrlError && !missingBase && (!needsKey || !!apiKey.trim())}
+      save={() => {
+        const body = {
+          apiKey: apiKey.trim() || (item ? null : ""),
+          baseUrl: (service.baseUrl !== "none" && baseUrl.trim()) || null,
+          ...(service.canReadPages ? { readPages } : {}),
+        }
+        return item ? saveProvider(name, body) : createProvider({ name, ...body })
+      }}
       onSaved={() => {
-        toast.success("Brave Search API key saved")
+        toast.success(item ? `${service.label} updated` : `${service.label} added`)
         onDone()
       }}
       onCancel={onDone}
     >
-      <FieldBlock label="Brave Search API key" htmlFor="brave-key">
-        <SecretInput id="brave-key" value={apiKey} onChange={setApiKey} placeholder="BSA…" />
+      <FieldBlock label="Service" htmlFor="search-service" hint={item ? "The service can't be changed. Remove it and add another instead." : undefined}>
+        <NativeSelect
+          id="search-service"
+          className="w-full"
+          value={id}
+          disabled={!!item}
+          onChange={(e) => {
+            setId(e.target.value as WebServiceId)
+            setApiKey("")
+            setBaseUrl("")
+            setReadPages(false)
+          }}
+        >
+          {(item ? [id] : available).map((value) => (
+            <NativeSelectOption key={value} value={value}>
+              {WEB_SERVICES[value].label}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
       </FieldBlock>
+      <FieldBlock label={keyOptional ? "API key (optional)" : "API key"} htmlFor="search-key" hint={keyHint}>
+        <SecretInput id="search-key" value={apiKey} onChange={setApiKey} placeholder={keepsKey ? STORED_PLACEHOLDER : service.keyHint} />
+      </FieldBlock>
+      {service.baseUrl !== "none" && (
+        <FieldBlock
+          label={service.baseUrl === "required" ? "Base URL" : "Base URL (optional)"}
+          htmlFor="search-url"
+          hint={service.baseUrl === "required" ? `The address of your ${service.label} server.` : `Leave empty to use ${service.label}'s own address.`}
+          error={baseUrlError}
+        >
+          <Input
+            id="search-url"
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder={service.baseUrl === "required" ? "https://search.example.com" : ""}
+            maxLength={2000}
+            className="font-mono text-[0.8125rem]"
+            autoComplete="off"
+            spellCheck={false}
+            required={service.baseUrl === "required"}
+          />
+        </FieldBlock>
+      )}
+      {service.canReadPages && (
+        <label htmlFor="search-read-pages" className="flex items-start gap-2.5 text-sm">
+          <Checkbox id="search-read-pages" checked={readPages} onCheckedChange={(c) => setReadPages(!!c)} className="mt-0.5" />
+          <span className="space-y-0.5">
+            <span className="block font-medium">Also read pages hortus can't read itself</span>
+            <span className="block text-xs text-muted-foreground">
+              When a public site refuses hortus, shows its text only with JavaScript or sends a PDF, the page address is sent to {service.label} to read it.
+              Each page may be billed.
+            </span>
+          </span>
+        </label>
+      )}
     </DialogForm>
   )
 }
@@ -630,7 +716,7 @@ export function AiModels() {
   const admin = db.admin
   const editProvider = useEdit<ProviderInfo>()
   const editRole = useEdit<LlmRole>()
-  const [searchOpen, setSearchOpen] = React.useState(false)
+  const editSearch = useEdit<ProviderInfo>()
   const [blocked, setBlocked] = React.useState(NOT_BLOCKED)
   const [, run] = useBusy()
 
@@ -638,7 +724,12 @@ export function AiModels() {
 
   const llmProviders = admin.providers.filter((p) => p.kind === "llm")
   const providerNames = new Set(llmProviders.map((p) => p.name))
-  const brave = admin.providers.find((p) => p.name === "search:brave") ?? null
+  const searchServices = admin.providers
+    .flatMap((p) => {
+      const id = webServiceOf(p.name)
+      return id ? [{ ...p, id }] : []
+    })
+    .sort((a, b) => WEB_SERVICE_IDS.indexOf(a.id) - WEB_SERVICE_IDS.indexOf(b.id))
   const missingRoles = LLM_ROLES.filter((role) => !providerNames.has(admin.models[role].provider))
 
   const usedBy = (name: string) => LLM_ROLES.filter((role) => admin.models[role].provider === name).map((role) => LLM_ROLE_LABELS[role])
@@ -668,15 +759,18 @@ export function AiModels() {
     })
   }
 
-  const removeSearch = () =>
+  const removeSearch = (p: ProviderInfo, label: string) =>
     run(async () => {
       const okd = await confirm({
-        title: "Remove Brave Search API key?",
-        description: "Web search will stop working until a new key is added.",
-        confirmText: "Remove key",
+        title: `Remove ${label}?`,
+        description:
+          searchServices.length === 1
+            ? "Its stored API key is destroyed, and web search stops working until another service is added."
+            : "Its stored API key is destroyed.",
+        confirmText: "Remove service",
         destructive: true,
       })
-      if (okd) toastResult(await deleteProvider("search:brave"), "Brave Search API key removed")
+      if (okd) toastResult(await deleteProvider(p.name), `${label} removed`)
     })
 
   return (
@@ -787,31 +881,60 @@ export function AiModels() {
         </ul>
       </Section>
 
-      <Section title="Web search" description="Optional Brave Search API key for web search in agent sessions.">
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card px-4 py-3">
-          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-            <SearchIcon className="size-4" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-sm font-medium">Brave Search</span>
-              <Pill tone={brave ? "emerald" : "neutral"}>{brave ? "Configured" : "Not configured"}</Pill>
-            </div>
-            <p className="text-xs text-muted-foreground" title={brave ? fullTime(brave.updated) : undefined}>
-              {brave ? `API key stored · updated ${relTime(brave.updated)}` : "Add a Brave Search API key to enable web search."}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button id="brave-key-btn" variant="outline" size="sm" onClick={() => setSearchOpen(true)}>
-              {brave ? "Update key" : "Set API key"}
+      <Section
+        title="Web search"
+        description="The agent's web search asks these services one after another, top to bottom, until one answers; the order is fixed. Services marked “Reads pages” also open pages that refuse hortus, need JavaScript or are PDFs."
+        actions={
+          searchServices.length < WEB_SERVICE_IDS.length && (
+            <Button id="search-add-btn" variant="outline" size="sm" onClick={() => editSearch.open()}>
+              <PlusIcon /> Add service
             </Button>
-            {brave && (
-              <RowButton heir="brave-key-btn" variant="ghost" size="sm" aria-label="Remove Brave Search API key" className="text-muted-foreground hover:text-destructive" onClick={() => void removeSearch()}>
-                Remove
-              </RowButton>
-            )}
-          </div>
-        </div>
+          )
+        }
+      >
+        {searchServices.length === 0 ? (
+          <EmptyState
+            icon={<SearchIcon />}
+            title="No search service"
+            description="Add a search service such as Brave Search, Tavily, Exa or your own SearXNG to let agents search the web."
+          />
+        ) : (
+          <ul className="divide-y rounded-xl border bg-card">
+            {searchServices.map((p) => {
+              const label = WEB_SERVICES[p.id].label
+              return (
+                <li key={p.name} className="flex items-start gap-3 px-4 py-3">
+                  <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <SearchIcon className="size-4" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-medium">{label}</span>
+                      {p.readPages && <Pill tone="sky">Reads pages</Pill>}
+                    </div>
+                    <p className="text-xs text-muted-foreground" title={fullTime(p.updated)}>
+                      Updated {relTime(p.updated)}
+                    </p>
+                    {p.baseUrl && (
+                      <p className="text-xs text-muted-foreground">
+                        Base URL <span className="font-mono break-all">{p.baseUrl}</span>
+                      </p>
+                    )}
+                  </div>
+                  <RowMenu label={`Actions for ${label}`}>
+                    <DropdownMenuItem onSelect={() => editSearch.open(p)}>
+                      <PencilIcon /> Edit
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" onSelect={() => void removeSearch(p, label)}>
+                      <Trash2Icon /> Remove
+                    </DropdownMenuItem>
+                  </RowMenu>
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </Section>
 
       <FormDialog {...editProvider.dialog}>
@@ -820,8 +943,13 @@ export function AiModels() {
       <FormDialog {...editRole.dialog}>
         {editRole.item && <ModelRoleForm key={editRole.item} role={editRole.item} current={admin.models[editRole.item]} providers={llmProviders} onDone={editRole.close} />}
       </FormDialog>
-      <FormDialog className="sm:max-w-md" open={searchOpen} onOpenChange={setSearchOpen}>
-        <SearchKeyForm configured={!!brave} onDone={() => setSearchOpen(false)} />
+      <FormDialog className="sm:max-w-md" {...editSearch.dialog}>
+        <SearchServiceForm
+          key={editSearch.item?.name ?? "__new__"}
+          item={editSearch.item}
+          configured={new Set(searchServices.map((p) => p.name))}
+          onDone={editSearch.close}
+        />
       </FormDialog>
       <BlockedDialog state={blocked} onOpenChange={(open) => setBlocked((s) => ({ ...s, open }))} />
     </>

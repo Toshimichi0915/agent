@@ -19,6 +19,7 @@ import {
   type ModelPrice,
 } from "../../shared/llm.ts"
 import type { ModelSettings, ProviderInfo, ProviderModelOption } from "../../shared/model.ts"
+import { keyIsOptional, WEB_SERVICES, webServiceOf } from "../../shared/search.ts"
 import { saveConfig } from "../config.ts"
 import type { Ctx } from "../context.ts"
 import { requireSysAdmin } from "../core/acl.ts"
@@ -92,16 +93,19 @@ export function priceFor(settings: ModelConfig): ModelPrice {
 export function setProvider(
   ctx: Ctx,
   rawName: string,
-  input: { api?: LlmApi; apiKey?: string | null; baseUrl?: string | null },
+  input: { api?: LlmApi; apiKey?: string | null; baseUrl?: string | null; readPages?: boolean },
   opts: { actor?: UserRow; createOnly?: boolean } = {},
 ): void {
   if (opts.actor) requireSysAdmin(ctx, opts.actor)
   const name = rawName.trim()
   if (!isValidProviderName(name)) {
-    throw invalid(`Invalid provider name "${name}". Use 1–64 lowercase letters, digits, - or _ (or "search:brave").`)
+    throw invalid(`Invalid provider name "${name}". Use 1–64 lowercase letters, digits, - or _, or a web search service such as "search:brave" (see "hortus provider set --help").`)
   }
   const search = isSearchProvider(name)
-  if (search && input.api) throw invalid("Web search providers don't take an LLM API format.")
+  const service = search ? WEB_SERVICES[webServiceOf(name)!] : null
+  if (search && input.api) throw invalid("Web search services don't take an LLM API format.")
+  if (!search && input.readPages !== undefined) throw invalid("Only web search services can read pages.")
+  if (service && input.readPages && !service.canReadPages) throw invalid(`${service.label} can't read pages for hortus. Turn off page reading for it.`)
 
   let parsedBase: string | undefined
   const baseProvided = input.baseUrl !== undefined
@@ -110,7 +114,7 @@ export function setProvider(
     if (!check.ok) throw invalid(check.error)
     parsedBase = check.value
   }
-  if (search && parsedBase) throw invalid("Web search endpoints are configured in hortusd.json, not on the API key.")
+  if (service?.baseUrl === "none" && parsedBase) throw invalid(`${service.label} always uses its own endpoint. Leave the base URL empty.`)
 
   const entered = input.apiKey?.trim() ?? ""
   if (entered && !PRINTABLE_ASCII.test(entered)) {
@@ -126,16 +130,21 @@ export function setProvider(
     const api = search ? undefined : (input.api ?? existing?.api ?? defaultApiForProvider(name) ?? undefined)
     if (!search && !api) throw invalid('Choose an API format for this provider: "anthropic", "openai_chat", or "openai_responses".')
     const baseUrl = baseProvided ? parsedBase : existing?.baseUrl
+    if (service?.baseUrl === "required" && !baseUrl) throw invalid(`${service.label} runs on your own server. Enter its base URL.`)
+    const endpointMoved = search
+      ? (baseUrl ?? "") !== (existing?.baseUrl ?? "")
+      : effectiveBaseUrl(api!, baseUrl) !== effectiveBaseUrl(existingApi!, existing?.baseUrl)
+    const keyOptional = !!service && keyIsOptional(service, baseUrl)
+    const kept = endpointMoved ? "" : (existing?.apiKey ?? "")
     if (!entered) {
-      if (!existing?.apiKey) throw invalid("The API key can't be empty.")
-      if (!search && effectiveBaseUrl(api!, baseUrl) !== effectiveBaseUrl(existingApi!, existing.baseUrl)) {
-        throw invalid("Re-enter the API key: the endpoint now points at a different server.")
-      }
+      if (existing?.apiKey && endpointMoved && !keyOptional) throw invalid("Re-enter the API key: the endpoint now points at a different server.")
+      if (!kept && !keyOptional) throw invalid("The API key can't be empty.")
     }
     const stored: ProviderConfig = {
       ...(api ? { api } : {}),
-      apiKey: entered || existing!.apiKey,
+      apiKey: entered || kept,
       ...(baseUrl ? { baseUrl } : {}),
+      ...((input.readPages ?? existing?.readPages) ? { readPages: true } : {}),
     }
     ctx.db.run(
       "INSERT INTO llm_providers (name, encrypted_config, updated) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET encrypted_config = excluded.encrypted_config, updated = excluded.updated",
@@ -168,6 +177,8 @@ export function listProviders(ctx: Ctx): ProviderInfo[] {
         kind: search ? "search" : "llm",
         api: search ? null : (config.api ?? defaultApiForProvider(row.name) ?? "anthropic"),
         baseUrl: config.baseUrl ?? null,
+        hasKey: !!config.apiKey,
+        readPages: !!config.readPages,
         updated: row.updated,
       }
     })

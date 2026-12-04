@@ -4,21 +4,30 @@ import { Worker } from "node:worker_threads"
 import { PAGE_BYTES, trimUtf8End } from "../../shared/exec.ts"
 import type { Mode } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
-import { dispatcherFor, type EgressTarget } from "../core/egress.ts"
+import { WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf, type WebServiceId } from "../../shared/search.ts"
+import { dispatcherFor, egressFor, type EgressTarget } from "../core/egress.ts"
 import { deterministicPi, inert } from "../core/pi.ts"
 import { getSession } from "../core/sessions.ts"
 import { moneyCap, spend } from "../core/usage.ts"
 import { openJson } from "../crypto.ts"
 import type { SessionRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
+import type { ProviderConfig } from "../llm/types.ts"
+import { resolveHost } from "../net/dns.ts"
+import { permits } from "../net/firewall.ts"
 import { readCapped, safeFetch } from "../net/http.ts"
 import type { CachedWebPage } from "../runtime.ts"
 import { scrubberOf } from "./scrub.ts"
 import { DEFAULT_CONTEXT_TOKENS } from "./transcript.ts"
+import { ADAPTERS, type ServiceRequest } from "./web-services.ts"
 
 const MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024
 const TIMEOUT_MS = 30_000
-const BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
+const MAX_SEARCH_RESULTS = 20
+const SNIPPET_CHARS = 500
+const READER_STATUSES = new Set([403, 429, 451, 503])
+const SCRIPT_SHELL_CHARS = 200
+const CHAIN_TIMEOUT_MS = 60_000
 const TEXT_TYPES = /^(text\/|application\/(json|xml|xhtml\+xml|javascript|x-ndjson|yaml|x-yaml|toml)\b|application\/[^\s;]+\+json\b)/
 
 const WORKER_TIMEOUT_MS = 3000
@@ -79,20 +88,31 @@ const deadline = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.t
 export async function webFetch(ctx: Ctx, egress: EgressTarget, url: string, signal: AbortSignal): Promise<{ text: string; finalUrl: string; nonText?: boolean; formatType?: string }> {
   const response = await safeFetch(url, { dispatcher: dispatcherFor(ctx, egress), signal: deadline(signal), redirects: { max: 5 }, headers: { accept: "text/html,text/plain;q=0.9,*/*;q=0.5" } })
   const type = (response.headers.get("content-type") ?? "").toLowerCase()
+  const finalUrl = response.url || url
+  const viaService = async (reason: string) => {
+    const text = await readThroughService(ctx, egress, finalUrl, reason, signal)
+    return text === null ? null : { text, finalUrl }
+  }
   if (!response.ok) {
     await response.body?.cancel()
+    const read = READER_STATUSES.has(response.status) ? await viaService(`answered ${response.status}`) : null
+    if (read) return read
     throw new ApiError(502, "fetch_failed", `The server answered ${response.status}.`)
   }
   if (type && !TEXT_TYPES.test(type)) {
     await response.body?.cancel()
-    return { text: `(${type.split(";")[0]} content: not shown)`, finalUrl: response.url || url, nonText: true }
+    const read = /^application\/pdf\b/.test(type) ? await viaService("sent a PDF") : null
+    return read ?? { text: `(${type.split(";")[0]} content: not shown)`, finalUrl, nonText: true }
   }
   const { data, truncated } = await readCapped(response, MAX_DOWNLOAD_BYTES)
   const body = data.toString("utf8").replace(/^\uFEFF/, "")
-  const finalUrl = response.url || url
   if (/html/.test(type) || /^\s*<(!doctype|html)/i.test(body)) {
     const converted = await htmlToText(body, finalUrl, signal)
-    if (converted.failed) return { text: converted.text, finalUrl, nonText: true }
+    if (converted.failed) return (await viaService("sent HTML that could not be turned into text")) ?? { text: converted.text, finalUrl, nonText: true }
+    if (converted.text.replace(/\s+/g, "").length < SCRIPT_SHELL_CHARS && /<script\b/i.test(body)) {
+      const read = await viaService("shows its text only with JavaScript")
+      if (read) return read
+    }
     return { text: truncated ? `${converted.text}\n[The page is larger than 4 MB; the rest was not downloaded.]` : converted.text, finalUrl }
   }
   return { text: truncated ? `${body}\n[The page is larger than 4 MB; the rest was not downloaded.]` : body, finalUrl, formatType: type }
@@ -234,24 +254,121 @@ export async function extractFromPage(
   }
 }
 
-type BraveResult = { title?: string; url?: string; description?: string }
+type StoredService = { id: WebServiceId; key: string; base: string; readPages: boolean }
+type Json = Record<string, unknown>
+
+class ServiceFailed extends Error {}
+
+function storedServices(ctx: Ctx): StoredService[] {
+  const rows = ctx.db.all<{ name: string; encrypted_config: Buffer }>("SELECT name, encrypted_config FROM llm_providers WHERE name LIKE 'search:%'")
+  return rows
+    .flatMap((row) => {
+      const id = webServiceOf(row.name)
+      if (!id) return []
+      const config = openJson<ProviderConfig>(ctx.key, row.encrypted_config)
+      const base = config.baseUrl ?? ADAPTERS[id].base
+      return base ? [{ id, key: config.apiKey, base, readPages: !!config.readPages }] : []
+    })
+    .sort((a, b) => WEB_SERVICE_IDS.indexOf(a.id) - WEB_SERVICE_IDS.indexOf(b.id))
+}
+
+async function callService(ctx: Ctx, service: StoredService, request: ServiceRequest, signal: AbortSignal): Promise<unknown> {
+  const hide = (text: string) => (service.key.length < 4 ? text : text.split(service.key).join("[REDACTED]").split(encodeURIComponent(service.key)).join("[REDACTED]"))
+  let response: Awaited<ReturnType<typeof safeFetch>>
+  let data: Buffer
+  try {
+    response = await safeFetch(request.url, {
+      dispatcher: dispatcherFor(ctx, { allow: "global" }),
+      method: request.method,
+      headers: request.headers,
+      ...(request.body !== undefined ? { body: JSON.stringify(request.body) } : {}),
+      signal: deadline(signal),
+      redirects: { max: 0 },
+    })
+    data = (await readCapped(response, MAX_DOWNLOAD_BYTES)).data
+  } catch (error) {
+    if (signal.aborted) throw error
+    if ((error as Error).name === "TimeoutError") throw new ServiceFailed("it did not answer in time")
+    throw new ServiceFailed(error instanceof ApiError ? hide(error.message.replace(/\.$/, "")) : "it could not be reached")
+  }
+  if (!response.ok) throw new ServiceFailed(`it answered ${response.status}`)
+  const text = data.toString("utf8")
+  if (request.answersText) return text
+  let body: unknown
+  try {
+    body = JSON.parse(text)
+  } catch {
+    throw new ServiceFailed("its answer could not be read")
+  }
+  if (body && typeof body === "object" && !Array.isArray(body) && ADAPTERS[service.id].failed?.(body as Json)) {
+    console.error(`hortusd: ${WEB_SERVICES[service.id].label} reported an error:`, hide(text.slice(0, 500)))
+    throw new ServiceFailed("it reported an error")
+  }
+  return body
+}
+
+const failureOf = (error: unknown, chain: AbortSignal) =>
+  chain.aborted ? "it did not answer in time" : error instanceof ServiceFailed ? error.message : "its answer could not be read"
+
+const oneLine = (text: string, max: number) => {
+  const flat = convert(text.slice(0, max * 4), { wordwrap: false }).replace(/\s+/g, " ").trim()
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
+}
 
 export async function webSearch(ctx: Ctx, query: string, signal: AbortSignal): Promise<string> {
-  const { provider, endpoint, max_results } = ctx.config.search
-  const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", `search:${provider}`)
-  if (provider !== "brave" || !row) throw new ApiError(503, "search_unavailable", `Web search is not set up. A System Admin can add a Brave Search key under Settings → Admin → AI & models, or run "hortus provider set search:brave".`)
-  const url = new URL(endpoint ?? BRAVE_ENDPOINT)
-  url.searchParams.set("q", query)
-  url.searchParams.set("count", String(max_results))
-  const response = await safeFetch(url, {
-    dispatcher: dispatcherFor(ctx, { allow: "none" }),
-    signal: deadline(signal),
-    redirects: { max: 0 },
-    headers: { accept: "application/json", "x-subscription-token": openJson<{ apiKey: string }>(ctx.key, row.encrypted_config).apiKey },
-  })
-  const { data } = await readCapped(response, MAX_DOWNLOAD_BYTES)
-  if (!response.ok) throw new ApiError(502, "search_failed", `The search service answered ${response.status}.`)
-  const results = (JSON.parse(data.toString("utf8")) as { web?: { results?: BraveResult[] } }).web?.results ?? []
-  if (!results.length) return "No results."
-  return results.map((result, i) => `${i + 1}. ${result.title ?? ""}\n   ${result.url ?? ""}\n   ${convert(result.description ?? "", { wordwrap: false })}`).join("\n")
+  const services = storedServices(ctx)
+  if (!services.length) {
+    throw new ApiError(
+      503,
+      "search_unavailable",
+      `Web search is not set up. A System Admin can add a web search service under Settings → Admin → AI & models, or run "hortus provider set search:brave".`,
+    )
+  }
+  const count = Math.min(MAX_SEARCH_RESULTS, ctx.config.search.max_results)
+  const chain = AbortSignal.any([signal, AbortSignal.timeout(CHAIN_TIMEOUT_MS)])
+  const failures: string[] = []
+  for (const service of services) {
+    const adapter = ADAPTERS[service.id]
+    const label = WEB_SERVICES[service.id].label
+    try {
+      const hits = adapter.hits((await callService(ctx, service, adapter.search(service.base, query, count, service.key), chain)) as Json).slice(0, count)
+      const list = hits
+        .map((hit, i) => `${i + 1}. ${oneLine(hit.title, 300) || hit.url}\n   ${hit.url}\n   ${oneLine(hit.snippet, SNIPPET_CHARS)}`.trimEnd())
+        .join("\n")
+      const note = failures.length ? `[${failures.join("; ")}. These results are from ${label}.]\n` : ""
+      return `${note}${list || "No results."}`
+    } catch (error) {
+      if (signal.aborted) throw error
+      failures.push(`${label} failed: ${failureOf(error, chain)}`)
+      if (chain.aborted) break
+    }
+  }
+  throw new ApiError(502, "search_failed", `Web search failed. ${failures.join("; ")}.`)
+}
+
+async function isPublicHost(ctx: Ctx, egress: EgressTarget, hostname: string): Promise<boolean> {
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  const zones = ctx.config.network.internal_dns_zones.map(({ zone }) => zone.toLowerCase().replace(/^\.|\.$/g, ""))
+  if (zones.some((zone) => host === zone || host.endsWith(`.${zone}`))) return false
+  const used = egressFor(ctx, egress)
+  const found = await resolveHost(used.policy(), host, used.transport).catch(() => null)
+  const publicOnly = egressFor(ctx, { allow: "none" }).policy()
+  return !!found && !found.stripped.length && found.ips.length > 0 && found.ips.every((ip) => permits(publicOnly, ip, null))
+}
+
+async function readThroughService(ctx: Ctx, egress: EgressTarget, url: string, reason: string, signal: AbortSignal): Promise<string | null> {
+  const readers = storedServices(ctx).filter((service) => service.readPages && ADAPTERS[service.id].read)
+  if (!readers.length || !(await isPublicHost(ctx, egress, new URL(url).hostname))) return null
+  const chain = AbortSignal.any([signal, AbortSignal.timeout(CHAIN_TIMEOUT_MS)])
+  for (const service of readers) {
+    const adapter = ADAPTERS[service.id]
+    try {
+      const text = adapter.page!((await callService(ctx, service, adapter.read!(service.base, url, service.key), chain)) as Json | string, url)?.trim()
+      if (text) return `[The site ${reason}, so this page was read through ${WEB_SERVICES[service.id].label}.]\n\n${text}`
+    } catch (error) {
+      if (signal.aborted) throw error
+      if (chain.aborted) break
+    }
+  }
+  return null
 }

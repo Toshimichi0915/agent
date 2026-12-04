@@ -110,8 +110,6 @@ export const configSchema = z.object({
     .prefault({}),
   search: z
     .object({
-      provider: z.string().default("brave"),
-      endpoint: z.string().nullable().default(null),
       max_results: z.number().int().positive().default(10),
     })
     .prefault({}),

@@ -19,9 +19,16 @@ import { setProvider } from "./llm/index.ts"
 import { hostKeyFingerprint } from "./ssh/keys.ts"
 import { webVmOf } from "./web/sandbox.ts"
 import { rebootWebSandbox, startWebSandbox, stopWebSandbox } from "./web/sites.ts"
+import { WEB_SERVICES, webServiceOf } from "../shared/search.ts"
 
 const initBody = z.object({ username: z.string(), password: z.string() })
-const namedProviderBody = providerBody.extend({ name: z.string(), apiKey: z.string().trim().min(1, "The API key can't be empty.").max(4096) })
+const mayBeKeyless = (name: string) => {
+  const id = webServiceOf(name)
+  return !!id && WEB_SERVICES[id].keylessWhenSelfHosted
+}
+const namedProviderBody = providerBody
+  .extend({ name: z.string(), apiKey: z.string().trim().max(4096) })
+  .refine((body) => body.apiKey || mayBeKeyless(body.name.trim()), { message: "The API key can't be empty.", path: ["apiKey"] })
 const resetBody = z.object({ username: z.string() })
 const workspaceBody = z.object({ workspaceId: z.string() })
 const importBody = z.object({
