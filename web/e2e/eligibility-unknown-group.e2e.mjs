@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
 
-await run("eligibility-unknown-group", 7464, async (t) => {
+await run("eligibility-unknown-group", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const alice = await t.addUser(A, "alice")

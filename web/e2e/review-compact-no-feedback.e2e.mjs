@@ -1,27 +1,27 @@
 import { createServer, request } from "node:http"
-import { execFileSync } from "node:child_process"
-import { run, assert, ADMIN_PW, ROOT } from "./lib.mjs"
+import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run(
   "u5-compact",
-  7634,
   async (t) => {
     const target = new URL(t.model.url)
     let delayed = 0
+    let release
+    const looked = new Promise((done) => (release = done))
     const slow = createServer(async (req, res) => {
       let raw = ""
       for await (const chunk of req) raw += chunk
-      if (raw.includes("Your context is being compacted.") && ++delayed) await new Promise((done) => setTimeout(done, 8000))
+      if (raw.includes("Your context is being compacted.") && ++delayed) await looked
       const out = request({ host: target.hostname, port: target.port, path: req.url, method: req.method, headers: req.headers }, (answer) => {
         res.writeHead(answer.statusCode, answer.headers)
         answer.pipe(res)
       })
       out.end(raw)
     })
-    await new Promise((done) => slow.listen(7637, "127.0.0.1", done))
+    await new Promise((done) => slow.listen(0, "127.0.0.1", done))
     try {
-      execFileSync("node", ["src/cli/main.ts", "provider", "set", "anthropic", "--base-url", "http://127.0.0.1:7637"], { cwd: ROOT, env: { ...process.env, HORTUS_HOME: t.HOME }, input: "e2e-key\n" })
+      await t.setProvider(`http://127.0.0.1:${slow.address().port}`)
       const A = await t.page()
       await t.login(A, "admin", ADMIN_PW)
       const me = (await t.api(A, "GET", "/api/snapshot")).body.me
@@ -41,6 +41,7 @@ await run(
         status: await main.getByText("Waiting for you", { exact: true }).count(),
         composerOpen: await A.getByLabel("Message to hortus").isEnabled(),
       }
+      release()
       await A.getByText("Earlier conversation summarized", { exact: true }).waitFor({ timeout: 30000 })
       assert(delayed > 0, "the summary request did not go through the slow model, so this check proves nothing")
       assert(

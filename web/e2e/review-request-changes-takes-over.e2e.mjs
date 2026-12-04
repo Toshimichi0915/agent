@@ -3,7 +3,6 @@ import { plan } from "./fake-model.mjs"
 
 await run(
   "r23-takeover",
-  8580,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

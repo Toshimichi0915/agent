@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-run("llm-dialog-overflow", 8726, async (t) => {
+run("llm-dialog-overflow", async (t) => {
   const page = await t.page("light", { width: 380, height: 800 })
   await t.login(page, "admin", ADMIN_PW)
   const longName = "a".repeat(64)

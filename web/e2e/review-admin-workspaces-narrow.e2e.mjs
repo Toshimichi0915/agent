@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("rv-narrow", 7531, async (t) => {
+await run("rv-narrow", async (t) => {
   const A = await t.page("light", { width: 380, height: 800 })
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

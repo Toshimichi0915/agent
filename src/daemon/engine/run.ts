@@ -25,7 +25,6 @@ import { blobPath, buildMessages, retireOldImages, toolResultBlock, type ToolRes
 import { acquireVm, BootCancelled, guestFor, SecretSyncFailed, sweepIdleVms, type ReadyVm } from "./vms.ts"
 
 const SWEEP_MS = 30_000
-const SCHEDULE_TICK_MS = 20_000
 const TIME_LIMIT = "The time limit was reached, so the agent was stopped."
 const COMPACT_AT = 0.8
 const SLOT_WAIT = "waiting for VM slot"
@@ -354,7 +353,7 @@ export function startEngine(ctx: Ctx): () => void {
   const scheduler = setInterval(() => {
     tickSchedules(ctx)
     if (day !== (day = utcDay())) runtime.broadcast("changed", {})
-  }, SCHEDULE_TICK_MS).unref()
+  }, ctx.config.schedules.tick_s * 1000).unref()
   for (const { id } of ctx.db.all<{ id: string }>("SELECT id FROM sessions WHERE status = 'queued' ORDER BY updated")) dispatch(ctx, id)
   return () => {
     clearInterval(sweep)

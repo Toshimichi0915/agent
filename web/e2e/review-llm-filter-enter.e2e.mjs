@@ -18,7 +18,7 @@ await new Promise((resolve) => fakeProvider.listen(0, "127.0.0.1", resolve))
 const fakeUrl = `http://127.0.0.1:${fakeProvider.address().port}`
 
 try {
-  await run("llm-filter-enter", 8724, async (t) => {
+  await run("llm-filter-enter", async (t) => {
     const page = await t.page()
     await t.login(page, "admin", ADMIN_PW)
     await t.api(page, "POST", "/api/admin/providers", { name: "openrouter", api: "openai_chat", apiKey: "sk-or", baseUrl: fakeUrl })

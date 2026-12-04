@@ -1,11 +1,9 @@
-import { chromium } from "playwright-core"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { run, assert, ADMIN_PW, launch } from "./lib.mjs"
 
 await run(
   "r27rck",
-  8750,
   async (t) => {
-    const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium", headless: true })
+    const browser = await launch()
     try {
       const context = await browser.newContext({ viewport: { width: 380, height: 760 }, isMobile: true, hasTouch: true })
       const P = await context.newPage()

@@ -1,7 +1,7 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { seedSchedule, seedSession } from "./seed.mjs"
 
-await run("ss-focusnet", 7760, async (t) => {
+await run("ss-focusnet", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
@@ -46,6 +46,10 @@ await run("ss-focusnet", 7760, async (t) => {
       return el.getAttribute("aria-label") ?? (el.id ? `#${el.id}` : `${el.tagName.toLowerCase()} ${el.textContent?.trim().slice(0, 30)}`)
     })
   const settle = () => A.waitForTimeout(400)
+  const landsOn = async (want) => {
+    for (let i = 0; i < 50 && (await focus()) !== want; i++) await A.waitForTimeout(100)
+    return (await focus()) === want
+  }
   const open = async (id) => {
     await A.goto(`${t.BASE}/w/${wid}/s/${id}`)
     await A.getByLabel("Message to hortus").waitFor()
@@ -55,8 +59,7 @@ await run("ss-focusnet", 7760, async (t) => {
   await A.locator("#main").getByRole("link", { name: /s_card/ }).focus()
   await A.keyboard.press("Enter")
   await A.getByRole("button", { name: "Approve" }).waitFor()
-  await settle()
-  assert((await focus()) === "card", `following a Recent sessions link should land on the waiting request, got ${await focus()}`)
+  assert(await landsOn("card"), `following a Recent sessions link should land on the waiting request, got ${await focus()}`)
 
   await A.goto(`${t.BASE}/inbox`)
   await A.locator("#main").getByRole("link", { name: /s_inbox2/ }).focus()
@@ -64,8 +67,7 @@ await run("ss-focusnet", 7760, async (t) => {
   await A.getByRole("dialog").getByRole("combobox").fill("s_card")
   await A.keyboard.press("Enter")
   await A.getByRole("button", { name: "Approve" }).waitFor()
-  await settle()
-  assert((await focus()) === "card", `opening a session from search should land on the waiting request, got ${await focus()}`)
+  assert(await landsOn("card"), `opening a session from search should land on the waiting request, got ${await focus()}`)
 
   await A.goto(`${t.BASE}/inbox`)
   await A.locator("#main").getByRole("link", { name: /s_inbox1/ }).focus()

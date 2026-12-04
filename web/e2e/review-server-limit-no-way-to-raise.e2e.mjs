@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("r23-glraise", 8564, async (t) => {
+await run("r23-glraise", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

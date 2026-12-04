@@ -3,7 +3,6 @@ import { bash, say } from "./fake-model.mjs"
 
 await run(
   "ss-safe",
-  7502,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

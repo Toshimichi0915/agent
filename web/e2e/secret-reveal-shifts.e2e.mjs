@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("secret-reveal-shifts", 7465, async (t) => {
+await run("secret-reveal-shifts", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   await A.goto(`${t.BASE}/settings/credentials`)

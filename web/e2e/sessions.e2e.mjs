@@ -3,7 +3,6 @@ import { bash, plan, say } from "./fake-model.mjs"
 
 await run(
   "ss-flow",
-  7500,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

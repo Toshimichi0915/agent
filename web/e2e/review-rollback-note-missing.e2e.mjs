@@ -1,7 +1,7 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
-await run("r21-rbnote", 8456, async (t) => {
+await run("r21-rbnote", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

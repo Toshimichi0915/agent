@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("rv-invrevoke", 7525, async (t) => {
+await run("rv-invrevoke", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   await t.api(A, "POST", "/api/invites", { role: "member", days: 7 })

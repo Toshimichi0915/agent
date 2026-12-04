@@ -3,7 +3,7 @@ import { seedBlob, seedNotification, seedSchedule, seedSession } from "./seed.mj
 
 const PLAN = "## Summary\nShip the fix.\n\n## Actions\n1. Edit `src/app.ts`.\n2. Run the tests.\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n"
 
-await run("ss-states", 7508, async (t) => {
+await run("ss-states", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const admin = (await t.api(A, "GET", "/api/snapshot")).body.me

@@ -4,7 +4,6 @@ import { seedSchedule } from "./seed.mjs"
 
 await run(
   "r22-fufail",
-  8505,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

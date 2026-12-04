@@ -5,7 +5,6 @@ const URL = "https://reader:hunter2@collect.example.net/q?about=payroll"
 
 await run(
   "r21-rffetch",
-  8464,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

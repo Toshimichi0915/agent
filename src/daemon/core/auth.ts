@@ -1,13 +1,6 @@
 import { isIP } from "node:net"
 import { hash, verify } from "@node-rs/argon2"
-import {
-  generateAuthenticationOptions,
-  generateRegistrationOptions,
-  verifyAuthenticationResponse,
-  verifyRegistrationResponse,
-  type AuthenticationResponseJSON,
-  type RegistrationResponseJSON,
-} from "@simplewebauthn/server"
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server"
 import ipaddr from "ipaddr.js"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { RateLimiterMemory } from "rate-limiter-flexible"
@@ -206,7 +199,7 @@ function finishCeremony(ctx: Ctx, id: string, purpose: Ceremony["purpose"]): Cer
 
 async function registrationOptions(ctx: Ctx, purpose: "enroll" | "add", user: { id: string; username: string }) {
   const existing = ctx.db.all<{ id: string }>("SELECT id FROM passkeys WHERE user_id = ?", user.id)
-  const options = await generateRegistrationOptions({
+  const options = await (await import("@simplewebauthn/server")).generateRegistrationOptions({
     rpName: "hortus",
     rpID: webauthn(ctx).rpID,
     userName: user.username,
@@ -221,7 +214,7 @@ async function registrationOptions(ctx: Ctx, purpose: "enroll" | "add", user: { 
 async function verifyRegistration(ctx: Ctx, purpose: "enroll" | "add", ceremonyId: string, response: RegistrationResponseJSON) {
   const ceremony = finishCeremony(ctx, ceremonyId, purpose)
   const { rpID, origin } = webauthn(ctx)
-  const result = await verifyRegistrationResponse({
+  const result = await (await import("@simplewebauthn/server")).verifyRegistrationResponse({
     response,
     expectedChallenge: ceremony.challenge,
     expectedOrigin: origin,
@@ -310,7 +303,7 @@ export async function addPasskey(ctx: Ctx, user: UserRow, input: { ceremonyId: s
 
 export async function passkeyLoginOptions(ctx: Ctx, client: ClientMeta) {
   await consume(ctx.auth.ceremoniesByIp, ipKey(client.address))
-  const options = await generateAuthenticationOptions({ rpID: webauthn(ctx).rpID, userVerification: "preferred" })
+  const options = await (await import("@simplewebauthn/server")).generateAuthenticationOptions({ rpID: webauthn(ctx).rpID, userVerification: "preferred" })
   return { ceremonyId: startCeremony(ctx, "login", options.challenge, null), options }
 }
 
@@ -321,7 +314,7 @@ export async function passkeyLogin(ctx: Ctx, input: { ceremonyId: string; respon
   const failed = (message: string) => new ApiError(401, "bad_credentials", message)
   if (!passkey) throw failed("This passkey is not registered for any account.")
   const { rpID, origin } = webauthn(ctx)
-  const result = await verifyAuthenticationResponse({
+  const result = await (await import("@simplewebauthn/server")).verifyAuthenticationResponse({
     response: input.response,
     expectedChallenge: ceremony.challenge,
     expectedOrigin: origin,

@@ -1,6 +1,6 @@
 import { run, ADMIN_PW } from "./lib.mjs"
 
-await run("reconnect-banner", 7469, async (t) => {
+await run("reconnect-banner", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   await A.goto(`${t.BASE}/settings/admin/groups`)

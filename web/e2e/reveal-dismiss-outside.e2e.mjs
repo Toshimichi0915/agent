@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("reveal-dismiss-outside", 7467, async (t) => {
+await run("reveal-dismiss-outside", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   await t.addUser(A, "alice")

@@ -2,7 +2,6 @@ import { run, assert, ADMIN_PW } from "./lib.mjs"
 
 await run(
   "r25-vncphone",
-  8666,
   async (t) => {
     const A = await t.page("light", { width: 380, height: 760 })
     await t.login(A, "admin", ADMIN_PW)

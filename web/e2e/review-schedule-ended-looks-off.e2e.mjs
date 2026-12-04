@@ -1,7 +1,7 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { seedSchedule } from "./seed.mjs"
 
-await run("u3-ended", 7542, async (t) => {
+await run("u3-ended", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

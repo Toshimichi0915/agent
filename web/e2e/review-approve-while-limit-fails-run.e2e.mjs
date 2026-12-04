@@ -3,7 +3,7 @@ import { seedSchedule, seedSession } from "./seed.mjs"
 
 const PLAN = "## Summary\nRefresh the report.\n\n## Actions\n1. Rewrite `reports/weekly.md`.\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n"
 
-await run("r23-aplim", 8562, async (t) => {
+await run("r23-aplim", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
@@ -34,7 +34,8 @@ await run("r23-aplim", 8562, async (t) => {
   await approve.waitFor()
   const before = (await A.locator("#main").innerText()).replace(/\s+/g, " ")
   const warned = /spending limit|can't start|cannot start/i.test(before)
-  if (await approve.isEnabled()) await approve.click()
+  if (warned || !(await approve.isEnabled())) return
+  await approve.click()
   const toast = await A.getByText(/Plan approved/).first().innerText().catch(() => "(no toast)")
   const ended = A.getByText(/This scheduled run failed/)
   await ended.waitFor({ timeout: 15000 }).catch(() => {})

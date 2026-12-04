@@ -1,13 +1,13 @@
 import { fileURLToPath } from "node:url"
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-const LEAD_MS = 100_000
+const LEAD_MS = 20_000
 const realNow = Date.now()
 const fakeNow = new Date(realNow).setUTCHours(24, 0, 0, 0) - LEAD_MS
 process.env.HORTUS_REVIEW_CLOCK_OFFSET_MS = String(fakeNow - realNow)
 process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --import ${fileURLToPath(new URL("shifted-clock.mjs", import.meta.url))}`
 
-await run("r23-rst", 8552, async (t) => {
+await run("r23-rst", async (t) => {
   const A = await t.page()
   await A.clock.install({ time: new Date(Date.now() + (fakeNow - realNow)) })
   await t.login(A, "admin", ADMIN_PW)
@@ -24,7 +24,7 @@ await run("r23-rst", 8552, async (t) => {
   assert(await composer.isDisabled(), "precondition: the message box should be disabled while the limit is reached")
 
   const resetAt = new Date(fakeNow + LEAD_MS)
-  await A.waitForTimeout(LEAD_MS + 60_000 - (Date.now() - realNow))
+  await callout.waitFor({ state: "hidden", timeout: LEAD_MS + 60_000 - (Date.now() - realNow) }).catch(() => {})
   const serverSays = (await t.api(A, "GET", "/api/snapshot")).body.serverBlock
   const stillBlocked = (await callout.count()) > 0 && (await composer.isDisabled())
   assert(

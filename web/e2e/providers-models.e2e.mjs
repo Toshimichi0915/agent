@@ -28,7 +28,7 @@ await new Promise((resolve) => fakeProvider.listen(0, "127.0.0.1", resolve))
 const fakeUrl = `http://127.0.0.1:${fakeProvider.address().port}`
 
 try {
-  await run("providers-models", 8710, async (t) => {
+  await run("providers-models", async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)
     const snapshot = async () => (await t.api(A, "GET", "/api/snapshot")).body

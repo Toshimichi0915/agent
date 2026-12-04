@@ -21,7 +21,7 @@ const TEXT = [
 const SHOWN = ["(https://get.example/install.sh)", "(https://ref.example/guide)", "(https://image-link.example/home)", "(https://code-link.example/setup)", "(https://evil.example/login)", "(mailto:team@mail.example)", "(/docs/notes)", `(${LONG})`]
 const ONCE = ["https://auto.example/x", "https://bare.example/y", "www.plain.example", "https://same.example/z"]
 
-await run("ss-mdlinks", 8020, async (t) => {
+await run("ss-mdlinks", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

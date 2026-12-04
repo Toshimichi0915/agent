@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("self-demote-no-confirm", 7466, async (t) => {
+await run("self-demote-no-confirm", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   await t.addUser(A, "root2", "system_admin")

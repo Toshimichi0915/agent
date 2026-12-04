@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("rv-lastadmin", 7533, async (t) => {
+await run("rv-lastadmin", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const bob = await t.addUser(A, "bob")

@@ -3,7 +3,7 @@ import { seedSession } from "./seed.mjs"
 
 const PLAN = "## Summary\nShip the fix.\n\n## Actions\n1. Edit `src/app.ts`.\n"
 
-await run("u2-rejfoc", 7588, async (t) => {
+await run("u2-rejfoc", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

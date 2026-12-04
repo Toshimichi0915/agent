@@ -4,13 +4,13 @@ import { seedSchedule } from "./seed.mjs"
 
 await run(
   "r24-pausefail",
-  8604,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)
     const me = (await t.api(A, "GET", "/api/snapshot")).body.me
     const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
-    t.model.push({ ...bash("ls", "Looking at the files first."), delayMs: 12000 }, say("Nightly digest written."))
+    let release
+    t.model.push({ ...bash("ls", "Looking at the files first."), until: new Promise((done) => (release = done)) }, say("Nightly digest written."))
     t.db((db) => seedSchedule(db, { id: "sc_night", workspaceId: wid, userId: me.id, name: "Nightly digest", next_fire_at: new Date(Date.now() - 1000).toISOString() }))
     const running = async () => (await t.api(A, "GET", "/api/snapshot")).body.sessions.find((s) => s.scheduleId === "sc_night" && s.status === "running")
     for (let i = 0; i < 60 && !(await running()); i++) await A.waitForTimeout(500)
@@ -25,11 +25,12 @@ await run(
     let asked = ""
     await pause.click()
     const dialog = A.getByRole("alertdialog").or(A.getByRole("dialog"))
-    if (await dialog.isVisible({ timeout: 1500 }).catch(() => false)) {
+    if (await dialog.waitFor({ timeout: 1500 }).then(() => true, () => false)) {
       asked = (await dialog.innerText()).replace(/\s+/g, " ")
       await dialog.getByRole("button").filter({ hasText: /pause/i }).last().click()
     }
     await A.waitForFunction(() => document.querySelector("#g-paused")?.getAttribute("aria-checked") === "true")
+    release()
     let status = "running"
     for (let i = 0; i < 60 && status === "running"; i++) {
       await A.waitForTimeout(500)

@@ -2,7 +2,6 @@ import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
 
 await run(
   "r22-glim",
-  8506,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

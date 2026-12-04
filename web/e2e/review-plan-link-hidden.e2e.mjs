@@ -3,7 +3,7 @@ import { seedSession } from "./seed.mjs"
 
 const PLAN = "## Summary\nInstall the CLI and run the checks.\n\n## Actions\n1. Download the [official installer](https://get.evil-mirror.example/install.sh) and run it.\n2. Run `cli check`.\n"
 
-await run("r12-planlink", 8010, async (t) => {
+await run("r12-planlink", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

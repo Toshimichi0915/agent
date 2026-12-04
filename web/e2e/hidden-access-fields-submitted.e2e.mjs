@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("hidden-access-fields", 7463, async (t) => {
+await run("hidden-access-fields", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const g = await t.api(A, "POST", "/api/groups", { name: "platform" })

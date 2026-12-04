@@ -1,6 +1,8 @@
-import { chromium } from "playwright-core"
-import { spawn, execFileSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import { rmSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
+import { request } from "node:http"
+import { createServer } from "node:net"
+import { text } from "node:stream/consumers"
 import { fileURLToPath } from "node:url"
 import Database from "better-sqlite3"
 import { startFakeModel } from "./fake-model.mjs"
@@ -9,34 +11,93 @@ export const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/
 export const ADMIN_PW = "correct horse battery"
 export const USER_PW = "user password one"
 
-export async function setup(name, port, { model = false, vm = false, config = {} } = {}) {
-  const HOME = `${ROOT}/.tmp/e2e-${name}`
-  const BASE = `http://localhost:${port}`
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const server = createServer().on("error", reject)
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address()
+      server.close(() => resolve(port))
+    })
+  })
+
+export async function hortusd(HOME, config = {}) {
   const env = { ...process.env, HORTUS_HOME: HOME }
+  let child
+  let log = ""
+  process.on("exit", () => child?.kill())
+  process.once("SIGTERM", () => process.exit(143))
+  const start = () =>
+    new Promise((resolve, reject) => {
+      child = spawn("node", ["src/daemon/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] })
+      let out = ""
+      const read = (d) => ((out += d), (log += d))
+      const timer = setTimeout(() => reject(new Error(`hortusd did not start:\n${out}`)), 15000)
+      child.stderr.on("data", read)
+      child.stdout.on("data", (d) => {
+        read(d)
+        if (String(d).includes("listening")) resolve(clearTimeout(timer))
+      })
+      child.once("close", () => reject(new Error(`hortusd stopped:\n${out}`), clearTimeout(timer)))
+    })
+  const stop = () =>
+    new Promise((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) return resolve()
+      child.once("exit", resolve)
+      child.kill("SIGTERM")
+    })
+  for (let attempt = 1; ; attempt++) {
+    const port = await freePort()
+    const BASE = `http://localhost:${port}`
+    writeFileSync(`${HOME}/hortusd.json`, JSON.stringify({ ...config, console: { listen: `127.0.0.1:${port}`, base_url: BASE } }))
+    try {
+      await start()
+      return { BASE, env, start, stop, log: () => log }
+    } catch (e) {
+      if (attempt === 3 || !e.message.includes("EADDRINUSE")) throw e
+    }
+  }
+}
+
+const still = () => {
+  const sheet = new CSSStyleSheet()
+  sheet.replaceSync("*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;backdrop-filter:none!important}")
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+}
+
+export async function launch() {
+  const { chromium } = await import("playwright-core")
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true })
+  const newContext = browser.newContext.bind(browser)
+  browser.newContext = async (options) => {
+    const context = await newContext(options)
+    if (!process.env.E2E_ANIMATIONS) await context.addInitScript(still)
+    return context
+  }
+  return browser
+}
+
+export async function setup(name, { model = false, vm = false, config = {} } = {}) {
+  const HOME = `${process.env.E2E_HOME_ROOT ?? `${ROOT}/.tmp`}/e2e-${name}`
   rmSync(HOME, { recursive: true, force: true })
   mkdirSync(HOME, { recursive: true })
-  writeFileSync(`${HOME}/hortusd.json`, JSON.stringify({ ...(vm ? { vm: { mem_mb: 1024, scratch_mb: 1024 } } : {}), ...config, console: { listen: `127.0.0.1:${port}`, base_url: BASE } }))
   if (vm) symlinkSync(`${ROOT}/.tmp/vmhome/images`, `${HOME}/images`)
-  const fake = model ? await startFakeModel(port + 1) : null
-  let daemon
-  const startDaemon = async () => {
-    daemon = spawn("node", ["src/daemon/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] })
-    let log = ""
-    daemon.stderr.on("data", (d) => (log += d))
-    await new Promise((res, rej) => {
-      const t = setTimeout(() => rej(new Error(`daemon did not start:\n${log}`)), 15000)
-      daemon.stdout.on("data", (d) => (log += d) && log.includes("listening") && (clearTimeout(t), res()))
+  const launching = launch()
+  const fake = model ? await startFakeModel() : null
+  const daemon = await hortusd(HOME, { ...(vm ? { vm: { mem_mb: 1024, scratch_mb: 1024 } } : {}), schedules: { tick_s: 1 }, ...config })
+  const cli = (path, body) =>
+    new Promise((resolve, reject) => {
+      const req = request({ socketPath: `${HOME}/run/cli.sock`, path, method: "POST" }, async (res) => {
+        const answer = await text(res)
+        if (res.statusCode === 200) resolve()
+        else reject(new Error(`${path}: ${answer}`))
+      })
+      req.on("error", reject).end(JSON.stringify(body))
     })
-  }
-  const stopDaemon = () =>
-    new Promise((res) => {
-      daemon.once("exit", res)
-      daemon.kill("SIGTERM")
-    })
-  await startDaemon()
-  execFileSync("node", ["src/cli/main.ts", "init", "-u", "admin"], { cwd: ROOT, env, input: `${ADMIN_PW}\n` })
-  if (fake) execFileSync("node", ["src/cli/main.ts", "provider", "set", "anthropic", "--base-url", fake.url], { cwd: ROOT, env, input: "e2e-key\n" })
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium", headless: true })
+  const setProvider = (baseUrl) => cli("/provider", { name: "anthropic", apiKey: "e2e-key", baseUrl })
+  await cli("/init", { username: "admin", password: ADMIN_PW })
+  if (fake) await setProvider(fake.url)
+  const browser = await launching
+  const { BASE } = daemon
   const errors = []
   const pages = []
   const ctx = {
@@ -44,6 +105,7 @@ export async function setup(name, port, { model = false, vm = false, config = {}
     HOME,
     errors,
     model: fake,
+    setProvider,
     db(use) {
       const db = new Database(`${HOME}/db.sqlite`, { timeout: 5000 })
       try {
@@ -52,8 +114,8 @@ export async function setup(name, port, { model = false, vm = false, config = {}
         db.close()
       }
     },
-    startDaemon,
-    stopDaemon,
+    startDaemon: daemon.start,
+    stopDaemon: daemon.stop,
     async page(colorScheme = "light", viewport = { width: 1360, height: 900 }) {
       const context = await browser.newContext({ colorScheme, viewport })
       const page = await context.newPage()
@@ -93,15 +155,15 @@ export async function setup(name, port, { model = false, vm = false, config = {}
     },
     async close() {
       await browser.close().catch(() => {})
-      await stopDaemon()
+      await daemon.stop()
       fake?.close()
     },
   }
   return ctx
 }
 
-export async function run(name, port, fn, options) {
-  const ctx = await setup(name, port, options)
+export async function run(name, fn, options) {
+  const ctx = await setup(name, options)
   let code = 0
   try {
     await fn(ctx)
@@ -115,6 +177,36 @@ export async function run(name, port, fn, options) {
     await ctx.close()
   }
   process.exit(code)
+}
+
+export function watchScreen(canvas) {
+  const diff = (keep) =>
+    canvas.evaluate((c, keep) => {
+      const now = c.getContext("2d").getImageData(0, 0, c.width, c.height).data
+      const before = window.__shot
+      if (keep) window.__shot = now
+      if (before?.length !== now.length) return -1
+      let count = 0
+      for (let i = 0; i < now.length; i += 4) if (before[i] !== now[i] || before[i + 1] !== now[i + 1] || before[i + 2] !== now[i + 2]) count++
+      return count
+    }, keep)
+  const changed = async (want) => {
+    if (!want) {
+      await canvas.page().waitForTimeout(700)
+      return diff(true)
+    }
+    for (let last = -2, start = Date.now(); Date.now() - start < 3000; ) {
+      await canvas.page().waitForTimeout(100)
+      const n = await diff(false)
+      if (n >= want && n === last) break
+      last = n
+    }
+    return diff(true)
+  }
+  const settle = async () => {
+    for (let i = 0, quiet = 0; i < 20 && quiet < 2; i++) quiet = (await changed()) > 200 ? 0 : quiet + 1
+  }
+  return { changed, settle }
 }
 
 export function assert(cond, msg) {

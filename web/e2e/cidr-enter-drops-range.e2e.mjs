@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("cidr-enter-drops-range", 7462, async (t) => {
+await run("cidr-enter-drops-range", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const r = await t.api(A, "POST", "/api/workspaces", { name: "ws1", ownerKind: "user", ownerId: (await t.api(A, "GET", "/api/snapshot")).body.me.id })

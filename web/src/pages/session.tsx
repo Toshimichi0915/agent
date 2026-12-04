@@ -304,7 +304,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
     const fresh = topped.current !== pendingId
     topped.current = pendingId
     const active = document.activeElement
-    if (fresh && (!active || active === document.body || active.matches(":disabled"))) el?.querySelector<HTMLElement>("[data-pending-approval]")?.focus({ preventScroll: true })
+    if (fresh && (!active || active === document.body || active.id === "main" || active.matches(":disabled"))) el?.querySelector<HTMLElement>("[data-pending-approval]")?.focus({ preventScroll: true })
     if (!el || !pinned.current) return
     el.scrollTop = el.scrollHeight
     const above = fresh ? (el.querySelector("[data-pending-approval]")?.getBoundingClientRect().top ?? Infinity) - el.getBoundingClientRect().top - 16 : 0

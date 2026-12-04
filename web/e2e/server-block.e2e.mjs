@@ -11,7 +11,6 @@ const RUNS_PAUSED = "No run starts until hortus is resumed, and a run already in
 
 await run(
   "ss-block",
-  8590,
   async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)

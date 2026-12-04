@@ -2,7 +2,6 @@ import { run, assert, ADMIN_PW } from "./lib.mjs"
 
 await run(
   "r25-vnckey",
-  8660,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

@@ -3,7 +3,7 @@ import { seedSchedule } from "./seed.mjs"
 
 const PROMPT = "Check every service for outdated dependencies.\n\nFor each one:\n1. List the package, the current version and the latest version.\n2. Note whether the update is a major version.\n3. Link the changelog.\n\nWrite the result to reports/dependencies.md and do not open pull requests."
 
-await run("r12-clip", 8018, async (t) => {
+await run("r12-clip", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const admin = (await t.api(A, "GET", "/api/snapshot")).body.me

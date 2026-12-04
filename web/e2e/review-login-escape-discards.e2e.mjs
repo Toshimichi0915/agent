@@ -2,7 +2,6 @@ import { run, assert, ADMIN_PW } from "./lib.mjs"
 
 await run(
   "u2-escdisc",
-  7576,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

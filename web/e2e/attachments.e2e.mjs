@@ -3,7 +3,6 @@ import { seedSession } from "./seed.mjs"
 
 await run(
   "ss-attach",
-  7510,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

@@ -1,8 +1,7 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { run, assert, ADMIN_PW, watchScreen } from "./lib.mjs"
 
 await run(
   "ss-login",
-  7506,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)
@@ -41,21 +40,7 @@ await run(
 
     const canvas = dialog.locator("canvas")
     const inScreen = () => A.evaluate(() => !!document.activeElement?.closest("[data-vnc-screen]"))
-    const changed = async () => {
-      await A.waitForTimeout(1500)
-      return canvas.evaluate((c) => {
-        const now = c.getContext("2d").getImageData(0, 0, c.width, c.height).data
-        const before = window.__shot
-        window.__shot = now
-        if (before?.length !== now.length) return -1
-        let count = 0
-        for (let i = 0; i < now.length; i += 4) if (before[i] !== now[i] || before[i + 1] !== now[i + 1] || before[i + 2] !== now[i + 2]) count++
-        return count
-      })
-    }
-    const settle = async () => {
-      for (let i = 0; i < 10 && (await changed()) > 200; i++);
-    }
+    const { changed, settle } = watchScreen(canvas)
     const size = () => canvas.evaluate((c) => ({ remote: c.width, shown: Math.round(c.getBoundingClientRect().width) }))
     const toggle = dialog.getByRole("button", { name: "Actual size" })
     await dialog.getByText("Click the screen or Tab to it to type in it. Press Shift+Esc to move the keyboard back out.").waitFor()
@@ -69,7 +54,7 @@ await run(
     await changed()
     await A.keyboard.press("Control+l")
     await A.keyboard.type("typed with the keyboard only")
-    const typed = await changed()
+    const typed = await changed(3000)
     assert(typed > 3000, `keys typed after tabbing into the screen should reach the remote browser, ${typed} pixels changed`)
     await A.keyboard.press("Shift+Escape")
     assert(!(await inScreen()), "Shift+Escape should move the keyboard out of the screen")
@@ -84,7 +69,7 @@ await run(
       const idle = await changed()
       await canvas.click({ position: { x, y } })
       await A.keyboard.type(text)
-      return { idle, typed: await changed() }
+      return { idle, typed: await changed(3000) }
     }
     const reached = ({ idle, typed }) => typed > 3000 && idle < Math.max(1000, typed / 10)
     const fitted = await typeAt(300, 30, "fit")
@@ -103,7 +88,7 @@ await run(
     await A.mouse.down()
     await A.mouse.move(box.x + 200, box.y + 150, { steps: 10 })
     await A.mouse.up()
-    const panned = await changed()
+    const panned = await changed(20000)
     assert(panned > 20000, `dragging at actual size should move the page, ${panned} pixels changed`)
     await A.keyboard.press("Shift+Escape")
     await dialog.getByRole("button", { name: "Fit to width" }).click()

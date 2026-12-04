@@ -2,7 +2,6 @@ import { run, assert, ADMIN_PW } from "./lib.mjs"
 
 await run(
   "u2-orphan",
-  7574,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)
@@ -10,15 +9,17 @@ await run(
     const dialog = A.getByRole("dialog")
     await A.goto(`${t.BASE}/settings/credentials`)
     await A.getByRole("button", { name: "Capture sign-in" }).click()
+    const started = A.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/login-vms")
     await dialog.getByRole("button", { name: "Open sign-in browser" }).click()
     await dialog.getByText("Starting the browser").waitFor()
     await dialog.getByRole("button", { name: "Cancel" }).click()
     await dialog.waitFor({ state: "hidden" })
+    await started
     let left = []
     for (let i = 0; i < 40; i++) {
-      await A.waitForTimeout(1000)
       left = await vms()
-      if (i >= 20 && left.length === 0) break
+      if (left.length === 0) break
+      await A.waitForTimeout(250)
     }
     assert(
       left.length === 0,

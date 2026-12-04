@@ -3,7 +3,7 @@ import { seedSession } from "./seed.mjs"
 
 const PLAN = `## Summary\nClean up the build.\n\n## Actions\n${Array.from({ length: 12 }, (_, i) => `${i + 1}. Step ${i + 1}.`).join("\n")}\n`
 
-await run("u2-plantop", 7594, async (t) => {
+await run("u2-plantop", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

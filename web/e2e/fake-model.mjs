@@ -14,7 +14,7 @@ const lastText = (body) =>
     .map((block) => (typeof block === "string" ? block : (block.text ?? "")))
     .join("\n")
 
-export async function startFakeModel(port) {
+export async function startFakeModel() {
   const queue = []
   const requests = []
   const state = { deny: null, denyReason: "This command is not part of what was asked.", warnings: [], pi: "CLEAN" }
@@ -44,6 +44,7 @@ export async function startFakeModel(port) {
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" })
     const id = `msg_${++calls}`
     sse(res, { type: "message_start", message: { id, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: reply.inputTokens ?? 100, output_tokens: 0 } } })
+    await reply.until
     for (let waited = 0; open && waited < (reply.delayMs ?? 0); waited += 50) await sleep(50)
     if (!open) return
     let index = 0
@@ -61,9 +62,9 @@ export async function startFakeModel(port) {
     sse(res, { type: "message_stop" })
     res.end()
   })
-  await new Promise((done) => server.listen(port, "127.0.0.1", done))
+  await new Promise((done) => server.listen(0, "127.0.0.1", done))
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: `http://127.0.0.1:${server.address().port}`,
     requests,
     state,
     push: (...replies) => void queue.push(...replies),

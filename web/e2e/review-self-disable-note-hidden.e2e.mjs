@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("rv-selfdisable", 7532, async (t) => {
+await run("rv-selfdisable", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   await A.goto(`${t.BASE}/settings/admin/users`)

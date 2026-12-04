@@ -13,7 +13,7 @@ await new Promise((resolve) => fakeProvider.listen(0, "127.0.0.1", resolve))
 const fakeUrl = `http://127.0.0.1:${fakeProvider.address().port}`
 
 try {
-  await run("llm-model-dialog-overflow", 8728, async (t) => {
+  await run("llm-model-dialog-overflow", async (t) => {
     const page = await t.page("light", { width: 380, height: 800 })
     await t.login(page, "admin", ADMIN_PW)
     const okName = "a".repeat(64)

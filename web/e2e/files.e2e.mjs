@@ -13,7 +13,7 @@ function bytes(n) {
   return `${Number(n.toFixed(1))} ${units[unit]}`
 }
 
-await run("files", 7481, async (t) => {
+await run("files", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

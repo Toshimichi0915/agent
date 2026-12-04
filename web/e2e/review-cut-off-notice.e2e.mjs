@@ -1,13 +1,12 @@
 import { createServer } from "node:http"
-import { execFileSync } from "node:child_process"
-import { run, assert, ADMIN_PW, ROOT } from "./lib.mjs"
+import { run, assert, ADMIN_PW } from "./lib.mjs"
 
 const replies = [
   { text: "Here is the first half of a very long answer", stop: "max_tokens" },
   { text: "and here is the rest of it.", stop: "end_turn" },
 ]
 
-function fakeModel(port) {
+function fakeModel() {
   const sse = (res, event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
   const server = createServer(async (req, res) => {
     let raw = ""
@@ -25,15 +24,14 @@ function fakeModel(port) {
     sse(res, { type: "message_stop" })
     res.end()
   })
-  return new Promise((done) => server.listen(port, "127.0.0.1", () => done(server)))
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)))
 }
 
-await fakeModel(8061)
+const cut = await fakeModel()
 await run(
   "r13-cut",
-  8060,
   async (t) => {
-    execFileSync("node", ["src/cli/main.ts", "provider", "set", "anthropic", "--base-url", "http://127.0.0.1:8061"], { cwd: ROOT, env: { ...process.env, HORTUS_HOME: t.HOME }, input: "e2e-key\n" })
+    await t.setProvider(`http://127.0.0.1:${cut.address().port}`)
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)
     const me = (await t.api(A, "GET", "/api/snapshot")).body.me

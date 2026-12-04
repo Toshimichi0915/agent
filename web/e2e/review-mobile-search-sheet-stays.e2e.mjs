@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("rv-mobsearch", 7535, async (t) => {
+await run("rv-mobsearch", async (t) => {
   const A = await t.page("light", { width: 380, height: 800 })
   await t.login(A, "admin", ADMIN_PW)
   await A.goto(`${t.BASE}/settings/profile`)

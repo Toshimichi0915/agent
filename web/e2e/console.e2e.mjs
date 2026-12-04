@@ -1,30 +1,18 @@
-import { chromium } from "playwright-core"
-import { spawn, execFileSync } from "node:child_process"
-import { rmSync, mkdirSync, writeFileSync } from "node:fs"
-import { fileURLToPath } from "node:url"
+import { execFileSync } from "node:child_process"
+import { rmSync, mkdirSync } from "node:fs"
+import { ADMIN_PW, ROOT, hortusd, launch } from "./lib.mjs"
 
-const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "")
-const HOME = `${ROOT}/.tmp/e2e-home`
-const PORT = Number(process.env.HORTUS_E2E_PORT ?? 7453)
-const BASE = `http://localhost:${PORT}`
+const HOME = `${process.env.E2E_HOME_ROOT ?? `${ROOT}/.tmp`}/e2e-home`
 const SHOTS = `${ROOT}/.tmp/e2e-shots`
-const env = { ...process.env, HORTUS_HOME: HOME }
-const ADMIN_PW = "correct horse battery"
 
 rmSync(HOME, { recursive: true, force: true })
 rmSync(SHOTS, { recursive: true, force: true })
 mkdirSync(SHOTS, { recursive: true })
 mkdirSync(HOME, { recursive: true })
-writeFileSync(`${HOME}/hortusd.json`, JSON.stringify({ console: { listen: `127.0.0.1:${PORT}`, base_url: BASE } }))
 
-const daemon = spawn("node", ["src/daemon/main.ts"], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] })
-let daemonLog = ""
-daemon.stdout.on("data", (d) => (daemonLog += d))
-daemon.stderr.on("data", (d) => (daemonLog += d))
-await new Promise((res, rej) => {
-  const t = setTimeout(() => rej(new Error(`daemon did not start:\n${daemonLog}`)), 10000)
-  daemon.stdout.on("data", () => daemonLog.includes("listening") && (clearTimeout(t), res()))
-})
+const launching = launch()
+const daemon = await hortusd(HOME)
+const { BASE, env } = daemon
 
 const problems = []
 const tolerated = []
@@ -32,7 +20,7 @@ const visited = new Map()
 const requests = []
 let shot = 0
 
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? "/usr/bin/chromium", headless: true })
+const browser = await launching
 
 async function open(label, colorScheme, viewport = { width: 1360, height: 900 }) {
   const context = await browser.newContext({ colorScheme, viewport })
@@ -83,6 +71,7 @@ async function step(name, fn) {
 }
 
 async function snap(page, name) {
+  if (!process.env.E2E_SHOTS) return
   await page.screenshot({ path: `${SHOTS}/${String(++shot).padStart(2, "0")}-${page.label}-${name}.png` })
 }
 
@@ -177,7 +166,7 @@ async function tour(page, theme, wid) {
   ]
   for (const [path, heading] of paths) {
     await go(page, path, heading)
-    await page.waitForTimeout(150)
+    if (process.env.E2E_SHOTS) await page.waitForTimeout(150)
     await snap(page, `${theme}${path.replace(/[a-z]+_[A-Za-z0-9_-]{8,}/g, "id").replaceAll("/", "_")}`)
   }
   const dark = await page.evaluate(() => document.documentElement.classList.contains("dark"))
@@ -860,7 +849,7 @@ try {
   failed = e
 } finally {
   await browser.close()
-  daemon.kill("SIGTERM")
+  await daemon.stop()
 }
 
 console.log("\nPages visited (path [theme] x count):")
@@ -871,7 +860,7 @@ console.log("\nExpected failed-request console entries that were tolerated:")
 for (const [k, v] of Object.entries(counts)) console.log(`  ${k} x${v}`)
 console.log(`\nConsole errors / page errors / CSP violations: ${problems.length}`)
 for (const p of problems) console.log(`  ${p}`)
-if (daemonLog.split("\n").length > 2) console.log(`\nDaemon log:\n${daemonLog}`)
+if (daemon.log().split("\n").length > 2) console.log(`\nDaemon log:\n${daemon.log()}`)
 if (failed) {
   console.error(`\nFLOW FAILED: ${failed.stack}`)
   process.exit(1)

@@ -1,9 +1,8 @@
 import { createServer, request } from "node:http"
-import { execFileSync } from "node:child_process"
-import { run, assert, ADMIN_PW, ROOT } from "./lib.mjs"
+import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { bash } from "./fake-model.mjs"
 
-function front(port, target) {
+function front(target) {
   const server = createServer(async (req, res) => {
     let raw = ""
     for await (const chunk of req) raw += chunk
@@ -19,16 +18,15 @@ function front(port, target) {
     })
     up.end(raw)
   })
-  return new Promise((done) => server.listen(port, "127.0.0.1", () => done(server)))
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)))
 }
 
 let proxy
 await run(
   "r16-outnote",
-  8208,
   async (t) => {
-    proxy = await front(8210, t.model.url)
-    execFileSync("node", ["src/cli/main.ts", "provider", "set", "anthropic", "--base-url", "http://127.0.0.1:8210"], { cwd: ROOT, env: { ...process.env, HORTUS_HOME: t.HOME }, input: "e2e-key\n" })
+    proxy = await front(t.model.url)
+    await t.setProvider(`http://127.0.0.1:${proxy.address().port}`)
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)
     const me = (await t.api(A, "GET", "/api/snapshot")).body.me

@@ -21,7 +21,7 @@ npx vitest run                   # backend tests; one file: npx vitest run test/
 pnpm --dir web typecheck
 pnpm --dir web lint
 pnpm --dir web build             # e2e scripts serve web/dist, so build before running them
-pnpm --dir web e2e               # all Console e2e scripts, about 20 minutes
+pnpm --dir web e2e               # all Console e2e scripts in parallel, about 30 s on 32 threads
 node web/e2e/drafts.e2e.mjs      # one e2e script
 ```
 
@@ -72,19 +72,22 @@ Each `*.e2e.mjs` file is a standalone Node script built on `lib.mjs`:
 ```js
 import { run, assert } from "./lib.mjs"
 
-run("my-check", 8760, async (t) => {
+run("my-check", async (t) => {
   const page = await t.page()
   await page.goto(t.BASE)
   assert(await page.getByRole("heading").count(), "the page should have a heading")
 }, { model: true, vm: false })
 ```
 
-- `run(name, port, fn, options)` starts a daemon on `port` with its own home at `.tmp/e2e-<name>`, creates the admin user and prints `PASS <name>` or `FAIL <name>: …`.
-- Give every script its own port. `model: true` also takes `port + 1` for the fake model. Check which ports are taken with `grep -ho 'run("[^"]*", [0-9]*' web/e2e/*.e2e.mjs`.
-- `vm: true` uses the image under `.tmp/vmhome`. Scripts that boot VMs compare screen pixels and are sensitive to load, so don't run other VM work beside the full suite.
-- `t.db(fn)` opens the script's database for seeding. `t.model.push(reply)` queues the fake model's next reply; `fake-model.mjs` exports the builders `say`, `bash` and `plan`.
+- `run(name, fn, options)` starts a daemon on a free port with its own home at `.tmp/e2e-<name>`, creates the admin user and prints `PASS <name>` or `FAIL <name>: …`. Servers a script starts itself listen on port 0. The daemon checks due schedules every second instead of every 20.
+- Browser contexts play CSS animations at zero length and draw no backdrop blur, so dialogs and menus open and close at once. A script that needs a second browser gets the same from `launch()` in `lib.mjs`. This can hide focus races that need a closing dialog to stay mounted, so after changing focus handling also run the suite with `E2E_ANIMATIONS=1` (about 50 s).
+- `run.mjs` runs three scripts at once for every four CPU threads (`E2E_JOBS` overrides it), slowest first by the times it saved in `.tmp/e2e-times.json`, and stops a script still running after 3 minutes. Running more makes the suite slower and the VM scripts' pixel checks flaky.
+- `vm: true` uses the image under `.tmp/vmhome`. Scripts that boot VMs compare screen pixels with `watchScreen(canvas)` and are sensitive to load, so don't run other VM work beside the full suite.
+- In a checkout whose path is long (a worktree), the daemon's socket paths don't fit; set `E2E_HOME_ROOT` to a short directory under the main checkout's `.tmp/`.
+- `t.db(fn)` opens the script's database for seeding. `t.model.push(reply)` queues the fake model's next reply; `fake-model.mjs` exports the builders `say`, `bash` and `plan`. A reply with `until: promise` is held back until the promise settles. `t.setProvider(url)` points the model provider at a server the script started itself.
 - `review-*.e2e.mjs` scripts each pin one issue found in review. Keep them passing; if a fix changes the behaviour one of them clicks through, change as little of the script as possible and say so.
-- Chromium is expected at `/usr/bin/chromium`; set `CHROMIUM_PATH` otherwise.
+- Scripts use Playwright's headless Chromium. Install it once with `pnpm --dir web exec playwright-core install --no-remove chromium-headless-shell` (`--no-remove` keeps other Playwright browsers), or set `CHROMIUM_PATH` to another Chromium; a full Chromium makes the suite about 15% slower.
+- `console.e2e.mjs` saves a screenshot of every page to `.tmp/e2e-shots` only with `E2E_SHOTS=1`.
 
 ## Not covered by any check
 

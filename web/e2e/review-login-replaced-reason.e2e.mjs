@@ -2,7 +2,6 @@ import { run, assert, ADMIN_PW } from "./lib.mjs"
 
 await run(
   "u3-lvmrep",
-  7544,
   async (t) => {
     const open = async (P) => {
       await P.goto(`${t.BASE}/settings/credentials`)

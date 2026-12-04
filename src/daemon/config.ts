@@ -86,6 +86,7 @@ export const configSchema = z.object({
       backfill_days: z.number().int().positive().default(30),
     })
     .prefault({}),
+  schedules: z.object({ tick_s: z.number().int().positive().max(MAX_TIMER_S).default(20) }).prefault({}),
   limits: z
     .object({
       global_daily_usd: z.number().positive().default(100),

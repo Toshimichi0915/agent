@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("rv-motion", 7530, async (t) => {
+await run("rv-motion", async (t) => {
   const A = await t.page()
   await A.emulateMedia({ reducedMotion: "reduce" })
   await t.login(A, "admin", ADMIN_PW)

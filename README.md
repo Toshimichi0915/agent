@@ -90,6 +90,7 @@ Settings live in `~/.hortus/hortusd.json`. The file is created with every defaul
 | `workspaces`   | `root_dir` (`~/.hortus/workspaces`), `default_quota_mb` (`10240`), `min_free_disk_mb` (`4096`), `max_upload_mb` (`50`)                                                                                         |
 | `network`      | `dns_resolvers` (`1.1.1.1`, `8.8.8.8`), `internal_dns_zones`, `egress_deny_cidrs`, `egress_allow_cidrs`. Write addresses and ranges in full, such as `10.0.0.0/8`.                                              |
 | `integrations` | `sync_interval_s` (`300`), `poll_interval_s` (`15`), `backfill_days` (`30`)                                                                                                                                    |
+| `schedules`    | `tick_s` (`20`): how often due schedules are started and the daily limits roll over |
 | `limits`       | `global_daily_usd` (`100`), `default_workspace_daily_usd` (`20`), `default_session_usd` (`5`), `default_max_turns` (`50`), plan/execution timeouts, `min_schedule_interval_min`, `inactive_session_close_days`, `max_personal_workspaces_per_user` |
 
 Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or with `~/`. The full schema is in [`src/daemon/config.ts`](src/daemon/config.ts).
@@ -136,7 +137,7 @@ With the Vite dev server, set `console.base_url` to `http://localhost:5173` in t
 | `pnpm test`      | Vitest suite in `test/`. Tests that boot real VMs run only when `/dev/kvm` is usable and an image exists at `HORTUS_TEST_IMAGE` (default `.tmp/vmhome/images/current`). |
 | `pnpm typecheck` | `tsc` for the server and the Console                                                                 |
 | `pnpm lint`      | ESLint                                                                                               |
-| `pnpm --dir web e2e` | Console end-to-end scripts in `web/e2e/`. They need Chromium; set `CHROMIUM_PATH` if it isn't at `/usr/bin/chromium`. |
+| `pnpm --dir web e2e` | Console end-to-end scripts in `web/e2e/`, run in parallel. They need Playwright's headless Chromium (`pnpm --dir web exec playwright-core install --no-remove chromium-headless-shell`) or `CHROMIUM_PATH`. |
 
 ### Layout
 

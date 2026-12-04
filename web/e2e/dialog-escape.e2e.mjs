@@ -1,7 +1,7 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { seedNotification, seedSession } from "./seed.mjs"
 
-await run("ss-escape", 8024, async (t) => {
+await run("ss-escape", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

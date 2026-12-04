@@ -4,7 +4,6 @@ import { seedSession } from "./seed.mjs"
 
 await run(
   "ss-sched",
-  7504,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

@@ -1,23 +1,21 @@
 import { createServer } from "node:http"
-import { execFileSync } from "node:child_process"
-import { run, assert, ADMIN_PW, ROOT } from "./lib.mjs"
+import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { seedSchedule } from "./seed.mjs"
 
-function refusingModel(port) {
+function refusingModel() {
   const server = createServer(async (req, res) => {
     for await (const chunk of req) void chunk
     res.writeHead(401, { "Content-Type": "application/json" })
     res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }))
   })
-  return new Promise((done) => server.listen(port, "127.0.0.1", () => done(server)))
+  return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)))
 }
 
-const model = await refusingModel(8167)
+const model = await refusingModel()
 await run(
   "r15-schederr",
-  8166,
   async (t) => {
-    execFileSync("node", ["src/cli/main.ts", "provider", "set", "anthropic", "--base-url", "http://127.0.0.1:8167"], { cwd: ROOT, env: { ...process.env, HORTUS_HOME: t.HOME }, input: "e2e-key\n" })
+    await t.setProvider(`http://127.0.0.1:${model.address().port}`)
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)
     const me = (await t.api(A, "GET", "/api/snapshot")).body.me

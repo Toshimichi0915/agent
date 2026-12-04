@@ -6,7 +6,6 @@ const PLAN = "## Summary\nShip the fix.\n\n## Actions\n1. Edit `src/app.ts`.\n"
 
 await run(
   "u7-elsewh",
-  7754,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

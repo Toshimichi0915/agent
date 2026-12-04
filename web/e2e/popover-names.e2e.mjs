@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("ss-popover", 7972, async (t) => {
+await run("ss-popover", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
@@ -71,5 +71,6 @@ await run("ss-popover", 7972, async (t) => {
   await A.keyboard.press("Escape")
   await people.waitFor({ state: "detached" })
   assert(await form.isVisible(), "Escape in the people picker should close only the picker")
+  for (let i = 0; i < 20 && (await focused()) !== "Add people or groups"; i++) await A.waitForTimeout(50)
   assert((await focused()) === "Add people or groups", `closing the people picker should return focus to its button, got ${await focused()}`)
 })

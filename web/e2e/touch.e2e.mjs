@@ -1,9 +1,8 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { run, assert, ADMIN_PW, watchScreen } from "./lib.mjs"
 import { say } from "./fake-model.mjs"
 
 await run(
   "ss-touch",
-  8714,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)
@@ -45,21 +44,7 @@ await run(
     const dialog = P.getByRole("dialog")
     const canvas = dialog.locator("canvas")
     const active = () => P.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.tagName)
-    const changed = async () => {
-      await P.waitForTimeout(1500)
-      return canvas.evaluate((c) => {
-        const now = c.getContext("2d").getImageData(0, 0, c.width, c.height).data
-        const before = window.__shot
-        window.__shot = now
-        if (before?.length !== now.length) return -1
-        let count = 0
-        for (let i = 0; i < now.length; i += 4) if (before[i] !== now[i] || before[i + 1] !== now[i + 1] || before[i + 2] !== now[i + 2]) count++
-        return count
-      })
-    }
-    const settle = async () => {
-      for (let i = 0; i < 10 && (await changed()) > 200; i++);
-    }
+    const { changed, settle } = watchScreen(canvas)
     await P.goto(`${t.BASE}/settings/credentials`)
     await P.getByRole("button", { name: "Capture sign-in" }).tap()
     await dialog.getByRole("button", { name: "Open sign-in browser" }).tap()
@@ -73,11 +58,11 @@ await run(
     assert((await active()) === "Type into the sign-in browser", `"Show keyboard" should put the keyboard in a text field, got ${await active()}`)
     await settle()
     await P.keyboard.type("Ab@1")
-    const typed = await changed()
+    const typed = await changed(1500)
     assert(typed > 1500, `what is typed in the field should reach the remote browser, ${typed} pixels changed`)
     assert((await dialog.getByLabel("Type into the sign-in browser").inputValue()) === "", "the typing field should stay empty")
     await P.keyboard.press("Backspace")
-    const erased = await changed()
+    const erased = await changed(20)
     assert(erased > 20, `Backspace should reach the remote browser, ${erased} pixels changed`)
     await canvas.tap({ position: { x: 150, y: 300 } })
     assert((await active()) === "Type into the sign-in browser", `a tap on the screen should keep the on-screen keyboard open, got ${await active()}`)
@@ -85,7 +70,7 @@ await run(
     await P.keyboard.type("example.com")
     await settle()
     await P.keyboard.press("Enter")
-    const entered = await changed()
+    const entered = await changed(1500)
     assert(entered > 1500, `Return should reach the remote browser, ${entered} pixels changed`)
     await dialog.getByLabel("Site to keep").tap()
     await canvas.tap({ position: { x: 150, y: 300 } })

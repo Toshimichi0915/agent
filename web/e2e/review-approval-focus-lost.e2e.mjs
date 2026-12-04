@@ -3,7 +3,6 @@ import { plan, say } from "./fake-model.mjs"
 
 await run(
   "r6-appr-focus",
-  7704,
   async (t) => {
     const A = await t.page()
     await t.login(A, "admin", ADMIN_PW)

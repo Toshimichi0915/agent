@@ -1,7 +1,7 @@
 import { createServer } from "node:http"
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("integrations", 7491, async (t) => {
+await run("integrations", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const bob = await t.addUser(A, "bob")

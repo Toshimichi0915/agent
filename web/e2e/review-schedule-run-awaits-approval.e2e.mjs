@@ -3,7 +3,7 @@ import { seedSchedule, seedSession } from "./seed.mjs"
 
 const PLAN = "## Summary\nRefresh the report.\n\n## Actions\n1. Rewrite `reports/weekly.md`.\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n"
 
-await run("r14-schappr", 8106, async (t) => {
+await run("r14-schappr", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me

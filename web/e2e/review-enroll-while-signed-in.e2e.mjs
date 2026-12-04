@@ -1,6 +1,6 @@
 import { run, assert, ADMIN_PW } from "./lib.mjs"
 
-await run("rv-enrollsigned", 7529, async (t) => {
+await run("rv-enrollsigned", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const code = (await t.api(A, "POST", "/api/invites", { role: "member", days: 7 })).body.code
