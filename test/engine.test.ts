@@ -22,6 +22,7 @@ test("a question in Plan mode boots a Plan VM, answers once and waits for the ne
   expect(w.vms[0]!.spec).toMatchObject({ kind: "plan", egress: undefined })
   expect(w.vms[0]!.spec.share).toMatch(new RegExp(`${w.teamWs}$`))
   expect(w.llm.calls[0]!.system).toContain("PLAN mode")
+  expect(w.llm.calls[0]!.system).toContain("In EXECUTION mode, changes under /workspace are real and persist")
   expect(toolNames(w.llm.calls[0]!)).toEqual(expect.arrayContaining(["Read", "Bash", "dof_search", "web_fetch", "submit_plan"]))
   expect(toolNames(w.llm.calls[0]!)).not.toContain("Write")
   expect(notificationsOf(w.ctx, w.alice.id).map((n) => n.event_type)).toEqual(["turn_completed"])
