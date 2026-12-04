@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs"
 import { join } from "node:path"
 import type { FileEntry, FileListing } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
+import { SAY, shellsInUse, stopShells } from "../ssh/shells.ts"
 import type { UserRow } from "../db/rows.ts"
 import { ApiError, conflict, invalid, notFound } from "../errors.ts"
 import { childPath, emptyDir, ensureDir, MAX_LISTED, namesIn, O_PATH, openBeneath, openDir, paced, present, removeEntry, storedName, validParts } from "../fs-safe.ts"
@@ -118,6 +119,15 @@ export async function clearCache(ctx: Ctx, actor: UserRow, workspaceId: string):
   if (ctx.db.get("SELECT 1 FROM sessions WHERE workspace_id = ? AND status = 'running'", w.id)) {
     throw conflict("A session is running in this workspace. Wait for it to finish or stop it, then clear the cache.")
   }
+  const connected = shellsInUse(ctx, w.id)
+  if (connected.length) {
+    throw conflict(
+      connected.every((shell) => shell.userId === actor.id)
+        ? "You're connected to this workspace over SSH. Disconnect, then clear the cache."
+        : "Another member is connected to this workspace over SSH. Ask them to disconnect, then clear the cache.",
+    )
+  }
+  stopShells(ctx, (shell) => shell.workspaceId === w.id, SAY.stopped)
   markWorkspaceMutated(ctx, w.id, { evictExecution: true })
   const rootFd = openDir(w.fs_path)
   let cacheFd: number | undefined

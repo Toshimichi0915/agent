@@ -23,6 +23,7 @@ export type {
   NotificationChannelBody,
   ProviderBody,
   ScheduleBody,
+  SshKeyBody,
   TriggerChannelBody,
   WorkspaceBody,
   WorkspacePatchBody,

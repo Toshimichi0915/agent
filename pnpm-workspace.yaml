@@ -6,3 +6,6 @@ allowBuilds:
   esbuild: true
   "@node-rs/argon2": true
   msw: false
+  ssh2: false
+  cpu-features: false
+  node-pty: true

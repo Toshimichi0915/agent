@@ -1,4 +1,5 @@
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs"
+import ipaddr from "ipaddr.js"
 import { z } from "zod"
 import { LLM_EFFORTS } from "../shared/llm.ts"
 import { normalCidr, parseEndpoint, settingIp, zoneName } from "./net/firewall.ts"
@@ -19,6 +20,22 @@ const address = z.string().refine((value) => settingIp(value) !== null, "Write a
 const endpoint = z.string().refine((value) => parseEndpoint(value) !== null, "Write an IP address with an optional port, such as 10.0.0.53:5353 or [fd00::53]:5353.")
 
 const MAX_TIMER_S = 2_147_460
+const LISTEN = /^(\[[0-9a-fA-F:.]+\]|[^\s:[\]]+):\d{1,5}$/
+const listenAddress = (value: string) => LISTEN.test(value) && splitHostPort(value, 0) !== null
+
+export function splitHostPort(value: string, defaultPort: number): { host: string; port: number } | null {
+  const match = /^\[([0-9a-fA-F:.]+)\](?::(\d{1,5}))?$/.exec(value) ?? /^([^\s:[\]]+)(?::(\d{1,5}))?$/.exec(value)
+  if (match) {
+    const port = match[2] === undefined ? defaultPort : Number(match[2])
+    return port <= 65535 ? { host: match[1]!, port } : null
+  }
+  return ipaddr.IPv6.isValid(value) ? { host: value, port: defaultPort } : null
+}
+
+export function isLoopback(host: string): boolean {
+  const bare = host.replace(/^\[|\]$/g, "")
+  return bare === "localhost" || (ipaddr.isValid(bare) && ipaddr.process(bare).range() === "loopback")
+}
 
 export const cidrRule = z.object({
   cidr,
@@ -28,10 +45,31 @@ export const cidrRule = z.object({
 export const configSchema = z.object({
   console: z
     .object({
-      listen: z.string().regex(/^(\[[0-9a-fA-F:.]+\]|[^\s:[\]]+):\d{1,5}$/, "console.listen must look like 127.0.0.1:7443 or [::1]:7443.").default("127.0.0.1:7443"),
+      listen: z.string().refine(listenAddress, "console.listen must look like 127.0.0.1:7443 or [::1]:7443.").default("127.0.0.1:7443"),
       base_url: z.url({ protocol: /^https?$/, error: "console.base_url must start with http:// or https://." }).default("http://localhost:7443"),
       tls: z.object({ cert: z.string(), key: z.string() }).nullable().default(null),
       trust_proxy: z.boolean().default(false),
+    })
+    .prefault({}),
+  ssh: z
+    .object({
+      listen: z
+        .string()
+        .refine(listenAddress, "ssh.listen must look like 127.0.0.1:2222 or [::]:2222, or be null to turn SSH off.")
+        .nullable()
+        .default("127.0.0.1:2222"),
+      public_host: z
+        .string()
+        .refine((value) => (splitHostPort(value, 22)?.port ?? 0) > 0, "ssh.public_host must be a host name or address with an optional port, such as ssh.example.com:2222.")
+        .nullable()
+        .default(null),
+      proxy_protocol: z.boolean().default(false),
+      keepalive_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(30),
+      keepalive_count_max: z.number().int().nonnegative().default(3),
+    })
+    .refine((ssh) => !ssh.proxy_protocol || (ssh.listen !== null && isLoopback(splitHostPort(ssh.listen, 22)?.host ?? "")), {
+      message: "ssh.proxy_protocol only works when ssh.listen is a loopback address such as 127.0.0.1:2222, because only a proxy on this machine may send PROXY headers.",
+      path: ["proxy_protocol"],
     })
     .prefault({}),
   models: z
@@ -59,6 +97,8 @@ export const configSchema = z.object({
       max_inspect: z.number().int().positive().default(2),
       inspect_idle_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
       idle_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(15),
+      max_shell: z.number().int().positive().default(4),
+      shell_idle_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(10),
       boot_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
       image_dir: z.string().default("~/.hortus/images/current"),
     })

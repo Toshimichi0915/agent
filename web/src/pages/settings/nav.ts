@@ -12,6 +12,7 @@ import {
   PlugIcon,
   SettingsIcon,
   ShieldCheckIcon,
+  SquareTerminalIcon,
   TicketIcon,
   ToggleRightIcon,
   TriangleAlertIcon,
@@ -26,6 +27,7 @@ export type NavItem = { id: string; label: string; icon: LucideIcon }
 export const ACCOUNT: NavItem[] = [
   { id: "profile", label: "Profile", icon: UserIcon },
   { id: "security", label: "Security", icon: LockKeyholeIcon },
+  { id: "ssh-keys", label: "SSH keys", icon: KeyRoundIcon },
   { id: "notifications", label: "Notifications", icon: BellIcon },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
 ]
@@ -41,6 +43,7 @@ const WORKSPACE: NavItem[] = [
   { id: "safety", label: "Safety & approvals", icon: ShieldCheckIcon },
   { id: "budgets", label: "Budgets & limits", icon: CircleDollarSignIcon },
   { id: "notifications", label: "Notifications", icon: BellIcon },
+  { id: "ssh", label: "SSH access", icon: SquareTerminalIcon },
   { id: "members", label: "Members", icon: UsersIcon },
   { id: "danger", label: "Delete workspace", icon: TriangleAlertIcon },
 ]

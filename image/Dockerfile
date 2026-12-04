@@ -5,11 +5,12 @@ ARG TARGETARCH
 RUN apt-get update && apt-get install -y --no-install-recommends \
       linux-image-cloud-${TARGETARCH} busybox-static kmod iproute2 util-linux tini ca-certificates \
       bash coreutils findutils grep sed gawk less procps file xz-utils unzip zip bzip2 \
-      git openssh-client curl wget jq ripgrep patch diffutils \
+      git openssh-client openssh-sftp-server rsync curl wget jq ripgrep patch diffutils \
       build-essential pkg-config python3 python3-pip python3-venv \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=node /usr/local/include/node /usr/local/include/node
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
@@ -19,7 +20,9 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/hortus/browsers
 COPY package.json /tmp/host-package.json
 RUN cd /opt/hortus \
-    && npm install --no-save --no-audit --no-fund "playwright-core@$(node -p "require('/tmp/host-package.json').dependencies['playwright-core']")" \
+    && npm_config_nodedir=/usr/local npm install --no-save --no-audit --no-fund \
+         "playwright-core@$(node -p "require('/tmp/host-package.json').dependencies['playwright-core']")" \
+         "node-pty@$(node -p "require('/tmp/host-package.json').dependencies['node-pty']")" \
     && node node_modules/playwright-core/cli.js install --with-deps --no-shell chromium \
     && apt-get install -y --no-install-recommends x11vnc \
     && dpkg --purge --force-depends libllvm19 libz3-4 mesa-libgallium \

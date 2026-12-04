@@ -7,12 +7,13 @@ import { ChannelsManager } from "@/components/channels"
 import { RadioCards } from "@/components/editors"
 import { CredentialsManager, McpManager } from "@/components/resources"
 import { safetyReasonList } from "@/components/sessions"
+import { HomesList, ShellsList } from "@/components/ssh"
 import { Callout, CommitInput, ConfBadge, DOF_KIND_NAME, EmptyState, IntegrityBadge, KindBadge, Mono, NeedsSetup, PageHeader, Pill, RolePill, Row, Rows, ScopeBadge, Section, toastResult } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import { setResourceEnabled, updateWorkspace } from "@/lib/actions"
 import { fullTime, plural, relTime, resetTime, usd } from "@/lib/format"
 import { activeAdmins, isMember, isSysAdmin, isWorkspaceAdmin, ownerLabel, scopeOk, whyIneligible, workspaceMembers } from "@/lib/perms"
-import { useDb, useMe } from "@/lib/store"
+import { confirm, useDb, useMe } from "@/lib/store"
 import type { ResourceKind, Scope, Workspace } from "@/lib/types"
 import { cn } from "cn"
 import { confirmDeleteWorkspace } from "./account"
@@ -348,6 +349,72 @@ function Budgets({ w, admin, sys }: { w: Workspace; admin: boolean; sys: boolean
   )
 }
 
+function SshAccess({ w, admin, sys }: { w: Workspace; admin: boolean; sys: boolean }) {
+  const db = useDb()
+  const me = useMe()
+  const [busy, run] = useBusy()
+  const member = isMember(db, me, w)
+  const connected = db.shells.filter((s) => s.workspaceId === w.id && s.state !== "idle").length
+  const noRanges = w.egressAllowCidrs.length === 0 && !db.admin?.network.egressAllowCidrs.length
+  const setEnabled = (on: boolean) =>
+    run(async () => {
+      const confirmed =
+        on ||
+        (await confirm({
+          title: "Turn off SSH for this workspace?",
+          description: connected
+            ? `${plural(connected, "SSH sandbox is", "SSH sandboxes are")} in use right now. Everyone connected is disconnected immediately, and programs running in their sandboxes are stopped. Home folders are kept.`
+            : "Members can no longer connect with SSH, SFTP or a code editor. Anyone connected is disconnected immediately. Home folders are kept.",
+          confirmText: "Turn off SSH",
+          destructive: true,
+        }))
+      if (confirmed) toastResult(await updateWorkspace(w.id, { sshEnabled: on }), on ? "SSH turned on" : "SSH turned off")
+    })
+  const setInternal = (on: boolean) => run(async () => void toastResult(await updateWorkspace(w.id, { sshAllowInternalEgress: on }), on ? "SSH sandboxes can now reach internal networks" : "SSH sandboxes now reach the public internet only"))
+  return (
+    <>
+      <PageHeader
+        title="SSH access"
+        description="Members can open this workspace in their own terminal, code editor or file-transfer app. Each person gets a private sandbox with the workspace's files, but none of its credentials, connectors or data sources."
+        actions={
+          member ? (
+            <Button asChild variant="outline">
+              <Link to={`/w/${w.id}/ssh`}>How to connect</Link>
+            </Button>
+          ) : undefined
+        }
+      />
+      {!db.ssh && (
+        <div className="mb-5">
+          <Callout tone="amber">SSH is turned off for the whole hortus server, so these settings have no effect until a System Admin turns it on in hortusd.json.</Callout>
+        </div>
+      )}
+      <Section>
+        <Rows>
+          <Row label="Allow SSH & SFTP" htmlFor="ssh-on" description={admin ? "Turning this off disconnects everyone immediately." : ADMIN_ONLY}>
+            <Switch id="ssh-on" checked={w.sshEnabled} disabled={!admin || busy} onCheckedChange={(v) => void setEnabled(v)} />
+          </Row>
+          <Row
+            label="Reach internal networks over SSH"
+            htmlFor="ssh-internal"
+            description={`${sys ? "" : `${SYS_ONLY} `}When off, SSH sandboxes reach the public internet only. When on, they can also reach the internal networks this workspace is allowed to reach, such as a private Git server. Nothing typed over SSH gets automatic safety checks, so leave this off unless it's needed.${sys && noRanges ? " No internal networks are allowed for this workspace yet, so this has no effect for now." : ""}`}
+          >
+            <Switch id="ssh-internal" checked={w.sshAllowInternalEgress} disabled={!sys || busy} onCheckedChange={(v) => void setInternal(v)} />
+          </Row>
+        </Rows>
+      </Section>
+      <Section title="SSH sandboxes" description={admin || sys ? `Everyone's SSH sandboxes on this workspace. Each stops by itself ${plural(db.limits.sshIdleMin, "minute")} after its last connection closes.` : "Your SSH sandbox on this workspace. Workspace Admins can see everyone's."}>
+        <ShellsList workspaceId={w.id} emptyText="No SSH sandboxes are running on this workspace." />
+      </Section>
+      {member && (
+        <Section title="Home folders" description={`${admin ? "Each member's" : "Your"} private home folder (~) on this workspace. It counts toward the disk quota. Resetting deletes it, for example to free up space or start over.`}>
+          <HomesList w={w} />
+        </Section>
+      )}
+    </>
+  )
+}
+
 function Members({ w, sys }: { w: Workspace; sys: boolean }) {
   const db = useDb()
   const me = useMe()
@@ -455,6 +522,8 @@ export function WorkspaceSection({ workspace: w, section }: { workspace: Workspa
             )}
           </>
         )
+      case "ssh":
+        return <SshAccess w={w} admin={admin} sys={sys} />
       case "members":
         return <Members w={w} sys={sys} />
       case "danger":
@@ -467,7 +536,7 @@ export function WorkspaceSection({ workspace: w, section }: { workspace: Workspa
     <>
       {!isMember(db, me, w) && (
         <div className="mb-5">
-          <Callout title="You're viewing this workspace as a System Admin">You aren't a member, so you can't change its workspace-level settings. You can set its quota, daily ceiling and network rules in Admin → Workspaces, and delete it.</Callout>
+          <Callout title="You're viewing this workspace as a System Admin">You aren't a member, so you can't change its workspace-level settings. You can set its quota, daily ceiling and network rules in Admin → Workspaces, let its SSH sandboxes reach internal networks under SSH access, and delete it.</Callout>
         </div>
       )}
       {body}

@@ -62,6 +62,15 @@ execution)
   mkdir -p /run/hortus-secrets
   mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000 tmpfs /run/hortus-secrets
   ;;
+shell)
+  mount -t virtiofs hortusfs /mnt/staging || fail "mounting the workspace failed"
+  mount --bind /mnt/staging/workspace /workspace || fail "mounting /workspace failed"
+  mount --bind /mnt/staging/cache /cache || fail "mounting /cache failed"
+  uploads
+  umount -l /mnt/staging
+  mount -t virtiofs hortushome /home/agent || fail "mounting the home folder failed"
+  network
+  ;;
 inspect)
   mount -t virtiofs -o ro hortusfs /workspace || fail "mounting the workspace failed"
   ;;
@@ -81,6 +90,7 @@ for port in /sys/class/virtio-ports/*; do
 done
 exec 3<>/dev/virtio-ports/hortus.exec || fail "opening the host channel failed"
 if [ "$kind" = login ]; then exec 4<>/dev/virtio-ports/hortus.vnc || fail "opening the screen channel failed"; fi
+if [ "$kind" = shell ]; then exec 4<>/dev/virtio-ports/hortus.ssh || fail "opening the SSH channel failed"; fi
 
 cd /workspace 2>/dev/null || cd /home/agent
 exec env -i \

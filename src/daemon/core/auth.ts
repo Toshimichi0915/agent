@@ -4,7 +4,7 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simp
 import ipaddr from "ipaddr.js"
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { RateLimiterMemory } from "rate-limiter-flexible"
-import type { Role } from "../../shared/model.ts"
+import { FRESH_SIGN_IN_MIN, type Role } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso, randomToken, sha256hex } from "../crypto.ts"
 import type { UserRow } from "../db/rows.ts"
@@ -16,7 +16,7 @@ export const MIN_PASSWORD_LENGTH = 12
 export const IDLE_MS = 30 * 24 * 3600 * 1000
 const CEREMONY_MS = 5 * 60 * 1000
 const RENEW_MS = 60_000
-const FRESH_SIGN_IN_MS = 10 * 60 * 1000
+const FRESH_SIGN_IN_MS = FRESH_SIGN_IN_MIN * 60 * 1000
 const WINDOW_S = 15 * 60
 
 type Ceremony = { purpose: "enroll" | "add" | "login"; challenge: string; userId: string | null; username?: string; expires: number }
@@ -275,12 +275,12 @@ export function passkeyRegistrationOptions(ctx: Ctx, user: UserRow, sessionHash:
   return registrationOptions(ctx, "add", signedInUser(ctx, user, sessionHash, true))
 }
 
-function signedInUser(ctx: Ctx, user: UserRow, sessionHash: string, fresh: boolean): UserRow {
+export function signedInUser(ctx: Ctx, user: UserRow, sessionHash: string, fresh: boolean, staleMessage = "To change how you sign in, sign out and sign in again first."): UserRow {
   const live = ctx.db.get<UserRow>("SELECT * FROM users WHERE id = ?", user.id)
   const session = ctx.db.get<{ created: string }>("SELECT created FROM console_sessions WHERE hash = ? AND user_id = ?", sessionHash, user.id)
   if (!live || live.disabled || !session) throw new ApiError(401, "unauthorized", "Your session ended. Sign in and try again.")
   if (fresh && Date.now() - Date.parse(session.created) > FRESH_SIGN_IN_MS) {
-    throw new ApiError(403, "reauth_required", "To change how you sign in, sign out and sign in again first.")
+    throw new ApiError(403, "reauth_required", staleMessage)
   }
   return live
 }

@@ -38,6 +38,7 @@ import type {
   Role,
   ScheduleBody,
   Scope,
+  SshKeyBody,
   TriggerChannelBody,
   WorkspaceBody,
   WorkspacePatchBody,
@@ -213,3 +214,8 @@ export const loginVmTicket = (id: ID) => field(api<{ ticket: string }>("POST", `
 export const previewLoginVm = (id: ID, targetDomains: string[]) => api<LoginVmPreview>("POST", `/api/login-vms/${id}/preview`, { targetDomains })
 export const saveLoginVm = (id: ID, body: LoginVmSaveBody) => call<{ credentialId: ID }>("POST", `/api/login-vms/${id}/save`, body)
 export const closeLoginVm = (id: ID) => call("DELETE", `/api/login-vms/${id}`)
+
+export const addSshKey = (body: SshKeyBody) => call("POST", "/api/me/ssh-keys", body)
+export const deleteSshKey = (id: ID) => call("DELETE", `/api/ssh-keys/${id}`)
+export const stopShell = (workspaceId: ID, userId: ID) => call("DELETE", `/api/workspaces/${workspaceId}/shells/${userId}`)
+export const resetShellHome = (workspaceId: ID, userId: ID, disconnect: boolean) => call("POST", `/api/workspaces/${workspaceId}/shell/home/reset${disconnect ? "?disconnect=true" : ""}`, { userId })

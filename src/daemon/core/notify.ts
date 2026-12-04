@@ -28,14 +28,14 @@ function recipients(ctx: Ctx, type: EventType, w: WorkspaceRow, session: Session
 const consoleBase = (ctx: Ctx) => ctx.config.console.base_url.replace(/\/$/, "")
 export const sessionUrl = (ctx: Ctx, workspaceId: string, sessionId: string) => `${consoleBase(ctx)}/w/${workspaceId}/s/${sessionId}`
 
-export function emit(ctx: Ctx, type: EventType, target: { workspaceId: string; sessionId?: string }): void {
+export function emit(ctx: Ctx, type: EventType, target: { workspaceId: string; sessionId?: string; alsoUserIds?: string[] }): void {
   ctx.db.tx(() => {
     const w = ctx.db.get<WorkspaceRow>("SELECT * FROM workspaces WHERE id = ?", target.workspaceId)
     if (!w) return
     const session = target.sessionId ? ctx.db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", target.sessionId) : undefined
     const active = new Set(activeMemberIds(ctx, w))
     const url = session ? sessionUrl(ctx, w.id, session.id) : `${consoleBase(ctx)}/settings/workspace/${w.id}/general`
-    const delivered = [...new Set(recipients(ctx, type, w, session))].filter((userId) => active.has(userId))
+    const delivered = [...new Set([...recipients(ctx, type, w, session), ...(target.alsoUserIds ?? [])])].filter((userId) => active.has(userId))
     ctx.db.after(() => void dispatchExternal(ctx, w.id, delivered, { event_type: type, workspace_name: w.name, session_title: session?.title ?? null, console_url: url }))
     for (const userId of delivered) {
       ctx.db.run(

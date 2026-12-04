@@ -429,7 +429,7 @@ export function DialogForm<T>({
   canSubmit?: boolean
   errorTitle?: string
   destructive?: boolean
-  save: () => Promise<Result<T>> | null
+  save: () => Promise<Result<T> | null> | null
   onSaved: (value: T) => void
   onCancel: () => void
   children: React.ReactNode

@@ -8,6 +8,7 @@ import { openJson } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
 import type { SessionVm } from "../runtime.ts"
+import { hasShell } from "../ssh/shells.ts"
 import type { Vm } from "../vm/vm.ts"
 import { hideSecretsOf } from "./scrub.ts"
 
@@ -40,7 +41,7 @@ export async function acquireVm(ctx: Ctx, session: SessionRow, w: WorkspaceRow):
   const { runtime } = ctx
   const gen = runtime.mutationGen.get(w.id) ?? 0
   const current = runtime.sessionVms.get(session.id)
-  if (current?.vm && current.kind === session.mode && (session.mode === "execution" || current.bootGen === gen)) return current as ReadyVm
+  if (current?.vm && current.kind === session.mode && (session.mode === "execution" || (current.bootGen === gen && !hasShell(ctx, w.id)))) return current as ReadyVm
   if (current?.exited) runtime.sessionVms.delete(session.id)
   else if (current) evictSession(ctx, session.id, { closeMcp: false })
   if (!freeSlot(ctx)) return null

@@ -17,6 +17,8 @@ import { startEngine } from "./engine/run.ts"
 import { createApp } from "./http/app.ts"
 import { serveVnc } from "./http/vnc.ts"
 import { expandHome, resolvePaths } from "./paths.ts"
+import { reachableOnlyHere, startSsh } from "./ssh/server.ts"
+import { sweepShellHomes } from "./ssh/shells.ts"
 import { hostProblems, reapOrphans } from "./vm/vm.ts"
 
 const HARD_BLOCK_REFRESH_MS = 60_000
@@ -36,6 +38,7 @@ const homeLock = await claimHome(paths)
 const ctx = createContext()
 reapOrphans(ctx.paths)
 void sweepTrash(ctx).catch((error: Error) => console.error(`hortusd: could not finish removing deleted workspaces: ${error.message}`))
+void sweepShellHomes(ctx).catch((error: Error) => console.error(`hortusd: could not finish removing old SSH home folders: ${error.message}`))
 recoverSessions(ctx)
 revalidate(ctx)
 await refreshHardBlocked(ctx)
@@ -72,14 +75,22 @@ const server = createAdaptorServer(
 )
 serveVnc(ctx, server as Server)
 const cli = serveCli(ctx)
+const ssh = await startSsh(ctx)
+if (ssh && reachableOnlyHere(ctx)) {
+  console.warn(
+    `hortusd: SSH listens on ${ctx.config.ssh.listen}, which only this machine can reach, but the Console is at ${ctx.config.console.base_url}. ` +
+      "Set ssh.listen to an address others can reach, or set ssh.public_host to the address of the proxy that forwards SSH here.",
+  )
+}
 server.listen(port, hostname, () => {
-  console.log(`hortusd listening on ${tls ? "https" : "http"}://${listen} (Console: ${ctx.config.console.base_url})`)
+  console.log(`hortusd listening on ${tls ? "https" : "http"}://${listen} (Console: ${ctx.config.console.base_url}${ssh ? `, SSH: ${ctx.config.ssh.listen}` : ""})`)
   process.off("uncaughtException", refuseToStart)
   process.on("uncaughtException", (error) => console.error("hortusd: uncaught exception", error))
   process.on("unhandledRejection", (reason) => console.error("hortusd: unhandled rejection", reason))
 })
 
 function shutdown() {
+  ssh?.close()
   ctx.runtime.closeStreams(() => true)
   ctx.runtime.destroyAllVms()
   reapOrphans(ctx.paths)

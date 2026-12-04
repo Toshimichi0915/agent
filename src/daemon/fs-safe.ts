@@ -1,4 +1,5 @@
 import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, rmdirSync, unlinkSync } from "node:fs"
+import { basename, dirname } from "node:path"
 
 export const O_PATH = 0o10000000
 export const MAX_LISTED = 5000
@@ -250,7 +251,13 @@ export function openBeneath(root: string, parts: string[], flags: number): numbe
 }
 
 export function* emptyTree(root: string): Generator<void> {
-  const fd = openDir(root)
+  const parent = openSync(dirname(root), constants.O_RDONLY | constants.O_DIRECTORY)
+  let fd: number
+  try {
+    fd = openChildDir(parent, basename(root))
+  } finally {
+    closeSync(parent)
+  }
   try {
     yield* emptyDir(fd)
   } finally {

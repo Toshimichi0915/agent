@@ -7,6 +7,7 @@ import { newId, nowIso } from "../crypto.ts"
 import type { UserRow } from "../db/rows.ts"
 import { conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { now, paced, removeTree } from "../fs-safe.ts"
+import { removeHomes, SAY, stopShells } from "../ssh/shells.ts"
 import { getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, requireActive, requireSysAdmin } from "./acl.ts"
 
 export const CACHE_DIRS = ["xdg", "cargo", "gomod", "npm", "pip"]
@@ -82,10 +83,12 @@ export type WorkspacePatch = {
   quotaMb?: number
   maxDailyUsd?: number
   egressAllowCidrs?: CidrRule[]
+  sshEnabled?: boolean
+  sshAllowInternalEgress?: boolean
 }
 
-const ADMIN_FIELDS = ["name", "alwaysEnableSafetyChecks", "approvalPolicy", "dailyUsd", "defaultSessionUsd", "defaultMaxTurns"] as const
-const SYSADMIN_FIELDS = ["quotaMb", "maxDailyUsd", "egressAllowCidrs"] as const
+const ADMIN_FIELDS = ["name", "alwaysEnableSafetyChecks", "approvalPolicy", "dailyUsd", "defaultSessionUsd", "defaultMaxTurns", "sshEnabled"] as const
+const SYSADMIN_FIELDS = ["quotaMb", "maxDailyUsd", "egressAllowCidrs", "sshAllowInternalEgress"] as const
 
 export const NOT_A_CIDR = (text: string) => `"${text}" is not a CIDR range. Write it in full, like 10.0.0.0/8 or 203.0.113.7/32.`
 
@@ -125,10 +128,12 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
     const quota = patch.quotaMb === undefined ? w.quota_mb : patch.quotaMb
     if (!(Number.isInteger(quota) && quota > 0)) throw invalid("The disk quota must be a whole number of MB greater than zero.")
     const egress = patch.egressAllowCidrs === undefined ? w.egress_allow_cidrs : JSON.stringify(normalizeCidrs(patch.egressAllowCidrs))
+    const sshEnabled = patch.sshEnabled === undefined ? w.ssh_enabled : patch.sshEnabled ? 1 : 0
+    const sshInternal = patch.sshAllowInternalEgress === undefined ? w.ssh_allow_internal_egress : patch.sshAllowInternalEgress ? 1 : 0
 
     ctx.db.run(
       `UPDATE workspaces SET name = ?, always_enable_safety_checks = ?, approval_policy = ?, max_daily_usd = ?, daily_usd = ?, default_session_usd = ?,
-         default_max_turns = ?, quota_mb = ?, egress_allow_cidrs = ? WHERE id = ?`,
+         default_max_turns = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ? WHERE id = ?`,
       patch.name === undefined ? w.name : workspaceName(ctx, patch.name, { kind: w.owner_kind, id: w.owner_id }, w.id),
       (patch.alwaysEnableSafetyChecks ?? !!w.always_enable_safety_checks) ? 1 : 0,
       patch.approvalPolicy ?? w.approval_policy,
@@ -138,9 +143,12 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
       maxTurns,
       quota,
       egress,
+      sshEnabled,
+      sshInternal,
       id,
     )
-    if (egress !== w.egress_allow_cidrs) ctx.db.after(() => ctx.runtime.connections.reevaluate())
+    if (egress !== w.egress_allow_cidrs || sshInternal !== w.ssh_allow_internal_egress) ctx.db.after(() => ctx.runtime.connections.reevaluate())
+    if (!sshEnabled && w.ssh_enabled) ctx.db.after(() => stopShells(ctx, (shell) => shell.workspaceId === id, SAY.sshOff))
   })
 }
 
@@ -165,6 +173,7 @@ export async function deleteWorkspace(ctx: Ctx, actor: UserRow, id: string): Pro
     for (const sessionId of sessionIds) runtime.killSession(sessionId)
     runtime.destroyInspectVm(id)
     runtime.destroyLoginVms((vm) => vm.workspaceId === id)
+    stopShells(ctx, (shell) => shell.workspaceId === id, SAY.workspaceDeleted)
     db.tx(() => {
       db.run("DELETE FROM workspaces WHERE id = ?", id)
       db.run("DELETE FROM workspace_resources WHERE workspace_id = ? OR (resource_kind = 'dof' AND resource_id = ?)", id, dof?.id ?? "")
@@ -175,7 +184,7 @@ export async function deleteWorkspace(ctx: Ctx, actor: UserRow, id: string): Pro
     if (existsSync(w.fs_path)) renameSync(w.fs_path, trash)
     if (dof) now(removeTree(join(ctx.paths.dofBlobs, dof.id)))
     for (const sessionId of sessionIds) now(removeTree(join(ctx.paths.sessionBlobs, sessionId)))
-    await paced(removeTree(trash))
+    await Promise.all([paced(removeTree(trash)), removeHomes(ctx, id)])
     runtime.mutationGen.delete(id)
     void runtime.dispatchers.get(`workspace:${id}`)?.destroy()
     runtime.dispatchers.delete(`workspace:${id}`)

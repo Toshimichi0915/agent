@@ -16,6 +16,23 @@ CREATE TABLE passkeys (
   created TEXT NOT NULL,
   last_use TEXT
 );
+CREATE TABLE user_ssh_keys (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(trim(name, char(9, 10, 13, 32))) > 0),
+  public_key TEXT NOT NULL,
+  fingerprint TEXT NOT NULL UNIQUE, -- SHA-256 ('SHA256:...')
+  created TEXT NOT NULL,
+  last_use TEXT
+);
+CREATE INDEX user_ssh_keys_user ON user_ssh_keys(user_id);
+CREATE TABLE ssh_host_keys (
+  algorithm TEXT PRIMARY KEY CHECK (algorithm IN ('ssh-ed25519')),
+  encrypted_private_key BLOB NOT NULL,
+  public_key TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  created TEXT NOT NULL
+);
 CREATE TABLE enroll_codes (
   code_hash TEXT PRIMARY KEY,       -- SHA-256 hex (never store plaintext)
   role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('system_admin', 'member')),
@@ -93,6 +110,8 @@ CREATE TABLE workspaces (
   default_max_turns INTEGER,               -- Optional Workspace Admin per-session default
   config_invalid INTEGER NOT NULL DEFAULT 0,
   config_invalid_reason TEXT,
+  ssh_enabled INTEGER NOT NULL DEFAULT 1 CHECK (ssh_enabled IN (0, 1)),
+  ssh_allow_internal_egress INTEGER NOT NULL DEFAULT 0 CHECK (ssh_allow_internal_egress IN (0, 1)), -- System Admin only
   created TEXT NOT NULL,
   CHECK (daily_usd > 0 AND daily_usd <= max_daily_usd),
   CHECK (default_session_usd IS NULL OR (default_session_usd > 0 AND default_session_usd <= daily_usd)),

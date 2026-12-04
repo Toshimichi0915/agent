@@ -1,4 +1,5 @@
 import type { Ctx } from "../context.ts"
+import { removeHomes, SAY, stopShells } from "../ssh/shells.ts"
 import { activeGroupAdminIds } from "./acl.ts"
 import { enforceLoginVms } from "./loginvm.ts"
 import { emit } from "./notify.ts"
@@ -51,6 +52,7 @@ export function onUserDisabled(ctx: Ctx, userId: string): void {
     ctx.db.after(() => {
       ctx.runtime.closeStreams((s) => s.userId === userId)
       ctx.runtime.destroyLoginVms((vm) => vm.startedByUserId === userId)
+      stopShells(ctx, (shell) => shell.userId === userId, SAY.disabled)
     })
     const personal = ctx.db.all<{ id: string }>(
       `SELECT s.id FROM sessions s JOIN workspaces w ON w.id = s.workspace_id
@@ -68,6 +70,10 @@ export function onGroupMemberRemoved(ctx: Ctx, groupId: string, userId: string):
   ctx.db.tx(() => {
     const workspaceIds = groupWorkspaceIds(ctx, groupId)
     ctx.db.run("DELETE FROM notifications WHERE user_id = ? AND workspace_id IN (SELECT value FROM json_each(?))", userId, JSON.stringify(workspaceIds))
+    ctx.db.after(() => {
+      stopShells(ctx, (shell) => shell.userId === userId && workspaceIds.includes(shell.workspaceId), SAY.removed)
+      for (const workspaceId of workspaceIds) void removeHomes(ctx, workspaceId, userId)
+    })
     revokeActor(ctx, userId, workspaceIds, "access_revoked")
     revalidate(ctx)
     enforceGroupAdmins(ctx, groupId)

@@ -45,6 +45,8 @@ export type Workspace = {
   defaultMaxTurns: number | null
   configInvalid: boolean
   configInvalidReason: string | null
+  sshEnabled: boolean
+  sshAllowInternalEgress: boolean
   created: string
   spentTodayUsd: number
   enabledDofIds: ID[]
@@ -121,7 +123,7 @@ export type Notification = {
 export type FileEntry = { name: string; type: "file" | "dir" | "symlink" | "other"; size: number; modified: string; hasGit: boolean }
 export type FileListing = { path: string; hasGit: boolean; entries: FileEntry[]; truncated: boolean }
 export type GitResult = { output: string; exitCode: number | null; truncated: boolean }
-export type DiskUsage = { workspace: number; cache: number; uploads: number; quotaBytes: number }
+export type DiskUsage = { workspace: number; cache: number; uploads: number; shell: number; shellHomes: { userId: ID; bytes: number }[]; quotaBytes: number }
 
 export type Upload = {
   id: ID
@@ -164,6 +166,7 @@ export type Limits = {
   defaultMaxTurns: number
   defaultQuotaMb: number
   maxUploadMb: number
+  sshIdleMin: number
 }
 
 export type DofKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
@@ -349,6 +352,14 @@ export type Schedule = {
 
 export type SessionDetail = { session: Session; events: SessionEvent[]; hasMore: boolean; accesses: SessionAccess[]; approvals: Approval[] }
 
+export const MAX_SSH_KEYS = 25
+export const FRESH_SIGN_IN_MIN = 10
+
+export type SshKey = { id: ID; userId: ID; name: string; type: string; fingerprint: string; created: string; lastUse: string | null }
+export type SshServer = { host: string; port: number; hostKeyFingerprint: string | null }
+export type ShellConnection = { id: number; keyName: string; address: string; since: string }
+export type ShellSandbox = { workspaceId: ID; userId: ID; state: "starting" | "connected" | "idle"; keyIds: ID[]; connections: ShellConnection[]; stopsAt: string | null }
+
 export type LoginVm = { id: ID; targetScope: Scope; targetCredentialId: ID | null; workspaceId: ID | null; expiresAt: string }
 export type LoginVmPreview = { domains: StorageDomain[]; captured: StorageDomain[] }
 
@@ -373,6 +384,9 @@ export type Snapshot = {
   approvals: Approval[]
   schedules: Schedule[]
   loginVms: LoginVm[]
+  sshKeys: SshKey[]
+  ssh: SshServer | null
+  shells: ShellSandbox[]
   limits: Limits
   serverBlock: "paused" | "global_daily_usd" | null
   admin: AdminSettings | null

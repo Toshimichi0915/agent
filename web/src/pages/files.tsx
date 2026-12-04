@@ -69,20 +69,21 @@ const BUCKETS = [
   { key: "workspace", label: "Project files", hint: "Everything in this workspace", color: "bg-sky-600 dark:bg-sky-500" },
   { key: "cache", label: "Caches", hint: "Downloaded packages and build output", color: "bg-violet-600 dark:bg-violet-500" },
   { key: "uploads", label: "Uploads", hint: "Files people attached", color: "bg-emerald-600 dark:bg-emerald-500" },
+  { key: "shell", label: "SSH home folders", hint: "Members' private home folders (~)", color: "bg-amber-600 dark:bg-amber-500" },
 ] as const
 
 function DiskMeter({ workspace: w }: { workspace: Workspace }) {
   const { data: usage, failure } = useRemote<DiskUsage>(`/api/workspaces/${w.id}/usage`)
   const [busy, run] = useBusy()
   const [error, setError] = React.useState<string | null>(null)
-  const used = usage ? usage.workspace + usage.cache + usage.uploads : 0
+  const used = usage ? usage.workspace + usage.cache + usage.uploads + usage.shell : 0
   const percent = usage ? Math.floor((used / usage.quotaBytes) * 100) : 0
   const level = percent >= 100 ? "over" : percent >= 85 ? "warn" : "ok"
 
   const clear = async () => {
     const confirmed = await confirm({
       title: "Clear caches?",
-      description: `${usage ? `Frees ${bytes(usage.cache)} of` : "Deletes the"} package and build caches (npm, pip, cargo, Go modules). Idle sessions on this workspace restart on their next turn, and the first build afterwards is slower. Your files are not touched.`,
+      description: `${usage ? `Frees ${bytes(usage.cache)} of` : "Deletes the"} package and build caches (npm, pip, cargo, Go modules). Idle sessions and SSH sandboxes on this workspace restart the next time they are used, and the first build afterwards is slower. Your files are not touched.`,
       confirmText: "Clear caches",
     })
     if (!confirmed) return
@@ -123,13 +124,13 @@ function DiskMeter({ workspace: w }: { workspace: Workspace }) {
           <div
             className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
             role="img"
-            aria-label={`Disk usage ${percent}% of quota: ${BUCKETS.map((b) => `${b.label.toLowerCase()} ${bytes(usage[b.key])}`).join(", ")}`}
+            aria-label={`Disk usage ${percent}% of quota: ${BUCKETS.map((b) => `${b.label} ${bytes(usage[b.key])}`).join(", ")}`}
           >
             {BUCKETS.map((b) => (
               <span key={b.key} className={cn("h-full border-r border-background last:border-r-0", b.color)} style={{ width: `${Math.min(100, (usage[b.key] / usage.quotaBytes) * 100)}%` }} />
             ))}
           </div>
-          <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-[0.8125rem] sm:grid-cols-3">
+          <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-[0.8125rem] sm:grid-cols-2">
             {BUCKETS.map((b) => (
               <div key={b.key} className="flex flex-wrap items-center gap-x-2">
                 <span className={cn("size-2.5 shrink-0 rounded-sm", b.color)} aria-hidden />
@@ -150,7 +151,11 @@ function DiskMeter({ workspace: w }: { workspace: Workspace }) {
       <div role="status">
         {level !== "ok" && (
           <p className="mt-3 text-[0.8125rem] text-amber-800 dark:text-amber-300">
-            {level === "over" ? "This workspace is over its quota. New turns are refused until you free up space." : "This workspace is at 85% or more of its quota. Sessions fail when it fills up."} Delete files or uploads, or clear caches.
+            {level === "over" ? "This workspace is over its quota. New turns and SSH connections are refused until you free up space." : "This workspace is at 85% or more of its quota. Sessions fail when it fills up."} Delete files or uploads, clear caches, or reset{" "}
+            <Link to={`/settings/workspace/${w.id}/ssh`} className="underline underline-offset-2">
+              SSH home folders
+            </Link>
+            .
           </p>
         )}
       </div>

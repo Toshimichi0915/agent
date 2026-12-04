@@ -8,9 +8,11 @@ The package has three programs:
 | ------------- | -------------- | ------------------------------------------------------------------------------------------------ |
 | `hortusd`     | the host       | The daemon: HTTP API and web Console, agent engine, VM manager, user-space network stack, SQLite |
 | `hortus`      | the host       | Admin CLI. It talks to the local `hortusd` over a Unix socket                                    |
-| `hortus-exec` | inside each VM | Guest agent that serves file, shell, browser and git tools to the daemon                         |
+| `hortus-exec` | inside each VM | Guest agent that serves file, shell, browser and git tools to the daemon, and SSH channels in a member's SSH sandbox |
 
 The web Console (`web/`, React + shadcn) is where users sign in, manage workspaces, chat with the agent, approve plans and schedules, and set up credentials and connectors.
+
+Members can also open a workspace in their own terminal, code editor or file-transfer app over SSH and SFTP. `hortusd` runs its own SSH server: the user name is the workspace ID and people sign in with the SSH keys they add in the Console. Each person gets a private **SSH sandbox** per workspace, a microVM with the workspace folder at `/workspace`, a home folder of their own that is kept between connections, and none of the workspace's credentials, connectors or data sources.
 
 Design choices, deviations from the spec and known limits are recorded in [DECISIONS.md](DECISIONS.md).
 
@@ -37,20 +39,20 @@ pnpm install
 pnpm build:web
 
 # 2. Build the guest VM image (kernel, initramfs, root filesystem)
-node src/cli/main.ts image build
+pnpm hortus image build        # same as: node src/cli/main.ts image build
 
 # 3. Start the daemon (keep it running)
 pnpm start                      # same as: node src/daemon/main.ts
 
 # 4. In another terminal: create the first System Admin and store the API key
-node src/cli/main.ts init
-node src/cli/main.ts provider set anthropic
+pnpm hortus init
+pnpm hortus provider set anthropic
 
 # 5. Open the Console and sign in
 xdg-open http://localhost:7443
 ```
 
-To use the `hortusd` and `hortus` commands by name, link the package globally with `pnpm link --global`. The examples below use `hortus` for `node src/cli/main.ts`.
+`pnpm hortus <command>` runs the admin CLI from the repository. To use the `hortusd` and `hortus` commands by name anywhere, link the package globally with `pnpm link --global`. The examples below use `hortus`.
 
 On first start, `hortusd` creates its home directory (`~/.hortus` by default) with a default `hortusd.json`, an encryption master key and the database.
 
@@ -65,6 +67,7 @@ On first start, `hortusd` creates its home directory (`~/.hortus` by default) wi
 | `hortus user reset-password <username>`                                     | Issue a temporary password (shown once) and sign the user out everywhere.                                                   |
 | `hortus provider set <name> [--api <format>] [--base-url <url>]`            | Store an encrypted API key for an LLM provider (`anthropic`, `openai_responses`, `openai_chat`) or `search:brave`. Reads `HORTUS_PROVIDER_KEY` if it is set. |
 | `hortus cred import-storage-state <file> --user <u> --domains <list> (--name <n> \| --credential <id>)` | Import a Playwright `storageState` JSON as a user's personal browser sign-in. Only data for the listed domains is kept.      |
+| `hortus ssh fingerprint`                                                    | Print the SSH server's host key fingerprint, so you can tell people what their SSH client should show on first connect.   |
 | `hortus image build`                                                        | Rebuild the VM image. New VMs use it immediately, and running VMs keep the image they started with.                         |
 | `hortus pause` / `hortus resume`                                            | Emergency stop for all LLM spending. Running turns halt at their next step, and nothing new starts until you resume.        |
 
@@ -86,7 +89,8 @@ Settings live in `~/.hortus/hortusd.json`. The file is created with every defaul
 | `console`      | `listen` (`127.0.0.1:7443`), `base_url` (`http://localhost:7443`), `tls` (`{ cert, key }` or `null`), `trust_proxy` (`false`)                                                                                 |
 | `models`       | `agent` (`claude-opus-5-5`, effort `high`), `classifier_stage1` and `pi_detector` (`claude-haiku-5-5`), `classifier_stage2` (`claude-sonnet-5-5`). A model missing from the built-in price table needs `usd_per_mtok: { input, output }`. |
 | `search`       | `provider` (`brave`), `endpoint`, `max_results` (`10`)                                                                                                                                                         |
-| `vm`           | `cpus` (`2`), `mem_mb` (`4096`), `scratch_mb` (`8192`), `max_concurrent` (`8`), `max_login` (`2`), `max_inspect` (`2`), `idle_timeout_min` (`15`), `boot_timeout_s` (`60`), `image_dir` (`~/.hortus/images/current`) |
+| `ssh`          | `listen` (`127.0.0.1:2222`, `null` turns SSH off), `public_host` (host and optional port shown in the Console, default: the Console's host and the listen port), `proxy_protocol` (`false`; only with a loopback `listen`), `keepalive_interval_s` (`30`), `keepalive_count_max` (`3`) |
+| `vm`           | `cpus` (`2`), `mem_mb` (`4096`), `scratch_mb` (`8192`), `max_concurrent` (`8`), `max_login` (`2`), `max_inspect` (`2`), `max_shell` (`4`), `idle_timeout_min` (`15`), `shell_idle_timeout_min` (`10`), `boot_timeout_s` (`60`), `image_dir` (`~/.hortus/images/current`) |
 | `workspaces`   | `root_dir` (`~/.hortus/workspaces`), `default_quota_mb` (`10240`), `min_free_disk_mb` (`4096`), `max_upload_mb` (`50`)                                                                                         |
 | `network`      | `dns_resolvers` (`1.1.1.1`, `8.8.8.8`), `internal_dns_zones`, `egress_deny_cidrs`, `egress_allow_cidrs`. Write addresses and ranges in full, such as `10.0.0.0/8`.                                              |
 | `integrations` | `sync_interval_s` (`300`), `poll_interval_s` (`15`), `backfill_days` (`30`)                                                                                                                                    |
@@ -94,6 +98,8 @@ Settings live in `~/.hortus/hortusd.json`. The file is created with every defaul
 | `limits`       | `global_daily_usd` (`100`), `default_workspace_daily_usd` (`20`), `default_session_usd` (`5`), `default_max_turns` (`50`), plan/execution timeouts, `min_schedule_interval_min`, `inactive_session_close_days`, `max_personal_workspaces_per_user` |
 
 Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or with `~/`. The full schema is in [`src/daemon/config.ts`](src/daemon/config.ts).
+
+**SSH beyond localhost:** set `ssh.listen` to an address other machines can reach, such as `0.0.0.0:2222`, or keep it on loopback behind a TCP proxy that sends PROXY headers and set `proxy_protocol: true`. Set `ssh.public_host` when people connect through a different name or port than the Console's. `hortusd` warns at startup when SSH listens only on loopback while the Console is served to other machines.
 
 **Serving beyond localhost:** set `console.listen` and `console.base_url` to the public address. Then either give `console.tls` a certificate and key, or put a reverse proxy in front and set `trust_proxy: true`. `base_url` must match the address users' browsers use: the CSRF check compares `Origin`/`Host` against it, and passkeys are bound to its host name. Passkeys don't work when `base_url` is an IP address.
 
@@ -111,11 +117,11 @@ Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or w
 ```
 ~/.hortus/
 ├── hortusd.json      configuration
-├── db.sqlite         database (schema version 11; other versions are refused, never migrated)
+├── db.sqlite         database (schema version 12; other versions are refused, never migrated)
 ├── master.key        encryption key for stored secrets: back it up, without it they can't be read
 ├── PAUSED            present while `hortus pause` is in effect
 ├── images/current    symlink to the active VM image build
-├── workspaces/       workspace folders
+├── workspaces/       workspace folders; .shell_homes/<workspace>/<user> holds SSH home folders
 ├── dof_blobs/, session_blobs/
 └── run/              CLI socket and per-VM runtime files
 ```
@@ -149,6 +155,7 @@ src/
 │   ├── http/        Hono app (REST + SSE), VNC proxy
 │   ├── llm/         provider layer (Anthropic, OpenAI Responses, OpenAI Chat Completions)
 │   ├── net/         user-space TCP/IP stack, DNS proxy, egress firewall
+│   ├── ssh/         SSH server, SSH keys, SSH sandboxes and the channel protocol to them
 │   ├── vm/          QEMU microVM lifecycle, image build, guest channel
 │   └── db/          schema.sql and data access
 ├── exec/            hortus-exec (guest agent)

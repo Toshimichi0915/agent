@@ -1,7 +1,7 @@
 import { ACCOUNT, ADMIN, MINE, workspaceNav } from "@/pages/settings/nav"
 import * as React from "react"
 import { Link, Outlet, useLocation, useMatch, useNavigate } from "react-router"
-import { CalendarClockIcon, CheckIcon, ChevronsUpDownIcon, FolderIcon, InboxIcon, KeyboardIcon, LayoutDashboardIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, SquarePenIcon, SettingsIcon, ShieldIcon, SunIcon, TriangleAlertIcon, UserIcon, UsersIcon } from "lucide-react"
+import { CalendarClockIcon, CheckIcon, ChevronsUpDownIcon, FolderIcon, InboxIcon, KeyboardIcon, LayoutDashboardIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, SquarePenIcon, SquareTerminalIcon, SettingsIcon, ShieldIcon, SunIcon, TriangleAlertIcon, UserIcon, UsersIcon } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -354,6 +354,16 @@ function AppSidebar({ current }: { current: Workspace | undefined }) {
               )}
               {current && (
                 <SidebarMenuItem>
+                  <SidebarMenuButton asChild tooltip="SSH & SFTP" isActive={location.pathname === `${overview}/ssh`}>
+                    <Link to={`${overview}/ssh`}>
+                      <SquareTerminalIcon />
+                      <span>SSH & SFTP</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
+              {current && (
+                <SidebarMenuItem>
                   <SidebarMenuButton asChild tooltip="Schedules" isActive={location.pathname === `${overview}/schedules`}>
                     <Link to={`${overview}/schedules`}>
                       <CalendarClockIcon />
@@ -457,6 +467,11 @@ function CommandPalette({ current }: { current: Workspace | undefined }) {
             {current && (
               <CommandItem value={`browse files ${current.name}`} onSelect={() => go(`/w/${current.id}/files`)}>
                 <FolderIcon /> Browse files <span className="text-muted-foreground">· {current.name}</span>
+              </CommandItem>
+            )}
+            {current && (
+              <CommandItem value={`connect ssh sftp terminal code editor ${current.name}`} onSelect={() => go(`/w/${current.id}/ssh`)}>
+                <SquareTerminalIcon /> Connect with SSH or SFTP <span className="text-muted-foreground">· {current.name}</span>
               </CommandItem>
             )}
           </CommandGroup>

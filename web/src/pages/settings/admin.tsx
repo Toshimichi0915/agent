@@ -1,9 +1,10 @@
 import * as React from "react"
 import { Link } from "react-router"
 import { cn } from "cn"
-import { PencilIcon, PlusIcon, RotateCwIcon, SettingsIcon, SlidersHorizontalIcon, TicketIcon, Trash2Icon, UserIcon, UsersIcon } from "lucide-react"
+import { KeyRoundIcon, PencilIcon, PlusIcon, RotateCwIcon, SettingsIcon, SlidersHorizontalIcon, SquareTerminalIcon, TicketIcon, Trash2Icon, UserIcon, UsersIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
@@ -12,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { CidrEditor, DialogForm, FieldBlock, FormDialog, RadioCards, useEdit, type Pending } from "@/components/editors"
 import { CredentialsManager, McpManager } from "@/components/resources"
 import { BlockedNotice } from "@/components/sessions"
+import { ShellsList, SshKeysList } from "@/components/ssh"
 import { BlockedDialog, Callout, CommitInput, CopyField, EmptyState, NOT_BLOCKED, PageHeader, Pill, PLATFORM_NAME, PLATFORMS, RevealDialog, Row, RowButton, RowMenu, Rows, Section, toastResult, UnavailableMenuItem, type Reveal } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import {
@@ -90,6 +92,7 @@ function Users() {
   const db = useDb()
   const me = useMe()
   const ext = useEdit<User>()
+  const keysOf = useEdit<User>()
   const [reveal, setReveal] = React.useState<Reveal>(null)
   const [, run] = useBusy()
 
@@ -105,6 +108,7 @@ function Users() {
             <p>They are signed out everywhere and can't sign in again until re-enabled.</p>
             <ul className="list-disc space-y-0.5 pl-5">
               <li>Sessions they are driving are aborted or handed back as “waiting”.</li>
+              <li>Their SSH connections are closed and their SSH keys stop working.</li>
               {personal > 0 && <li>Sessions in their {plural(personal, "personal workspace")} are aborted.</li>}
               <li>Their pending approvals are voided. Their data is kept.</li>
               {onlyAdmin && <li>{onlyAdmin}</li>}
@@ -170,6 +174,7 @@ function Users() {
             {db.users.map((u) => {
               const groups = db.groups.filter((g) => g.members.some((m) => m.userId === u.id))
               const ids = PLATFORMS.filter((p) => u.externalIds[p])
+              const sshKeys = db.sshKeys.filter((k) => k.userId === u.id).length
               const admin = u.role === "system_admin"
               const self = u.id === me.id
               return (
@@ -187,11 +192,17 @@ function Users() {
                     </p>
                   </TableCell>
                   <TableCell className="hidden text-[0.8125rem] whitespace-normal md:table-cell">{groups.length ? groups.map((g) => `${g.name}${g.members.find((m) => m.userId === u.id)?.isAdmin ? " (admin)" : ""}`).join(", ") : <span className="text-muted-foreground">—</span>}</TableCell>
-                  <TableCell className="hidden text-[0.8125rem] lg:table-cell">{[u.hasPassword && "Password", u.passkeyCount ? plural(u.passkeyCount, "passkey") : ""].filter(Boolean).join(" + ") || "None"}</TableCell>
+                  <TableCell className="hidden text-[0.8125rem] lg:table-cell">
+                    {[u.hasPassword && "Password", u.passkeyCount ? plural(u.passkeyCount, "passkey") : ""].filter(Boolean).join(" + ") || "None"}
+                    {sshKeys > 0 && <span className="block text-xs text-muted-foreground">{plural(sshKeys, "SSH key")}</span>}
+                  </TableCell>
                   <TableCell>
                     <RowMenu label={`Actions for ${u.username}`}>
                       <DropdownMenuItem onSelect={() => ext.open(u)}>
                         <PencilIcon /> Linked chat accounts
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => keysOf.open(u)}>
+                        <KeyRoundIcon /> SSH keys
                       </DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => void (admin ? demote(u) : promote(u))}>
                         <UserIcon /> {admin ? "Remove System Admin role" : "Make System Admin"}
@@ -225,6 +236,15 @@ function Users() {
       <FormDialog className="sm:max-w-md" {...ext.dialog}>
         {ext.item && <ExternalIdsForm user={ext.item} onDone={ext.close} />}
       </FormDialog>
+      <Dialog {...keysOf.dialog}>
+        <DialogContent className="max-h-[92svh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>SSH keys of {keysOf.item?.username}</DialogTitle>
+            <DialogDescription>Delete a key if it may be lost or stolen. Every SSH connection that signed in with it is closed immediately. Only {keysOf.item?.username} can add keys.</DialogDescription>
+          </DialogHeader>
+          {keysOf.item && <SshKeysList userId={keysOf.item.id} asAdmin />}
+        </DialogContent>
+      </Dialog>
       <RevealDialog data={reveal} onClose={() => setReveal(null)} />
     </>
   )
@@ -442,7 +462,7 @@ function Groups() {
       const ws = workspacesOf(g).map((w) => w.name)
       const okd = await confirm({
         title: `Remove ${userName(db, uid)} from ${g.name}?`,
-        description: `${ws.length ? `They lose access to ${ws.join(", ")} immediately. Sessions they are driving there are aborted or handed back, and their pending approvals are voided.` : "They lose access granted through this group."} ${onlyAdminNote(db, uid, [g])}`,
+        description: `${ws.length ? `They lose access to ${ws.join(", ")} immediately. Sessions they are driving there are aborted or handed back, their pending approvals are voided, their SSH connections there are closed and their SSH home folders on those workspaces are deleted.` : "They lose access granted through this group."} ${onlyAdminNote(db, uid, [g])}`,
         confirmText: "Remove member",
         destructive: true,
       })
@@ -647,7 +667,7 @@ function AdminWorkspaces() {
     <>
       <PageHeader
         title="Workspaces"
-        description="Every workspace on this instance. You can create and delete them and set their quota, daily ceiling and network rules; workspace-level settings belong to each workspace's admins."
+        description="Every workspace on this instance. You can create and delete them and set their quota, daily ceiling, network and SSH rules; workspace-level settings belong to each workspace's admins."
         actions={
           <Button onClick={() => setOpen(true)}>
             <PlusIcon /> New workspace
@@ -679,6 +699,7 @@ function AdminWorkspaces() {
                       </Link>
                       {w.configInvalid && <Pill tone="amber">Needs setup</Pill>}
                       {w.egressAllowCidrs.length > 0 && <Pill>Internal network</Pill>}
+                      {!w.sshEnabled ? <Pill>SSH off</Pill> : w.sshAllowInternalEgress && <Pill>SSH reaches internal network</Pill>}
                     </div>
                     <p className="truncate text-xs text-muted-foreground">{w.ownerKind === "group" ? `Group · ${ownerLabel(db, w)}` : `Personal · ${ownerLabel(db, w)}`}</p>
                   </TableCell>
@@ -690,6 +711,11 @@ function AdminWorkspaces() {
                     <RowMenu label={`Actions for ${w.name}`}>
                       <DropdownMenuItem onSelect={() => limits.open(w)}>
                         <SlidersHorizontalIcon /> Quota, ceiling & network
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <Link to={`/settings/workspace/${w.id}/ssh`}>
+                          <SquareTerminalIcon /> SSH access
+                        </Link>
                       </DropdownMenuItem>
                       <DropdownMenuItem asChild>
                         <Link to={`/settings/workspace/${w.id}/general`}>
@@ -708,6 +734,9 @@ function AdminWorkspaces() {
           </Table>
         </div>
       )}
+      <Section className="mt-8" title="SSH sandboxes" description={`Private sandboxes of people working on a workspace through SSH, SFTP or a code editor. Each stops by itself ${plural(db.limits.sshIdleMin, "minute")} after its last connection closes.`}>
+        <ShellsList />
+      </Section>
       <FormDialog {...limits.dialog}>{limits.item && <WorkspaceLimitsForm workspace={limits.item} onDone={limits.close} />}</FormDialog>
       <FormDialog className="sm:max-w-md" open={open} onOpenChange={setOpen}>
         <WorkspaceForm onDone={() => setOpen(false)} />

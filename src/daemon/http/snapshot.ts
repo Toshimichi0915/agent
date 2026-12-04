@@ -11,6 +11,7 @@ import type {
   Platform,
   Scope,
   Snapshot,
+  SshKey,
   Upload,
   User,
   Workspace,
@@ -22,7 +23,9 @@ import type { UploadRow } from "../core/uploads.ts"
 import { spendBlocked, spentToday } from "../core/usage.ts"
 import { openJson } from "../crypto.ts"
 import { json } from "../db/index.ts"
-import type { ApprovalRow, CredentialRow, McpServerRow, ScheduleRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import type { ApprovalRow, CredentialRow, McpServerRow, ScheduleRow, SessionRow, SshKeyRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import { sshServerView } from "../ssh/server.ts"
+import { shellViews } from "../ssh/shells.ts"
 import { listProviders, modelsView } from "../llm/index.ts"
 import { scheduleView } from "../engine/schedules.ts"
 import { approvalView, sessionView } from "../engine/views.ts"
@@ -100,6 +103,8 @@ function workspaceView(ctx: Ctx, w: WorkspaceRow): Workspace {
     defaultMaxTurns: w.default_max_turns,
     configInvalid: !!w.config_invalid,
     configInvalidReason: w.config_invalid_reason,
+    sshEnabled: !!w.ssh_enabled,
+    sshAllowInternalEgress: !!w.ssh_allow_internal_egress,
     created: w.created,
     spentTodayUsd: spentToday(ctx, `workspace:${w.id}`),
     enabledDofIds: enabled("dof"),
@@ -278,6 +283,11 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
     loginVms: [...ctx.runtime.loginVms.values()]
       .filter((vm) => vm.startedByUserId === me.id)
       .map((vm) => ({ id: vm.id, targetScope: vm.targetScope, targetCredentialId: vm.targetCredentialId, workspaceId: vm.workspaceId, expiresAt: new Date(vm.expiresAt).toISOString() })),
+    sshKeys: ctx.db
+      .all<SshKeyRow>(isSysAdmin(me) ? "SELECT * FROM user_ssh_keys ORDER BY created" : "SELECT * FROM user_ssh_keys WHERE user_id = ? ORDER BY created", ...(isSysAdmin(me) ? [] : [me.id]))
+      .map((k): SshKey => ({ id: k.id, userId: k.user_id, name: k.name, type: k.public_key.split(" ")[0]!, fingerprint: k.fingerprint, created: k.created, lastUse: k.last_use })),
+    ssh: sshServerView(ctx),
+    shells: shellViews(ctx, me),
     limits: {
       maxPersonalWorkspacesPerUser: ctx.config.limits.max_personal_workspaces_per_user,
       defaultWorkspaceDailyUsd: ctx.config.limits.default_workspace_daily_usd,
@@ -285,6 +295,7 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
       defaultMaxTurns: ctx.config.limits.default_max_turns,
       defaultQuotaMb: ctx.config.workspaces.default_quota_mb,
       maxUploadMb: ctx.config.workspaces.max_upload_mb,
+      sshIdleMin: ctx.config.vm.shell_idle_timeout_min,
     },
     uploads: ctx.db
       .all<UploadRow>("SELECT * FROM workspace_uploads ORDER BY created DESC")

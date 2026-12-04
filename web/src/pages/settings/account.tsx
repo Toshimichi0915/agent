@@ -7,6 +7,7 @@ import { DialogForm, FieldBlock, FormDialog, RadioCards, useEdit } from "@/compo
 import { useLogout } from "@/components/layout/app-shell"
 import { ChannelsManager } from "@/components/channels"
 import { CredentialsManager, McpManager } from "@/components/resources"
+import { SshKeysList } from "@/components/ssh"
 import { Callout, EmptyState, IconBtn, PageHeader, Pill, Row, RolePill, Rows, Section, toastResult, PLATFORM_NAME } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import { addPasskey, deleteWorkspace, removePasskey, removePassword, renamePasskey, revokeConsoleSession, revokeOtherConsoleSessions, setPassword } from "@/lib/actions"
@@ -14,6 +15,7 @@ import { fullTime, mb, relTime } from "@/lib/format"
 import { isSysAdmin, isWorkspaceAdmin, myWorkspaces, ownerLabel, personalWorkspaceLimit, personalWorkspaces } from "@/lib/perms"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { useTheme } from "@/lib/theme"
+import { FRESH_SIGN_IN_MIN } from "@shared/model"
 import { toast } from "@/lib/toast"
 import type { Passkey, Platform, Scope, Workspace } from "@/lib/types"
 import { openNewWorkspace } from "@/lib/ui"
@@ -280,6 +282,25 @@ function Security() {
   )
 }
 
+function SshKeys() {
+  const db = useDb()
+  const me = useMe()
+  return (
+    <>
+      <PageHeader title="SSH keys" description="Public keys you use to connect to your workspaces with SSH, SFTP or a code editor. Each workspace shows the exact command on its SSH & SFTP page." />
+      {!db.ssh && (
+        <div className="mb-5">
+          <Callout tone="amber">SSH is turned off on this hortus server, so these keys can't be used right now.</Callout>
+        </div>
+      )}
+      <Section>
+        <SshKeysList userId={me.id} />
+      </Section>
+      <p className="text-xs text-muted-foreground">Deleting a key immediately closes every SSH connection that signed in with it. Adding a key needs a sign-in from the last {FRESH_SIGN_IN_MIN} minutes.</p>
+    </>
+  )
+}
+
 function Appearance() {
   const { theme, setTheme } = useTheme()
   return (
@@ -308,7 +329,7 @@ export async function confirmDeleteWorkspace(w: Workspace): Promise<boolean> {
     title: `Delete workspace “${w.name}”?`,
     description: (
       <>
-        <p>All files, uploads, session history, logs and settings of this workspace are permanently deleted. Active sessions are aborted immediately.</p>
+        <p>All files, uploads, members' SSH home folders, session history, logs and settings of this workspace are permanently deleted. Active sessions are aborted and SSH connections closed immediately.</p>
         <p>This cannot be undone.</p>
       </>
     ),
@@ -384,6 +405,8 @@ export function AccountSection({ section }: { section: string }) {
       return <Profile />
     case "security":
       return <Security />
+    case "ssh-keys":
+      return <SshKeys />
     case "appearance":
       return <Appearance />
     case "notifications":

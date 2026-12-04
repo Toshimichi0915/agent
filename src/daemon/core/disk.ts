@@ -8,6 +8,7 @@ import { hostDiskLow } from "../vm/vm.ts"
 import { getWorkspace } from "./acl.ts"
 import { emit } from "./notify.ts"
 import { failSession, NON_TERMINAL_SQL } from "./sessions.ts"
+import { homeUsage, SAY, stopShells } from "../ssh/shells.ts"
 
 const MB = 1024 * 1024
 const USAGE_MAX_AGE_MS = 5000
@@ -21,17 +22,20 @@ export async function measureTree(root: string): Promise<number> {
 export function workspaceUsage(ctx: Ctx, w: WorkspaceRow, maxAgeMs = USAGE_MAX_AGE_MS): Promise<DiskUsage> {
   const cached = ctx.runtime.usage.get(w.id)
   if (cached && Date.now() - cached.at < maxAgeMs) return cached.value
-  const value = Promise.all(["workspace", "cache", "uploads"].map((bucket) => measureTree(join(w.fs_path, bucket)))).then(([workspace, cache, uploads]) => ({
+  const buckets = Promise.all(["workspace", "cache", "uploads"].map((bucket) => measureTree(join(w.fs_path, bucket))))
+  const value = Promise.all([buckets, homeUsage(ctx, w.id, measureTree)]).then(([[workspace, cache, uploads], shellHomes]) => ({
     workspace: workspace!,
     cache: cache!,
     uploads: uploads!,
+    shell: Object.values(shellHomes).reduce((sum, bytes) => sum + bytes, 0),
+    shellHomes,
   }))
   ctx.runtime.usage.set(w.id, { at: Date.now(), value })
   value.catch(() => ctx.runtime.usage.get(w.id)?.value === value && ctx.runtime.usage.delete(w.id))
   return value
 }
 
-export const totalBytes = (usage: DiskUsage) => usage.workspace + usage.cache + usage.uploads
+export const totalBytes = (usage: DiskUsage) => usage.workspace + usage.cache + usage.uploads + usage.shell
 export const quotaBytes = (w: WorkspaceRow) => w.quota_mb * MB
 
 export const hostDiskError = () => new ApiError(507, "host_disk_low", "The server is low on disk space. Ask a System Admin to free some up.")
@@ -48,18 +52,21 @@ export async function admitWorkspaceVm(ctx: Ctx, w: WorkspaceRow): Promise<void>
 
 export async function enforceDisk(ctx: Ctx): Promise<void> {
   const live = ctx.db.all<SessionRow>(`SELECT * FROM sessions WHERE ${NON_TERMINAL_SQL}`).filter((session) => ctx.runtime.sessionVms.has(session.id))
-  for (const workspaceId of new Set(live.map((session) => session.workspace_id))) {
+  const shellWorkspaces = [...ctx.runtime.shells.values()].map((shell) => shell.workspaceId)
+  for (const workspaceId of new Set([...live.map((session) => session.workspace_id), ...shellWorkspaces])) {
     try {
       const w = getWorkspace(ctx, workspaceId)
       if (!w) continue
       const low = hostDiskLow(ctx)
       const over = !low && totalBytes(await workspaceUsage(ctx, w, 0)) >= quotaBytes(w)
       if (!low && !over) continue
+      const stopped = stopShells(ctx, (shell) => shell.workspaceId === workspaceId, low ? SAY.hostDiskLow : SAY.overQuota)
       ctx.db.tx(() => {
         for (const session of live.filter((s) => s.workspace_id === workspaceId)) {
           if (!failSession(ctx, session.id, low ? "host_disk_low" : "quota_exceeded")) continue
           emit(ctx, low ? "session_failed" : "quota_exceeded", { workspaceId, sessionId: session.id })
         }
+        if (over && stopped.length) emit(ctx, "quota_exceeded", { workspaceId, alsoUserIds: stopped.map((shell) => shell.userId) })
       })
     } catch (error) {
       console.error(`hortusd: disk check of workspace ${workspaceId} failed`, error)

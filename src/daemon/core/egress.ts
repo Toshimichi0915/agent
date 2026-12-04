@@ -3,7 +3,7 @@ import { lookup } from "node:dns/promises"
 import type { Agent } from "undici"
 import type { NetworkInput } from "../../shared/api.ts"
 import type { CidrRule } from "../../shared/model.ts"
-import { saveConfig } from "../config.ts"
+import { saveConfig, splitHostPort } from "../config.ts"
 import type { Ctx } from "../context.ts"
 import { json } from "../db/index.ts"
 import type { UserRow } from "../db/rows.ts"
@@ -13,11 +13,15 @@ import { createDispatcher, type Egress } from "../net/http.ts"
 import { getWorkspace, requireSysAdmin } from "./acl.ts"
 import { normalizeCidrs, NOT_A_CIDR } from "./workspaces.ts"
 
-export type EgressTarget = { allow: "none" } | { allow: "global" } | { allow: "workspace"; workspaceId: string }
+export type EgressTarget = { allow: "none" } | { allow: "global" } | { allow: "workspace" | "shell"; workspaceId: string }
 
 export function egressFor(ctx: Ctx, target: EgressTarget): Egress {
-  const scope = (): EgressScope =>
-    target.allow === "workspace" ? { allow: "workspace", rules: json<CidrRule[]>(getWorkspace(ctx, target.workspaceId)?.egress_allow_cidrs ?? "[]") } : target
+  const scope = (): EgressScope => {
+    if (target.allow === "none" || target.allow === "global") return target
+    const w = getWorkspace(ctx, target.workspaceId)
+    if (target.allow === "shell" && !w?.ssh_allow_internal_egress) return { allow: "none" }
+    return { allow: "workspace", rules: json<CidrRule[]>(w?.egress_allow_cidrs ?? "[]") }
+  }
   return { policy: () => buildPolicy(ctx.config.network, ctx.runtime.hardBlocked, scope()), connections: ctx.runtime.connections, ...ctx.runtime.egressOverrides }
 }
 
@@ -30,9 +34,9 @@ export function dispatcherFor(ctx: Ctx, target: EgressTarget): Agent {
 
 export async function refreshHardBlocked(ctx: Ctx): Promise<void> {
   const blocked = localAddresses()
-  const host = new URL(ctx.config.console.base_url).hostname.replace(/^\[|\]$/g, "")
+  const hosts = [new URL(ctx.config.console.base_url).hostname, ...(ctx.config.ssh.public_host ? [splitHostPort(ctx.config.ssh.public_host, 22)!.host] : [])]
   try {
-    for (const { address } of await lookup(host, { all: true })) blocked.add(canonical(address)!.toString())
+    for (const host of hosts) for (const { address } of await lookup(host.replace(/^\[|\]$/g, ""), { all: true })) blocked.add(canonical(address)!.toString())
   } catch {
     for (const address of ctx.runtime.hardBlocked) blocked.add(address)
   }

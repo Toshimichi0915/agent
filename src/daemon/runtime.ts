@@ -2,6 +2,7 @@ import type { Agent } from "undici"
 import type { Mode, Scope } from "../shared/model.ts"
 import type { DnsTransport } from "./net/dns.ts"
 import { Connections } from "./net/http.ts"
+import type { Shell } from "./ssh/shells.ts"
 import type { Vm } from "./vm/vm.ts"
 
 export type SessionVm = { destroy(): void; bootGen?: number; kind?: Mode; vm?: Vm; exited?: boolean; lastUsed?: number; secrets?: string }
@@ -10,7 +11,7 @@ export type SessionMcp = { close(): void; servers?: Map<string, McpBinding> }
 export type Turn = { abort: AbortController; again: boolean; done?: Promise<void> }
 export type Scrubber = { add(label: string, values: string[]): void; scrub<T>(value: T): T }
 export type InspectSlot = { vm: Promise<Vm>; booted: Vm | null; lastUsed: number; busy: number; timer: NodeJS.Timeout | null }
-export type DiskUsage = { workspace: number; cache: number; uploads: number }
+export type DiskUsage = { workspace: number; cache: number; uploads: number; shell: number; shellHomes: Record<string, number> }
 
 export type LoginVm = {
   id: string
@@ -59,6 +60,8 @@ export class Runtime {
   readonly loginBoots = new Map<string, string>()
   readonly streams = new Set<Stream>()
   readonly deletingWorkspaces = new Set<string>()
+  readonly shells = new Map<string, Shell>()
+  shellSlots = 0
 
   evictSessionVm(sessionId: string): void {
     const vm = this.sessionVms.get(sessionId)

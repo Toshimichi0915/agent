@@ -47,11 +47,12 @@ export async function hortusd(HOME, config = {}) {
     })
   for (let attempt = 1; ; attempt++) {
     const port = await freePort()
+    const SSH_PORT = await freePort()
     const BASE = `http://localhost:${port}`
-    writeFileSync(`${HOME}/hortusd.json`, JSON.stringify({ ...config, console: { listen: `127.0.0.1:${port}`, base_url: BASE } }))
+    writeFileSync(`${HOME}/hortusd.json`, JSON.stringify({ ...config, console: { listen: `127.0.0.1:${port}`, base_url: BASE }, ssh: { listen: `127.0.0.1:${SSH_PORT}`, ...config.ssh } }))
     try {
       await start()
-      return { BASE, env, start, stop, log: () => log }
+      return { BASE, SSH_PORT, env, start, stop, log: () => log }
     } catch (e) {
       if (attempt === 3 || !e.message.includes("EADDRINUSE")) throw e
     }
@@ -97,11 +98,12 @@ export async function setup(name, { model = false, vm = false, config = {} } = {
   await cli("/init", { username: "admin", password: ADMIN_PW })
   if (fake) await setProvider(fake.url)
   const browser = await launching
-  const { BASE } = daemon
+  const { BASE, SSH_PORT } = daemon
   const errors = []
   const pages = []
   const ctx = {
     BASE,
+    SSH_PORT,
     HOME,
     errors,
     model: fake,

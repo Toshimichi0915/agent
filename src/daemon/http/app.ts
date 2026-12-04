@@ -14,7 +14,7 @@ import type { z } from "zod"
 import * as schema from "../../shared/api.ts"
 import type { ApiErrorBody, DiskUsage, Platform, ResourceKind } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
-import { accessibleWorkspace } from "../core/acl.ts"
+import { accessibleWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
 import * as auth from "../core/auth.ts"
 import * as channels from "../core/channels.ts"
 import * as dofs from "../core/dofs.ts"
@@ -40,6 +40,8 @@ import { sessionDetail } from "../engine/views.ts"
 import { ApiError, forbidden, invalid, notFound, unauthorized } from "../errors.ts"
 import * as llm from "../llm/index.ts"
 import type { Stream } from "../runtime.ts"
+import { addSshKey, removeSshKey } from "../ssh/keys.ts"
+import { resetShellHome, stopShellFromConsole } from "../ssh/shells.ts"
 import { buildSnapshot } from "./snapshot.ts"
 
 type Env = { Variables: { user: UserRow; sessionHash: string } }
@@ -294,6 +296,8 @@ export function createApp(ctx: Ctx, webDist?: string) {
   })
   app.patch("/api/me/passkeys/:id", body(schema.renamePasskeyBody), (c) => (auth.renamePasskey(ctx, c.var.user, c.req.param("id"), c.req.valid("json").device), c.json({ ok: true })))
   app.delete("/api/me/passkeys/:id", (c) => (auth.removePasskey(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/me/ssh-keys", body(schema.sshKeyBody), (c) => c.json({ id: addSshKey(ctx, c.var.user, c.var.sessionHash, c.req.valid("json")) }))
+  app.delete("/api/ssh-keys/:id", (c) => (removeSshKey(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.delete("/api/me/console-sessions/:id", (c) => {
     auth.revokeConsoleSession(ctx, c.var.user, c.req.param("id"))
     return c.json({ ok: true })
@@ -360,7 +364,15 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.post("/api/workspaces/:id/cache/clear", async (c) => (await files.clearCache(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.get("/api/workspaces/:id/usage", async (c) => {
     const w = accessibleWorkspace(ctx, c.var.user, c.req.param("id"))
-    return c.json<DiskUsage>({ ...(await workspaceUsage(ctx, w)), quotaBytes: w.quota_mb * 1024 * 1024 })
+    const { shellHomes, ...usage } = await workspaceUsage(ctx, w)
+    const admin = isWorkspaceAdmin(ctx, c.var.user.id, w)
+    const homes = Object.entries(shellHomes).filter(([userId]) => admin || userId === c.var.user.id)
+    return c.json<DiskUsage>({ ...usage, shellHomes: homes.map(([userId, bytes]) => ({ userId, bytes })), quotaBytes: w.quota_mb * 1024 * 1024 })
+  })
+  app.delete("/api/workspaces/:id/shells/:userId", (c) => (stopShellFromConsole(ctx, c.var.user, c.req.param("id"), c.req.param("userId")), c.json({ ok: true })))
+  app.post("/api/workspaces/:id/shell/home/reset", body(schema.resetShellHomeBody), async (c) => {
+    await resetShellHome(ctx, c.var.user, c.req.param("id"), { userId: c.req.valid("json").userId, disconnect: c.req.query("disconnect") === "true" })
+    return c.json({ ok: true })
   })
   for (const kind of ["status", "diff"] as const) {
     app.get(`/api/workspaces/:id/git/${kind}`, async (c) => c.json(await gitInspect(ctx, c.var.user, c.req.param("id"), c.req.query("repo") ?? ".", kind)))

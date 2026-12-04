@@ -27,6 +27,8 @@ export type WorkspaceRow = {
   default_max_turns: number | null
   config_invalid: number
   config_invalid_reason: string | null
+  ssh_enabled: number
+  ssh_allow_internal_egress: number
   created: string
 }
 
@@ -129,3 +131,5 @@ export type ScheduleRow = {
   last_skip_reason: string | null
 }
 
+
+export type SshKeyRow = { id: string; user_id: string; name: string; public_key: string; fingerprint: string; created: string; last_use: string | null }

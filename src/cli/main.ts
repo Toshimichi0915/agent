@@ -137,6 +137,16 @@ program
   })
 
 program
+  .command("ssh")
+  .description("workspace SSH access")
+  .command("fingerprint")
+  .description("print the SSH host key fingerprint, so people can check it the first time they connect")
+  .action(async () => {
+    const { fingerprint } = await call<{ fingerprint: string }>("/ssh/fingerprint", {})
+    console.log(`ED25519 ${fingerprint}`)
+  })
+
+program
   .command("pause")
   .description("stop all LLM spending: running turns halt at the next step and nothing new starts")
   .action(async () => {

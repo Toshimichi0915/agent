@@ -16,6 +16,7 @@ import type { CredentialRow, UserRow } from "./db/rows.ts"
 import { ApiError, conflict, notFound } from "./errors.ts"
 import type { Paths } from "./paths.ts"
 import { setProvider } from "./llm/index.ts"
+import { hostKeyFingerprint } from "./ssh/keys.ts"
 
 const initBody = z.object({ username: z.string(), password: z.string() })
 const namedProviderBody = providerBody.extend({ name: z.string(), apiKey: z.string().trim().min(1, "The API key can't be empty.").max(4096) })
@@ -76,6 +77,11 @@ export function createCliApp(ctx: Ctx) {
     const input = createCredentialBody.parse({ ...rest, storageState, scope: `user:${user.id}`, kind: "storage_state", confidentiality: "PRIVATE", acl: [{ kind: "user", id: user.id }] })
     return c.json({ id: createCredential(ctx, user, input) })
   })
+  app.post("/ssh/fingerprint", (c) => {
+    const fingerprint = ctx.config.ssh.listen ? hostKeyFingerprint(ctx) : null
+    if (!fingerprint) throw conflict("SSH is turned off on this server. Set ssh.listen in hortusd.json and restart hortusd to turn it on.")
+    return c.json({ fingerprint })
+  })
   app.post("/paused", async (c) => {
     setPaused(ctx, "operator", pausedBody.parse(await c.req.json()).paused)
     return c.json({ ok: true })
@@ -86,7 +92,7 @@ export function createCliApp(ctx: Ctx) {
 const MAX_SOCKET_PATH = 107
 
 export function assertSocketPath(paths: Paths): void {
-  const longest = Math.max(...[paths.cliSock, join(paths.vmRun, newId("vm"), "fs.sock")].map((path) => Buffer.byteLength(path)))
+  const longest = Math.max(...[paths.cliSock, join(paths.vmRun, newId("vm"), "home.sock")].map((path) => Buffer.byteLength(path)))
   if (longest > MAX_SOCKET_PATH) throw new Error(`${paths.home} is too long a path for hortus. Choose a shorter HORTUS_HOME.`)
 }
 

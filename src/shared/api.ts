@@ -45,7 +45,11 @@ export const workspacePatchBody = z.object({
   quotaMb: z.number().optional(),
   maxDailyUsd: z.number().optional(),
   egressAllowCidrs: cidrRules.optional(),
+  sshEnabled: z.boolean().optional(),
+  sshAllowInternalEgress: z.boolean().optional(),
 })
+export const sshKeyBody = z.object({ name: z.string().max(200).default(""), publicKey: z.string().max(16384) })
+export const resetShellHomeBody = z.object({ userId: z.string().optional() })
 export const networkBody = z.object({
   dnsResolvers: z.array(z.string()).max(8),
   internalDnsZones: z.array(z.object({ zone: z.string(), resolver: z.string() })).max(64),
@@ -226,6 +230,7 @@ export type LoginBody = z.input<typeof loginBody>
 export type EnrollBody = z.input<typeof enrollBody>
 export type WorkspaceBody = z.input<typeof workspaceBody>
 export type WorkspacePatchBody = z.input<typeof workspacePatchBody>
+export type SshKeyBody = z.input<typeof sshKeyBody>
 export type CredentialBody = z.input<typeof credentialBody>
 export type CreateCredentialBody = z.input<typeof createCredentialBody>
 export type McpServerBody = z.input<typeof mcpServerBody>

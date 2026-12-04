@@ -13,16 +13,23 @@ import { expandHome, type Paths } from "../paths.ts"
 import { ExecChannel } from "./channel.ts"
 import { imageProblem } from "./image.ts"
 
-export type VmKind = "plan" | "execution" | "inspect" | "login"
-export type VmSpec = { kind: VmKind; share?: string; egress?: Egress }
+export type VmKind = "plan" | "execution" | "inspect" | "login" | "shell"
+export type VmSpec = { kind: VmKind; share?: string; home?: string; egress?: Egress }
 export type VmHost = { config: Config; paths: Paths; workspacesRoot(): string }
 
 const MACHINES: Partial<Record<NodeJS.Architecture, { binary: string; machine: string; console: string }>> = {
   x64: { binary: "qemu-system-x86_64", machine: "microvm,rtc=on", console: "ttyS0" },
   arm64: { binary: "qemu-system-aarch64", machine: "virt", console: "ttyAMA0" },
 }
-const SHARE_FLAGS: Record<VmKind, string[] | null> = { plan: ["--readonly", "--cache=auto"], execution: ["--cache=auto"], inspect: ["--readonly", "--cache=never"], login: null }
-const HAS_NETWORK: Record<VmKind, boolean> = { plan: false, execution: true, inspect: false, login: true }
+const SHARE_FLAGS: Record<VmKind, string[] | null> = {
+  plan: ["--readonly", "--cache=auto"],
+  execution: ["--cache=auto"],
+  inspect: ["--readonly", "--cache=never"],
+  login: null,
+  shell: ["--cache=auto"],
+}
+const HAS_NETWORK: Record<VmKind, boolean> = { plan: false, execution: true, inspect: false, login: true, shell: true }
+const SIDE_PORT: Partial<Record<VmKind, string>> = { login: "hortus.vnc", shell: "hortus.ssh" }
 const CONSOLE_TAIL_BYTES = 16 * 1024
 
 const MIN_VIRTIOFSD = [1, 12]
@@ -62,6 +69,7 @@ export class Vm {
   readonly kind: VmKind
   readonly exec: ExecChannel
   readonly vnc: Duplex | null
+  readonly ssh: Duplex | null
   readonly exited: Promise<void>
   private readonly processes: ChildProcess[]
   private readonly dir: string
@@ -69,14 +77,15 @@ export class Vm {
   private consoleTail = ""
   private destroyed = false
 
-  constructor(id: string, kind: VmKind, dir: string, qemu: ChildProcess, helpers: ChildProcess[], exec: Duplex, stack: NetStack | null, vnc: Duplex | null) {
+  constructor(id: string, kind: VmKind, dir: string, qemu: ChildProcess, helpers: ChildProcess[], exec: Duplex, stack: NetStack | null, side: Duplex | null) {
     this.id = id
     this.kind = kind
     this.dir = dir
     this.processes = [qemu, ...helpers]
     this.stack = stack
-    this.vnc = vnc
-    vnc?.on("error", () => {})
+    this.vnc = kind === "login" ? side : null
+    this.ssh = kind === "shell" ? side : null
+    side?.on("error", () => {})
     this.exec = new ExecChannel(exec, () => this.destroy())
     const collect = (chunk: Buffer) => (this.consoleTail = (this.consoleTail + chunk.toString("utf8")).slice(-CONSOLE_TAIL_BYTES))
     qemu.stdout?.on("data", collect)
@@ -160,35 +169,39 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
     const shareFlags = SHARE_FLAGS[spec.kind]
     if (shareFlags) {
       if (!spec.share) throw new Error(`${spec.kind} VMs need a shared directory`)
+      if (spec.kind === "shell" && !spec.home) throw new Error("shell VMs need a home directory")
+      const shares = [{ tag: "hortusfs", socket: "fs.sock", dir: spec.share }, ...(spec.home ? [{ tag: "hortushome", socket: "home.sock", dir: spec.home }] : [])]
       const { uid, gid } = userInfo()
-      const socket = join(dir, "fs.sock")
-      const virtiofsd = spawn(
-        "virtiofsd",
-        [
-          `--socket-path=${socket}`, `--shared-dir=${spec.share}`, ...shareFlags, "--sandbox=namespace", "--killpriv-v2",
-          `--translate-uid=squash-guest:0:${uid}:4294967295`, `--translate-uid=host:${uid}:1000:1`,
-          `--translate-gid=squash-guest:0:${gid}:4294967295`, `--translate-gid=host:${gid}:1000:1`,
-        ],
-        { stdio: ["ignore", "ignore", "pipe"] },
-      )
-      helpers.push(virtiofsd)
-      recordPids(dir, helpers)
-      await waitFor(socket, virtiofsd, 5000)
-      args.push("-chardev", `socket,id=fs,path=${socket}`, "-device", "vhost-user-fs-device,chardev=fs,tag=hortusfs")
+      for (const share of shares) {
+        const socket = join(dir, share.socket)
+        const virtiofsd = spawn(
+          "virtiofsd",
+          [
+            `--socket-path=${socket}`, `--shared-dir=${share.dir}`, ...shareFlags, "--sandbox=namespace", "--killpriv-v2",
+            `--translate-uid=squash-guest:0:${uid}:4294967295`, `--translate-uid=host:${uid}:1000:1`,
+            `--translate-gid=squash-guest:0:${gid}:4294967295`, `--translate-gid=host:${gid}:1000:1`,
+          ],
+          { stdio: ["ignore", "ignore", "pipe"] },
+        )
+        helpers.push(virtiofsd)
+        recordPids(dir, helpers)
+        await waitFor(socket, virtiofsd, 5000)
+        args.push("-chardev", `socket,id=${share.tag},path=${socket}`, "-device", `vhost-user-fs-device,chardev=${share.tag},tag=${share.tag}`)
+      }
     }
     if (HAS_NETWORK[spec.kind]) {
       if (!spec.egress) throw new Error(`${spec.kind} VMs need an egress policy`)
       args.push("-netdev", "stream,id=net,addr.type=fd,addr.str=4", "-device", "virtio-net-device,netdev=net,mac=52:54:00:12:34:56")
     }
 
-    const hasScreen = spec.kind === "login"
-    if (hasScreen) args.push("-chardev", "socket,id=vnc,fd=5", "-device", "virtserialport,chardev=vnc,name=hortus.vnc")
+    const sidePort = SIDE_PORT[spec.kind]
+    if (sidePort) args.push("-chardev", "socket,id=side,fd=5", "-device", `virtserialport,chardev=side,name=${sidePort}`)
 
-    const qemu = spawn(arch.binary, args, { stdio: ["ignore", "pipe", "pipe", "pipe", HAS_NETWORK[spec.kind] ? "pipe" : "ignore", hasScreen ? "pipe" : "ignore"] })
+    const qemu = spawn(arch.binary, args, { stdio: ["ignore", "pipe", "pipe", "pipe", HAS_NETWORK[spec.kind] ? "pipe" : "ignore", sidePort ? "pipe" : "ignore"] })
     recordPids(dir, [qemu, ...helpers])
-    const [, , , exec, net, vnc] = qemu.stdio as unknown as Duplex[]
+    const [, , , exec, net, side] = qemu.stdio as unknown as Duplex[]
     const stack = HAS_NETWORK[spec.kind] ? new NetStack(net!, spec.egress!) : null
-    const vm = new Vm(id, spec.kind, dir, qemu, helpers, exec!, stack, vnc ?? null)
+    const vm = new Vm(id, spec.kind, dir, qemu, helpers, exec!, stack, side ?? null)
     const timeout = sleep(settings.boot_timeout_s * 1000, "timeout", { ref: false })
     const outcome = await Promise.race([vm.exec.ready.then(() => "ready" as const, (error: Error) => error), vm.exited.then(() => "exited" as const), timeout])
     if (outcome !== "ready") {

@@ -22,6 +22,7 @@ import { json } from "../db/index.ts"
 import { hideSecretsOf, scrubberOf } from "./scrub.ts"
 import { builtinTools, catalog, type Tool, type ToolResult } from "./tools.ts"
 import { blobPath, buildMessages, retireOldImages, toolResultBlock, type ToolResultPayload, estimateTokens, shorten, contextWindow } from "./transcript.ts"
+import { hasShell } from "../ssh/shells.ts"
 import { acquireVm, BootCancelled, guestFor, SecretSyncFailed, sweepIdleVms, type ReadyVm } from "./vms.ts"
 
 const SWEEP_MS = 30_000
@@ -312,7 +313,7 @@ async function runTurn(ctx: Ctx, id: string, turn: Turn): Promise<void> {
     const vm = runtime.sessionVms.get(id)
     if (vm) vm.lastUsed = Date.now()
     if (queued.mode === "execution") markWorkspaceMutated(ctx, w.id)
-    else if (after && !isTerminal(after.status) && vm && (vm.bootGen ?? 0) < (runtime.mutationGen.get(w.id) ?? 0)) evictSession(ctx, id, { closeMcp: false })
+    else if (after && !isTerminal(after.status) && vm && ((vm.bootGen ?? 0) < (runtime.mutationGen.get(w.id) ?? 0) || hasShell(ctx, w.id))) evictSession(ctx, id, { closeMcp: false })
     if (runtime.queueReasons.size) runtime.slotFreed()
   }
 }
