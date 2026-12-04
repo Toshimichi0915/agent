@@ -132,6 +132,31 @@ test("Anthropic strips trailing /v1 from baseUrl, avoids adaptive thinking on ha
   expect(seen[1]!.body!.output_config).toBeUndefined()
 })
 
+test("Anthropic honors cacheUpTo to preserve an earlier cache prefix or skip message tail caching", async () => {
+  const { llm, seen } = await provider(anthropicStream)
+  const three: LlmMessage[] = [
+    { role: "user", content: [{ type: "text", text: "first" }] },
+    { role: "assistant", content: [{ type: "text", text: "reply" }] },
+    { role: "user", content: [{ type: "text", text: "compact now" }] },
+  ]
+
+  await llm({ role: "agent", system: "You are helpful.", messages: three, cacheUpTo: 1 })
+  expect(seen[0]!.body!.system).toMatchObject([{ type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } }])
+  expect(seen[0]!.body!.messages).toEqual([
+    { role: "user", content: [{ type: "text", text: "first", cache_control: { type: "ephemeral" } }] },
+    { role: "assistant", content: [{ type: "text", text: "reply" }] },
+    { role: "user", content: [{ type: "text", text: "compact now" }] },
+  ])
+
+  await llm({ role: "agent", system: "You are helpful.", messages: three, cacheUpTo: 0 })
+  expect(seen[1]!.body!.system).toMatchObject([{ type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } }])
+  expect(seen[1]!.body!.messages).toEqual([
+    { role: "user", content: [{ type: "text", text: "first" }] },
+    { role: "assistant", content: [{ type: "text", text: "reply" }] },
+    { role: "user", content: [{ type: "text", text: "compact now" }] },
+  ])
+})
+
 test("OpenAI Chat Completions streams text, merged reasoning_details, tool calls, lifted images and prices cached tokens without double counting", async () => {
   const { ctx } = world()
   const { url, seen } = await mockServer((res) => {
@@ -436,6 +461,13 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
   await llm({ role: "agent", system: "sys", messages: msg("hi"), cacheKey: "k5" })
   expect(seen[4]!.body.prompt_cache_key).toBeUndefined()
   expect(seen[4]!.body.cache_control).toBeUndefined()
+
+  ctx.config.models.agent = { provider: "or-chat", model: "anthropic/claude-haiku-5.5" }
+  await llm({ role: "agent", system: "sys", messages: msg("hi"), cacheKey: "k6", cacheUpTo: 0 })
+  expect(seen[5]!.body.cache_control).toBeUndefined()
+  ctx.config.models.agent = { provider: "or-resp", model: "openai/gpt-5.4" }
+  await llm({ role: "agent", system: "sys", messages: msg("hi"), cacheKey: "k7", cacheUpTo: 0 })
+  expect(seen[6]!.body.cache_control).toBeUndefined()
 })
 
 test("a provider error surfaces with the provider's message, and a missing key says how to add one", async () => {

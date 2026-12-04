@@ -30,9 +30,13 @@ export type LlmCall = {
   tools?: LlmTool[]
   toolChoice?: LlmToolChoice
   maxTokens?: number
+  minMaxTokens?: number
   cacheKey?: string
+  cacheUpTo?: number
   signal?: AbortSignal
 }
+
+export const resolveMaxTokens = (settings: ModelConfig, call: LlmCall) => Math.max(call.minMaxTokens ?? 0, settings.max_tokens ?? call.maxTokens ?? 16000)
 
 export type LlmReply = {
   content: LlmBlock[]

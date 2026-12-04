@@ -1,16 +1,17 @@
 import { spawn } from "node:child_process"
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, statSync, writeSync, type Dirent } from "node:fs"
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, statSync, unlinkSync, writeSync, type Dirent } from "node:fs"
 import { isUtf8 } from "node:buffer"
 import { isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { setImmediate as tick } from "node:timers/promises"
-import { looksBinary, type ExecMethods } from "../shared/exec.ts"
+import { BASH_INLINE_HEAD, BASH_INLINE_TAIL, DEFAULT_PAGE_LINES, looksBinary, PAGE_BYTES, pageLines, type ExecMethods } from "../shared/exec.ts"
 
 export type ToolEnv = {
   workspace: string
   uploads: string
   forbidden: string[]
   retryStale: boolean
+  spillDir?: string
   env: NodeJS.ProcessEnv
   secretEnv?: () => Record<string, string>
 }
@@ -24,10 +25,13 @@ const MAX_WALK_ENTRIES = 200_000
 const MAX_GLOB_RESULTS = 2000
 const MAX_READ_LINES = 10_000
 const MAX_LS_ENTRIES = 5000
-const DEFAULT_GREP_RESULTS = 200
+const DEFAULT_GREP_RESULTS = 100
 const GREP_CONTEXT_CHARS = 16 * 1024
 const GREP_KEEP_BYTES = 4 * 1024 * 1024
 const OUTPUT_KEEP_BYTES = 256 * 1024
+const BASH_SPILL_THRESHOLD = BASH_INLINE_HEAD + BASH_INLINE_TAIL
+const BASH_SPILL_MAX_BYTES = 4 * 1024 * 1024
+const BASH_SPILL_MAX_FILES = 16
 const DEFAULT_BASH_TIMEOUT_MS = 120_000
 const MAX_BASH_TIMEOUT_MS = 3_600_000
 const DRAIN_GRACE_MS = 200
@@ -54,6 +58,8 @@ const GREP_MAX_FILE_BYTES = 64 * 1024 * 1024
 export function createTools(env: ToolEnv): FileHandlers {
   const workspace = realpathSync(env.workspace)
   const uploads = realpathSync(env.uploads)
+  let spillSeq = 0
+  const spilled: string[] = []
 
   function stale<T>(fn: () => T): T {
     for (let attempt = 0; ; attempt++) {
@@ -199,7 +205,7 @@ export function createTools(env: ToolEnv): FileHandlers {
       return data.length
     })
 
-  function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal: AbortSignal }) {
+  function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal: AbortSignal; spill?: boolean }) {
     return new Promise<Omit<ExecMethods["bash"]["result"], "output"> & { kept: Kept }>((done, fail) => {
       const child = spawn(command, args, { cwd: options.cwd, env: options.env, detached: true, stdio: ["ignore", "pipe", "pipe"] })
       const head: Buffer[] = []
@@ -207,8 +213,81 @@ export function createTools(env: ToolEnv): FileHandlers {
       let tail: Buffer = Buffer.alloc(0)
       let tailStartsLine = false
       let omittedBytes = 0
+      let totalBytes = 0
       let timedOut = false
+      let spillFd: number | null = null
+      let spillPath: string | undefined
+      let spillWritten = 0
+      let spillTruncated = false
+      let spillFailed = false
+      let settled = false
+      const closeSpill = (discard = false) => {
+        if (spillFd !== null) {
+          try {
+            closeSync(spillFd)
+          } catch {
+            void 0
+          }
+          spillFd = null
+        }
+        if (discard && spillPath) {
+          const drop = spillPath
+          spillPath = undefined
+          const at = spilled.indexOf(drop)
+          if (at >= 0) spilled.splice(at, 1)
+          try {
+            unlinkSync(drop)
+          } catch {
+            void 0
+          }
+        }
+      }
+      const writeSpill = (buf: Buffer) => {
+        if (spillFd === null || !buf.length) return
+        const room = BASH_SPILL_MAX_BYTES - spillWritten
+        if (room <= 0) {
+          spillTruncated = true
+          return
+        }
+        const slice = buf.length > room ? ((spillTruncated = true), buf.subarray(0, room)) : buf
+        try {
+          for (let written = 0; written < slice.length; ) written += writeSync(spillFd, slice, written)
+          spillWritten += slice.length
+        } catch {
+          spillFailed = true
+          closeSpill(true)
+        }
+      }
+      const openSpill = () => {
+        if (!env.spillDir || spillFailed || spillFd !== null) return
+        try {
+          mkdirSync(env.spillDir, { recursive: true, mode: 0o700 })
+          if (!lstatSync(env.spillDir).isDirectory()) throw new Error("spill directory is not a directory")
+          while (spilled.length >= BASH_SPILL_MAX_FILES) {
+            const old = spilled.shift()!
+            try {
+              unlinkSync(old)
+            } catch {
+              void 0
+            }
+          }
+          const candidate = join(env.spillDir, `bash-${Date.now()}-${++spillSeq}.log`)
+          spillFd = openSync(candidate, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
+          spillPath = candidate
+          spilled.push(candidate)
+          for (const piece of head) writeSpill(piece)
+          if (tail.length) writeSpill(tail)
+        } catch {
+          spillFailed = true
+          closeSpill(true)
+        }
+      }
       const collect = (chunk: Buffer) => {
+        if (options.spill && env.spillDir && !spillFailed) {
+          if (spillFd === null && totalBytes + chunk.length > BASH_SPILL_THRESHOLD) openSpill()
+          writeSpill(chunk)
+        }
+        totalBytes += chunk.length
         const room = OUTPUT_KEEP_BYTES - headBytes
         if (room > 0) {
           head.push(chunk.subarray(0, room))
@@ -238,17 +317,32 @@ export function createTools(env: ToolEnv): FileHandlers {
       child.stderr.on("data", collect)
       child.on("error", (error) => {
         clearTimeout(timer)
+        closeSpill(true)
         fail(error)
       })
       child.once("exit", (exitCode, signal) => {
         clearTimeout(timer)
         const settle = () => {
+          if (settled) return
+          settled = true
           clearTimeout(grace)
+          child.off("close", settle)
           options.signal.removeEventListener("abort", kill)
           child.stdout.destroy()
           child.stderr.destroy()
-          if (options.signal.aborted) return fail(new Error("cancelled"))
-          done({ exitCode, signal, timedOut, omittedBytes, kept: { head: Buffer.concat(head), tail, tailStartsLine } })
+          if (options.signal.aborted) {
+            closeSpill(true)
+            return fail(new Error("cancelled"))
+          }
+          closeSpill(false)
+          done({
+            exitCode,
+            signal,
+            timedOut,
+            omittedBytes,
+            ...(spillPath ? { spillPath, totalBytes, ...(spillTruncated ? { spillTruncated: true } : {}) } : {}),
+            kept: { head: Buffer.concat(head), tail, tailStartsLine },
+          })
         }
         const grace = setTimeout(settle, DRAIN_GRACE_MS)
         child.once("close", settle)
@@ -263,16 +357,19 @@ export function createTools(env: ToolEnv): FileHandlers {
   }
 
   return {
-    read({ path, offset = 1, limit = 2000 }) {
+    read({ path, offset = 1, limit = DEFAULT_PAGE_LINES }) {
       const track = tracker()
       const absolute = target(path, track)
       const text = readText(absolute, track)
       if (text === null) throw new Error(`${absolute} is binary or larger than 4 MB.`)
-      const lines = text.split("\n")
-      if (lines.at(-1) === "") lines.pop()
-      const start = Math.max(1, Math.floor(offset))
-      const content = lines.slice(start - 1, start - 1 + Math.min(MAX_READ_LINES, Math.max(1, Math.floor(limit)))).map((line, i) => `${String(start + i).padStart(6)}\t${line}`).join("\n")
-      return { content, totalLines: lines.length, uploads: track.uploads() }
+      const page = pageLines(text, { start: offset, limit, maxBytes: PAGE_BYTES, maxLines: MAX_READ_LINES, truncateLongLine: false })
+      return {
+        content: page.content,
+        totalLines: page.totalLines,
+        uploads: track.uploads(),
+        ...(page.shownEnd !== page.totalLines ? { shownEnd: page.shownEnd } : {}),
+        ...(page.lineTruncated ? { lineTruncated: true } : {}),
+      }
     },
 
     ls({ path }) {
@@ -408,7 +505,7 @@ export function createTools(env: ToolEnv): FileHandlers {
     },
 
     async bash({ command, timeoutMs = DEFAULT_BASH_TIMEOUT_MS }, signal) {
-      const { kept, ...result } = await run("/bin/bash", ["-c", command], { cwd: workspace, env: { ...env.env, ...env.secretEnv?.() }, timeoutMs: Math.min(Math.max(1000, timeoutMs), MAX_BASH_TIMEOUT_MS), signal })
+      const { kept, ...result } = await run("/bin/bash", ["-c", command], { cwd: workspace, env: { ...env.env, ...env.secretEnv?.() }, timeoutMs: Math.min(Math.max(1000, timeoutMs), MAX_BASH_TIMEOUT_MS), signal, spill: true })
       return { ...result, output: Buffer.concat([kept.head, kept.tail]).toString("utf8") }
     },
 

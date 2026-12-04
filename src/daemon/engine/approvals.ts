@@ -15,7 +15,7 @@ import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { DENIAL, safetyReasons } from "./classifier.ts"
 import { assertMountable, MAX_PLAN_BYTES } from "./mounts.ts"
 import { insertSchedule } from "./schedules.ts"
-import { scrubberOf } from "./scrub.ts"
+import { hideSecretsOf, scrubberOf } from "./scrub.ts"
 import { siteUrl } from "../web/auth.ts"
 import { addSite, requireHosting } from "../web/sites.ts"
 
@@ -66,6 +66,8 @@ export function rollbackToPlan(ctx: Ctx, session: SessionRow, by: { userId: stri
   ctx.db.tx(() => {
     const live = getSession(ctx, session.id) ?? session
     const w = getWorkspace(ctx, live.workspace_id)
+    const secretIds = [...json<string[]>(live.approved_credential_ids), ...json<string[]>(live.approved_mcp_server_ids)]
+    if (secretIds.length) hideSecretsOf(ctx, session.id, secretIds)
     if ("text" in by) recordAccess(ctx, session.id, { kind: "rollback", ref: "agent", confidentiality: "PUBLIC", integrity: "TAINTED", piFlagged: by.flagged })
     if (w && safetyReasons(ctx, live, w).some((reason) => PRIVILEGES.includes(reason))) {
       recordAccess(ctx, session.id, { kind: "rollback", ref: "privileged", confidentiality: "PRIVATE", integrity: "CLEAN" })
@@ -82,6 +84,7 @@ export function rollbackToPlan(ctx: Ctx, session: SessionRow, by: { userId: stri
       session.id,
     )
     evictSession(ctx, session.id, { closeMcp: true })
+    ctx.db.after(() => ctx.runtime.clearWebCache(session.id))
   })
 }
 
@@ -157,6 +160,7 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
         JSON.stringify(mcpServerIds),
         session.id,
       )
+      ctx.db.after(() => ctx.runtime.clearWebCache(session.id))
     } else if (kind === "add_credential") {
       const mounted = [...json<string[]>(session.approved_credential_ids), payload.credentialId!]
       assertMountable(ctx, w, mounted, [])

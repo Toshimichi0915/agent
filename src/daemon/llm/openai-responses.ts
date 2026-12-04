@@ -10,6 +10,7 @@ import {
   openAiCost,
   openAiOffEffort,
   parseToolArgs,
+  resolveMaxTokens,
   supportsPromptCacheKey,
   type LlmBlock,
   type LlmCall,
@@ -116,13 +117,13 @@ export async function callOpenAiResponses(provider: ProviderConfig, settings: Mo
     model: settings.model,
     instructions: call.system,
     input: toResponsesInput(call, source),
-    max_output_tokens: Math.max(MIN_RESPONSES_OUTPUT_TOKENS, settings.max_tokens ?? call.maxTokens ?? 16000),
+    max_output_tokens: Math.max(MIN_RESPONSES_OUTPUT_TOKENS, resolveMaxTokens(settings, call)),
     store: false,
     stream: true,
     ...(tools ? { tools, tool_choice: call.toolChoice ?? "auto" } : {}),
     ...reasoningOptions(settings),
     ...(call.cacheKey && supportsPromptCacheKey(provider.baseUrl) ? { prompt_cache_key: call.cacheKey } : {}),
-    ...(openRouter && call.role === "agent" && !explicitCache ? { cache_control: CACHE } : {}),
+    ...(openRouter && call.role === "agent" && !explicitCache && call.cacheUpTo !== 0 ? { cache_control: CACHE } : {}),
   }
 
   const stream = await client.responses.create(body, { signal: call.signal })

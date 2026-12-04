@@ -35,7 +35,11 @@ test("dof_read warns about an injection in the part of a large TAINTED document 
   const { ctx, id, session } = brokerSetup()
   upsertDocument(ctx, getDof(ctx, id)!, { docId: "big", body: `${FILLER}${INJECTION}` })
 
-  const { text } = await dofRead(ctx, session, { dofId: id, docId: "big" })
+  const first = await dofRead(ctx, session, { dofId: id, docId: "big" })
+  expect(first.text).not.toContain(INJECTION)
+  expect(first.text).toContain("start_line=401")
+
+  const { text } = await dofRead(ctx, session, { dofId: id, docId: "big", startLine: 4000 })
 
   expect(text).toContain(INJECTION)
   expect(text).toContain("<system-warning>")
@@ -46,7 +50,11 @@ test("dof_read_attachment warns about an injection in the part of a large TAINTE
   upsertDocument(ctx, getDof(ctx, id)!, { docId: "d", body: "see file", attachments: [{ filename: "notes.txt", mimeType: "text/plain", data: Buffer.from(`${FILLER}${INJECTION}`) }] })
   const [attachment] = attachmentsOf(ctx, id, "d")
 
-  const { text } = await dofReadAttachment(ctx, session, { dofId: id, docId: "d", attachmentId: attachment!.id })
+  const first = await dofReadAttachment(ctx, session, { dofId: id, docId: "d", attachmentId: attachment!.id })
+  expect(first.text).not.toContain(INJECTION)
+  expect(first.text).toContain("start_line=401")
+
+  const { text } = await dofReadAttachment(ctx, session, { dofId: id, docId: "d", attachmentId: attachment!.id, startLine: 4000 })
 
   expect(text).toContain(INJECTION)
   expect(text).toContain("<system-warning>")

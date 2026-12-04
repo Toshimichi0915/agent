@@ -35,12 +35,29 @@ function verb(form: Form, [done, now, base]: [string, string, string, string?]):
   return form === "done" ? done : form === "now" ? now : form === "next" ? `Will ${base}` : `Tried to ${base}`
 }
 
+function withLine(target: string, fromLine: unknown): string {
+  return target && typeof fromLine === "number" && Number.isInteger(fromLine) && fromLine > 1 ? `from line ${fromLine}: ${target}` : target
+}
+
 export function toolSummary(name: string, args: unknown, form: Form = "done"): { verb: string; target: string } {
   const connector = /^mcp__(.+?)__(.+)$/.exec(name)
   if (connector) return { verb: `${verb(form, ["Used", "Using", "use"])} ${connector[1]}:`, target: connector[2]! }
+  const input = (args && typeof args === "object" ? args : null) as Record<string, unknown> | null
+  if (name === "web_fetch") {
+    const url = typeof input?.url === "string" ? input.url : ""
+    if (typeof input?.prompt === "string" && input.prompt.trim()) {
+      return { verb: verb(form, ["Summarized", "Summarizing", "summarize"]), target: url }
+    }
+    if (typeof input?.pattern === "string" && input.pattern.trim()) {
+      return { verb: verb(form, ["Searched for", "Searching for", "search for"]), target: url ? `"${input.pattern}" in ${url}` : `"${input.pattern}"` }
+    }
+    return { verb: verb(form, TOOLS.web_fetch!), target: withLine(url, input?.start_line) }
+  }
   const tool = TOOLS[name]
-  const value = tool?.[3] ? (args as Record<string, unknown> | null | undefined)?.[tool[3]] : ""
-  return { verb: tool ? verb(form, tool) : name, target: typeof value === "string" && value ? value : name === "LS" ? "/workspace" : "" }
+  const value = tool?.[3] ? input?.[tool[3]] : ""
+  const target = typeof value === "string" && value ? value : name === "LS" ? "/workspace" : ""
+  const fromLine = name === "Read" ? input?.offset : name === "dof_read" || name === "dof_read_attachment" ? input?.start_line : undefined
+  return { verb: tool ? verb(form, tool) : name, target: withLine(target, fromLine) }
 }
 
 const ERROR_TEXT: Record<string, string> = {

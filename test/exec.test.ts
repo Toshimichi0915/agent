@@ -7,7 +7,7 @@ import { afterEach, expect, test } from "vitest"
 import { ExecChannel } from "../src/daemon/vm/channel.ts"
 import { serve } from "../src/exec/server.ts"
 import { createTools } from "../src/exec/tools.ts"
-import { capText } from "../src/shared/exec.ts"
+import { capSplit, capText, PAGE_BYTES, pageLines } from "../src/shared/exec.ts"
 
 const roots: string[] = []
 afterEach(() => {
@@ -22,15 +22,16 @@ function guest(options: { retryStale?: boolean } = {}) {
   writeFileSync(join(dirs.secrets, "token.json"), '{"TOKEN":"s3cr3t-value"}')
   writeFileSync(join(dirs.uploads, "u1_report.txt"), "quarterly numbers\n")
   writeFileSync(join(dirs.outside, "passwd"), "root:x:0:0\n")
+  const spillDir = join(root, "spill")
   const [hostSide, guestSide] = duplexPair()
-  const tools = createTools({ workspace: dirs.workspace, uploads: dirs.uploads, forbidden: [dirs.secrets], retryStale: options.retryStale ?? false, env: { PATH: process.env.PATH, HOME: root, GREETING: "hi" } })
+  const tools = createTools({ workspace: dirs.workspace, uploads: dirs.uploads, forbidden: [dirs.secrets], spillDir, retryStale: options.retryStale ?? false, env: { PATH: process.env.PATH, HOME: root, GREETING: "hi" } })
   serve({ onData: (listener) => guestSide.on("data", listener), write: (text) => guestSide.write(text) }, tools, "execution")
   const channel = new ExecChannel(hostSide)
   const file = (path: string, content: string) => {
     mkdirSync(join(dirs.workspace, path, ".."), { recursive: true })
     writeFileSync(join(dirs.workspace, path), content)
   }
-  return { ...dirs, channel, file }
+  return { ...dirs, spillDir, channel, file }
 }
 
 test("the channel becomes ready and reports unknown methods as errors", async () => {
@@ -251,4 +252,80 @@ test("pending calls fail when the VM goes away", async () => {
   channel.close()
   await expect(call).rejects.toThrow("shut down")
   await expect(channel.call("ls", {})).rejects.toThrow("shut down")
+})
+
+test("Read paginates at 20 KB / 400 lines, truncates single giant lines without breaking UTF-8, and handles out-of-range offsets", async () => {
+  const { channel, file } = guest()
+  file("many.txt", Array.from({ length: 500 }, (_, i) => `row-${i + 1} ${"a".repeat(80)}`).join("\n") + "\n")
+  const page1 = await channel.call("read", { path: "many.txt" })
+  expect(page1.totalLines).toBe(500)
+  expect(page1.shownEnd).toBeGreaterThan(100)
+  expect(page1.shownEnd).toBeLessThan(400)
+  expect(Buffer.byteLength(page1.content)).toBeLessThanOrEqual(PAGE_BYTES)
+
+  const page2 = await channel.call("read", { path: "many.txt", offset: page1.shownEnd! + 1 })
+  expect(page2.content.startsWith(`${String(page1.shownEnd! + 1).padStart(6)}\trow-${page1.shownEnd! + 1} `)).toBe(true)
+
+  const past = await channel.call("read", { path: "many.txt", offset: 999 })
+  expect(past.content).toBe("")
+  expect(past.totalLines).toBe(500)
+
+  file("minified.txt", "あ".repeat(12_000))
+  const one = await channel.call("read", { path: "minified.txt" })
+  expect(one.totalLines).toBe(1)
+  expect(one.content).toBe(`     1\t${"あ".repeat(12_000)}`)
+
+  const truncated = pageLines("あ".repeat(12_000))
+  expect(truncated.lineTruncated).toBe(true)
+  expect(truncated.content).not.toContain("\uFFFD")
+  expect(truncated.content).toContain("line truncated:")
+  expect(Buffer.byteLength(truncated.content)).toBeLessThanOrEqual(PAGE_BYTES + 128)
+})
+
+test("Bash spills long output to a temporary file readable by Read/Grep, caps spills at 4 MB, rotates old files and refuses symlink spill directories", async () => {
+  const { channel, spillDir, outside } = guest()
+  const small = await channel.call("bash", { command: "echo short" })
+  expect(small.spillPath).toBeUndefined()
+
+  const medium = await channel.call("bash", { command: "seq 1 3000 | awk '{printf \"line-%04d %s\\n\", $1, \"payload-content\"}'" })
+  expect(medium.spillPath).toBeTruthy()
+  expect(medium.totalBytes).toBeGreaterThan(PAGE_BYTES)
+  expect(medium.spillTruncated).toBeUndefined()
+  const midRead = await channel.call("read", { path: medium.spillPath!, offset: 1500, limit: 3 })
+  expect(midRead.content).toContain("line-1500 payload-content")
+  const midGrep = await channel.call("grep", { pattern: "line-2000", path: medium.spillPath! })
+  expect(midGrep.matches).toHaveLength(1)
+
+  const huge = await channel.call("bash", { command: "head -c 5000000 /dev/zero | tr '\\0' 'z'" })
+  expect(huge.spillPath).toBeTruthy()
+  expect(huge.spillTruncated).toBe(true)
+  expect(readFileSync(huge.spillPath!).length).toBe(4 * 1024 * 1024)
+
+  const paths: string[] = [medium.spillPath!, huge.spillPath!]
+  for (let i = 0; i < 16; i++) {
+    const res = await channel.call("bash", { command: `printf 'run-${i}-'; head -c 25000 /dev/zero | tr '\\0' 'q'` })
+    paths.push(res.spillPath!)
+  }
+  expect(existsSync(paths[0]!)).toBe(false)
+  expect(existsSync(paths[1]!)).toBe(false)
+  expect(existsSync(paths.at(-1)!)).toBe(true)
+
+  rmSync(spillDir, { recursive: true, force: true })
+  symlinkSync(outside, spillDir)
+  const symlinked = await channel.call("bash", { command: "head -c 25000 /dev/zero | tr '\\0' 'w'" })
+  expect(symlinked.exitCode).toBe(0)
+  expect(symlinked.spillPath).toBeUndefined()
+})
+
+test("Grep defaults to 100 results and capSplit preserves UTF-8 boundaries", async () => {
+  const { channel, file } = guest()
+  file("hits.txt", Array.from({ length: 150 }, (_, i) => `needle ${i + 1}`).join("\n") + "\n")
+  const res = await channel.call("grep", { pattern: "needle" })
+  expect(res.matches).toHaveLength(100)
+  expect(res.truncated).toBe(true)
+
+  const jp = "日本語テスト行\n".repeat(3000)
+  const split = capSplit(jp, 4096, 16384)
+  expect(split).not.toContain("\uFFFD")
+  expect(split).toContain("...[truncated ")
 })

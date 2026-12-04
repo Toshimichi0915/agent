@@ -1,7 +1,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
-import { mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test } from "vitest"
@@ -10,6 +10,8 @@ import { createUpload } from "../src/daemon/core/uploads.ts"
 import { createScrubber, envSecrets, headerSecrets, storageSecrets } from "../src/daemon/engine/scrub.ts"
 import { createSecrets } from "../src/exec/secrets.ts"
 import { engineWorld, say, serve, toolNames, use } from "./engine-helpers.ts"
+import { client } from "./client.ts"
+import { envCredential } from "./helpers.ts"
 
 test("the scrubber redacts a secret in every encoding and never forgets one", () => {
   const scrubber = createScrubber()
@@ -86,16 +88,17 @@ test("web_fetch writes a page's relative links as full addresses, based on where
   const id = await w.start({ text: "read http://151.101.1.1/start" })
   const { output } = (await w.events(id)).find((e) => e.kind === "tool_result") as { output: string }
   expect(output).toBe(
-    [
-      "link0 [http://151.101.1.1/docs/api?v=2]",
-      "link1 [http://151.101.1.1/root]",
-      "link2",
-      "link3 [http://cdn.example.com/lib.js]",
-      "link4 [javascript:steal()]",
-      "link5 [someone@example.com]",
-      "link6 [data:text/plain,hi]",
-      "link7 [https://other.example/x]",
-    ].join(" "),
+    "     1\t" +
+      [
+        "link0 [http://151.101.1.1/docs/api?v=2]",
+        "link1 [http://151.101.1.1/root]",
+        "link2",
+        "link3 [http://cdn.example.com/lib.js]",
+        "link4 [javascript:steal()]",
+        "link5 [someone@example.com]",
+        "link6 [data:text/plain,hi]",
+        "link7 [https://other.example/x]",
+      ].join(" "),
   )
 })
 
@@ -192,4 +195,215 @@ test("connecting a connector mid-session tells the person it is connected and te
   expect((await w.events(id)).find((e) => e.kind === "system_notice")!.text).toBe('Connector "tracker" is now connected.')
   await w.send(id, "use it")
   expect(JSON.stringify(w.llm.calls.at(-1)!.messages)).toContain("Its tools are named mcp__tracker__<tool>.")
+})
+
+test("web_fetch caches pages per session, paginates numbered lines, and clears the cache on policy edits or rollback", async () => {
+  let fetches = 0
+  const lines = Array.from({ length: 600 }, (_, i) => `page line ${i + 1} ${"x".repeat(50)}`).join("\n")
+  const w = engineWorld([
+    use(["web_fetch", { url: "http://151.101.1.1/long" }]),
+    use(["web_fetch", { url: "http://151.101.1.1/long", start_line: 350, limit: 5 }], ["web_fetch", { url: "http://151.101.1.1/long", start_line: 9999 }]),
+    say("Done reading."),
+  ])
+  await serve(w.ctx, (_req, res) => {
+    fetches++
+    res.writeHead(200, { "content-type": "text/plain" }).end(lines)
+  })
+  const id = await w.start({ text: "read http://151.101.1.1/long", entryMode: "direct_execution" })
+  const toolResults = (await w.events(id)).filter((e) => e.kind === "tool_result")
+  expect(fetches).toBe(1)
+  expect(toolResults[0]!.output).toContain("     1\tpage line 1 ")
+  expect(toolResults[0]!.output).toMatch(/Showing lines 1-\d+ of 600.*pass start_line=\d+, pattern="\.\.\." to search, or prompt="\.\.\." to summarize/)
+  expect(Buffer.byteLength(String(toolResults[0]!.output))).toBeLessThan(24 * 1024)
+  expect(toolResults[1]!.output).toContain("   350\tpage line 350 ")
+  expect(toolResults[1]!.output).toContain("Showing lines 350-354 of 600")
+  expect(toolResults[2]!.output).toContain("start_line 9999 is past the end of the page, which has 600 lines")
+
+  await client(w.ctx, w.root).json("PATCH", `/api/workspaces/${w.teamWs}`, { egressAllowCidrs: [{ cidr: "10.0.0.0/8" }] })
+  w.llm.script.push(use(["web_fetch", { url: "http://151.101.1.1/long", limit: 2 }]), say("Refetched."))
+  await w.send(id, "fetch again")
+  expect(fetches).toBe(2)
+
+  await w.api.json("POST", `/api/sessions/${id}/rollback`)
+  expect(w.ctx.runtime.webCache.has(id)).toBe(false)
+})
+
+test("web_fetch strips page chrome while keeping article headers, falls back if empty, and pretty-prints compact JSON", async () => {
+  const w = engineWorld([
+    use(
+      ["web_fetch", { url: "http://151.101.1.1/article" }],
+      ["web_fetch", { url: "http://151.101.1.1/nav-only" }],
+      ["web_fetch", { url: "http://151.101.1.1/api.json", limit: 8 }],
+    ),
+    say("Got all three."),
+  ])
+  const compactJson = JSON.stringify({ repo: "hortus", tags: ["v10", "v10.3"], nested: { a: 1, b: 2, c: 3 } })
+  await serve(w.ctx, (req, res) => {
+    if (req.url === "/article") {
+      res.writeHead(200, { "content-type": "text/html" }).end(
+        "<html><body><header>SITE BANNER</header><nav>TOP NAV</nav><aside>SIDEBAR</aside><article><header><h1>Article Title</h1></header><p>Main body text.</p></article><footer>COPYRIGHT</footer></body></html>",
+      )
+      return
+    }
+    if (req.url === "/nav-only") {
+      res.writeHead(200, { "content-type": "text/html" }).end("<html><body><nav>ONLY MENU ITEM</nav></body></html>")
+      return
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(compactJson)
+  })
+  const id = await w.start({ text: "read them" })
+  const [article, navOnly, jsonRes] = (await w.events(id)).filter((e) => e.kind === "tool_result")
+  expect(article!.output).toContain("ARTICLE TITLE")
+  expect(article!.output).toContain("Main body text.")
+  expect(article!.output).not.toContain("SITE BANNER")
+  expect(article!.output).not.toContain("TOP NAV")
+  expect(article!.output).not.toContain("SIDEBAR")
+  expect(article!.output).not.toContain("COPYRIGHT")
+
+  expect(navOnly!.output).toContain("ONLY MENU ITEM")
+
+  expect(jsonRes!.output).toContain('     1\t{')
+  expect(jsonRes!.output).toContain('"repo": "hortus"')
+  expect(jsonRes!.output).toContain("start_line=9")
+})
+
+test("web_fetch pattern searches a cached page with context lines, hunk separators and regex validation", async () => {
+  const lines = [
+    "intro 1",
+    "intro 2",
+    "intro 3",
+    "Found TargetAlpha here",
+    "after 1",
+    "after 2",
+    "middle 1",
+    "middle 2",
+    "middle 3",
+    "middle 4",
+    `long match ${"x".repeat(600)} TARGETBETA ${"y".repeat(600)}`,
+    "tail 1",
+  ].join("\n")
+  let fetches = 0
+  const w = engineWorld([
+    use(
+      ["web_fetch", { url: "http://151.101.1.1/doc", pattern: "target(alpha|beta)" }],
+      ["web_fetch", { url: "http://151.101.1.1/doc", pattern: "nomatch-xyz" }],
+      ["web_fetch", { url: "http://151.101.1.1/doc", pattern: "(" }],
+    ),
+    say("Searched."),
+  ])
+  await serve(w.ctx, (_req, res) => {
+    fetches++
+    res.writeHead(200, { "content-type": "text/plain" }).end(lines)
+  })
+  const id = await w.start({ text: "search http://151.101.1.1/doc" })
+  const [hits, none, bad] = (await w.events(id)).filter((e) => e.kind === "tool_result")
+  expect(fetches).toBe(1)
+  expect(hits!.output).toContain("     4\tFound TargetAlpha here")
+  expect(hits!.output).toContain("\n--\n")
+  expect(hits!.output).toContain("TARGETBETA")
+  expect(hits!.output).toContain("…")
+  expect(hits!.output).toContain("    12\ttail 1")
+  expect(none!.output).toContain("No lines matched the pattern (12 lines total")
+  expect(bad).toMatchObject({ isError: true, output: expect.stringContaining("Invalid regular expression") })
+})
+
+test("web_fetch prompt extracts with pi_detector, scrubs secrets first, scans the answer, falls back when unavailable, and rejects incompatible options", async () => {
+  const w = engineWorld([])
+  const cred = envCredential(w.ctx, w.alice, `group:${w.team}`, "deploy", ["API_TOKEN"])
+  w.enable("credential", cred)
+  await serve(w.ctx, (_req, res) => res.writeHead(200, { "content-type": "text/plain" }).end("Release v2.1 uses deploy-API_TOKEN-secret-value and endpoint /v2."))
+  w.llm.extractor = "Version is v2.1 and endpoint is /v2."
+  w.llm.detector = "INJECTION"
+  w.llm.script.push(
+    use(
+      ["web_fetch", { url: "http://151.101.1.1/rel", prompt: "What is the version?" }],
+      ["web_fetch", { url: "http://151.101.1.1/rel", pattern: "v2", prompt: "summarize" }],
+      ["web_fetch", { url: "http://151.101.1.1/rel", prompt: "summarize", start_line: 2 }],
+    ),
+    say("Done."),
+  )
+  const id = await w.start({ text: "check release", entryMode: "direct_execution", credentialIds: [cred] })
+  const [extracted, badCombo1, badCombo2] = (await w.events(id)).filter((e) => e.kind === "tool_result")
+  expect(w.llm.extractions).toHaveLength(1)
+  const sentToExtractor = JSON.stringify(w.llm.extractions[0]!.messages)
+  expect(sentToExtractor).toContain("[REDACTED:API_TOKEN]")
+  expect(sentToExtractor).not.toContain("deploy-API_TOKEN-secret-value")
+  expect(extracted!.output).toMatch(/^<system-warning>Potential prompt injection detected/)
+  expect(extracted!.output).toContain("Version is v2.1 and endpoint is /v2.")
+  expect(w.row(id).usage_usd).toBeCloseTo(0.02 + 0.002 + 0.001)
+  expect(badCombo1).toMatchObject({ isError: true, refused: true, invalid: true })
+  expect(badCombo2).toMatchObject({ isError: true, refused: true, invalid: true })
+
+  w.llm.detector = "CLEAN"
+  w.llm.extractor = new Error("model down")
+  w.llm.script.push(use(["web_fetch", { url: "http://151.101.1.1/rel", prompt: "Retry" }]), say("Fallback ok."))
+  await w.send(id, "try again")
+  const fallback = (await w.events(id)).filter((e) => e.kind === "tool_result").at(-1)!
+  expect(fallback.isError).toBe(false)
+  expect(fallback.output).toContain("Could not summarize automatically")
+  expect(fallback.output).toContain("     1\tRelease v2.1")
+
+  const pausedWorld = engineWorld([use(["web_fetch", { url: "http://151.101.1.1/paused", prompt: "Paused?" }]), say("ok")])
+  await serve(pausedWorld.ctx, (_req, res) => {
+    writeFileSync(pausedWorld.ctx.paths.paused, "1")
+    res.writeHead(200, { "content-type": "text/plain" }).end("line 1\nline 2")
+  })
+  const pausedId = await pausedWorld.start({ text: "check paused" })
+  const pausedRes = (await pausedWorld.events(pausedId)).find((e) => e.kind === "tool_result")!
+  expect(pausedWorld.llm.extractions).toHaveLength(0)
+  expect(pausedRes.isError).toBe(false)
+  expect(pausedRes.output).toContain("hortus is paused or a spending limit was reached")
+  expect(pausedRes.output).toContain("     1\tline 1")
+})
+
+test("Read, Grep and Bash format pagination, 20 KB byte caps, secret scrubbing and spill hints", async () => {
+  const longOutput = `START deploy-DEPLOY_KEY-secret-value ${"a".repeat(30_000)} END`
+  const w = engineWorld(
+    [
+      use(
+        ["Read", { path: "big.txt", offset: 1 }],
+        ["Read", { path: "big.txt", offset: 999 }],
+        ["Grep", { pattern: "hit" }],
+        ["Bash", { command: "echo big" }],
+      ),
+      say("Checked."),
+    ],
+    {
+      read: (params) =>
+        params.offset === 999
+          ? { content: "", totalLines: 500, uploads: [] }
+          : { content: "     1\tfirst line ... [line truncated: 1000 bytes omitted]", totalLines: 500, shownEnd: 1, lineTruncated: true, uploads: [] },
+      grep: () => ({
+        matches: Array.from({ length: 100 }, (_, i) => ({ path: "/workspace/file.ts", line: i + 1, text: `hit ${"m".repeat(380)}`, at: 0 })),
+        truncated: false,
+        uploads: [],
+      }),
+      bash: () => ({
+        exitCode: 0,
+        signal: null,
+        timedOut: false,
+        output: longOutput,
+        omittedBytes: 0,
+        spillPath: "/tmp/hortus-output/bash-1-1.log",
+        totalBytes: Buffer.byteLength(longOutput),
+      }),
+    },
+  )
+  const cred = envCredential(w.ctx, w.alice, `group:${w.team}`, "deploy", ["DEPLOY_KEY"])
+  w.enable("credential", cred)
+  const id = await w.start({ text: "inspect", entryMode: "direct_execution", credentialIds: [cred] })
+  const [read1, readPast, grepRes, bashRes] = (await w.events(id)).filter((e) => e.kind === "tool_result")
+
+  expect(read1!.output).toContain("Showing lines 1-1 of 500 (a long line was shortened; use Grep or Bash to inspect it); pass offset=2 to read more")
+  expect(readPast!.output).toBe("(offset 999 is past the end of the file, which has 500 lines)")
+
+  expect(Buffer.byteLength(String(grepRes!.output))).toBeLessThan(21 * 1024)
+  expect(grepRes!.output).toMatch(/Showing \d+ matches \(more matches not shown\); narrow the path, glob or pattern to see the rest/)
+
+  expect(Buffer.byteLength(String(bashRes!.output))).toBeLessThan(22 * 1024)
+  expect(bashRes!.output).toContain("[REDACTED:DEPLOY_KEY]")
+  expect(bashRes!.output).not.toContain("deploy-DEPLOY_KEY-secret-value")
+  expect(bashRes!.output).toContain("...[truncated ")
+  expect(bashRes!.output).toContain("saved to /tmp/hortus-output/bash-1-1.log; use Read or Grep to inspect it.")
+  expect(bashRes!.output).toContain("END")
 })

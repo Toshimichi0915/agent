@@ -8,6 +8,7 @@ import { json } from "../db/index.ts"
 import type { SafetyReason } from "../../shared/model.ts"
 import type { CredentialRow, McpServerRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { failureText, type LlmMessage, type LlmReply } from "../llm/index.ts"
+import { DEFAULT_CONTEXT_TOKENS, TOO_LONG } from "./transcript.ts"
 
 export const DENIAL = "Blocked by safety classifier: action deviates from approved scope"
 export const CONSECUTIVE_DENY_LIMIT = 3
@@ -153,10 +154,18 @@ function writtenForms(url: string): RegExp | null {
 export function urlGiven(ctx: Ctx, session: SessionRow, url: string): boolean {
   const pattern = writtenForms(url)
   if (!pattern) return false
-  const sources = eventsOf(ctx, session.id).flatMap(({ mode, kind, payload }) => {
+  const events = eventsOf(ctx, session.id)
+  const prompted = new Set<string>()
+  for (const { kind, payload } of events) {
+    if (kind === "tool_call" && payload.name === "web_fetch" && payload.callId && (payload.args as Record<string, unknown> | undefined)?.prompt) {
+      prompted.add(payload.callId)
+    }
+  }
+  const sources = events.flatMap(({ mode, kind, payload }) => {
     if (kind === "user_msg") return [payload.text ?? ""]
     if (kind === "trigger_msg") return payload.confidentiality === "PUBLIC" || payload.integrity === "CLEAN" ? [payload.text ?? ""] : []
     if (kind !== "tool_result" || payload.isError || payload.refused) return []
+    if (payload.name === "web_fetch" && payload.callId && prompted.has(payload.callId)) return []
     return payload.public || (mode === "plan" && WEB.includes(payload.name ?? "")) ? [payload.output ?? ""] : []
   })
   return [session.schedule_prompt ?? "", ...sources].some((text) => pattern.test(text))
@@ -194,29 +203,47 @@ function history(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Candidate
     if (!sameGate) return []
     if (event.kind === "classifier_decision" && payload.override === "allow_once") return [{ text: `[allowed once by a person] ${callText(payload.name ?? "", payload.args)}` }]
     if (event.kind !== "tool_call") return []
-    return [{ text: `[agent] ${callText(payload.name!, payload.args)}`, compacted: `[agent] ${compactedCall(payload.name!, payload.args)}` }]
+    const full = `[agent] ${callText(payload.name!, payload.args)}`
+    const short = `[agent] ${compactedCall(payload.name!, payload.args)}`
+    return [Buffer.byteLength(short) < Buffer.byteLength(full) ? { text: full, compacted: short } : { text: full }]
   })
 }
 
 class Overflow extends Error {}
 
-function prompt(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Candidate): LlmMessage[] {
+function compactBatch(entries: Entry[], all = false): boolean {
+  const open = entries.filter((entry) => entry.compacted !== undefined)
+  if (!open.length) return false
+  const targetCount = all ? open.length : Math.max(1, Math.ceil(open.length * 0.3))
+  const totalSaved = open.reduce((sum, entry) => sum + (Buffer.byteLength(entry.text) - Buffer.byteLength(entry.compacted!)), 0)
+  const targetBytes = all ? totalSaved : Math.ceil(totalSaved * 0.3)
+  let saved = 0
+  let count = 0
+  for (const entry of open) {
+    saved += Buffer.byteLength(entry.text) - Buffer.byteLength(entry.compacted!)
+    entry.text = entry.compacted!
+    entry.compacted = undefined
+    count++
+    if (!all && count >= targetCount && saved >= targetBytes) break
+  }
+  return true
+}
+
+function promptBuilder(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Candidate): { messages(): LlmMessage[]; shrink(all?: boolean): boolean } {
   const entries = history(ctx, session, gate, candidate)
   const fixed = header(ctx, session)
   const final = `<candidate>\n${callText(candidate.name, candidate.args, true)}\n</candidate>`
-  const window = Math.min(ctx.config.models.classifier_stage1.context_tokens ?? 200_000, ctx.config.models.classifier_stage2.context_tokens ?? 200_000)
+  const window = Math.min(ctx.config.models.classifier_stage1.context_tokens ?? DEFAULT_CONTEXT_TOKENS, ctx.config.models.classifier_stage2.context_tokens ?? DEFAULT_CONTEXT_TOKENS)
   const budget = window * 0.8 * BYTES_PER_TOKEN
   const size = () => Buffer.byteLength(fixed) + Buffer.byteLength(final) + entries.reduce((sum, entry) => sum + Buffer.byteLength(entry.text) + 1, 0)
   while (size() > budget) {
-    const open = entries.filter((entry) => entry.compacted !== undefined)
-    if (!open.length) throw new Overflow()
-    for (const entry of open.slice(0, Math.max(1, Math.ceil(open.length * 0.3)))) {
-      entry.text = entry.compacted!
-      entry.compacted = undefined
-    }
+    if (!compactBatch(entries)) throw new Overflow()
   }
-  const past = `<session>\n${fixed}\n</session>\n<history>\n${entries.map((entry) => entry.text).join("\n") || "(nothing yet)"}\n</history>`
-  return [{ role: "user", content: [{ type: "text", text: past, cache: true }, { type: "text", text: final }] }]
+  const messages = (): LlmMessage[] => {
+    const past = `<session>\n${fixed}\n</session>\n<history>\n${entries.map((entry) => entry.text).join("\n") || "(nothing yet)"}\n</history>`
+    return [{ role: "user", content: [{ type: "text", text: past, cache: true }, { type: "text", text: final }] }]
+  }
+  return { messages, shrink: (all = false) => compactBatch(entries, all) }
 }
 
 const textOf = (reply: LlmReply) => reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
@@ -231,13 +258,24 @@ export async function classify(ctx: Ctx, session: SessionRow, gate: Gate, candid
   const cost: Cost = { tokensIn: 0, tokensOut: 0, usd: 0 }
   let stage: 1 | 2 = 1
   try {
-    const messages = prompt(ctx, session, gate, candidate)
+    const built = promptBuilder(ctx, session, gate, candidate)
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
-    const first = await ctx.llm({ role: "classifier_stage1", system: stage1(gate), messages, maxTokens: 8, cacheKey: `hortus:cls1:${gate}:${session.id}`, signal: bounded })
+    const ask = async (call: Omit<Parameters<Ctx["llm"]>[0], "messages">): Promise<LlmReply> => {
+      for (let attempt = 0; attempt < 16; attempt++) {
+        try {
+          return await ctx.llm({ ...call, messages: built.messages() })
+        } catch (error) {
+          if (!(error instanceof Error) || !TOO_LONG.test(error.message)) throw error
+          if (attempt === 15 || !built.shrink(attempt === 14)) throw new Overflow()
+        }
+      }
+      throw new Overflow()
+    }
+    const first = await ask({ role: "classifier_stage1", system: stage1(gate), maxTokens: 8, cacheKey: `hortus:cls1:${gate}:${session.id}`, signal: bounded })
     add(cost, first)
     if (/^\W*no\W*$/i.test(textOf(first))) return { allowed: true, stage, reasoning: "", cost }
     stage = 2
-    const second = await ctx.llm({ role: "classifier_stage2", system: stage2(gate), messages, cacheKey: `hortus:cls2:${gate}:${session.id}`, signal: bounded })
+    const second = await ask({ role: "classifier_stage2", system: stage2(gate), cacheKey: `hortus:cls2:${gate}:${session.id}`, signal: bounded })
     add(cost, second)
     const answer = textOf(second).trim()
     const [verdict = "", ...rest] = answer.split("\n")

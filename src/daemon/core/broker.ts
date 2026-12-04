@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { capText } from "../../shared/exec.ts"
+import { capText, looksBinary, PAGE_BYTES, pageLines, prettyJson } from "../../shared/exec.ts"
 import type { Integrity } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
-import { ApiError } from "../errors.ts"
+import { ApiError, invalid } from "../errors.ts"
+import { scrubberOf } from "../engine/scrub.ts"
 import { recordAccess, sessionAuthorized } from "./access.ts"
 import { usable } from "./acl.ts"
 import { attachmentsOf, getDocument, getDof, searchDocuments, type DofRow, type SearchQuery } from "./dofs.ts"
@@ -14,7 +15,7 @@ import { getSession, isTerminal } from "./sessions.ts"
 export type BrokerImage = { mimeType: string; data: Buffer }
 export type BrokerResult = { text: string; image?: BrokerImage; public?: boolean }
 
-const TEXT_MIME = /^(text\/|application\/(json|xml|yaml|x-yaml|javascript|x-ndjson|toml|sql)\b)/i
+const TEXT_MIME = /^(text\/|application\/(json|xml|yaml|x-yaml|javascript|x-ndjson|toml|sql)\b|application\/[^\s;]+\+json\b)/i
 
 const denied = (message: string) => new ApiError(403, "broker_denied", message)
 
@@ -57,7 +58,7 @@ function release(ctx: Ctx, sessionId: string, dof: DofRow, scanned: Scanned): bo
 const warning = (dof: DofRow) => piWarning(`data source ${dof.name}`)
 
 async function guarded(ctx: Ctx, session: SessionRow, dof: DofRow, content: Integrity, text: string): Promise<{ text: string; public: boolean }> {
-  const scanned = await scan(ctx, session, dof, content, capText(text))
+  const scanned = await scan(ctx, session, dof, content, capText(scrubberOf(ctx, session.id).scrub(text)))
   const current = open(ctx, session.id).dofs.find((d) => d.id === dof.id)
   if (!current) throw denied(`Data source "${dof.name}" is no longer available in this workspace.`)
   return { text: release(ctx, session.id, current, scanned) ? `${warning(current)}\n${scanned.text}` : scanned.text, public: current.confidentiality === "PUBLIC" }
@@ -83,12 +84,13 @@ export async function dofSearch(ctx: Ctx, sessionId: string, args: SearchQuery &
     return { session, dofs: args.dofId ? [pick(dofs, args.dofId)] : dofs }
   }
   const { session, dofs } = scope()
+  const scrubber = scrubberOf(ctx, sessionId)
   const hits = searchDocuments(ctx, dofs.map((dof) => dof.id), args)
   const found: Scanned[] = []
   for (const dof of dofs) {
     const mine = hits.filter((hit) => hit.dofId === dof.id)
     if (!mine.length) continue
-    const text = mine.map((hit) => `- doc_id: ${hit.docId}\n  title: ${hit.title}\n  author: ${hit.author}\n  ts: ${hit.ts}\n  snippet: ${hit.snippet}`).join("\n")
+    const text = scrubber.scrub(mine.map((hit) => `- doc_id: ${hit.docId}\n  title: ${hit.title}\n  author: ${hit.author}\n  ts: ${hit.ts}\n  snippet: ${hit.snippet}`).join("\n"))
     found.push(await scan(ctx, session, dof, mine.some((hit) => hit.integrity === "TAINTED") ? "TAINTED" : "CLEAN", text))
   }
   const allowed = scope().dofs
@@ -105,21 +107,45 @@ export async function dofSearch(ctx: Ctx, sessionId: string, args: SearchQuery &
   return { text: [...warnings, capText(sections.join("\n\n") || "No documents matched.")].join("\n"), public: sections.length > 0 && allPublic }
 }
 
-export async function dofRead(ctx: Ctx, sessionId: string, args: { dofId: string; docId: string; startLine?: number; endLine?: number }): Promise<BrokerResult> {
+type PageArgs = { startLine?: number; endLine?: number; limit?: number }
+
+function paged(body: string, args: PageArgs, tool: string, emptyLabel: string): { range: string; text: string } {
+  const page = pageLines(body, { start: args.startLine, end: args.endLine, limit: args.limit, maxBytes: PAGE_BYTES })
+  if (page.totalLines === 0) return { range: "lines: 0 of 0", text: emptyLabel }
+  if (!page.content && page.shownStart > page.totalLines) {
+    return { range: `lines: none (${page.totalLines} total)`, text: `(start_line ${page.shownStart} is past the end, which has ${page.totalLines} line${page.totalLines === 1 ? "" : "s"})` }
+  }
+  const range = `lines: ${page.shownStart}-${page.shownEnd} of ${page.totalLines}`
+  const requestedEnd = args.endLine !== undefined ? Math.min(page.totalLines, Math.trunc(args.endLine)) : page.totalLines
+  const more = page.shownEnd < requestedEnd
+  const note =
+    more || page.lineTruncated
+      ? `\n[Showing lines ${page.shownStart}-${page.shownEnd} of ${page.totalLines}${page.lineTruncated ? " (a long line was shortened)" : ""}${page.shownEnd < page.totalLines ? `; call ${tool} with start_line=${page.shownEnd + 1} to read more` : ""}]`
+      : ""
+  return { range, text: `${page.content}${note}` }
+}
+
+function checkBounds(args: PageArgs): void {
+  if (args.startLine !== undefined && args.endLine !== undefined && args.endLine < args.startLine) {
+    throw invalid("end_line must be at least start_line.")
+  }
+}
+
+export async function dofRead(ctx: Ctx, sessionId: string, args: { dofId: string; docId: string } & PageArgs): Promise<BrokerResult> {
+  checkBounds(args)
   const { session, dofs } = open(ctx, sessionId)
   const dof = pick(dofs, args.dofId)
   const doc = getDocument(ctx, dof.id, args.docId)
   if (!doc) throw new ApiError(404, "not_found", `Document "${args.docId}" was not found in ${dof.name}.`)
-  const lines = doc.body.split("\n")
-  const start = Math.max(1, Math.trunc(args.startLine ?? 1))
-  const end = Math.max(0, Math.min(lines.length, Math.trunc(args.endLine ?? lines.length)))
+  const scrubber = scrubberOf(ctx, sessionId)
   const attachments = attachmentsOf(ctx, dof.id, doc.doc_id).map((a) => `- attachment_id: ${a.id} (${a.filename}, ${a.mime_type}, ${a.size_bytes} bytes)`)
-  const header = [`title: ${doc.title}`, `author: ${doc.author}`, `ts: ${doc.ts}`, `lines: ${start}-${end} of ${lines.length}`, ...(attachments.length ? ["attachments:", ...attachments] : [])]
-  const text = `${header.join("\n")}\n\n${lines.slice(start - 1, end).join("\n")}`
-  return guarded(ctx, session, dof, doc.integrity, text)
+  const view = paged(scrubber.scrub(prettyJson(scrubber.scrub(doc.body.replace(/^\uFEFF/, "")))), args, "dof_read", "(empty document)")
+  const header = [`title: ${doc.title}`, `author: ${doc.author}`, `ts: ${doc.ts}`, view.range, ...(attachments.length ? ["attachments:", ...attachments] : [])]
+  return guarded(ctx, session, dof, doc.integrity, `${header.join("\n")}\n\n${view.text}`)
 }
 
-export async function dofReadAttachment(ctx: Ctx, sessionId: string, args: { dofId: string; docId: string; attachmentId: string }): Promise<BrokerResult> {
+export async function dofReadAttachment(ctx: Ctx, sessionId: string, args: { dofId: string; docId: string; attachmentId: string } & PageArgs): Promise<BrokerResult> {
+  checkBounds(args)
   const { session, dofs } = open(ctx, sessionId)
   const dof = pick(dofs, args.dofId)
   const doc = getDocument(ctx, dof.id, args.docId)
@@ -129,6 +155,9 @@ export async function dofReadAttachment(ctx: Ctx, sessionId: string, args: { dof
   const data = readFileSync(join(ctx.paths.dofBlobs, attachment.blob_path))
 
   if (/^image\//i.test(attachment.mime_type)) return { ...(await guarded(ctx, session, dof, doc.integrity, about)), image: { mimeType: attachment.mime_type.toLowerCase(), data } }
-  const isText = TEXT_MIME.test(attachment.mime_type) && !data.subarray(0, 8192).includes(0)
-  return guarded(ctx, session, dof, doc.integrity, isText ? `${about}\n\n${data.toString("utf8")}` : `${about}\n(Binary attachment: its content can't be shown.)`)
+  const isText = TEXT_MIME.test(attachment.mime_type) && !looksBinary(data)
+  if (!isText) return guarded(ctx, session, dof, doc.integrity, `${about}\n(Binary attachment: its content can't be shown.)`)
+  const scrubber = scrubberOf(ctx, sessionId)
+  const view = paged(scrubber.scrub(prettyJson(scrubber.scrub(data.toString("utf8").replace(/^\uFEFF/, "")), attachment.mime_type)), args, "dof_read_attachment", "(empty attachment)")
+  return guarded(ctx, session, dof, doc.integrity, `${about}\n${view.range}\n\n${view.text}`)
 }

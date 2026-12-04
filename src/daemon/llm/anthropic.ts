@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk"
 import { cannotDisableReasoning, DEFAULT_BASE_URL } from "../../shared/llm.ts"
-import { noRedirectFetch, opaqueSource, type LlmBlock, type LlmCall, type LlmMessage, type LlmReply, type LlmStopReason, type ModelConfig, type ModelPrice, type ProviderConfig } from "./types.ts"
+import { noRedirectFetch, opaqueSource, resolveMaxTokens, type LlmBlock, type LlmCall, type LlmMessage, type LlmReply, type LlmStopReason, type ModelConfig, type ModelPrice, type ProviderConfig } from "./types.ts"
 
 const CACHE: Anthropic.CacheControlEphemeral = { type: "ephemeral" }
 
@@ -52,18 +52,22 @@ function toAnthropicBlocks(message: LlmMessage, source: string): Anthropic.Conte
   return blocks
 }
 
-function attachTailCache(messages: Anthropic.MessageParam[]): void {
-  const last = messages.at(-1)
-  if (!last || typeof last.content === "string") return
-  for (let i = last.content.length - 1; i >= 0; i--) {
-    const block = last.content[i]!
-    if (block.type === "text" && block.text.trim()) {
-      block.cache_control = CACHE
-      return
-    }
-    if (block.type === "image" || block.type === "tool_use" || block.type === "tool_result") {
-      block.cache_control = CACHE
-      return
+function attachTailCache(messages: Anthropic.MessageParam[], cacheUpTo?: number): void {
+  if (cacheUpTo === 0) return
+  const lastIdx = cacheUpTo === undefined ? messages.length - 1 : Math.min(cacheUpTo, messages.length) - 1
+  for (let m = lastIdx; m >= 0; m--) {
+    const msg = messages[m]!
+    if (typeof msg.content === "string") continue
+    for (let i = msg.content.length - 1; i >= 0; i--) {
+      const block = msg.content[i]!
+      if (block.type === "text" && block.text.trim()) {
+        block.cache_control = CACHE
+        return
+      }
+      if (block.type === "image" || block.type === "tool_use" || block.type === "tool_result") {
+        block.cache_control = CACHE
+        return
+      }
     }
   }
 }
@@ -85,7 +89,7 @@ export async function callAnthropic(provider: ProviderConfig, settings: ModelCon
   const source = opaqueSource("anthropic", settings)
   const hasExplicitCache = call.messages.some((message) => message.content.some((block) => block.type === "text" && block.cache))
   const messages: Anthropic.MessageParam[] = call.messages.map((message) => ({ role: message.role, content: toAnthropicBlocks(message, source) }))
-  if (call.role === "agent" && !hasExplicitCache) attachTailCache(messages)
+  if (call.role === "agent" && !hasExplicitCache) attachTailCache(messages, call.cacheUpTo)
   const tools: Anthropic.Tool[] | undefined = call.tools?.length
     ? call.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: { type: "object", ...tool.inputSchema, $schema: undefined } }))
     : undefined
@@ -95,7 +99,7 @@ export async function callAnthropic(provider: ProviderConfig, settings: ModelCon
     .stream(
       {
         model: settings.model,
-        max_tokens: settings.max_tokens ?? call.maxTokens ?? 16000,
+        max_tokens: resolveMaxTokens(settings, call),
         system: [{ type: "text", text: call.system, cache_control: CACHE }],
         messages,
         tools,

@@ -151,7 +151,12 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
       webInternal,
       id,
     )
-    if (egress !== w.egress_allow_cidrs || sshInternal !== w.ssh_allow_internal_egress || webInternal !== w.web_allow_internal_egress) ctx.db.after(() => ctx.runtime.connections.reevaluate())
+    if (egress !== w.egress_allow_cidrs || sshInternal !== w.ssh_allow_internal_egress || webInternal !== w.web_allow_internal_egress) {
+      ctx.db.after(() => {
+        ctx.runtime.connections.reevaluate()
+        ctx.runtime.clearWebCache()
+      })
+    }
     if (!sshEnabled && w.ssh_enabled) ctx.db.after(() => stopShells(ctx, (shell) => shell.workspaceId === id, SAY.sshOff))
   })
 }

@@ -28,7 +28,7 @@ if (web) serveShell(openPort(WEB_FD), { cwd: "/workspace", sftpServer: "", agent
 const browser = createBrowser({ storageStatePath: join(SECRETS, "storageState.json"), launch: launchChromium })
 const secrets = createSecrets(SECRETS, browser.storageChanged)
 const scanEnv: ScanEnv = { workspace: "/workspace", uploads: "/uploads", forbidden: [SECRETS, "/proc"], retryStale: kind === "plan" }
-const { git_inspect, ...files } = createTools({ ...scanEnv, env: process.env, secretEnv: secrets.env })
+const { git_inspect, ...files } = createTools({ ...scanEnv, spillDir: "/tmp/hortus-output", env: process.env, secretEnv: secrets.env })
 const tools: Partial<Handlers> = kind === "shell" ? {} : web ? { web_sites: web.web_sites, web_restart: web.web_restart, web_shutdown: web.web_shutdown } : kind === "inspect" ? { git_inspect } : { ...files, ...createScans(scanEnv) }
 if (kind === "execution") Object.assign(tools, { secrets: secrets.sync, browser: browser.handle })
 if (kind === "login") Object.assign(tools, createLogin(openPort(VNC_FD)))

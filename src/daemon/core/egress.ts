@@ -51,8 +51,10 @@ export async function refreshHardBlocked(ctx: Ctx): Promise<void> {
       }
     }
   }
-  if (failed) for (const address of ctx.runtime.hardBlocked) blocked.add(address)
+  const prev = ctx.runtime.hardBlocked
+  if (failed) for (const address of prev) blocked.add(address)
   ctx.runtime.hardBlocked = blocked
+  if (blocked.size !== prev.size || [...blocked].some((address) => !prev.has(address))) ctx.runtime.clearWebCache()
   ctx.runtime.connections.reevaluate()
 }
 
@@ -78,6 +80,7 @@ export function updateNetwork(ctx: Ctx, actor: UserRow, input: NetworkInput): vo
   ctx.config.network = { dns_resolvers: resolvers, internal_dns_zones: zones, egress_deny_cidrs: deny, egress_allow_cidrs: normalizeCidrs(input.egressAllowCidrs) }
   saveConfig(ctx.paths, ctx.config)
   ctx.runtime.connections.reevaluate()
+  ctx.runtime.clearWebCache()
   ctx.runtime.broadcast("changed", {})
 }
 

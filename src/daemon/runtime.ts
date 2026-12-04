@@ -11,6 +11,7 @@ export type McpBinding = { signature: string; connection: { close(): void } }
 export type SessionMcp = { close(): void; servers?: Map<string, McpBinding> }
 export type Turn = { abort: AbortController; again: boolean; done?: Promise<void> }
 export type Scrubber = { add(label: string, values: string[]): void; scrub<T>(value: T): T; longest(): number }
+export type CachedWebPage = { text: string; finalUrl: string; host: string; bytes: number; fetchedAt: number; lastUsedAt: number; nonText?: boolean; formatType?: string }
 export type InspectSlot = { vm: Promise<Vm>; booted: Vm | null; lastUsed: number; busy: number; timer: NodeJS.Timeout | null }
 export type DiskUsage = { workspace: number; cache: number; uploads: number; shell: number; shellHomes: Record<string, number> }
 
@@ -48,6 +49,8 @@ export class Runtime {
   readonly seenMessages = new Set<string>()
   readonly turns = new Map<string, Turn>()
   readonly scrubbers = new Map<string, Scrubber>()
+  readonly webCache = new Map<string, Map<string, CachedWebPage>>()
+  webCacheGen = 0
   readonly queueReasons = new Map<string, string>()
   dispatch: (sessionId: string) => void = () => {}
   slotFreed: () => void = () => {}
@@ -111,11 +114,18 @@ export class Runtime {
     }
   }
 
+  clearWebCache(sessionId?: string): void {
+    this.webCacheGen++
+    if (sessionId) this.webCache.delete(sessionId)
+    else this.webCache.clear()
+  }
+
   killSession(sessionId: string): void {
     this.turns.get(sessionId)?.abort.abort()
     this.evictSessionVm(sessionId)
     this.closeSessionMcp(sessionId)
     this.scrubbers.delete(sessionId)
+    this.clearWebCache(sessionId)
     this.queueReasons.delete(sessionId)
   }
 

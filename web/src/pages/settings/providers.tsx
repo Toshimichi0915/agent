@@ -68,7 +68,7 @@ const ROLE_INFO: Record<LlmRole, { description: string; defaultMaxTokens: number
     defaultMaxTokens: 16000,
   },
   pi_detector: {
-    description: "Scans untrusted files, web pages and messages for hidden instructions.",
+    description: "Scans untrusted files, web pages and messages for hidden instructions, and summarizes web pages on request.",
     defaultMaxTokens: 16,
     preferNoReasoning: true,
   },
@@ -585,7 +585,12 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <FieldBlock label="Max output tokens (optional)" htmlFor="mr-max-tok" hint={`Leave empty for the default (${info.defaultMaxTokens}).`} error={maxTokensError}>
+        <FieldBlock
+          label="Max output tokens (optional)"
+          htmlFor="mr-max-tok"
+          hint={role === "pi_detector" ? "Leave empty for the default (16 for checks; web summaries always allow at least 4,096)." : `Leave empty for the default (${info.defaultMaxTokens.toLocaleString()}).`}
+          error={maxTokensError}
+        >
           <Input
             id="mr-max-tok"
             type="number"
@@ -600,7 +605,7 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
             }}
           />
         </FieldBlock>
-        <FieldBlock label="Context window (optional)" htmlFor="mr-ctx-tok" hint="Tokens; leave empty for 200,000." error={contextError}>
+        <FieldBlock label="Context window (optional)" htmlFor="mr-ctx-tok" hint="Tokens; leave empty for 1,000,000." error={contextError}>
           <Input
             id="mr-ctx-tok"
             type="number"
@@ -608,7 +613,7 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
             max={10000000}
             step={1}
             value={contextTokens}
-            placeholder="200000"
+            placeholder="1000000"
             onChange={(e) => {
               setContextTokens(e.target.value)
               setContextError(null)

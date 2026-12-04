@@ -10,6 +10,7 @@ import {
   openAiCost,
   openAiOffEffort,
   parseToolArgs,
+  resolveMaxTokens,
   supportsPromptCacheKey,
   type LlmBlock,
   type LlmCall,
@@ -152,13 +153,13 @@ export async function callOpenAiChat(provider: ProviderConfig, settings: ModelCo
   const body: OpenAI.ChatCompletionCreateParamsStreaming & { cache_control?: typeof CACHE } = {
     model: settings.model,
     messages,
-    max_completion_tokens: settings.max_tokens ?? call.maxTokens ?? 16000,
+    max_completion_tokens: resolveMaxTokens(settings, call),
     stream: true,
     stream_options: { include_usage: true },
     ...(tools ? { tools, tool_choice: call.toolChoice ?? "auto" } : {}),
     ...(effort ? { reasoning_effort: effort } : {}),
     ...(call.cacheKey && supportsPromptCacheKey(provider.baseUrl) ? { prompt_cache_key: call.cacheKey } : {}),
-    ...(openRouter && call.role === "agent" && !explicitCache ? { cache_control: CACHE } : {}),
+    ...(openRouter && call.role === "agent" && !explicitCache && call.cacheUpTo !== 0 ? { cache_control: CACHE } : {}),
   }
 
   const stream = await client.chat.completions.create(body, { signal: call.signal })

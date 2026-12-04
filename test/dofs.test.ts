@@ -296,6 +296,45 @@ test("attachments come back as an image, as text, or as a description of a binar
   await expect(dofReadAttachment(ctx, session, { dofId: id, docId: "doc", attachmentId: "att_missing" })).rejects.toMatchObject({ status: 404 })
 })
 
+test("dof_read and dof_read_attachment paginate long text and pretty-print compact JSON with numbered lines", async () => {
+  const w = world()
+  const { ctx, alice, teamWs } = w
+  fakeLlm(ctx)
+  const { id, dof } = enabledDof(w, "handbook")
+  const longBody = Array.from({ length: 600 }, (_, i) => `doc line ${i + 1} ${"x".repeat(60)}`).join("\n")
+  const compactJson = JSON.stringify({ items: Array.from({ length: 30 }, (_, i) => ({ id: i + 1, label: `item-${i + 1}` })) })
+  upsertDocument(ctx, dof(), {
+    docId: "long",
+    body: longBody,
+    attachments: [
+      { filename: "payload.json", mimeType: "application/json", data: Buffer.from(compactJson) },
+      { filename: "log.txt", mimeType: "text/plain", data: Buffer.from(longBody) },
+    ],
+  })
+  const session = addSession(ctx, teamWs, { actor: alice })
+
+  const page1 = await dofRead(ctx, session, { dofId: id, docId: "long" })
+  expect(page1.text).toContain("     1\tdoc line 1 ")
+  expect(page1.text).toMatch(/Showing lines 1-\d+ of 600; call dof_read with start_line=\d+ to read more/)
+  expect(Buffer.byteLength(page1.text)).toBeLessThan(24 * 1024)
+  const nextStart = Number(/start_line=(\d+)/.exec(page1.text)![1])
+  const page2 = await dofRead(ctx, session, { dofId: id, docId: "long", startLine: nextStart, limit: 10 })
+  expect(page2.text).toContain(`lines: ${nextStart}-${nextStart + 9} of 600`)
+  expect(page2.text).toContain(`${String(nextStart).padStart(6)}\tdoc line ${nextStart} `)
+
+  const attachmentId = (name: string) => new RegExp(`attachment_id: (\\S+) \\(${name}`).exec(page1.text)![1]!
+  const jsonAtt = await dofReadAttachment(ctx, session, { dofId: id, docId: "long", attachmentId: attachmentId("payload.json"), limit: 10 })
+  expect(jsonAtt.text).toContain('     1\t{')
+  expect(jsonAtt.text).toContain('"items": [')
+  expect(jsonAtt.text).toContain("call dof_read_attachment with start_line=11")
+
+  const logAtt1 = await dofReadAttachment(ctx, session, { dofId: id, docId: "long", attachmentId: attachmentId("log.txt") })
+  expect(Buffer.byteLength(logAtt1.text)).toBeLessThan(24 * 1024)
+  const attNext = Number(/start_line=(\d+)/.exec(logAtt1.text)![1])
+  const logAtt2 = await dofReadAttachment(ctx, session, { dofId: id, docId: "long", attachmentId: attachmentId("log.txt"), startLine: attNext, limit: 5 })
+  expect(logAtt2.text).toContain(`${String(attNext).padStart(6)}\tdoc line ${attNext} `)
+})
+
 test("every broker call re-checks the session, its mode, its driver and the source's eligibility", async () => {
   const w = world()
   const { ctx, root, alice, bob, carol, team, teamWs } = w

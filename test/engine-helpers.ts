@@ -36,9 +36,26 @@ export const use = (...calls: [name: string, input: object][]): LlmReply => ({
 
 export function scriptedLlm(ctx: Ctx, script: Script[]) {
   const calls: LlmCall[] = []
-  const state = { calls, script, detector: "CLEAN", classifier: ["no"] as (string | Error)[], review: '{"warnings":[]}', safety: [] as LlmCall[] }
+  const state = {
+    calls,
+    script,
+    detector: "CLEAN",
+    extractor: "Extracted summary." as string | Error | ((call: LlmCall) => string | LlmReply | Promise<string | LlmReply>),
+    extractions: [] as LlmCall[],
+    classifier: ["no"] as (string | Error)[],
+    review: '{"warnings":[]}',
+    safety: [] as LlmCall[],
+  }
   ctx.llm = async (call) => {
-    if (call.role === "pi_detector") return say(state.detector, { usd: 0 })
+    if (call.role === "pi_detector") {
+      if (call.cacheKey === "hortus:web-extract") {
+        state.extractions.push(structuredClone({ ...call, signal: undefined }))
+        if (state.extractor instanceof Error) throw state.extractor
+        const out = typeof state.extractor === "function" ? await state.extractor(call) : state.extractor
+        return typeof out === "string" ? say(out, { usd: 0.002, tokensIn: 50, tokensOut: 20 }) : out
+      }
+      return say(state.detector, { usd: 0 })
+    }
     if (call.role !== "agent") {
       state.safety.push(structuredClone({ ...call, signal: undefined }))
       const review = typeof call.system === "string" && call.system.includes('"warnings"')

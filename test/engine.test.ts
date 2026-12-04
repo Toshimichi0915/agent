@@ -361,25 +361,76 @@ test("a Plan VM that predates a workspace change is replaced before the next tur
   expect(w.vms).toHaveLength(2)
 })
 
-test("the context is compacted automatically near the limit and the summary replaces older turns", async () => {
-  const w = engineWorld([use(["LS", {}]), say("SUMMARY: listed files"), say("All done.")], { ls: () => ({ entries: [], truncated: false, uploads: [] }) })
+test("the context is compacted automatically near the 1M default limit while preserving the cached prefix and opaque thinking", async () => {
+  const withThinking = {
+    ...use(["LS", {}]),
+    content: [{ type: "opaque" as const, source: "anthropic:anthropic:claude-opus-5-5", data: { type: "thinking", thinking: "plan", signature: "sig_1" } }, ...use(["LS", {}]).content],
+  }
+  const w = engineWorld([withThinking, say("SUMMARY: listed files"), say("All done.")], { ls: () => ({ entries: [], truncated: false, uploads: [] }) })
   const scripted = w.ctx.llm
   w.ctx.llm = async (call) => {
     const reply = await scripted(call)
-    return w.llm.calls.length === 1 ? { ...reply, tokensIn: 170_000 } : reply
+    return w.llm.calls.length === 1 ? { ...reply, tokensIn: 850_000 } : reply
   }
   const id = await w.start({ text: "a very long story" })
 
   const events = await w.events(id)
   expect(events.map((e) => e.kind)).toEqual(["user_msg", "assistant_msg", "tool_call", "tool_result", "context_compaction", "assistant_msg"])
   expect(events[4]).toMatchObject({ summary: "SUMMARY: listed files", trigger: "auto" })
-  expect(w.llm.calls[1]!.toolChoice).toBe("none")
+  expect(w.llm.calls[1]!.toolChoice).toBeUndefined()
+  expect(w.llm.calls[1]!.cacheUpTo).toBe(1)
+  expect(w.llm.calls[1]!.messages[1]!.content.some((block) => block.type === "opaque")).toBe(true)
   expect(JSON.stringify(w.llm.calls[1]!.messages.at(-1))).toContain("being compacted")
   const after = w.llm.calls[2]!.messages
   expect(after).toHaveLength(1)
   expect(JSON.stringify(after)).toContain("SUMMARY: listed files")
   expect(JSON.stringify(after)).not.toContain("a very long story")
   expect(w.row(id)).toMatchObject({ turns: 2, usage_usd: 0.03 })
+
+  const smaller = engineWorld([use(["LS", {}]), say("No compaction needed.")], { ls: () => ({ entries: [], truncated: false, uploads: [] }) })
+  const scriptedSmaller = smaller.ctx.llm
+  smaller.ctx.llm = async (call) => {
+    const reply = await scriptedSmaller(call)
+    return smaller.llm.calls.length === 1 ? { ...reply, tokensIn: 170_000 } : reply
+  }
+  const id2 = await smaller.start({ text: "under default 1M window" })
+  expect((await smaller.events(id2)).map((e) => e.kind)).not.toContain("context_compaction")
+})
+
+test("if the model calls a tool during compaction, compaction retries once with toolChoice none and charges both replies", async () => {
+  const w = engineWorld([use(["LS", {}]), use(["LS", {}]), say("SUMMARY: clean summary"), say("Finished.")], { ls: () => ({ entries: [], truncated: false, uploads: [] }) })
+  const scripted = w.ctx.llm
+  w.ctx.llm = async (call) => {
+    const reply = await scripted(call)
+    return w.llm.calls.length === 1 ? { ...reply, tokensIn: 850_000 } : reply
+  }
+  const id = await w.start({ text: "start" })
+  const events = await w.events(id)
+  expect(events.map((e) => e.kind)).toEqual(["user_msg", "assistant_msg", "tool_call", "tool_result", "context_compaction", "assistant_msg"])
+  expect(w.llm.calls[1]!.toolChoice).toBeUndefined()
+  expect(w.llm.calls[2]!.toolChoice).toBe("none")
+  expect(w.llm.calls[2]!.cacheUpTo).toBe(0)
+  expect(w.row(id).usage_usd).toBeCloseTo(0.04)
+})
+
+test("when a provider's real context limit is smaller than the default 1M, overflow compaction shrinks the history until it fits", async () => {
+  const big = Array.from({ length: 200 }, (_, i) => `     ${i + 1}\tentry line with repeated payload content ${"x".repeat(60)}`).join("\n")
+  const w = engineWorld(
+    [use(["Read", { path: "a.txt" }], ["Read", { path: "b.txt" }], ["Read", { path: "c.txt" }], ["Read", { path: "d.txt" }]), say("SUMMARY: read files"), say("Done.")],
+    {
+      read: () => ({ content: big, totalLines: 200, uploads: [] }),
+    },
+  )
+  const scripted = w.ctx.llm
+  w.ctx.llm = async (call) => {
+    const approx = Math.ceil(JSON.stringify(call.messages).length / 4)
+    if (call.role === "agent" && approx > 15_000) throw new Error(`400 prompt is too long: ${approx} tokens > 15000 maximum`)
+    return scripted(call)
+  }
+  const id = await w.start({ text: "read all four files" })
+  const events = await w.events(id)
+  expect(events.map((e) => e.kind)).toContain("context_compaction")
+  expect(events.at(-1)).toMatchObject({ kind: "assistant_msg", text: "Done." })
 })
 
 test("Compact context works on a waiting session without booting a VM", async () => {
@@ -479,7 +530,8 @@ test("a request the provider calls too long is compacted and retried once instea
     const scripted = w.ctx.llm
     let refused = 0
     w.ctx.llm = async (call) => {
-      if (call.role === "agent" && !call.toolChoice && refused++ < times) throw new Error("400 prompt is too long: 210000 tokens > 200000 maximum")
+      const compacting = JSON.stringify(call.messages.at(-1) ?? "").includes("Your context is being compacted")
+      if (call.role === "agent" && !compacting && refused++ < times) throw new Error("400 prompt is too long: 210000 tokens > 200000 maximum")
       return scripted(call)
     }
   }

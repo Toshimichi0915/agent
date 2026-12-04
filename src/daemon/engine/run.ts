@@ -7,12 +7,12 @@ import { sessionAuthorized } from "../core/access.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
 import { emit } from "../core/notify.ts"
 import { abortSession, appendEvent, closeUnanswered, completeSession, evictSession, failSession, getSession, isTerminal, markWorkspaceMutated } from "../core/sessions.ts"
-import { capMessage, capReached, spend, utcDay } from "../core/usage.ts"
+import { capMessage, capReached, moneyCap, spend, utcDay } from "../core/usage.ts"
 import { NOT_SHOWN, visionImage } from "../core/vision.ts"
 import { newId, nowIso } from "../crypto.ts"
 import type { SessionRow, SessionStatus, WorkspaceRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
-import { failureText, type LlmReply, type LlmTextBlock, type LlmTool, type LlmToolResultBlock, type LlmToolUseBlock } from "../llm/index.ts"
+import { failureText, type LlmMessage, type LlmReply, type LlmTextBlock, type LlmTool, type LlmToolResultBlock, type LlmToolUseBlock } from "../llm/index.ts"
 import type { Turn } from "../runtime.ts"
 import { connectorTools } from "./connectors.ts"
 import { allowedOnce, gate, type GatedCall } from "./gates.ts"
@@ -21,7 +21,7 @@ import { tickSchedules } from "./schedules.ts"
 import { json } from "../db/index.ts"
 import { hideSecretsOf, scrubberOf } from "./scrub.ts"
 import { builtinTools, catalog, type Tool, type ToolResult } from "./tools.ts"
-import { blobPath, buildMessages, retireOldImages, toolResultBlock, type ToolResultPayload, estimateTokens, shorten, contextWindow } from "./transcript.ts"
+import { blobPath, buildMessages, retireOldImages, stripOpaque, TOO_LONG, toolResultBlock, type ToolResultPayload, estimateTokens, shorten, contextWindow } from "./transcript.ts"
 import { hasShell } from "../ssh/shells.ts"
 import { acquireVm, BootCancelled, guestFor, SecretSyncFailed, sweepIdleVms, type ReadyVm } from "./vms.ts"
 
@@ -79,31 +79,98 @@ function finish(ctx: Ctx, id: string, turn: Turn): void {
 const replyText = (reply: LlmReply) => reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
 const replyCost = (reply: LlmReply) => ({ tokensIn: reply.tokensIn, tokensOut: reply.tokensOut, usd: reply.usd })
 
-export type Compaction = { system: string; schema: Schema; names: ReadonlySet<string>; signal?: AbortSignal; trigger: "auto" | "manual"; still(): SessionRow | null }
-
-const TOO_LONG = /prompt is too long|context (limit|window|length)|context_length_exceeded|maximum context|too many tokens|exceeds the context/i
+export type Compaction = {
+  system: string
+  schema: Schema
+  names: ReadonlySet<string>
+  signal?: AbortSignal
+  trigger: "auto" | "manual"
+  still(): SessionRow | null
+  messages?: LlmMessage[]
+  cachedMessages?: number
+  estimatedTokens?: number
+  overflowed?: boolean
+}
 
 export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, opts: Compaction): Promise<boolean> {
-  const ask = (share: number) => {
-    const messages = buildMessages(ctx, session, w, opts.names)
-    const request: LlmTextBlock = { type: "text", text: COMPACTION_REQUEST }
-    const last = messages.at(-1)!
-    if (last.role === "user") last.content.push(request)
-    else messages.push({ role: "user", content: [request] })
-    const budget = share * contextWindow(ctx) - estimateTokens([opts.system, opts.schema])
-    for (let cap = 16 * 1024; cap >= 256 && estimateTokens(messages) > budget; cap /= 4) shorten(messages, cap)
-    return ctx.llm({ role: "agent", system: opts.system, messages, cacheKey: `hortus:agent:${session.id}`, signal: opts.signal, ...(opts.schema.length ? { tools: opts.schema, toolChoice: "none" as const } : {}) })
+  const historyBase = opts.messages ? structuredClone(opts.messages) : buildMessages(ctx, session, w, opts.names)
+  const requestTokens = estimateTokens(COMPACTION_REQUEST)
+  const window = contextWindow(ctx)
+  const overhead = estimateTokens([opts.system, opts.schema])
+  const fullTokens = estimateTokens(historyBase) + requestTokens
+  const est = opts.estimatedTokens ?? overhead + fullTokens
+  let budget = opts.overflowed
+    ? Math.min(COMPACT_AT * window - overhead, Math.floor(fullTokens * 0.5))
+    : est >= 0.95 * window
+      ? COMPACT_AT * window - overhead
+      : Infinity
+  let mustStrip = !!opts.overflowed
+
+  const ask = async (toolChoice?: "none"): Promise<LlmReply> => {
+    let lastTokens = Infinity
+    let lastStripped = false
+    let lastError: Error | undefined
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const messages = structuredClone(historyBase)
+      let stripped = mustStrip || attempt > 0 ? stripOpaque(messages) : false
+      let edited = false
+      if (Number.isFinite(budget)) {
+        const historyBudget = Math.max(0, budget - requestTokens)
+        for (let cap = 16 * 1024; cap >= 256 && estimateTokens(messages) > historyBudget; cap /= 4) {
+          if (shorten(messages, cap)) edited = true
+        }
+      }
+      if (edited && stripOpaque(messages)) stripped = true
+      if (stripped) mustStrip = true
+      const request: LlmTextBlock = { type: "text", text: COMPACTION_REQUEST }
+      const last = messages.at(-1)!
+      if (last.role === "user") last.content.push(request)
+      else messages.push({ role: "user", content: [request] })
+      const tokens = estimateTokens(messages)
+      if (attempt > 0 && tokens >= lastTokens && (!stripped || lastStripped)) throw lastError!
+      const cacheUpTo = edited || mustStrip || toolChoice ? 0 : (opts.cachedMessages ?? 0)
+      try {
+        return await ctx.llm({
+          role: "agent",
+          system: opts.system,
+          messages,
+          cacheKey: `hortus:agent:${session.id}`,
+          cacheUpTo,
+          signal: opts.signal,
+          ...(opts.schema.length ? { tools: opts.schema, ...(toolChoice ? { toolChoice } : {}) } : {}),
+        })
+      } catch (error) {
+        if (!(error instanceof Error) || !TOO_LONG.test(error.message) || attempt === 4) throw error
+        lastError = error
+        lastTokens = tokens
+        lastStripped = stripped
+        budget = Math.min(Number.isFinite(budget) ? budget / 2 : COMPACT_AT * window - overhead, Math.floor(tokens * 0.5))
+      }
+    }
+    throw lastError!
   }
-  const reply = await ask(COMPACT_AT).catch((error: Error) => {
-    if (!TOO_LONG.test(error.message)) throw error
-    return ask(COMPACT_AT / 2)
-  })
-  spend(ctx, session, replyCost(reply))
+
+  let reply = await ask()
+  const totalCost = replyCost(reply)
+  spend(ctx, session, totalCost)
+  const hasToolUse = reply.content.some((block) => block.type === "tool_use")
+  if (hasToolUse || !replyText(reply).trim()) {
+    const live = opts.still()
+    if (!opts.schema.length || opts.signal?.aborted || !live || moneyCap(ctx, getSession(ctx, session.id) ?? live)) return false
+    const retry = await ask("none")
+    const retryCost = replyCost(retry)
+    spend(ctx, session, retryCost)
+    totalCost.tokensIn += retryCost.tokensIn
+    totalCost.tokensOut += retryCost.tokensOut
+    totalCost.usd += retryCost.usd
+    reply = retry
+  }
+  if (reply.content.some((block) => block.type === "tool_use")) return false
   const summary = replyText(reply).trim()
   return ctx.db.tx(() => {
     const live = opts.still()
     if (!live || !summary) return false
-    appendEvent(ctx, live, "context_compaction", { summary, trigger: opts.trigger }, replyCost(reply))
+    appendEvent(ctx, live, "context_compaction", { summary, trigger: opts.trigger }, totalCost)
     return true
   })
 }
@@ -133,6 +200,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
   let session = running()
   if (!session) return
 
+  if (session.mode === "execution") hideSecretsOf(ctx, id, json<string[]>(session.approved_credential_ids))
   const connectors = session.mode === "execution" ? await connectorTools(ctx, session, w, signal) : { tools: [], problems: [] }
   if (!(session = running())) return
   for (const text of connectors.problems) appendEvent(ctx, session, "system_notice", { text })
@@ -179,7 +247,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     record(ctx, session, overridden, result)
   }
   let messages = buildMessages(ctx, session, w, names)
-  let seen = { tokens: overhead, messages: 0 }
+  let seen = { tokens: overhead, messages: 0, cached: 0 }
   let compacted = false
   let overflowed = false
 
@@ -189,10 +257,11 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     const cap = capReached(ctx, session)
     if (cap) return halt(ctx, id, turn, { error: cap, notice: capMessage(cap), event: "budget_or_timeout_reached" })
 
-    retireOldImages(messages)
-    const compacting = !compacted && (overflowed || seen.tokens + estimateTokens(messages.slice(seen.messages)) >= limit)
+    if (retireOldImages(messages)) seen.cached = 0
+    const est = seen.tokens + estimateTokens(messages.slice(seen.messages))
+    const compacting = !compacted && (overflowed || est >= limit)
     const request = compacting
-      ? compact(ctx, session, w, { system, schema, names, signal, trigger: "auto", still: running })
+      ? compact(ctx, session, w, { system, schema, names, signal, trigger: "auto", still: running, messages, cachedMessages: seen.cached, estimatedTokens: est, overflowed })
       : ctx.llm({ role: "agent", system, messages, tools: schema, cacheKey: `hortus:agent:${id}`, signal })
     const reply = await request.catch((error: Error) => {
       if (!compacted && !compacting && !signal.aborted && TOO_LONG.test(error.message)) return "overflow" as const
@@ -209,7 +278,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
       compacted = true
       overflowed = false
       if (reply) messages = buildMessages(ctx, session, w, names)
-      seen = { tokens: overhead, messages: 0 }
+      seen = { tokens: overhead, messages: 0, cached: 0 }
       continue
     }
     spend(ctx, session, replyCost(reply), 1)
@@ -229,13 +298,14 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     })
     if (cut) {
       messages = buildMessages(ctx, session, w, names)
-      seen = { tokens, messages: messages.length }
+      seen = { tokens, messages: messages.length, cached: 0 }
       continue
     }
     if (!calls.length) return finish(ctx, id, turn)
 
+    const sentCount = messages.length
     messages.push({ role: "assistant", content: reply.content })
-    seen = { tokens, messages: messages.length }
+    seen = { tokens, messages: messages.length, cached: sentCount }
     const results: LlmToolResultBlock[] = []
     for (const [index, call] of calls.entries()) {
       const result = await execute(session, call, false)

@@ -1,6 +1,6 @@
 import { basename } from "node:path"
 import { z } from "zod"
-import { capText, type ExecMethods, type PageSnapshot } from "../../shared/exec.ts"
+import { BASH_INLINE_HEAD, BASH_INLINE_TAIL, capSplit, capText, excerptLine, PAGE_BYTES, pageLines, prettyJson, truncateLine, type ExecMethods, type PageSnapshot } from "../../shared/exec.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess, type Access } from "../core/access.ts"
 import { getWorkspace, isWorkspaceAdmin, usable } from "../core/acl.ts"
@@ -14,13 +14,14 @@ import type { CredentialRow, McpServerRow, SessionRow, WorkspaceRow } from "../d
 import type { ApprovalReview } from "../../shared/model.ts"
 import { webErrorText } from "../../shared/wording.ts"
 import { spend } from "../core/usage.ts"
+import type { CachedWebPage } from "../runtime.ts"
 import { openApproval } from "./approvals.ts"
 import { cleanIntent, prescan, type Subject } from "./classifier.ts"
 import { MAX_PLAN_BYTES } from "./mounts.ts"
 import { checkSchedule, nextRuns } from "./schedules.ts"
 import { SecretSyncFailed } from "./vms.ts"
 import { scrubberOf } from "./scrub.ts"
-import { webFetch, webSearch } from "./web.ts"
+import { extractFromPage, searchPage, webFetchCached, webSearch } from "./web.ts"
 import { ApiError } from "../errors.ts"
 import type { WebSiteRow } from "../db/rows.ts"
 import { webVmOf, readLog, restartSiteProcess } from "../web/sandbox.ts"
@@ -37,7 +38,6 @@ export type Call = {
 }
 export type Tool = { name: string; description: string; inputSchema: Record<string, unknown>; invalid?(args: unknown): string | null; run(args: unknown, call: Call): Promise<ToolResult> }
 
-const GREP_LINE_CHARS = 500
 const PAGE_TEXT_CAP = 40 * 1024
 const PAGE_ELEMENTS_CAP = 16 * 1024
 const PAGE_LABEL_CHARS = 80
@@ -62,18 +62,12 @@ function tool<S extends z.ZodType>(name: string, description: string, schema: S,
   }
 }
 
-export async function untrusted(call: Call, access: Omit<Access, "piFlagged">, source: string, text: string, omittedBytes = 0): Promise<string> {
+export async function untrusted(call: Call, access: Omit<Access, "piFlagged">, source: string, text: string, omittedBytes = 0, preflagged = false): Promise<string> {
   const session = live(call)
   const shown = capText(scrubberOf(call.ctx, session.id).scrub(text), omittedBytes)
-  const flagged = await piFlagged(call.ctx, { workspaceId: session.workspace_id, sessionId: session.id, source, text: shown, integrity: access.integrity, signal: call.signal })
+  const flagged = preflagged || (await piFlagged(call.ctx, { workspaceId: session.workspace_id, sessionId: session.id, source, text: shown, integrity: access.integrity, signal: call.signal }))
   recordAccess(call.ctx, session.id, { ...access, piFlagged: flagged })
   return flagged ? `${piWarning(source)}\n${shown}` : shown
-}
-
-function excerpt(line: string, at: number): string {
-  const start = line.length <= GREP_LINE_CHARS ? 0 : Math.max(0, Math.min(at - GREP_LINE_CHARS / 5, line.length - GREP_LINE_CHARS))
-  const end = start + GREP_LINE_CHARS
-  return `${start > 0 ? "…" : ""}${line.slice(start, end)}${end < line.length ? "…" : ""}`
 }
 
 export function renderSnapshot(page: PageSnapshot, url: string): string {
@@ -117,13 +111,30 @@ const path = z.string().describe("Absolute path, or a path relative to /workspac
 const READ_TOOLS: Tool[] = [
   tool(
     "Read",
-    "Read a text file. Lines are returned with their line numbers.",
-    z.object({ path, offset: z.number().int().min(1).optional().describe("First line to return (1-based)."), limit: z.number().int().min(1).optional().describe("Maximum number of lines (default 2000).") }),
+    "Read a text file. Returns numbered lines, up to 400 lines / ~20 KB per call.",
+    z.object({
+      path,
+      offset: z.number().int().min(1).optional().describe("First line to return (1-based)."),
+      limit: z.number().int().min(1).optional().describe("Maximum number of lines (default 400; output is also capped at ~20 KB per call)."),
+    }),
     async (args, call) => {
       const result = await guest(call, "read", args)
-      const shown = result.content.split("\n").length
-      const note = result.totalLines > shown ? `\n[${result.totalLines} lines in total; use offset and limit to read more]` : ""
-      return { text: workspaceText(call, (result.content || "(empty file)") + note, result.uploads) }
+      const start = args.offset ?? 1
+      if (!result.content) {
+        const empty = result.totalLines > 0 && start > result.totalLines ? `(offset ${start} is past the end of the file, which has ${result.totalLines} line${result.totalLines === 1 ? "" : "s"})` : "(empty file)"
+        return { text: workspaceText(call, empty, result.uploads) }
+      }
+      const scrubbed = scrubberOf(call.ctx, call.sessionId).scrub(result.content)
+      const cut = !scrubbed.includes("\n") && Buffer.byteLength(scrubbed) > PAGE_BYTES ? truncateLine(scrubbed, PAGE_BYTES) : { line: scrubbed, truncated: false }
+      const shownLines = cut.line.split("\n").length
+      const end = result.shownEnd ?? start + shownLines - 1
+      const more = end < result.totalLines
+      const lineTruncated = !!result.lineTruncated || cut.truncated
+      const note =
+        more || lineTruncated
+          ? `\n[Showing lines ${start}-${end} of ${result.totalLines}${lineTruncated ? " (a long line was shortened; use Grep or Bash to inspect it)" : ""}${more ? `; pass offset=${end + 1} to read more` : ""}]`
+          : ""
+      return { text: workspaceText(call, cut.line + note, result.uploads) }
     },
   ),
   tool("LS", "List a directory.", z.object({ path: path.optional() }), async (args, call) => {
@@ -149,23 +160,49 @@ const READ_TOOLS: Tool[] = [
       path: path.optional().describe("File or directory to search in (default /workspace)."),
       glob: z.string().optional().describe("Only search files matching this glob."),
       ignore_case: z.boolean().optional(),
-      max_results: z.number().int().min(1).max(2000).optional(),
+      max_results: z.number().int().min(1).max(2000).optional().describe("Maximum number of matches (default 100; output is also capped at ~20 KB)."),
     }),
     async (args, call) => {
       const result = await guest(call, "grep", { pattern: args.pattern, path: args.path, glob: args.glob, ignoreCase: args.ignore_case, maxResults: args.max_results })
       const scrubber = scrubberOf(call.ctx, call.sessionId)
-      const lines = result.matches.map((match) => `${match.path}:${match.line}: ${excerpt(scrubber.scrub(match.text), scrubber.scrub(match.text.slice(0, match.at)).length)}`)
-      return { text: workspaceText(call, [...lines, ...(result.truncated ? ["[more matches not shown; narrow the path or the pattern]"] : [])].join("\n") || "No matches.", result.uploads) }
+      const lines: string[] = []
+      let used = 0
+      let byteCapped = false
+      for (const match of result.matches) {
+        const line = `${match.path}:${match.line}: ${excerptLine(scrubber.scrub(match.text), scrubber.scrub(match.text.slice(0, match.at)).length)}`
+        const add = Buffer.byteLength(line) + (lines.length ? 1 : 0)
+        if (lines.length > 0 && used + add > PAGE_BYTES) {
+          byteCapped = true
+          break
+        }
+        lines.push(line)
+        used += add
+      }
+      if (!lines.length) {
+        const empty = result.truncated ? "No matches found before reaching the search limit; narrow the path, glob or pattern to search the rest." : "No matches."
+        return { text: workspaceText(call, empty, result.uploads) }
+      }
+      if (result.truncated || byteCapped) lines.push(`[Showing ${lines.length} match${lines.length === 1 ? "" : "es"} (more matches not shown); narrow the path, glob or pattern to see the rest]`)
+      return { text: workspaceText(call, lines.join("\n"), result.uploads) }
     },
   ),
   tool(
     "Bash",
-    "Run a shell command in /workspace and return its combined output.",
+    "Run a shell command in /workspace and return its combined output. Long output is shortened inline and saved to a temporary file inside the sandbox for Read or Grep.",
     z.object({ command: z.string(), timeout_ms: z.number().int().min(1000).optional().describe("Default 120000.") }),
     async (args, call) => {
       const result = await guest(call, "bash", { command: args.command, timeoutMs: args.timeout_ms })
       const status = result.timedOut ? "[timed out]" : result.signal ? `[killed by ${result.signal}]` : `[exit code ${result.exitCode}]`
-      return { text: workspaceText(call, `${capText(scrubberOf(call.ctx, call.sessionId).scrub(result.output), result.omittedBytes)}\n${status}`.trimStart(), []), isError: result.exitCode !== 0 }
+      const scrubbed = scrubberOf(call.ctx, call.sessionId).scrub(result.output)
+      const shown = capSplit(scrubbed, BASH_INLINE_HEAD, BASH_INLINE_TAIL, result.omittedBytes)
+      const shortened = shown !== scrubbed || result.omittedBytes > 0
+      const what = result.spillTruncated ? "First 4 MB of output" : "Full output"
+      const spill = result.spillPath
+        ? shortened
+          ? `\n[Output was shortened${result.totalBytes ? ` (${Math.max(1, Math.ceil(result.totalBytes / 1024))} KB total)` : ""}. ${what} saved to ${result.spillPath}; use Read or Grep to inspect it.]`
+          : `\n[${what} also saved to ${result.spillPath}.]`
+        : ""
+      return { text: workspaceText(call, `${shown}${spill}\n${status}`.trimStart(), []), isError: result.exitCode !== 0 }
     },
   ),
 ]
@@ -202,15 +239,40 @@ const DOF_TOOLS: Tool[] = [
   ),
   tool(
     "dof_read",
-    "Read one document from a data source.",
-    z.object({ dof_id: z.string(), doc_id: z.string(), start_line: z.number().int().min(1).optional(), end_line: z.number().int().min(1).optional() }),
-    (args, call) => dofRead(call.ctx, call.sessionId, { dofId: args.dof_id, docId: args.doc_id, startLine: args.start_line, endLine: args.end_line }),
+    "Read a document from a data source. Returns numbered lines, up to 400 lines / ~20 KB per call.",
+    z
+      .object({
+        dof_id: z.string(),
+        doc_id: z.string(),
+        start_line: z.number().int().min(1).optional().describe("First line to return (1-based)."),
+        end_line: z.number().int().min(1).optional().describe("Last line to return (inclusive)."),
+        limit: z.number().int().min(1).optional().describe("Maximum number of lines (default 400; capped at ~20 KB)."),
+      })
+      .refine((a) => a.end_line === undefined || a.start_line === undefined || a.end_line >= a.start_line, "end_line must be at least start_line."),
+    (args, call) => dofRead(call.ctx, call.sessionId, { dofId: args.dof_id, docId: args.doc_id, startLine: args.start_line, endLine: args.end_line, limit: args.limit }),
   ),
   tool(
     "dof_read_attachment",
-    "Read an attachment of a document. Images are shown to you; other binary files return metadata only.",
-    z.object({ dof_id: z.string(), doc_id: z.string(), attachment_id: z.string() }),
-    (args, call) => dofReadAttachment(call.ctx, call.sessionId, { dofId: args.dof_id, docId: args.doc_id, attachmentId: args.attachment_id }),
+    "Read an attachment of a document. Images are shown to you; text attachments return numbered lines (up to 400 lines / ~20 KB per call); other binary files return metadata only.",
+    z
+      .object({
+        dof_id: z.string(),
+        doc_id: z.string(),
+        attachment_id: z.string(),
+        start_line: z.number().int().min(1).optional().describe("First line to return for text attachments (1-based)."),
+        end_line: z.number().int().min(1).optional().describe("Last line to return for text attachments (inclusive)."),
+        limit: z.number().int().min(1).optional().describe("Maximum number of lines for text attachments (default 400; capped at ~20 KB)."),
+      })
+      .refine((a) => a.end_line === undefined || a.start_line === undefined || a.end_line >= a.start_line, "end_line must be at least start_line."),
+    (args, call) =>
+      dofReadAttachment(call.ctx, call.sessionId, {
+        dofId: args.dof_id,
+        docId: args.doc_id,
+        attachmentId: args.attachment_id,
+        startLine: args.start_line,
+        endLine: args.end_line,
+        limit: args.limit,
+      }),
   ),
 ]
 
@@ -218,17 +280,83 @@ const webAddress = z
   .url({ protocol: /^https?$/, error: "Give a full address that starts with http:// or https://." })
   .refine((url) => !URL.parse(url)?.username && !URL.parse(url)?.password, "Addresses with a user name or password in them can't be fetched.")
 
+const webFetchArgs = z
+  .object({
+    url: webAddress,
+    start_line: z.number().int().min(1).optional().describe("First line to return (1-based)."),
+    limit: z.number().int().min(1).max(2000).optional().describe("Maximum number of lines to return (default 400; output is also capped at ~20 KB)."),
+    pattern: z.string().min(1).max(500).refine((s) => s.trim().length > 0, "Pattern must not be blank.").optional().describe("Search within the fetched page (case-insensitive regular expression) and return matching lines with context."),
+    prompt: z.string().min(1).max(2000).refine((s) => s.trim().length > 0, "Prompt must not be blank.").optional().describe("Question for a fast model to extract only the relevant facts, code or links from the page."),
+  })
+  .refine((a) => !(a.pattern && a.prompt), "Use either pattern or prompt, not both.")
+  .refine((a) => !(a.prompt && (a.start_line !== undefined || a.limit !== undefined)), "Don't combine prompt with start_line or limit.")
+  .refine((a) => !(a.pattern && (a.start_line !== undefined || a.limit !== undefined)), "Don't combine pattern with start_line or limit.")
+  .superRefine((a, ctx) => {
+    if (!a.pattern) return
+    try {
+      new RegExp(a.pattern, "i")
+    } catch (error) {
+      ctx.addIssue({ code: "custom", path: ["pattern"], message: `Invalid regular expression: ${(error as Error).message}` })
+    }
+  })
+
+function formatWebPage(page: CachedWebPage, args: { start_line?: number; limit?: number }): string {
+  const view = pageLines(page.text, { start: args.start_line, limit: args.limit, maxBytes: PAGE_BYTES })
+  if (!view.content) {
+    return view.totalLines > 0 && view.shownStart > view.totalLines ? `(start_line ${view.shownStart} is past the end of the page, which has ${view.totalLines} line${view.totalLines === 1 ? "" : "s"})` : "(empty page)"
+  }
+  const more = view.shownEnd < view.totalLines
+  if (!more && !view.lineTruncated) return view.content
+  const kb = Math.max(1, Math.ceil(page.bytes / 1024))
+  const actions = more ? `pass start_line=${view.shownEnd + 1}, pattern="..." to search, or prompt="..." to summarize` : `pass pattern="..." to search or prompt="..." to summarize`
+  return `${view.content}\n[Showing lines ${view.shownStart}-${view.shownEnd} of ${view.totalLines} (${kb} KB total)${view.lineTruncated ? "; a long line was shortened" : ""}; ${actions}.]`
+}
+
 const WEB_TOOLS: Tool[] = [
   tool("web_search", "Search the public web.", z.object({ query: z.string().min(1) }), async (args, call) => {
     const text = await webSearch(call.ctx, args.query, call.signal)
     return { text: await untrusted(call, { kind: "web", ref: "web_search", confidentiality: "PUBLIC", integrity: "TAINTED" }, "web search results", text) }
   }),
-  tool("web_fetch", "Fetch a web page or text document and return its readable text.", z.object({ url: webAddress }), async (args, call) => {
-    const session = live(call)
-    const text = await webFetch(call.ctx, session.mode === "plan" ? { allow: "none" } : { allow: "workspace", workspaceId: session.workspace_id }, args.url, call.signal)
-    const host = new URL(args.url).hostname
-    return { text: await untrusted(call, { kind: "web", ref: host, confidentiality: "PUBLIC", integrity: "TAINTED" }, host, text) }
-  }),
+  tool(
+    "web_fetch",
+    "Fetch a web page or text document. Returns numbered lines (up to 400 lines / ~20 KB per call), or searches within the page with pattern, or extracts specific facts with prompt. Pages are briefly cached in this session for follow-up reads.",
+    webFetchArgs,
+    async (args, call) => {
+      const session = live(call)
+      const egress = session.mode === "plan" ? ({ allow: "none" } as const) : ({ allow: "workspace", workspaceId: session.workspace_id } as const)
+      const page = await webFetchCached(call.ctx, session.id, session.mode, egress, args.url, call.signal)
+      const access = { kind: "web" as const, ref: page.host, confidentiality: "PUBLIC" as const, integrity: "TAINTED" as const }
+      const scrubber = scrubberOf(call.ctx, session.id)
+      const rawScrubbed = scrubber.scrub(page.text)
+      const prepared = page.formatType !== undefined ? scrubber.scrub(prettyJson(rawScrubbed, page.formatType)) : rawScrubbed
+      const scrubbedPage: CachedWebPage = prepared === page.text ? page : { ...page, text: prepared, bytes: Buffer.byteLength(prepared) }
+      if (scrubbedPage.nonText || !scrubbedPage.text.trim()) {
+        return { text: await untrusted(call, access, page.host, scrubbedPage.nonText ? scrubbedPage.text : "(empty page)") }
+      }
+      if (args.prompt) {
+        const extracted = await extractFromPage(call.ctx, session, page.finalUrl, scrubbedPage.text, args.prompt, call.signal)
+        if (extracted.text !== null) {
+          const notes = [
+            ...(extracted.truncatedInput ? ["[Only the first portion of this long page was summarized; use pattern or start_line to inspect the rest.]"] : []),
+            ...(extracted.truncatedOutput ? ['[The summary reached the output limit and was cut off; pass start_line=1 or pattern="..." to read the page directly.]'] : []),
+          ]
+          return { text: await untrusted(call, access, page.host, [extracted.text, ...notes].join("\n"), 0, extracted.sourceFlagged) }
+        }
+        const fallback = formatWebPage(scrubbedPage, {})
+        return { text: await untrusted(call, access, page.host, `[Could not summarize automatically (${extracted.reason}); showing the start of the page instead.]\n\n${fallback}`) }
+      }
+      if (args.pattern) {
+        const found = await searchPage(scrubbedPage.text, args.pattern, call.signal)
+        const linesLabel = `${found.totalLines} line${found.totalLines === 1 ? "" : "s"}`
+        const detail = found.moreMatches ? `more matches not shown out of ${linesLabel}` : `context shortened out of ${linesLabel}`
+        const body = !found.shownMatches
+          ? `No lines matched the pattern (${linesLabel} total; try another pattern or call web_fetch with start_line=1).`
+          : `${found.content}${found.truncated ? `\n[Showing ${found.shownMatches} matching line${found.shownMatches === 1 ? "" : "s"} (${detail}); narrow pattern or pass start_line to read around a match.]` : ""}`
+        return { text: await untrusted(call, access, page.host, body) }
+      }
+      return { text: await untrusted(call, access, page.host, formatWebPage(scrubbedPage, args)) }
+    },
+  ),
 ]
 
 const selector = z.string().describe("A CSS selector, or text=… to match visible text.")

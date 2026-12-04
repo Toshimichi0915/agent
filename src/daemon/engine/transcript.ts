@@ -153,9 +153,21 @@ const IMAGE_BYTES_STEP = 8 * 1024 * 1024
 const IMAGE_TOKENS = 1600
 const BYTES_PER_TOKEN = 3
 const SEED_SHARE = 0.25
-const DEFAULT_CONTEXT_TOKENS = 200_000
+export const DEFAULT_CONTEXT_TOKENS = 1_000_000
+export const TOO_LONG = /prompt is too long|context (limit|window|length)|context_length_exceeded|maximum context|too many tokens|exceeds the context/i
 
 export const contextWindow = (ctx: Ctx) => ctx.config.models.agent.context_tokens ?? DEFAULT_CONTEXT_TOKENS
+
+export function stripOpaque(messages: LlmMessage[]): boolean {
+  let removed = false
+  for (const message of messages) {
+    if (message.role !== "assistant") continue
+    const before = message.content.length
+    message.content = message.content.filter((block) => block.type !== "opaque")
+    if (message.content.length !== before) removed = true
+  }
+  return removed
+}
 
 export function estimateTokens(value: unknown): number {
   if (typeof value === "string") return Math.ceil(Buffer.byteLength(value) / BYTES_PER_TOKEN)
@@ -165,15 +177,24 @@ export function estimateTokens(value: unknown): number {
   return Object.values(value).reduce((sum: number, item) => sum + estimateTokens(item), 0)
 }
 
-export function shorten(value: unknown, cap: number): void {
-  if (!value || typeof value !== "object" || ("type" in value && (value.type === "image" || value.type === "opaque"))) return
+export function shorten(value: unknown, cap: number): boolean {
+  if (!value || typeof value !== "object" || ("type" in value && (value.type === "image" || value.type === "opaque"))) return false
+  let changed = false
   for (const [key, item] of Object.entries(value)) {
-    if (typeof item === "string") (value as Record<string, unknown>)[key] = capText(item, 0, cap)
-    else shorten(item, cap)
+    if (typeof item === "string") {
+      const next = capText(item, 0, cap)
+      if (next !== item) {
+        ;(value as Record<string, unknown>)[key] = next
+        changed = true
+      }
+    } else if (shorten(item, cap)) {
+      changed = true
+    }
   }
+  return changed
 }
 
-export function retireOldImages(messages: LlmMessage[]): void {
+export function retireOldImages(messages: LlmMessage[]): boolean {
   const slots: { list: LlmBlock[]; index: number; bytes: number }[] = []
   const collect = (list: LlmBlock[]) =>
     list.forEach((block, index) => {
@@ -189,8 +210,7 @@ export function retireOldImages(messages: LlmMessage[]): void {
   const bySize = slots.filter((slot) => (end += slot.bytes) <= cut).length
   const retired = Math.max(byCount, bySize)
   for (const slot of slots.slice(0, retired)) slot.list[slot.index] = { type: "text", text: "[An earlier image is no longer shown.]" }
-  if (!retired) return
-  for (const message of messages) {
-    if (message.role === "assistant") message.content = message.content.filter((block) => block.type !== "opaque")
-  }
+  if (!retired) return false
+  stripOpaque(messages)
+  return true
 }

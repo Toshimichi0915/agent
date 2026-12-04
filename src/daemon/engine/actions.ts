@@ -7,7 +7,7 @@ import { admitWorkspaceVm } from "../core/disk.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
 import { abortSession, appendEvent, closeUnanswered, completeSession, createSession, evictSession, getSession, isTerminal, queueTurn } from "../core/sessions.ts"
 import type { UploadRow } from "../core/uploads.ts"
-import { capMessage, capReached, spentToday } from "../core/usage.ts"
+import { capMessage, capReached, moneyCap, spentToday } from "../core/usage.ts"
 import { nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
@@ -158,6 +158,7 @@ export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input
     const live = getSession(ctx, id)!
     appendEvent(ctx, live, "mode_transition", { from: "plan", to: "execution", phaseReset: false, userId: actor.id })
     evictSession(ctx, id, { closeMcp: false })
+    ctx.db.after(() => ctx.runtime.clearWebCache(id))
     if (prompt) {
       addUserMessage(ctx, live, actor, { text: prompt, attachmentIds: [] })
       queueTurn(ctx, id, actor.id)
@@ -227,7 +228,13 @@ export async function compactByUser(ctx: Ctx, actor: UserRow, id: string): Promi
       trigger: "manual",
       still,
     })
-    if (!done) throw conflict("The earlier conversation could not be summarized because the session changed. Try again.")
+    if (!done) {
+      if (turn.abort.signal.aborted) throw conflict("The session was stopped while the earlier conversation was being summarized.")
+      const cap = moneyCap(ctx, getSession(ctx, id) ?? session)
+      if (cap) throw new ApiError(409, "limit_reached", `The earlier conversation could not be summarized. ${capMessage(cap)}`)
+      if (!still()) throw conflict("The earlier conversation could not be summarized because the session changed. Try again.")
+      throw new ApiError(502, "llm_error", "The model did not return a summary of the earlier conversation. Try again.")
+    }
   })()
   turn.done = work.then(
     () => {},
