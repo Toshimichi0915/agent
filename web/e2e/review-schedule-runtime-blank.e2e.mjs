@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("u3-rtblank", async (t) => {
   const A = await t.page()

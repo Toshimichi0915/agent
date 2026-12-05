@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 const MB = 1024 * 1024
 const ODD = "we ird #1%.txt"
@@ -64,9 +65,20 @@ await run("files", async (t) => {
   const percent = Math.floor((used / usage.quotaBytes) * 100)
   assert(percent >= 85 && percent < 100, `test setup should land between 85% and 100%, got ${percent}%`)
   await meter.getByText(`${bytes(used)} of 2 MB (${percent}%)`).waitFor()
-  assert((await meter.getByRole("img").getAttribute("aria-label")) === `Disk usage ${percent}% of quota: Project files ${bytes(usage.workspace)}, Caches ${bytes(usage.cache)}, Uploads ${bytes(usage.uploads)}, SSH home folders ${bytes(usage.shell)}`, "meter label mismatch")
-  for (const [label, value] of [["Project files", usage.workspace], ["Caches", usage.cache], ["Uploads", usage.uploads]]) {
-    await meter.locator("dl > div", { hasText: label }).locator("dd", { hasText: new RegExp(`^${bytes(value).replace(".", "\\.")}$`) }).waitFor()
+  assert(
+    (await meter.getByRole("img").getAttribute("aria-label")) ===
+      `Disk usage ${percent}% of quota: Project files ${bytes(usage.workspace)}, Caches ${bytes(usage.cache)}, Uploads ${bytes(usage.uploads)}, SSH home folders ${bytes(usage.shell)}`,
+    "meter label mismatch",
+  )
+  for (const [label, value] of [
+    ["Project files", usage.workspace],
+    ["Caches", usage.cache],
+    ["Uploads", usage.uploads],
+  ]) {
+    await meter
+      .locator("dl > div", { hasText: label })
+      .locator("dd", { hasText: new RegExp(`^${bytes(value).replace(".", "\\.")}$`) })
+      .waitFor()
   }
   await meter.getByText("Almost full").waitFor()
   await meter.getByRole("status").filter({ hasText: "at 85% or more of its quota" }).waitFor()
@@ -89,7 +101,11 @@ await run("files", async (t) => {
 
   await A.getByRole("tab", { name: "Browse" }).click()
   await row("README.md").waitFor()
-  assert(JSON.stringify(await names()) === JSON.stringify(["old", "repo", "src", "README.md", "big.bin", "blob.bin", "empty.txt", "link", "pixel.png", "secret.txt"]), `unexpected listing: ${await names()}`)
+  assert(
+    JSON.stringify(await names()) ===
+      JSON.stringify(["old", "repo", "src", "README.md", "big.bin", "blob.bin", "empty.txt", "link", "pixel.png", "secret.txt"]),
+    `unexpected listing: ${await names()}`,
+  )
   assert(!(await A.getByText(".git", { exact: true }).count()), ".git must stay hidden")
   await row("repo").getByText("git repo").waitFor()
   await row("link").getByText("Link", { exact: true }).waitFor()
@@ -118,7 +134,10 @@ await run("files", async (t) => {
   await A.waitForFunction(() => document.querySelector("img[alt='pixel.png']")?.naturalWidth === 10)
   await A.goBack()
   await A.getByRole("link", { name: "secret.txt" }).click()
-  await A.getByRole("alert").filter({ hasText: "This item's file permissions don't let hortus open it. You can still delete it." }).getByRole("button", { name: "Delete" }).click()
+  await A.getByRole("alert")
+    .filter({ hasText: "This item's file permissions don't let hortus open it. You can still delete it." })
+    .getByRole("button", { name: "Delete" })
+    .click()
   await dialog.getByText("Delete item “secret.txt”?").waitFor()
   await dialog.getByRole("button", { name: "Delete", exact: true }).click()
   await toast("Deleted secret.txt")
@@ -203,7 +222,7 @@ await run("files", async (t) => {
   await A.getByRole("tab", { name: "Uploads" }).click()
   await choose(
     { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello <!-- x --> world\n") },
-    { name: "data.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 1, 2, 3]) }
+    { name: "data.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 1, 2, 3]) },
   )
   await toast("Uploaded notes.txt")
   await toast("Uploaded data.bin")

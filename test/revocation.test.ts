@@ -1,4 +1,6 @@
 import { expect, test } from "vitest"
+
+import type { Ctx } from "../src/daemon/context.ts"
 import { createConsoleSession } from "../src/daemon/core/auth.ts"
 import { deleteGroup, removeGroupMember, setGroupMember } from "../src/daemon/core/groups.ts"
 import { emit } from "../src/daemon/core/notify.ts"
@@ -7,7 +9,6 @@ import { revalidate } from "../src/daemon/core/revalidate.ts"
 import { appendEvent, getSession } from "../src/daemon/core/sessions.ts"
 import { setUserDisabled, setUserRole } from "../src/daemon/core/users.ts"
 import { createWorkspace } from "../src/daemon/core/workspaces.ts"
-import type { Ctx } from "../src/daemon/context.ts"
 import type { LoginVm, Stream } from "../src/daemon/runtime.ts"
 import type { Scope } from "../src/shared/model.ts"
 import { addApproval, addGroup, addSession, addUser, approvalOf, envCredential, mcpServer, notificationsOf, sessionOf, workspaceOf, world } from "./helpers.ts"
@@ -79,7 +80,9 @@ test("turning a credential off aborts every Execution session using it and tells
   expect(toolEvents(ctx, running)).toMatchObject([{ callId: "c1", output: "interrupted", synthetic: true }])
   expect(notificationsOf(ctx, alice.id).map((n) => n.event_type)).toEqual(["credential_revoked", "credential_revoked"])
   expect(notificationsOf(ctx, bob.id).map((n) => n.event_type)).toEqual(["credential_revoked", "credential_revoked"])
-  expect(ctx.db.get<{ body: string }>("SELECT body FROM dof_documents WHERE doc_id = ?", running)!.body).toContain("Status: aborted, because a credential it used was removed or is no longer allowed")
+  expect(ctx.db.get<{ body: string }>("SELECT body FROM dof_documents WHERE doc_id = ?", running)!.body).toContain(
+    "Status: aborted, because a credential it used was removed or is no longer allowed",
+  )
 })
 
 test("deleting a connector aborts sessions with resource_revoked", () => {
@@ -113,14 +116,20 @@ test("a voided mid-session request returns the session to waiting with a synthet
 
 test("shrinking an access list marks the workspace invalid, notifies its admins once, and heals when fixed", () => {
   const { ctx, root, alice, bob, teamWs } = world()
-  const both = [{ kind: "user" as const, id: alice.id }, { kind: "user" as const, id: bob.id }]
+  const both = [
+    { kind: "user" as const, id: alice.id },
+    { kind: "user" as const, id: bob.id },
+  ]
   const cred = envCredential(ctx, root, "global", "ops", ["OPS"], both)
   setResourceEnabled(ctx, alice, teamWs, "credential", cred, true)
   const session = addSession(ctx, teamWs, { actor: bob, mode: "execution", credentialIds: [cred] })
   const patch = { name: "ops", description: "", confidentiality: "PRIVATE" as const, targetDomains: [], env: [{ key: "OPS", value: null, secret: true }] }
 
   updateCredential(ctx, root, cred, { ...patch, acl: [both[0]!] })
-  expect(workspaceOf(ctx, teamWs)).toMatchObject({ config_invalid: 1, config_invalid_reason: 'Credential "ops" is no longer available to every member of this workspace.' })
+  expect(workspaceOf(ctx, teamWs)).toMatchObject({
+    config_invalid: 1,
+    config_invalid_reason: 'Credential "ops" is no longer available to every member of this workspace.',
+  })
   expect(sessionOf(ctx, session)).toMatchObject({ status: "aborted", error: "credential_revoked" })
   revalidate(ctx)
   expect(notificationsOf(ctx, alice.id).map((n) => n.event_type)).toEqual(["workspace_config_invalid", "credential_revoked"])
@@ -132,7 +141,17 @@ test("shrinking an access list marks the workspace invalid, notifies its admins 
 
 test("a new group member can make a private resource ineligible", () => {
   const { ctx, root, alice, bob, carol, team, teamWs } = world()
-  const cred = envCredential(ctx, root, "global", "ops", ["OPS"], [{ kind: "user", id: alice.id }, { kind: "user", id: bob.id }])
+  const cred = envCredential(
+    ctx,
+    root,
+    "global",
+    "ops",
+    ["OPS"],
+    [
+      { kind: "user", id: alice.id },
+      { kind: "user", id: bob.id },
+    ],
+  )
   setResourceEnabled(ctx, alice, teamWs, "credential", cred, true)
   setGroupMember(ctx, root, team, carol.id, false)
   expect(workspaceOf(ctx, teamWs).config_invalid).toBe(1)
@@ -159,7 +178,10 @@ test("an invalid schedule reference marks the workspace invalid", () => {
     JSON.stringify([cred]),
   )
   setResourceEnabled(ctx, alice, teamWs, "credential", cred, false)
-  expect(workspaceOf(ctx, teamWs)).toMatchObject({ config_invalid: 1, config_invalid_reason: 'Schedule "nightly" uses a credential that is no longer available.' })
+  expect(workspaceOf(ctx, teamWs)).toMatchObject({
+    config_invalid: 1,
+    config_invalid_reason: 'Schedule "nightly" uses a credential that is no longer available.',
+  })
 })
 
 test("disabling a user signs them out and stops everything they were driving", () => {

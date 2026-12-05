@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("invite-role-sticky", async (t) => {
   const A = await t.page()
@@ -14,5 +14,8 @@ await run("invite-role-sticky", async (t) => {
   const d = A.getByRole("dialog")
   await d.getByLabel("Member").waitFor()
   const memberChecked = await d.getByLabel("Member").isChecked()
-  assert(memberChecked, "after creating a System Admin invite, the next 'New invite' dialog still has 'System Admin' preselected; one extra click on Create mints another System Admin invite")
+  assert(
+    memberChecked,
+    "after creating a System Admin invite, the next 'New invite' dialog still has 'System Admin' preselected; one extra click on Create mints another System Admin invite",
+  )
 })

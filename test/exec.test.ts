@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { duplexPair } from "node:stream"
 import { afterEach, expect, test } from "vitest"
+
 import { ExecChannel } from "../src/daemon/vm/channel.ts"
 import { serve } from "../src/exec/server.ts"
 import { createTools } from "../src/exec/tools.ts"
@@ -24,7 +25,14 @@ function guest(options: { retryStale?: boolean } = {}) {
   writeFileSync(join(dirs.outside, "passwd"), "root:x:0:0\n")
   const spillDir = join(root, "spill")
   const [hostSide, guestSide] = duplexPair()
-  const tools = createTools({ workspace: dirs.workspace, uploads: dirs.uploads, forbidden: [dirs.secrets], spillDir, retryStale: options.retryStale ?? false, env: { PATH: process.env.PATH, HOME: root, GREETING: "hi" } })
+  const tools = createTools({
+    workspace: dirs.workspace,
+    uploads: dirs.uploads,
+    forbidden: [dirs.secrets],
+    spillDir,
+    retryStale: options.retryStale ?? false,
+    env: { PATH: process.env.PATH, HOME: root, GREETING: "hi" },
+  })
   serve({ onData: (listener) => guestSide.on("data", listener), write: (text) => guestSide.write(text) }, tools, "execution")
   const channel = new ExecChannel(hostSide)
   const file = (path: string, content: string) => {
@@ -43,7 +51,11 @@ test("the channel becomes ready and reports unknown methods as errors", async ()
 test("Read returns numbered lines with offset and limit", async () => {
   const { channel, file } = guest()
   file("notes.txt", "one\ntwo\nthree\nfour\n")
-  expect(await channel.call("read", { path: "notes.txt" })).toEqual({ content: "     1\tone\n     2\ttwo\n     3\tthree\n     4\tfour", totalLines: 4, uploads: [] })
+  expect(await channel.call("read", { path: "notes.txt" })).toEqual({
+    content: "     1\tone\n     2\ttwo\n     3\tthree\n     4\tfour",
+    totalLines: 4,
+    uploads: [],
+  })
   expect((await channel.call("read", { path: "notes.txt", offset: 2, limit: 2 })).content).toBe("     2\ttwo\n     3\tthree")
   file("bin.dat", "a\0b")
   await expect(channel.call("read", { path: "bin.dat" })).rejects.toThrow("binary")
@@ -158,7 +170,13 @@ test("Edit replaces exactly one occurrence unless told otherwise", async () => {
 
 test("Bash runs in the workspace with the given environment and reports exit status", async () => {
   const { channel, workspace } = guest()
-  expect(await channel.call("bash", { command: 'echo "$GREETING from $(pwd)"; echo err >&2; exit 3' })).toEqual({ exitCode: 3, signal: null, timedOut: false, output: `hi from ${workspace}\nerr\n`, omittedBytes: 0 })
+  expect(await channel.call("bash", { command: 'echo "$GREETING from $(pwd)"; echo err >&2; exit 3' })).toEqual({
+    exitCode: 3,
+    signal: null,
+    timedOut: false,
+    output: `hi from ${workspace}\nerr\n`,
+    omittedBytes: 0,
+  })
 })
 
 test("Bash timeouts and cancellation kill the whole process group", async () => {
@@ -205,7 +223,8 @@ test("huge Bash output keeps the head and tail and counts what was dropped", asy
 
 test("git_inspect shows status and diff without running repository hooks, pagers or external diff tools", async () => {
   const { channel, workspace, file } = guest()
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { cwd: join(workspace, "repo") })
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { cwd: join(workspace, "repo") })
   file("repo/tracked.txt", "before\n")
   git("init", "-q")
   git("add", ".")
@@ -287,7 +306,7 @@ test("Bash spills long output to a temporary file readable by Read/Grep, caps sp
   const small = await channel.call("bash", { command: "echo short" })
   expect(small.spillPath).toBeUndefined()
 
-  const medium = await channel.call("bash", { command: "seq 1 3000 | awk '{printf \"line-%04d %s\\n\", $1, \"payload-content\"}'" })
+  const medium = await channel.call("bash", { command: 'seq 1 3000 | awk \'{printf "line-%04d %s\\n", $1, "payload-content"}\'' })
   expect(medium.spillPath).toBeTruthy()
   expect(medium.totalBytes).toBeGreaterThan(PAGE_BYTES)
   expect(medium.spillTruncated).toBeUndefined()

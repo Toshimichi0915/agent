@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run, USER_PW } from "./lib.mjs"
 
 await run(
   "rv3-told",
@@ -11,7 +11,16 @@ await run(
     const wid = (await t.api(A, "POST", "/api/workspaces", { name: "team", ownerKind: "group", ownerId: gid })).body.id
     const B = await t.page()
     await t.login(B, "bob", USER_PW)
-    const created = await t.api(B, "POST", `/api/workspaces/${wid}/web-sites`, { name: "dash", subdomain: "dash", command: "node -e \"require('http').createServer((q,s)=>s.end('hi')).listen(process.env.PORT)\"", port: 3000, cwd: ".", visibility: "private", credentialIds: [], enabled: true })
+    const created = await t.api(B, "POST", `/api/workspaces/${wid}/web-sites`, {
+      name: "dash",
+      subdomain: "dash",
+      command: "node -e \"require('http').createServer((q,s)=>s.end('hi')).listen(process.env.PORT)\"",
+      port: 3000,
+      cwd: ".",
+      visibility: "private",
+      credentialIds: [],
+      enabled: true,
+    })
     assert(created.status === 200, `creating the app failed: ${JSON.stringify(created)}`)
 
     await A.goto(`${t.BASE}/settings/admin/workspaces`)
@@ -25,7 +34,10 @@ await run(
     await A.getByText("Web sandbox stopped", { exact: true }).waitFor()
     await A.waitForTimeout(2000)
     const after = (await t.api(B, "GET", "/api/snapshot")).body.notifications
-    assert(after.length > before, `the Stop dialog tells a System Admin that the workspace's admins "are told that a System Admin stopped it", but bob (its Workspace Admin) got no notification: ${JSON.stringify(after.map((n) => n.eventType ?? n.event_type))}`)
+    assert(
+      after.length > before,
+      `the Stop dialog tells a System Admin that the workspace's admins "are told that a System Admin stopped it", but bob (its Workspace Admin) got no notification: ${JSON.stringify(after.map((n) => n.eventType ?? n.event_type))}`,
+    )
   },
   { model: false, vm: true, config: { web: { base_domain: "apps.test" } } },
 )

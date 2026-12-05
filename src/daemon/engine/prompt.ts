@@ -23,7 +23,9 @@ const EXECUTION = `You are in EXECUTION mode: carry out the approved plan or the
 const INTERACTIVE_EXECUTION = `- If you need another credential or connector from the catalog below, ask with request_credential or request_mcp_server. If the plan turns out to be wrong, call request_plan_rollback.`
 
 function catalogText(catalog: Catalog): string {
-  const credentials = catalog.credentials.map((c) => `- ${c.name} (${c.kind === "env" ? "environment variables" : "browser sign-in"})${c.description ? `: ${c.description}` : ""}`)
+  const credentials = catalog.credentials.map(
+    (c) => `- ${c.name} (${c.kind === "env" ? "environment variables" : "browser sign-in"})${c.description ? `: ${c.description}` : ""}`,
+  )
   const connectors = catalog.mcpServers.map((m) => `- ${m.name}${m.description ? `: ${m.description}` : ""}`)
   return `Credentials enabled in this workspace:\n${credentials.join("\n") || "- none"}\n\nConnectors (MCP servers) enabled in this workspace:\n${connectors.join("\n") || "- none"}`
 }

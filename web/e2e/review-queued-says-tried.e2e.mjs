@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run(
   "r18-qtried",
@@ -14,7 +14,13 @@ await run(
         { name: "Bash", input: { command: "npm test" } },
       ],
     })
-    const started = await t.api(A, "POST", `/api/workspaces/${wid}/sessions`, { text: "Build and test", attachmentIds: [], entryMode: "direct_execution", credentialIds: [], mcpServerIds: [] })
+    const started = await t.api(A, "POST", `/api/workspaces/${wid}/sessions`, {
+      text: "Build and test",
+      attachmentIds: [],
+      entryMode: "direct_execution",
+      credentialIds: [],
+      mcpServerIds: [],
+    })
     assert(started.status === 200, `could not start a session: ${JSON.stringify(started)}`)
     await A.goto(`${t.BASE}/w/${wid}/s/${started.body.id}`)
     const conversation = A.locator("#conversation")

@@ -1,35 +1,59 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
+
 import { capText } from "../../shared/exec.ts"
 import type { EventType } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { sessionAuthorized } from "../core/access.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
 import { emit } from "../core/notify.ts"
-import { abortSession, appendEvent, closeUnanswered, completeSession, evictSession, failSession, getSession, isTerminal, markWorkspaceMutated, NOT_STARTED } from "../core/sessions.ts"
+import {
+  abortSession,
+  appendEvent,
+  closeUnanswered,
+  completeSession,
+  evictSession,
+  failSession,
+  getSession,
+  isTerminal,
+  markWorkspaceMutated,
+  NOT_STARTED,
+} from "../core/sessions.ts"
 import { capMessage, capReached, moneyCap, spend, utcDay } from "../core/usage.ts"
 import { NOT_SHOWN, visionImage } from "../core/vision.ts"
 import { newId, nowIso } from "../crypto.ts"
+import { json } from "../db/index.ts"
 import type { SessionRow, SessionStatus, WorkspaceRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
 import { failureText, type LlmMessage, type LlmReply, type LlmTextBlock, type LlmTool, type LlmToolResultBlock, type LlmToolUseBlock } from "../llm/index.ts"
 import type { Turn } from "../runtime.ts"
+import { hasShell } from "../ssh/shells.ts"
 import { connectorTools } from "./connectors.ts"
 import { allowedOnce, gate, type GatedCall } from "./gates.ts"
 import { COMPACTION_REQUEST, systemPrompt } from "./prompt.ts"
 import { tickSchedules } from "./schedules.ts"
-import { json } from "../db/index.ts"
 import { hideSecretsOf, scrubberOf } from "./scrub.ts"
 import { builtinTools, catalog, type Tool, type ToolResult } from "./tools.ts"
-import { blobPath, buildMessages, retireOldImages, stripOpaque, TOO_LONG, toolResultBlock, type ToolResultPayload, estimateTokens, shorten, contextWindow } from "./transcript.ts"
-import { hasShell } from "../ssh/shells.ts"
+import {
+  blobPath,
+  buildMessages,
+  contextWindow,
+  estimateTokens,
+  retireOldImages,
+  shorten,
+  stripOpaque,
+  TOO_LONG,
+  toolResultBlock,
+  type ToolResultPayload,
+} from "./transcript.ts"
 import { acquireVm, BootCancelled, guestFor, SecretSyncFailed, sweepIdleVms, type ReadyVm } from "./vms.ts"
 
 const SWEEP_MS = 30_000
 const TIME_LIMIT = "The time limit was reached, so the agent was stopped."
 const COMPACT_AT = 0.8
 const SLOT_WAIT = "waiting for VM slot"
-const SKIPPED = "Not run: the turn paused at an earlier call in this reply to wait for a person, so this call never started. Call it again if you still need it."
+const SKIPPED =
+  "Not run: the turn paused at an earlier call in this reply to wait for a person, so this call never started. Call it again if you still need it."
 const SYNC_FAILED = "The session's credentials could not be delivered to its sandbox, so the agent was stopped. Send a message to try again."
 const CUT_OFF = "The agent's reply reached the output limit and was cut off. It carries on from there in smaller steps."
 
@@ -180,7 +204,12 @@ export function toolSchema(tools: Tool[]): Schema {
 }
 
 function record(ctx: Ctx, session: SessionRow, call: GatedCall, result: ToolResult): LlmToolResultBlock {
-  const payload: ToolResultPayload = { callId: call.id, name: call.name, output: capText(scrubberOf(ctx, session.id).scrub(result.text)), isError: !!result.isError }
+  const payload: ToolResultPayload = {
+    callId: call.id,
+    name: call.name,
+    output: capText(scrubberOf(ctx, session.id).scrub(result.text)),
+    isError: !!result.isError,
+  }
   if (result.public) payload.public = true
   if (result.refused) payload.refused = true
   if (result.invalid) payload.invalid = true
@@ -223,7 +252,12 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
       return null
     }
     if (gated !== "run" && "failed" in gated) {
-      halt(ctx, id, turn, { error: "llm_error", notice: `The safety check could not run, so the agent stopped before acting: ${gated.failed}`, unrun: true, explains: true })
+      halt(ctx, id, turn, {
+        error: "llm_error",
+        notice: `The safety check could not run, so the agent stopped before acting: ${gated.failed}`,
+        unrun: true,
+        explains: true,
+      })
       return null
     }
     if (gated !== "run") return gated
@@ -261,7 +295,18 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     const est = seen.tokens + estimateTokens(messages.slice(seen.messages))
     const compacting = !compacted && (overflowed || est >= limit)
     const request = compacting
-      ? compact(ctx, session, w, { system, schema, names, signal, trigger: "auto", still: running, messages, cachedMessages: seen.cached, estimatedTokens: est, overflowed })
+      ? compact(ctx, session, w, {
+          system,
+          schema,
+          names,
+          signal,
+          trigger: "auto",
+          still: running,
+          messages,
+          cachedMessages: seen.cached,
+          estimatedTokens: est,
+          overflowed,
+        })
       : ctx.llm({ role: "agent", system, messages, tools: schema, cacheKey: `hortus:agent:${id}`, signal })
     const reply = await request.catch((error: Error) => {
       if (!compacted && !compacting && !signal.aborted && TOO_LONG.test(error.message)) return "overflow" as const
@@ -293,7 +338,11 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     ctx.db.tx(() => {
       appendEvent(ctx, live, "assistant_msg", { text: replyText(reply) }, replyCost(reply))
       for (const call of calls) appendEvent(ctx, live, "tool_call", { callId: call.id, name: call.name, args: call.input })
-      if (cut) appendEvent(ctx, live, "system_notice", { text: CUT_OFF, forModel: "Your reply was cut off because it reached the output limit. Continue from where you stopped, in smaller steps." })
+      if (cut)
+        appendEvent(ctx, live, "system_notice", {
+          text: CUT_OFF,
+          forModel: "Your reply was cut off because it reached the output limit. Continue from where you stopped, in smaller steps.",
+        })
       if (refused) appendEvent(ctx, live, "system_notice", { text: "The model declined to continue with this request." })
     })
     if (cut) {
@@ -349,7 +398,8 @@ async function runTurn(ctx: Ctx, id: string, turn: Turn): Promise<void> {
       return halt(ctx, id, turn, { error: "vm_boot_failed", notice: `The sandbox could not start: ${(error as Error).message}`, explains: true })
     }
     return ctx.db.tx(() => {
-      if (failSession(ctx, id, error.code)) emit(ctx, error.code === "quota_exceeded" ? "quota_exceeded" : "session_failed", { workspaceId: w.id, sessionId: id })
+      if (failSession(ctx, id, error.code))
+        emit(ctx, error.code === "quota_exceeded" ? "quota_exceeded" : "session_failed", { workspaceId: w.id, sessionId: id })
     })
   }
   if (!holds(ctx, id, turn, ["queued"])) return void (runtime.queueReasons.size && runtime.slotFreed())
@@ -383,7 +433,8 @@ async function runTurn(ctx: Ctx, id: string, turn: Turn): Promise<void> {
     const vm = runtime.sessionVms.get(id)
     if (vm) vm.lastUsed = Date.now()
     if (queued.mode === "execution") markWorkspaceMutated(ctx, w.id)
-    else if (after && !isTerminal(after.status) && vm && ((vm.bootGen ?? 0) < (runtime.mutationGen.get(w.id) ?? 0) || hasShell(ctx, w.id))) evictSession(ctx, id, { closeMcp: false })
+    else if (after && !isTerminal(after.status) && vm && ((vm.bootGen ?? 0) < (runtime.mutationGen.get(w.id) ?? 0) || hasShell(ctx, w.id)))
+      evictSession(ctx, id, { closeMcp: false })
     if (runtime.queueReasons.size) runtime.slotFreed()
   }
 }

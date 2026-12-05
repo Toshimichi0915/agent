@@ -1,5 +1,5 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { bash, plan, say } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run(
   "ss-flow",
@@ -69,7 +69,9 @@ await run(
     await A.getByLabel("Title").fill("Greeting session")
     await A.getByRole("button", { name: "Rename", exact: true }).click()
     await A.getByRole("heading", { level: 1, name: "Greeting session" }).waitFor()
-    await A.getByRole("navigation", { name: /Sessions in/ }).getByRole("link", { name: /Greeting session/ }).waitFor()
+    await A.getByRole("navigation", { name: /Sessions in/ })
+      .getByRole("link", { name: /Greeting session/ })
+      .waitFor()
 
     await menu("Summarize earlier conversation")
     await A.getByText("Earlier conversation was summarized on request").waitFor()
@@ -97,13 +99,18 @@ await run(
     await reply("Understood. I will only tidy the docs folder.")
     await A.getByText(/Review plan\s*· Rejected by admin/).waitFor()
     await A.getByText("Do not delete anything outside docs/.").first().waitFor()
-    assert((await A.locator("#conversation").getByText("Do not delete anything outside docs/.").count()) === 1, "the reason for sending a plan back should appear once")
+    assert(
+      (await A.locator("#conversation").getByText("Do not delete anything outside docs/.").count()) === 1,
+      "the reason for sending a plan back should appear once",
+    )
     await A.getByRole("button", { name: "Start working without a plan" }).click()
     const dialog = A.getByRole("dialog")
     await dialog.getByText("No credentials or connectors are turned on for this workspace").waitFor()
     await dialog.getByRole("button", { name: "Switch to Execution" }).click()
     await dialog.waitFor({ state: "hidden" })
-    await A.locator("#main").getByText(/Switched to Execution mode · by admin/).waitFor()
+    await A.locator("#main")
+      .getByText(/Switched to Execution mode · by admin/)
+      .waitFor()
     await A.getByRole("button", { name: "Add credential or connector" }).click()
     await dialog.getByText("No credentials or connectors are turned on for this workspace").waitFor()
     assert(await dialog.getByRole("button", { name: "Add to session" }).isDisabled(), "adding nothing should not be possible")

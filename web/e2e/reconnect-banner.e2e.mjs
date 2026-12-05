@@ -1,4 +1,4 @@
-import { run, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, run } from "./lib.mjs"
 
 await run("reconnect-banner", async (t) => {
   const A = await t.page()

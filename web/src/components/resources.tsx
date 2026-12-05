@@ -1,12 +1,25 @@
-import * as React from "react"
 import { CookieIcon, KeyRoundIcon, PencilIcon, PlugIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
+import * as React from "react"
+
+import {
+  AccessFields,
+  DialogForm,
+  FieldBlock,
+  FormDialog,
+  IntegrityField,
+  KeyValueEditor,
+  kv,
+  StringListEditor,
+  useEdit,
+  type KV,
+  type Pending,
+} from "@/components/editors"
+import { LoginVmDialog } from "@/components/login-vm"
+import { ConfBadge, EmptyState, IntegrityBadge, KindBadge, Pill, RowMenu, ScopeBadge, Section, toastResult } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
-import { AccessFields, DialogForm, FieldBlock, FormDialog, IntegrityField, KeyValueEditor, kv, StringListEditor, useEdit, type KV, type Pending } from "@/components/editors"
-import { LoginVmDialog } from "@/components/login-vm"
-import { ConfBadge, EmptyState, IntegrityBadge, KindBadge, Pill, RowMenu, ScopeBadge, Section, toastResult } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import { deleteCredential, deleteMcpServer, saveCredential, saveMcpServer, type Result } from "@/lib/actions"
 import { plural, relTime } from "@/lib/format"
@@ -18,12 +31,24 @@ import type { Confidentiality, Credential, ID, Integrity, McpServer, Principal, 
 type Resource = Credential | McpServer
 type Common = { id: ID | null; scope: Scope; name: string; description: string; confidentiality: Confidentiality; acl: Principal[] }
 type FormProps<T extends Resource> = { item: T | null; defaultScope: Scope; scopes: Scope[]; onDone: () => void }
-type FormText = { idPrefix: string; title: string; intro: string; namePlaceholder: string; nameHint: string; descriptionPlaceholder: string; descriptionHint: string; submit: string; created: string; updated: string }
+type FormText = {
+  idPrefix: string
+  title: string
+  intro: string
+  namePlaceholder: string
+  nameHint: string
+  descriptionPlaceholder: string
+  descriptionHint: string
+  submit: string
+  created: string
+  updated: string
+}
 
 const STORED_HINT = " Stored secret values are never shown; leave a value empty to keep it. To turn “Secret” off for a stored value, type the value again."
 const READ_ONLY = "Only this group's Workspace Admins can change it, and only while its access list is limited to groups they administer."
 
-const entries = (rows: KV[]) => rows.filter((x) => x.key || x.value).map((x) => ({ key: x.key, value: x.value === "" && (x.secret || x.stored) ? null : x.value, secret: x.secret }))
+const entries = (rows: KV[]) =>
+  rows.filter((x) => x.key || x.value).map((x) => ({ key: x.key, value: x.value === "" && (x.secret || x.stored) ? null : x.value, secret: x.secret }))
 
 function scopeHint(scope: Scope) {
   if (scope === "global") return "Managed by System Admins. Can be turned on for any workspace whose members are all allowed to use it."
@@ -31,7 +56,15 @@ function scopeHint(scope: Scope) {
   return "Can only be turned on for your personal workspaces."
 }
 
-function ResourceForm({ item, defaultScope, scopes, onDone, text, save, children }: FormProps<Resource> & { text: FormText; save: (common: Common) => Promise<Result> | null; children: React.ReactNode }) {
+function ResourceForm({
+  item,
+  defaultScope,
+  scopes,
+  onDone,
+  text,
+  save,
+  children,
+}: FormProps<Resource> & { text: FormText; save: (common: Common) => Promise<Result> | null; children: React.ReactNode }) {
   const db = useDb()
   const [name, setName] = React.useState(item?.name ?? "")
   const [description, setDescription] = React.useState(item?.description ?? "")
@@ -54,7 +87,15 @@ function ResourceForm({ item, defaultScope, scopes, onDone, text, save, children
     >
       <div className="grid gap-4 sm:grid-cols-2">
         <FieldBlock label="Name" htmlFor={`${id}-name`} hint={text.nameHint}>
-          <Input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder={text.namePlaceholder} className="font-mono text-[0.8125rem]" autoComplete="off" required />
+          <Input
+            id={`${id}-name`}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={text.namePlaceholder}
+            className="font-mono text-[0.8125rem]"
+            autoComplete="off"
+            required
+          />
         </FieldBlock>
         <FieldBlock label="Owner" htmlFor={`${id}-scope`} hint={item ? "The owner can't be changed later." : undefined}>
           <NativeSelect
@@ -116,7 +157,12 @@ function CredentialForm({ item, ...props }: FormProps<Credential>) {
     <ResourceForm
       item={item}
       {...props}
-      text={{ ...CREDENTIAL_TEXT, intro: login ? "A saved browser login (cookies) that the agent's browser uses to stay signed in." : "The agent gets these as environment variables while it works. Values marked secret are hidden from everything it prints." }}
+      text={{
+        ...CREDENTIAL_TEXT,
+        intro: login
+          ? "A saved browser login (cookies) that the agent's browser uses to stay signed in."
+          : "The agent gets these as environment variables while it works. Values marked secret are hidden from everything it prints.",
+      }}
       save={(common) => {
         const targetDomains = login ? sites.current!.flush() : domains
         return targetDomains && saveCredential({ ...common, targetDomains, env: login ? undefined : entries(env) })
@@ -141,7 +187,10 @@ function CredentialForm({ item, ...props }: FormProps<Credential>) {
           </div>
         </>
       ) : (
-        <FieldBlock label="Keys and values" hint={`The agent receives these as environment variables. Turn “Secret” off for plain settings such as AWS_REGION so they are not hidden in its output.${item ? STORED_HINT : ""}`}>
+        <FieldBlock
+          label="Keys and values"
+          hint={`The agent receives these as environment variables. Turn “Secret” off for plain settings such as AWS_REGION so they are not hidden in its output.${item ? STORED_HINT : ""}`}
+        >
           <KeyValueEditor value={env} onChange={setEnv} keyLabel="Name" keyPlaceholder="GH_TOKEN" valuePlaceholder="value" addLabel="Add variable" />
         </FieldBlock>
       )}
@@ -164,15 +213,37 @@ const CONNECTOR_TEXT = {
 
 function ConnectorForm({ item, ...props }: FormProps<McpServer>) {
   const [url, setUrl] = React.useState(item?.url ?? "https://")
-  const [headers, setHeaders] = React.useState(() => item?.headers.map((h) => kv({ key: h.name, value: h.value ?? "", secret: h.secret, stored: h.secret })) ?? [])
+  const [headers, setHeaders] = React.useState(
+    () => item?.headers.map((h) => kv({ key: h.name, value: h.value ?? "", secret: h.secret, stored: h.secret })) ?? [],
+  )
   const [integrity, setIntegrity] = React.useState<Integrity>(item?.integrity ?? "TAINTED")
   return (
-    <ResourceForm item={item} {...props} text={CONNECTOR_TEXT} save={(common) => saveMcpServer({ ...common, url, integrity, headers: entries(headers).map(({ key, ...h }) => ({ name: key, ...h })) })}>
+    <ResourceForm
+      item={item}
+      {...props}
+      text={CONNECTOR_TEXT}
+      save={(common) => saveMcpServer({ ...common, url, integrity, headers: entries(headers).map(({ key, ...h }) => ({ name: key, ...h })) })}
+    >
       <FieldBlock label="Server URL" htmlFor="mcp-url">
-        <Input id="mcp-url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://mcp.example.com/mcp" className="font-mono text-[0.8125rem]" required />
+        <Input
+          id="mcp-url"
+          type="url"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="https://mcp.example.com/mcp"
+          className="font-mono text-[0.8125rem]"
+          required
+        />
       </FieldBlock>
       <FieldBlock label="Request headers" hint={`Secret values are hidden from everything the agent sees.${item ? STORED_HINT : ""}`}>
-        <KeyValueEditor value={headers} onChange={setHeaders} keyLabel="Header" keyPlaceholder="Authorization" valuePlaceholder="Bearer …" addLabel="Add header" />
+        <KeyValueEditor
+          value={headers}
+          onChange={setHeaders}
+          keyLabel="Header"
+          keyPlaceholder="Authorization"
+          valuePlaceholder="Bearer …"
+          addLabel="Add header"
+        />
       </FieldBlock>
       <IntegrityField
         idPrefix="mcp"
@@ -209,7 +280,10 @@ const CREDENTIAL: Kind<Credential> = {
   all: (db) => db.credentials,
   enabledIds: (w) => w.enabledCredentialIds,
   badges: (c) => <KindBadge kind={c.kind} />,
-  meta: (c) => (c.kind === "env" ? c.env.map((e) => `${e.key}${e.secret ? "" : " (not secret)"}`).join(", ") : c.storage.map((s) => `${s.domain} (${plural(s.cookies, "cookie")})`).join(", ")),
+  meta: (c) =>
+    c.kind === "env"
+      ? c.env.map((e) => `${e.key}${e.secret ? "" : " (not secret)"}`).join(", ")
+      : c.storage.map((s) => `${s.domain} (${plural(s.cookies, "cookie")})`).join(", "),
   about: "Credentials let the agent sign in to other services. A session can use one only after a person approves it.",
   deleteNote: "The encrypted secret is destroyed and cannot be recovered.",
   deleteImpact: "Running sessions that use it will be aborted, and schedules that use it will stop until fixed.",
@@ -237,9 +311,26 @@ const CONNECTOR: Kind<McpServer> = {
   Form: ConnectorForm,
 }
 
-type ManagerProps<T extends Resource> = { filter: (item: T) => boolean; defaultScope: Scope; title: string; description?: React.ReactNode; emptyText?: string; hideCreate?: boolean; workspaceId?: ID }
+type ManagerProps<T extends Resource> = {
+  filter: (item: T) => boolean
+  defaultScope: Scope
+  title: string
+  description?: React.ReactNode
+  emptyText?: string
+  hideCreate?: boolean
+  workspaceId?: ID
+}
 
-function Manager<T extends Resource>({ kind, filter, defaultScope, title, description, emptyText, hideCreate, workspaceId }: ManagerProps<T> & { kind: Kind<T> }) {
+function Manager<T extends Resource>({
+  kind,
+  filter,
+  defaultScope,
+  title,
+  description,
+  emptyText,
+  hideCreate,
+  workspaceId,
+}: ManagerProps<T> & { kind: Kind<T> }) {
   const db = useDb()
   const me = useMe()
   const creatable = creatableScopes(db, me)
@@ -299,7 +390,9 @@ function Manager<T extends Resource>({ kind, filter, defaultScope, title, descri
             const ws = enabledOn(item)
             return (
               <li key={item.id} className="flex items-start gap-3 px-4 py-3">
-                <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">{kind.icon(item)}</div>
+                <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">
+                  {kind.icon(item)}
+                </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-sm font-medium">{item.name}</span>
@@ -340,7 +433,9 @@ function Manager<T extends Resource>({ kind, filter, defaultScope, title, descri
       <FormDialog {...edit.dialog}>
         <kind.Form item={edit.item} defaultScope={defaultScope} scopes={creatable.filter((s) => s === defaultScope || isSysAdmin(me))} onDone={edit.close} />
       </FormDialog>
-      {kind.signIn && <LoginVmDialog {...signIn.dialog} target={{ scope: signIn.item?.scope ?? defaultScope, credential: signIn.item, workspaceId: workspaceId ?? null }} />}
+      {kind.signIn && (
+        <LoginVmDialog {...signIn.dialog} target={{ scope: signIn.item?.scope ?? defaultScope, credential: signIn.item, workspaceId: workspaceId ?? null }} />
+      )}
     </Section>
   )
 }

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import { buildPolicy, canonical, check, parseEndpoint, zoneFor, type EgressScope } from "../src/daemon/net/firewall.ts"
 
@@ -10,7 +11,9 @@ test("the default policy reaches public addresses only", () => {
   const p = policy()
   const verdicts = (ips: string[]) => ips.map((ip) => check(p, ip, 443))
   expect(verdicts(["93.184.216.34", "2606:4700::1111"])).toEqual(["allowed", "allowed"])
-  expect(verdicts(["10.0.0.1", "172.16.5.5", "192.168.1.1", "100.64.0.1", "fc00::1", "224.0.0.1", "255.255.255.255", "240.0.0.1"])).toEqual(Array(8).fill("not_public"))
+  expect(verdicts(["10.0.0.1", "172.16.5.5", "192.168.1.1", "100.64.0.1", "fc00::1", "224.0.0.1", "255.255.255.255", "240.0.0.1"])).toEqual(
+    Array(8).fill("not_public"),
+  )
   expect(verdicts(["64:ff9b::a00:1", "64:ff9b:1::1", "2002:a00:1::1", "2001::1"])).toEqual(Array(4).fill("not_public"))
   expect(verdicts(["::808:808", "0:0:0:0:0:0:8.8.8.8", "::2"])).toEqual(Array(3).fill("not_public"))
   expect(verdicts(["nonsense", "example.com", ""])).toEqual(Array(3).fill("invalid"))
@@ -72,7 +75,10 @@ test("workspace rules add to global ones, and public-only callers ignore both", 
 })
 
 test("internal zones are only active when some allow rule exists, and match whole labels", () => {
-  const zones = [{ zone: "corp", resolver: "10.0.0.53:53" }, { zone: "eng.corp", resolver: "[fd12::53]:5300" }]
+  const zones = [
+    { zone: "corp", resolver: "10.0.0.53:53" },
+    { zone: "eng.corp", resolver: "[fd12::53]:5300" },
+  ]
   expect(zoneFor(policy({ internal_dns_zones: zones }), "a.corp")).toBeUndefined()
   const p = policy({ internal_dns_zones: zones, egress_allow_cidrs: [{ cidr: "10.0.0.0/8" }] })
   expect(zoneFor(p, "a.corp.")).toMatchObject({ ip: "10.0.0.53", port: 53 })

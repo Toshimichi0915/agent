@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import type { LlmCall } from "../src/daemon/llm/index.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
 
@@ -13,7 +14,8 @@ test("after a rollback, earlier long messages replayed as the Plan seed can't le
     if (call.role !== "agent") return say("no", { usd: 0 })
     if (estimate(call) > WINDOW) throw new Error(`400 prompt is too long: ${estimate(call)} tokens > ${WINDOW} maximum`)
     const last = call.messages.at(-1)!
-    const compacting = Array.isArray(last.content) && last.content.some((block) => block.type === "text" && block.text.includes("Your context is being compacted"))
+    const compacting =
+      Array.isArray(last.content) && last.content.some((block) => block.type === "text" && block.text.includes("Your context is being compacted"))
     return { ...say(compacting ? "Summary of the earlier work." : "Done."), tokensIn: estimate(call) }
   }
 

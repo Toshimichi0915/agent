@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("r21-rbnote", async (t) => {
@@ -29,10 +29,10 @@ await run("r21-rbnote", async (t) => {
   const text = (await divider.innerText()).replace(/\s+/g, " ").trim()
   const quoted = await A.locator("#conversation q").count()
   const problems = []
-  if (/note below/.test(text) && quoted === 0) problems.push(`it says "the agent keeps only the note below", but there is no note below it (the person pressed the button; nobody wrote a note). The agent in fact keeps the person's earlier messages ("Fix the failing build in CI")`)
+  if (/note below/.test(text) && quoted === 0)
+    problems.push(
+      `it says "the agent keeps only the note below", but there is no note below it (the person pressed the button; nobody wrote a note). The agent in fact keeps the person's earlier messages ("Fix the failing build in CI")`,
+    )
   if (!/by admin/.test(text)) problems.push(`it does not say who did it (other switches read "… · by admin")`)
-  assert(
-    !problems.length,
-    `after the person presses "Back to Plan mode" and confirms, the transcript shows the divider "${text}": ${problems.join("; and ")}.`,
-  )
+  assert(!problems.length, `after the person presses "Back to Plan mode" and confirms, the transcript shows the divider "${text}": ${problems.join("; and ")}.`)
 })

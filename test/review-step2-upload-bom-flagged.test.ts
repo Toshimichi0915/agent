@@ -1,10 +1,11 @@
 import { expect, test } from "vitest"
+
 import { createUpload } from "../src/daemon/core/uploads.ts"
 import type { LlmCall, LlmReply } from "../src/daemon/llm/index.ts"
 import { world } from "./helpers.ts"
 import { reviewContext } from "./review-step2-helpers.ts"
 
-test("an ordinary UTF-8 CSV with a byte-order mark (Excel's \"CSV UTF-8\" export) is not flagged as a prompt injection", async () => {
+test('an ordinary UTF-8 CSV with a byte-order mark (Excel\'s "CSV UTF-8" export) is not flagged as a prompt injection', async () => {
   const w = world(reviewContext())
   const calls: LlmCall[] = []
   w.ctx.llm = async (call): Promise<LlmReply> => {

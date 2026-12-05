@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { connect, type Socket } from "node:net"
 import { setTimeout as sleep } from "node:timers/promises"
 import type { BrowserContext } from "playwright-core"
+
 import { TOO_MUCH_SITE_DATA } from "../shared/exec.ts"
 import type { Port } from "./port.ts"
 import type { Handlers } from "./tools.ts"
@@ -60,7 +61,12 @@ export function createLogin(port: Port): Pick<Handlers, "login_start" | "vnc_con
 
   async function startDesktop(): Promise<void> {
     await started("Xvfb", [DISPLAY, "-screen", "0", `${SCREEN.width}x${SCREEN.height}x24`, "-nolisten", "tcp"], X_SOCKET, "The virtual screen")
-    await started("x11vnc", ["-display", DISPLAY, "-unixsock", VNC_SOCKET, "-rfbport", "0", "-rfbportv6", "0", "-forever", "-shared", "-nopw", "-norc", "-quiet"], VNC_SOCKET, "Screen sharing")
+    await started(
+      "x11vnc",
+      ["-display", DISPLAY, "-unixsock", VNC_SOCKET, "-rfbport", "0", "-rfbportv6", "0", "-forever", "-shared", "-nopw", "-norc", "-quiet"],
+      VNC_SOCKET,
+      "Screen sharing",
+    )
   }
 
   function launched(): Promise<BrowserContext> {

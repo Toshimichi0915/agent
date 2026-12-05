@@ -1,6 +1,7 @@
 import { createServer, type Server as NetServer, type Socket } from "node:net"
 import { RateLimiterMemory } from "rate-limiter-flexible"
 import ssh2, { type AuthContext, type Connection, type ParsedKey, type ServerChannel, type Session } from "ssh2"
+
 import type { SshServer } from "../../shared/model.ts"
 import { SIGNALS, type ExitStatus, type OpenRequest } from "../../shared/ssh-mux.ts"
 import { isLoopback, splitHostPort } from "../config.ts"
@@ -337,9 +338,7 @@ export async function startSsh(ctx: Ctx, listen = ctx.config.ssh.listen): Promis
     )
   })
   const address = splitHostPort(listen, 22)!
-  await new Promise<void>((resolve, reject) =>
-    server.once("error", reject).listen(address.port, address.host, resolve),
-  )
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(address.port, address.host, resolve))
   const port = (server.address() as { port: number }).port
   return {
     port,

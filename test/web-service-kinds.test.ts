@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { expect, test } from "vitest"
+
 import { webSearch } from "../src/daemon/engine/web.ts"
 import { listProviders, setProvider } from "../src/daemon/llm/index.ts"
 import { engineWorld, say, serve, use } from "./engine-helpers.ts"
@@ -29,7 +30,8 @@ function mcpServer(tools: Record<string, (args: Record<string, unknown>) => { te
     const message = JSON.parse(s.body) as { id?: number; method: string; params: { name: string; arguments: Record<string, unknown> } }
     if (message.id === undefined) return res.writeHead(202).end()
     const reply = (result: unknown) => json(res, { jsonrpc: "2.0", id: message.id, result })
-    if (message.method === "initialize") return reply({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } })
+    if (message.method === "initialize")
+      return reply({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "fake", version: "1" } })
     if (message.method === "tools/list") return reply({ tools: Object.keys(tools).map((name) => ({ name, inputSchema: { type: "object" } })) })
     const answer = tools[message.params.name]!(message.params.arguments)
     reply({ content: [{ type: "text", text: answer.text }], isError: answer.isError ?? false })
@@ -73,7 +75,9 @@ test("service settings are checked, kept across edits, and a required one must b
   setProvider(w.ctx, "search:cloudflare", { options: { backend: "" } })
   expect(listProviders(w.ctx).find((p) => p.name === "search:cloudflare")).toMatchObject({ options: { account: "acct 1" }, hasKey: true })
 
-  const seen = await record(w.ctx, (_s, res) => json(res, { success: true, result: { items: [{ title: "Vitest", url: "https://vitest.dev/", description: "Testing" }] } }))
+  const seen = await record(w.ctx, (_s, res) =>
+    json(res, { success: true, result: { items: [{ title: "Vitest", url: "https://vitest.dev/", description: "Testing" }] } }),
+  )
   expect(await search(w)).toBe("1. Vitest\n   https://vitest.dev/\n   Testing")
   expect(seen[0]!.url).toBe("/client/v4/accounts/acct%201/ai/websearch/")
   expect(JSON.parse(seen[0]!.body)).toMatchObject({ provider: "ceramic", options: { gateway: { id: "default" } } })
@@ -87,8 +91,13 @@ test("services reached over MCP search without a key, and an error they report r
   const seen = await record(
     w.ctx,
     mcpServer({
-      web_search_exa: () => (exaFails ? { text: "Rate limited for 1.2.3.4", isError: true } : { text: "Title: Vitest\nURL: https://vitest.dev/\nText: Next generation testing\n---" }),
-      web_search: (args) => ({ text: JSON.stringify({ results: [{ title: "Mocking", url: "https://vitest.dev/guide/mocking", excerpts: [`About ${String(args.objective)}`] }] }) }),
+      web_search_exa: () =>
+        exaFails
+          ? { text: "Rate limited for 1.2.3.4", isError: true }
+          : { text: "Title: Vitest\nURL: https://vitest.dev/\nText: Next generation testing\n---" },
+      web_search: (args) => ({
+        text: JSON.stringify({ results: [{ title: "Mocking", url: "https://vitest.dev/guide/mocking", excerpts: [`About ${String(args.objective)}`] }] }),
+      }),
     }),
   )
 
@@ -123,9 +132,14 @@ test("DuckDuckGo's results page is read without ads, and a bot check pauses it i
 test("Tabstack's streamed research report becomes the answer, and its cited pages the sources", async () => {
   const w = world()
   setProvider(w.ctx, "search:tabstack", { apiKey: "tab-key", baseUrl: HOST })
-  const report = { report: "Vitest mocks modules with vi.mock.", metadata: { citedPages: [{ title: "Mocking", url: "https://vitest.dev/guide/mocking", claims: ["vi.mock", "is hoisted"] }] } }
+  const report = {
+    report: "Vitest mocks modules with vi.mock.",
+    metadata: { citedPages: [{ title: "Mocking", url: "https://vitest.dev/guide/mocking", claims: ["vi.mock", "is hoisted"] }] },
+  }
   const seen = await record(w.ctx, (_s, res) =>
-    res.writeHead(200, { "content-type": "text/event-stream" }).end(`event: progress\ndata: {"step":1}\n\nevent: complete\ndata: ${JSON.stringify(report)}\n\n`),
+    res
+      .writeHead(200, { "content-type": "text/event-stream" })
+      .end(`event: progress\ndata: {"step":1}\n\nevent: complete\ndata: ${JSON.stringify(report)}\n\n`),
   )
   expect(await search(w)).toBe("Vitest mocks modules with vi.mock.\n\nSources:\n1. Mocking\n   https://vitest.dev/guide/mocking\n   vi.mock is hoisted")
   expect(JSON.parse(seen[0]!.body)).toEqual({ query: "vitest mocks", mode: "fast" })
@@ -134,7 +148,9 @@ test("Tabstack's streamed research report becomes the answer, and its cited page
 test("services that only read pages are never asked to search, and Jina without a key only reads pages", async () => {
   const w = world()
   setProvider(w.ctx, "search:crawl4ai", { baseUrl: HOST })
-  expect(() => setProvider(w.ctx, "search:jina", { apiKey: "" })).toThrow("Without an API key, Jina only reads pages. Turn on page reading or enter an API key.")
+  expect(() => setProvider(w.ctx, "search:jina", { apiKey: "" })).toThrow(
+    "Without an API key, Jina only reads pages. Turn on page reading or enter an API key.",
+  )
   setProvider(w.ctx, "search:jina", { apiKey: "", readPages: true })
   expect(listProviders(w.ctx).find((p) => p.name === "search:crawl4ai")).toMatchObject({ readPages: true })
   const seen = await record(w.ctx, (_s, res) => res.writeHead(500).end())
@@ -148,5 +164,7 @@ test("a stored key can be removed from a service that works without one, but not
   setProvider(w.ctx, "search:keenable", { clearKey: true })
   expect(listProviders(w.ctx).find((p) => p.name === "search:keenable")).toMatchObject({ hasKey: false })
   setProvider(w.ctx, "search:brave", { apiKey: "BSA" })
-  expect(() => setProvider(w.ctx, "search:brave", { clearKey: true })).toThrow("Brave Search needs an API key, so the stored one can't be removed. Enter a new key instead.")
+  expect(() => setProvider(w.ctx, "search:brave", { clearKey: true })).toThrow(
+    "Brave Search needs an API key, so the stored one can't be removed. Enter a new key instead.",
+  )
 })

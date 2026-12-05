@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { removeGroupMember } from "../src/daemon/core/groups.ts"
 import { appendEvent, getSession, queueTurn } from "../src/daemon/core/sessions.ts"
 import { sweepIdleVms } from "../src/daemon/engine/vms.ts"
@@ -84,7 +85,14 @@ test("a chat message is shown to the model with who sent it and where it came fr
   const w = engineWorld([say("On it.")])
   const id = addSession(w.ctx, w.teamWs, { actor: w.alice, status: "waiting" })
   w.ctx.db.tx(() => {
-    appendEvent(w.ctx, getSession(w.ctx, id)!, "trigger_msg", { text: "what changed?", sourceChannelId: "trg_1", confidentiality: "PRIVATE", integrity: "TAINTED", userId: w.alice.id, piFlagged: true })
+    appendEvent(w.ctx, getSession(w.ctx, id)!, "trigger_msg", {
+      text: "what changed?",
+      sourceChannelId: "trg_1",
+      confidentiality: "PRIVATE",
+      integrity: "TAINTED",
+      userId: w.alice.id,
+      piFlagged: true,
+    })
     queueTurn(w.ctx, id, w.alice.id)
   })
   await w.idle()

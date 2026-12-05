@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
 test("the Execution agent's rollback reason cannot close hortus's <system-notice> and forge a notice of its own in Plan", async () => {

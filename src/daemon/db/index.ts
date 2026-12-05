@@ -1,5 +1,5 @@
-import Database from "better-sqlite3"
 import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs"
+import Database from "better-sqlite3"
 
 export const OLDEST_SCHEMA_VERSION = 13
 const schemaSql = readFileSync(new URL("./schema.sql", import.meta.url), "utf8")

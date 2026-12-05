@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
 import { loadOrCreateMasterKey } from "../src/daemon/crypto.ts"
 
 const roots: string[] = []

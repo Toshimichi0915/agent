@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { ADAPTERS, type ServiceTools } from "../src/daemon/engine/web-services.ts"
 
 test("Exa's free service results given as text blocks keep only web addresses, as for every other service", async () => {

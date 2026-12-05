@@ -20,7 +20,9 @@
     "hortus": "node src/cli/main.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && pnpm --dir web typecheck",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
@@ -51,6 +53,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@ianvs/prettier-plugin-sort-imports": "^4.7.1",
     "@levischuck/tiny-cbor": "^0.4.2",
     "@types/better-sqlite3": "^9.6.0",
     "@types/dns-packet": "^5.6.5",
@@ -61,6 +64,7 @@
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
     "prettier": "^3.10.1",
+    "prettier-plugin-tailwindcss": "^0.8.1",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.2"

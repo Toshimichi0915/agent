@@ -1,6 +1,7 @@
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs"
 import ipaddr from "ipaddr.js"
 import { z } from "zod"
+
 import { LLM_EFFORTS } from "../shared/llm.ts"
 import { normalCidr, parseEndpoint, settingIp, zoneName } from "./net/firewall.ts"
 import type { Paths } from "./paths.ts"
@@ -17,7 +18,9 @@ const model = z.object({
 
 const cidr = z.string().refine((value) => normalCidr(value) !== null, "Write a CIDR range in full, such as 10.0.0.0/8 or 203.0.113.7/32.")
 const address = z.string().refine((value) => settingIp(value) !== null, "Write an IP address such as 1.1.1.1.")
-const endpoint = z.string().refine((value) => parseEndpoint(value) !== null, "Write an IP address with an optional port, such as 10.0.0.53:5353 or [fd00::53]:5353.")
+const endpoint = z
+  .string()
+  .refine((value) => parseEndpoint(value) !== null, "Write an IP address with an optional port, such as 10.0.0.53:5353 or [fd00::53]:5353.")
 
 const MAX_TIMER_S = 2_147_460
 
@@ -45,135 +48,177 @@ export function isLoopback(host: string): boolean {
 
 export const cidrRule = z.object({
   cidr,
-  ports: z.array(z.number().int().min(1).max(65535)).min(1, "List at least one port, or leave ports out to allow every port.").refine((ports) => !ports.includes(53), "Port 53 can't be opened: DNS always goes through hortus's own resolver.").optional(),
+  ports: z
+    .array(z.number().int().min(1).max(65535))
+    .min(1, "List at least one port, or leave ports out to allow every port.")
+    .refine((ports) => !ports.includes(53), "Port 53 can't be opened: DNS always goes through hortus's own resolver.")
+    .optional(),
 })
 
-export const configSchema = z.object({
-  console: z
-    .object({
-      listen: z.string().refine(listenAddress, "console.listen must look like 127.0.0.1:7443 or [::1]:7443.").default("127.0.0.1:7443"),
-      base_url: z.url({ protocol: /^https?$/, error: "console.base_url must start with http:// or https://." }).default("http://localhost:7443"),
-      tls: z.object({ cert: z.string(), key: z.string() }).nullable().default(null),
-      trust_proxy: z.boolean().default(false),
-    })
-    .prefault({}),
-  ssh: z
-    .object({
-      listen: z
-        .string()
-        .refine(listenAddress, "ssh.listen must look like 127.0.0.1:2222 or [::]:2222, or be null to turn SSH off.")
-        .nullable()
-        .default("127.0.0.1:2222"),
-      public_host: z
-        .string()
-        .refine((value) => (splitHostPort(value, 22)?.port ?? 0) > 0, "ssh.public_host must be a host name or address with an optional port, such as ssh.example.com:2222.")
-        .nullable()
-        .default(null),
-      proxy_protocol: z.boolean().default(false),
-      keepalive_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(30),
-      keepalive_count_max: z.number().int().nonnegative().default(3),
-    })
-    .refine((ssh) => !ssh.proxy_protocol || (ssh.listen !== null && isLoopback(splitHostPort(ssh.listen, 22)?.host ?? "")), {
-      message: "ssh.proxy_protocol only works when ssh.listen is a loopback address such as 127.0.0.1:2222, because only a proxy on this machine may send PROXY headers.",
-      path: ["proxy_protocol"],
-    })
-    .prefault({}),
-  web: z
-    .object({
-      base_domain: z
-        .string()
-        .transform((value, issue) => {
-          const name = baseDomain(value)
-          if (name) return name
-          issue.addIssue({ code: "custom", message: "web.base_domain must be a domain name such as apps.example.net or localhost, without a scheme, port, path or IP address, or null to turn web hosting off." })
-          return z.NEVER
-        })
-        .nullable()
-        .default(null),
-      max_sites_per_workspace: z.number().int().positive().max(100).default(5),
-      max_conns_per_site: z.number().int().positive().default(128),
-      max_request_body_mb: z.number().int().positive().default(25),
-      request_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
-      stream_idle_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(300),
-      public_rate_limit_rpm: z.number().int().positive().default(600),
-      public_max_conns_per_ip: z.number().int().positive().default(48),
-      public_max_stream_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(60),
-    })
-    .prefault({}),
-  models: z
-    .object({
-      agent: model.default({ provider: "anthropic", model: "claude-opus-5-5", effort: "high" }),
-      classifier_stage1: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false, max_tokens: 8 }),
-      classifier_stage2: model.default({ provider: "anthropic", model: "claude-sonnet-5-5", reasoning: true }),
-      pi_detector: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false }),
-    })
-    .prefault({}),
-  search: z
-    .object({
-      max_results: z.number().int().positive().default(10),
-    })
-    .prefault({}),
-  vm: z
-    .object({
-      cpus: z.number().int().positive().default(2),
-      mem_mb: z.number().int().positive().default(4096),
-      scratch_mb: z.number().int().positive().default(8192),
-      max_concurrent: z.number().int().positive().default(8),
-      max_login: z.number().int().positive().default(2),
-      max_inspect: z.number().int().positive().default(2),
-      inspect_idle_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
-      idle_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(15),
-      max_shell: z.number().int().positive().default(4),
-      shell_idle_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(10),
-      max_web: z.number().int().positive().default(4),
-      web_cpus: z.number().int().positive().default(2),
-      web_mem_mb: z.number().int().positive().default(2048),
-      web_scratch_mb: z.number().int().positive().default(4096),
-      boot_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
-      image_dir: z.string().default("~/.hortus/images/current"),
-    })
-    .prefault({}),
-  workspaces: z
-    .object({
-      root_dir: z.string().default("~/.hortus/workspaces"),
-      default_quota_mb: z.number().int().positive().default(10240),
-      min_free_disk_mb: z.number().int().nonnegative().default(4096),
-      max_upload_mb: z.number().int().positive().default(50),
-    })
-    .prefault({}),
-  network: z
-    .object({
-      dns_resolvers: z.array(address).min(1).default(["1.1.1.1", "8.8.8.8"]),
-      internal_dns_zones: z.array(z.object({ zone: z.string().refine((value) => zoneName(value) !== null, "Write a DNS zone such as corp.internal."), resolver: endpoint })).default([]),
-      egress_deny_cidrs: z.array(cidr).default([]),
-      egress_allow_cidrs: z.array(cidrRule).default([]),
-    })
-    .prefault({}),
-  integrations: z
-    .object({
-      sync_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(300),
-      poll_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(15),
-      backfill_days: z.number().int().positive().default(30),
-    })
-    .prefault({}),
-  schedules: z.object({ tick_s: z.number().int().positive().max(MAX_TIMER_S).default(20) }).prefault({}),
-  limits: z
-    .object({
-      global_daily_usd: z.number().positive().default(100),
-      default_workspace_daily_usd: z.number().positive().default(20),
-      default_session_usd: z.number().positive().default(5),
-      default_max_turns: z.number().int().positive().default(50),
-      default_plan_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(15),
-      default_execution_timeout_min: z.number().int().positive().max(MAX_TIMER_S / 60).default(30),
-      min_schedule_interval_min: z.number().int().positive().default(5),
-      inactive_session_close_days: z.number().int().positive().default(7),
-      max_personal_workspaces_per_user: z.number().int().nonnegative().default(5),
-    })
-    .prefault({}),
-}).refine((config) => !config.web.base_domain || !new URL(config.console.base_url).hostname.toLowerCase().endsWith(`.${config.web.base_domain}`), {
-  message: "console.base_url can't be under web.base_domain, because web apps would then share the Console's address. Use a sibling domain, such as hortus.example.net for the Console and apps.example.net for web apps.",
-  path: ["web", "base_domain"],
-})
+export const configSchema = z
+  .object({
+    console: z
+      .object({
+        listen: z.string().refine(listenAddress, "console.listen must look like 127.0.0.1:7443 or [::1]:7443.").default("127.0.0.1:7443"),
+        base_url: z.url({ protocol: /^https?$/, error: "console.base_url must start with http:// or https://." }).default("http://localhost:7443"),
+        tls: z.object({ cert: z.string(), key: z.string() }).nullable().default(null),
+        trust_proxy: z.boolean().default(false),
+      })
+      .prefault({}),
+    ssh: z
+      .object({
+        listen: z
+          .string()
+          .refine(listenAddress, "ssh.listen must look like 127.0.0.1:2222 or [::]:2222, or be null to turn SSH off.")
+          .nullable()
+          .default("127.0.0.1:2222"),
+        public_host: z
+          .string()
+          .refine(
+            (value) => (splitHostPort(value, 22)?.port ?? 0) > 0,
+            "ssh.public_host must be a host name or address with an optional port, such as ssh.example.com:2222.",
+          )
+          .nullable()
+          .default(null),
+        proxy_protocol: z.boolean().default(false),
+        keepalive_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(30),
+        keepalive_count_max: z.number().int().nonnegative().default(3),
+      })
+      .refine((ssh) => !ssh.proxy_protocol || (ssh.listen !== null && isLoopback(splitHostPort(ssh.listen, 22)?.host ?? "")), {
+        message:
+          "ssh.proxy_protocol only works when ssh.listen is a loopback address such as 127.0.0.1:2222, because only a proxy on this machine may send PROXY headers.",
+        path: ["proxy_protocol"],
+      })
+      .prefault({}),
+    web: z
+      .object({
+        base_domain: z
+          .string()
+          .transform((value, issue) => {
+            const name = baseDomain(value)
+            if (name) return name
+            issue.addIssue({
+              code: "custom",
+              message:
+                "web.base_domain must be a domain name such as apps.example.net or localhost, without a scheme, port, path or IP address, or null to turn web hosting off.",
+            })
+            return z.NEVER
+          })
+          .nullable()
+          .default(null),
+        max_sites_per_workspace: z.number().int().positive().max(100).default(5),
+        max_conns_per_site: z.number().int().positive().default(128),
+        max_request_body_mb: z.number().int().positive().default(25),
+        request_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
+        stream_idle_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(300),
+        public_rate_limit_rpm: z.number().int().positive().default(600),
+        public_max_conns_per_ip: z.number().int().positive().default(48),
+        public_max_stream_min: z
+          .number()
+          .int()
+          .positive()
+          .max(MAX_TIMER_S / 60)
+          .default(60),
+      })
+      .prefault({}),
+    models: z
+      .object({
+        agent: model.default({ provider: "anthropic", model: "claude-opus-5-5", effort: "high" }),
+        classifier_stage1: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false, max_tokens: 8 }),
+        classifier_stage2: model.default({ provider: "anthropic", model: "claude-sonnet-5-5", reasoning: true }),
+        pi_detector: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false }),
+      })
+      .prefault({}),
+    search: z
+      .object({
+        max_results: z.number().int().positive().default(10),
+      })
+      .prefault({}),
+    vm: z
+      .object({
+        cpus: z.number().int().positive().default(2),
+        mem_mb: z.number().int().positive().default(4096),
+        scratch_mb: z.number().int().positive().default(8192),
+        max_concurrent: z.number().int().positive().default(8),
+        max_login: z.number().int().positive().default(2),
+        max_inspect: z.number().int().positive().default(2),
+        inspect_idle_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
+        idle_timeout_min: z
+          .number()
+          .int()
+          .positive()
+          .max(MAX_TIMER_S / 60)
+          .default(15),
+        max_shell: z.number().int().positive().default(4),
+        shell_idle_timeout_min: z
+          .number()
+          .int()
+          .positive()
+          .max(MAX_TIMER_S / 60)
+          .default(10),
+        max_web: z.number().int().positive().default(4),
+        web_cpus: z.number().int().positive().default(2),
+        web_mem_mb: z.number().int().positive().default(2048),
+        web_scratch_mb: z.number().int().positive().default(4096),
+        boot_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
+        image_dir: z.string().default("~/.hortus/images/current"),
+      })
+      .prefault({}),
+    workspaces: z
+      .object({
+        root_dir: z.string().default("~/.hortus/workspaces"),
+        default_quota_mb: z.number().int().positive().default(10240),
+        min_free_disk_mb: z.number().int().nonnegative().default(4096),
+        max_upload_mb: z.number().int().positive().default(50),
+      })
+      .prefault({}),
+    network: z
+      .object({
+        dns_resolvers: z.array(address).min(1).default(["1.1.1.1", "8.8.8.8"]),
+        internal_dns_zones: z
+          .array(z.object({ zone: z.string().refine((value) => zoneName(value) !== null, "Write a DNS zone such as corp.internal."), resolver: endpoint }))
+          .default([]),
+        egress_deny_cidrs: z.array(cidr).default([]),
+        egress_allow_cidrs: z.array(cidrRule).default([]),
+      })
+      .prefault({}),
+    integrations: z
+      .object({
+        sync_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(300),
+        poll_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(15),
+        backfill_days: z.number().int().positive().default(30),
+      })
+      .prefault({}),
+    schedules: z.object({ tick_s: z.number().int().positive().max(MAX_TIMER_S).default(20) }).prefault({}),
+    limits: z
+      .object({
+        global_daily_usd: z.number().positive().default(100),
+        default_workspace_daily_usd: z.number().positive().default(20),
+        default_session_usd: z.number().positive().default(5),
+        default_max_turns: z.number().int().positive().default(50),
+        default_plan_timeout_min: z
+          .number()
+          .int()
+          .positive()
+          .max(MAX_TIMER_S / 60)
+          .default(15),
+        default_execution_timeout_min: z
+          .number()
+          .int()
+          .positive()
+          .max(MAX_TIMER_S / 60)
+          .default(30),
+        min_schedule_interval_min: z.number().int().positive().default(5),
+        inactive_session_close_days: z.number().int().positive().default(7),
+        max_personal_workspaces_per_user: z.number().int().nonnegative().default(5),
+      })
+      .prefault({}),
+  })
+  .refine((config) => !config.web.base_domain || !new URL(config.console.base_url).hostname.toLowerCase().endsWith(`.${config.web.base_domain}`), {
+    message:
+      "console.base_url can't be under web.base_domain, because web apps would then share the Console's address. Use a sibling domain, such as hortus.example.net for the Console and apps.example.net for web apps.",
+    path: ["web", "base_domain"],
+  })
 
 export type Config = z.infer<typeof configSchema>
 

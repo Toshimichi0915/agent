@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+
 import type { Platform, Role } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { nowIso, sha256hex } from "../crypto.ts"
@@ -62,10 +63,18 @@ export function createInvite(ctx: Ctx, actor: UserRow | "operator", input: { rol
   return ctx.db.tx(() => {
     if (actor !== "operator") requireSysAdmin(ctx, actor)
     if (!(input.days >= 1 && input.days <= 30)) throw invalid("Invites can be valid for 1 to 30 days.")
-    const code = randomBytes(12).toString("hex").replace(/(.{8})(?=.)/g, "$1-")
+    const code = randomBytes(12)
+      .toString("hex")
+      .replace(/(.{8})(?=.)/g, "$1-")
     const expiresAt = new Date(Date.now() + input.days * 24 * 3600 * 1000).toISOString()
     ctx.db.run("DELETE FROM enroll_codes WHERE expires_at <= ?", nowIso())
-    ctx.db.run("INSERT INTO enroll_codes (code_hash, role, created_by, expires_at) VALUES (?, ?, ?, ?)", sha256hex(normalizeInvite(code)), input.role, actor === "operator" ? null : actor.id, expiresAt)
+    ctx.db.run(
+      "INSERT INTO enroll_codes (code_hash, role, created_by, expires_at) VALUES (?, ?, ?, ?)",
+      sha256hex(normalizeInvite(code)),
+      input.role,
+      actor === "operator" ? null : actor.id,
+      expiresAt,
+    )
     return { id: inviteId(sha256hex(normalizeInvite(code))), code, expiresAt }
   })
 }

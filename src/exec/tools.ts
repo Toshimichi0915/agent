@@ -1,9 +1,26 @@
-import { spawn } from "node:child_process"
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync, statSync, unlinkSync, writeSync, type Dirent } from "node:fs"
 import { isUtf8 } from "node:buffer"
+import { spawn } from "node:child_process"
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  readSync,
+  realpathSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+  type Dirent,
+} from "node:fs"
 import { isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { setImmediate as tick } from "node:timers/promises"
+
 import { BASH_INLINE_HEAD, BASH_INLINE_TAIL, DEFAULT_PAGE_LINES, looksBinary, PAGE_BYTES, pageLines, type ExecMethods } from "../shared/exec.ts"
 
 export type ToolEnv = {
@@ -16,9 +33,15 @@ export type ToolEnv = {
   secretEnv?: () => Record<string, string>
 }
 
-type Handler<M extends keyof ExecMethods> = (params: ExecMethods[M]["params"], signal: AbortSignal) => Promise<ExecMethods[M]["result"]> | ExecMethods[M]["result"]
+type Handler<M extends keyof ExecMethods> = (
+  params: ExecMethods[M]["params"],
+  signal: AbortSignal,
+) => Promise<ExecMethods[M]["result"]> | ExecMethods[M]["result"]
 export type Handlers = { [M in keyof ExecMethods]: Handler<M> }
-export type FileHandlers = Omit<Handlers, "secrets" | "browser" | "login_start" | "vnc_connect" | "storage_state" | "web_sites" | "web_restart" | "web_shutdown">
+export type FileHandlers = Omit<
+  Handlers,
+  "secrets" | "browser" | "login_start" | "vnc_connect" | "storage_state" | "web_sites" | "web_restart" | "web_shutdown"
+>
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024
 const MAX_WALK_ENTRIES = 200_000
@@ -96,12 +119,19 @@ export function createTools(env: ToolEnv): FileHandlers {
         canonical = stale(() => realpathSync(path))
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code
-        if (code === "ENOENT" || code === "ELOOP" || code === "ENOTDIR") return env.forbidden.some((root) => under(resolve(path), root)) ? "forbidden" : "missing"
+        if (code === "ENOENT" || code === "ELOOP" || code === "ENOTDIR")
+          return env.forbidden.some((root) => under(resolve(path), root)) ? "forbidden" : "missing"
         throw error
       }
       return judge(canonical)
     }
-    return { check, opened, entries: (dir: string) => opened(dir, (fd) => readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true })), usable: (path: string) => check(path) !== "missing" && check(path) !== "forbidden", uploads: () => [...touched].sort() }
+    return {
+      check,
+      opened,
+      entries: (dir: string) => opened(dir, (fd) => readdirSync(`/proc/self/fd/${fd}`, { withFileTypes: true })),
+      usable: (path: string) => check(path) !== "missing" && check(path) !== "forbidden",
+      uploads: () => [...touched].sort(),
+    }
   }
 
   function target(path: string | undefined, track: ReturnType<typeof tracker>): string {
@@ -112,7 +142,12 @@ export function createTools(env: ToolEnv): FileHandlers {
     return absolute
   }
 
-  async function* walk(root: string, track: ReturnType<typeof tracker>, signal: AbortSignal, walked: { capped: boolean }): AsyncGenerator<{ path: string; entry: Dirent }> {
+  async function* walk(
+    root: string,
+    track: ReturnType<typeof tracker>,
+    signal: AbortSignal,
+    walked: { capped: boolean },
+  ): AsyncGenerator<{ path: string; entry: Dirent }> {
     const pending = [root]
     let seen = 0
     while (pending.length) {
@@ -155,7 +190,8 @@ export function createTools(env: ToolEnv): FileHandlers {
   function beneathWorkspace(path: string, create = true): { dirFd: number; name: string } {
     const absolute = resolve(workspace, path)
     const parts = relative(workspace, absolute).split(sep)
-    if (!under(absolute, workspace) || absolute === workspace) throw new Error(`${absolute} is outside ${env.workspace}; files can only be written inside the workspace.`)
+    if (!under(absolute, workspace) || absolute === workspace)
+      throw new Error(`${absolute} is outside ${env.workspace}; files can only be written inside the workspace.`)
     const name = parts.pop()!
     let current = workspace
     for (const part of parts) {
@@ -201,7 +237,7 @@ export function createTools(env: ToolEnv): FileHandlers {
   const writeBeneath = (path: string, content: string) =>
     regularFile(path, "write to", constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, (fd) => {
       const data = Buffer.from(content)
-      for (let written = 0; written < data.length; ) written += writeSync(fd, data, written)
+      for (let written = 0; written < data.length;) written += writeSync(fd, data, written)
       return data.length
     })
 
@@ -251,7 +287,7 @@ export function createTools(env: ToolEnv): FileHandlers {
         }
         const slice = buf.length > room ? ((spillTruncated = true), buf.subarray(0, room)) : buf
         try {
-          for (let written = 0; written < slice.length; ) written += writeSync(spillFd, slice, written)
+          for (let written = 0; written < slice.length;) written += writeSync(spillFd, slice, written)
           spillWritten += slice.length
         } catch {
           spillFailed = true
@@ -381,7 +417,13 @@ export function createTools(env: ToolEnv): FileHandlers {
         .sort((a, b) => (a.name < b.name ? -1 : 1))
         .slice(0, MAX_LS_ENTRIES)
         .map((entry) => {
-          const type = entry.isSymbolicLink() ? ("symlink" as const) : entry.isDirectory() ? ("dir" as const) : entry.isFile() ? ("file" as const) : ("other" as const)
+          const type = entry.isSymbolicLink()
+            ? ("symlink" as const)
+            : entry.isDirectory()
+              ? ("dir" as const)
+              : entry.isFile()
+                ? ("file" as const)
+                : ("other" as const)
           let size = 0
           try {
             if (type === "file") size = lstatSync(join(absolute, entry.name)).size
@@ -410,7 +452,11 @@ export function createTools(env: ToolEnv): FileHandlers {
         found.push({ path: file, mtime })
       }
       found.sort((a, b) => b.mtime - a.mtime || (a.path < b.path ? -1 : 1))
-      return { paths: found.slice(0, MAX_GLOB_RESULTS).map((f) => f.path), truncated: found.length > MAX_GLOB_RESULTS || walked.capped, uploads: track.uploads() }
+      return {
+        paths: found.slice(0, MAX_GLOB_RESULTS).map((f) => f.path),
+        truncated: found.length > MAX_GLOB_RESULTS || walked.capped,
+        uploads: track.uploads(),
+      }
     },
 
     async grep({ pattern, path, glob, ignoreCase, maxResults = DEFAULT_GREP_RESULTS }, signal) {
@@ -505,7 +551,13 @@ export function createTools(env: ToolEnv): FileHandlers {
     },
 
     async bash({ command, timeoutMs = DEFAULT_BASH_TIMEOUT_MS }, signal) {
-      const { kept, ...result } = await run("/bin/bash", ["-c", command], { cwd: workspace, env: { ...env.env, ...env.secretEnv?.() }, timeoutMs: Math.min(Math.max(1000, timeoutMs), MAX_BASH_TIMEOUT_MS), signal, spill: true })
+      const { kept, ...result } = await run("/bin/bash", ["-c", command], {
+        cwd: workspace,
+        env: { ...env.env, ...env.secretEnv?.() },
+        timeoutMs: Math.min(Math.max(1000, timeoutMs), MAX_BASH_TIMEOUT_MS),
+        signal,
+        spill: true,
+      })
       return { ...result, output: Buffer.concat([kept.head, kept.tail]).toString("utf8") }
     },
 
@@ -526,20 +578,52 @@ export function createTools(env: ToolEnv): FileHandlers {
         "protocol.allow": "never",
       })
       const gitWith = (settings: [string, string][], args: string[]) => {
-        const overrides = Object.fromEntries(settings.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]]))
-        const gitEnv = { PATH: env.env.PATH, HOME: env.env.HOME, LANG: "C.UTF-8", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" }
-        return run("git", ["--no-pager", "--no-optional-locks", ...args], { cwd, env: { ...gitEnv, ...overrides, GIT_CONFIG_COUNT: String(settings.length) }, timeoutMs: 30_000, signal })
+        const overrides = Object.fromEntries(
+          settings.flatMap(([key, value], i) => [
+            [`GIT_CONFIG_KEY_${i}`, key],
+            [`GIT_CONFIG_VALUE_${i}`, value],
+          ]),
+        )
+        const gitEnv = {
+          PATH: env.env.PATH,
+          HOME: env.env.HOME,
+          LANG: "C.UTF-8",
+          GIT_OPTIONAL_LOCKS: "0",
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_SYSTEM: "/dev/null",
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_NO_LAZY_FETCH: "1",
+        }
+        return run("git", ["--no-pager", "--no-optional-locks", ...args], {
+          cwd,
+          env: { ...gitEnv, ...overrides, GIT_CONFIG_COUNT: String(settings.length) },
+          timeoutMs: 30_000,
+          signal,
+        })
       }
       const configured = await gitWith(safe, ["config", "-z", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process)$"])
-      const filters = new Set(Buffer.concat([configured.kept.head, configured.kept.tail]).toString("utf8").split("\0").flatMap((key) => /^filter\.([\s\S]+)\.[^.]+$/.exec(key)?.[1] ?? []))
-      if (configured.omittedBytes > 0 || filters.size > MAX_GIT_FILTERS) throw new Error("This repository's Git configuration defines too many filters to show its status safely.")
-      const inert = [...filters].flatMap((name): [string, string][] => [[`filter.${name}.clean`, ""], [`filter.${name}.smudge`, ""], [`filter.${name}.process`, ""], [`filter.${name}.required`, "false"]])
+      const filters = new Set(
+        Buffer.concat([configured.kept.head, configured.kept.tail])
+          .toString("utf8")
+          .split("\0")
+          .flatMap((key) => /^filter\.([\s\S]+)\.[^.]+$/.exec(key)?.[1] ?? []),
+      )
+      if (configured.omittedBytes > 0 || filters.size > MAX_GIT_FILTERS)
+        throw new Error("This repository's Git configuration defines too many filters to show its status safely.")
+      const inert = [...filters].flatMap((name): [string, string][] => [
+        [`filter.${name}.clean`, ""],
+        [`filter.${name}.smudge`, ""],
+        [`filter.${name}.process`, ""],
+        [`filter.${name}.required`, "false"],
+      ])
       const git = async (args: string[]) => {
         const { kept, omittedBytes, exitCode } = await gitWith([...safe, ...inert], args)
         return { output: wholeLines(kept, omittedBytes), exitCode, truncated: omittedBytes > 0 }
       }
       const diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=all"]
-      let result = await git(kind === "status" ? ["status", "--porcelain=v1", "--branch", "--untracked-files=all", "--ignore-submodules=all"] : [...diff, "HEAD"])
+      let result = await git(
+        kind === "status" ? ["status", "--porcelain=v1", "--branch", "--untracked-files=all", "--ignore-submodules=all"] : [...diff, "HEAD"],
+      )
       if (kind === "diff" && result.exitCode !== 0) result = await git(diff)
       return result
     },

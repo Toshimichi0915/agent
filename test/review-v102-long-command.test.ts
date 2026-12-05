@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { run, sshWorld } from "./ssh-helpers.ts"
 
 test("a command too long for the sandbox is refused with a plain explanation and does not use up the sandbox's channels", async () => {

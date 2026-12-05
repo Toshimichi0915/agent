@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { engineWorld, say, serve, use } from "./engine-helpers.ts"
 
 test("web_fetch with pattern or prompt reports the HTML conversion notice when HTML cannot be converted instead of searching or summarizing the placeholder", async () => {

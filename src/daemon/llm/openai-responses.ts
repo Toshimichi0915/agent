@@ -1,6 +1,14 @@
 import OpenAI from "openai"
-import type { FunctionTool, Response, ResponseCreateParamsStreaming, ResponseInput, ResponseInputContent, ResponseInputItem } from "openai/resources/responses/responses"
+import type {
+  FunctionTool,
+  Response,
+  ResponseCreateParamsStreaming,
+  ResponseInput,
+  ResponseInputContent,
+  ResponseInputItem,
+} from "openai/resources/responses/responses"
 import type { Reasoning } from "openai/resources/shared"
+
 import { DEFAULT_BASE_URL, isLegacyNonReasoningOpenAi } from "../../shared/llm.ts"
 import { newId } from "../crypto.ts"
 import {
@@ -56,7 +64,10 @@ function toResponsesInput(call: LlmCall, source: string): ResponseInput {
       if (block.type === "tool_result") {
         const images = block.content.filter((part): part is LlmImageBlock => part.type === "image")
         if (!images.length) {
-          const text = block.content.filter((part): part is LlmTextBlock => part.type === "text").map((part) => part.text).join("\n")
+          const text = block.content
+            .filter((part): part is LlmTextBlock => part.type === "text")
+            .map((part) => part.text)
+            .join("\n")
           input.push({ type: "function_call_output", call_id: block.callId, output: text || "(no output)" })
         } else {
           const parts = block.content.map((part) =>

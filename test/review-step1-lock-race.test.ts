@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
 import { claimHome } from "../src/daemon/cli-server.ts"
 import { resolvePaths } from "../src/daemon/paths.ts"
 
@@ -19,7 +20,10 @@ test("two daemons starting together after a crash do not both claim the home", a
   const lockPath = join(paths.home, "run", "daemon.lock")
   mkdirSync(join(paths.home, "run"), { recursive: true })
   try {
-    execFileSync("node", ["-e", `new (require("better-sqlite3"))(${JSON.stringify(lockPath)}).exec("BEGIN EXCLUSIVE"); process.kill(process.pid, "SIGKILL")`], { stdio: "ignore", cwd: join(import.meta.dirname, "..") })
+    execFileSync("node", ["-e", `new (require("better-sqlite3"))(${JSON.stringify(lockPath)}).exec("BEGIN EXCLUSIVE"); process.kill(process.pid, "SIGKILL")`], {
+      stdio: "ignore",
+      cwd: join(import.meta.dirname, ".."),
+    })
   } catch (error) {
     expect((error as { signal?: string }).signal).toBe("SIGKILL")
   }

@@ -1,6 +1,12 @@
 export type ExecMethods = {
-  read: { params: { path: string; offset?: number; limit?: number }; result: { content: string; totalLines: number; uploads: string[]; shownEnd?: number; lineTruncated?: boolean } }
-  ls: { params: { path?: string }; result: { entries: { name: string; type: "file" | "dir" | "symlink" | "other"; size: number }[]; truncated: boolean; uploads: string[] } }
+  read: {
+    params: { path: string; offset?: number; limit?: number }
+    result: { content: string; totalLines: number; uploads: string[]; shownEnd?: number; lineTruncated?: boolean }
+  }
+  ls: {
+    params: { path?: string }
+    result: { entries: { name: string; type: "file" | "dir" | "symlink" | "other"; size: number }[]; truncated: boolean; uploads: string[] }
+  }
   glob: { params: { pattern: string; path?: string }; result: { paths: string[]; truncated: boolean; uploads: string[] } }
   grep: {
     params: { pattern: string; path?: string; glob?: string; ignoreCase?: boolean; maxResults?: number }
@@ -10,7 +16,16 @@ export type ExecMethods = {
   edit: { params: { path: string; oldText: string; newText: string; replaceAll?: boolean }; result: { replacements: number } }
   bash: {
     params: { command: string; timeoutMs?: number }
-    result: { exitCode: number | null; signal: string | null; timedOut: boolean; output: string; omittedBytes: number; spillPath?: string; totalBytes?: number; spillTruncated?: boolean }
+    result: {
+      exitCode: number | null
+      signal: string | null
+      timedOut: boolean
+      output: string
+      omittedBytes: number
+      spillPath?: string
+      totalBytes?: number
+      spillTruncated?: boolean
+    }
   }
   secrets: { params: GuestSecrets; result: { credentials: number } }
   browser: { params: BrowserAction; result: { text: string; url: string; png?: string; omittedBytes?: number; page?: PageSnapshot } }
@@ -121,7 +136,10 @@ export function pageLines(text: string, opts: PageOptions = {}): PageResult {
   const maxLines = opts.maxLines ?? 10_000
   const maxBytes = opts.maxBytes ?? PAGE_BYTES
   const byLimit = start - 1 + Math.min(maxLines, Math.max(1, Math.trunc(opts.limit ?? DEFAULT_PAGE_LINES)))
-  const last = opts.end !== undefined ? Math.min(totalLines, Math.trunc(opts.end), opts.limit !== undefined ? byLimit : start - 1 + maxLines) : Math.min(totalLines, byLimit)
+  const last =
+    opts.end !== undefined
+      ? Math.min(totalLines, Math.trunc(opts.end), opts.limit !== undefined ? byLimit : start - 1 + maxLines)
+      : Math.min(totalLines, byLimit)
   if (totalLines === 0 || start > totalLines || last < start) {
     return { content: "", totalLines, shownStart: start, shownEnd: Math.min(start - 1, Math.max(0, last)), truncated: false, lineTruncated: false }
   }

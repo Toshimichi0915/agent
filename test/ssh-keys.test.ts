@@ -1,7 +1,8 @@
+import { spawnSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { spawnSync } from "node:child_process"
 import { expect, test } from "vitest"
+
 import { generateEd25519, hostKey, parsePublicKey } from "../src/daemon/ssh/keys.ts"
 import { MAX_SSH_KEYS } from "../src/shared/model.ts"
 import { client } from "./client.ts"

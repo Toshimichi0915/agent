@@ -30,7 +30,9 @@ const isIdle = (ctx: Ctx, sessionId: string) => !ctx.runtime.turns.has(sessionId
 function freeSlot(ctx: Ctx): boolean {
   const { runtime } = ctx
   while (runtime.sessionVms.size >= ctx.config.vm.max_concurrent) {
-    const victim = [...runtime.sessionVms.entries()].filter(([id, slot]) => (slot.vm || slot.exited) && isIdle(ctx, id)).sort((a, b) => (a[1].lastUsed ?? 0) - (b[1].lastUsed ?? 0))[0]
+    const victim = [...runtime.sessionVms.entries()]
+      .filter(([id, slot]) => (slot.vm || slot.exited) && isIdle(ctx, id))
+      .sort((a, b) => (a[1].lastUsed ?? 0) - (b[1].lastUsed ?? 0))[0]
     if (!victim) return false
     evictSession(ctx, victim[0], { closeMcp: false })
   }
@@ -41,7 +43,8 @@ export async function acquireVm(ctx: Ctx, session: SessionRow, w: WorkspaceRow):
   const { runtime } = ctx
   const gen = runtime.mutationGen.get(w.id) ?? 0
   const current = runtime.sessionVms.get(session.id)
-  if (current?.vm && current.kind === session.mode && (session.mode === "execution" || (current.bootGen === gen && !hasShell(ctx, w.id)))) return current as ReadyVm
+  if (current?.vm && current.kind === session.mode && (session.mode === "execution" || (current.bootGen === gen && !hasShell(ctx, w.id))))
+    return current as ReadyVm
   if (current?.exited) runtime.sessionVms.delete(session.id)
   else if (current) evictSession(ctx, session.id, { closeMcp: false })
   if (!freeSlot(ctx)) return null
@@ -63,7 +66,11 @@ export async function acquireVm(ctx: Ctx, session: SessionRow, w: WorkspaceRow):
     await admitWorkspaceVm(ctx, w)
     if (destroyed) throw new BootCancelled()
     if (session.mode === "execution") markWorkspaceMutated(ctx, w.id)
-    vm = await ctx.bootVm({ kind: session.mode, share: w.fs_path, egress: session.mode === "execution" ? egressFor(ctx, { allow: "workspace", workspaceId: w.id }) : undefined })
+    vm = await ctx.bootVm({
+      kind: session.mode,
+      share: w.fs_path,
+      egress: session.mode === "execution" ? egressFor(ctx, { allow: "workspace", workspaceId: w.id }) : undefined,
+    })
   } catch (error) {
     release()
     throw error

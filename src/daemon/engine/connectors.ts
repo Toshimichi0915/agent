@@ -1,4 +1,5 @@
 import { Ajv2020 } from "ajv/dist/2020.js"
+
 import type { Ctx } from "../context.ts"
 import { recordAccess, sessionAuthorized } from "../core/access.ts"
 import { usable } from "../core/acl.ts"
@@ -85,7 +86,7 @@ export async function connectorTools(ctx: Ctx, session: SessionRow, w: Workspace
           : names.has(name)
             ? "a tool whose name clashes with another tool; the duplicate is not available."
             : !validSchema(remote.inputSchema)
-            ? "a tool whose input description is not valid; that tool is not available."
+              ? "a tool whose input description is not valid; that tool is not available."
               : size > room
                 ? "more tools than fit in the model's context; some of them are not available."
                 : null
@@ -112,7 +113,12 @@ export async function connectorTools(ctx: Ctx, session: SessionRow, w: Workspace
                 if (call.signal.aborted) throw error
                 return { text: error.message || "The connector failed.", isError: true }
               })
-            const text = await untrusted(call, { kind: "mcp", ref: id, confidentiality: server.confidentiality, integrity: server.integrity }, `connector ${server.name}`, result.text)
+            const text = await untrusted(
+              call,
+              { kind: "mcp", ref: id, confidentiality: server.confidentiality, integrity: server.integrity },
+              `connector ${server.name}`,
+              result.text,
+            )
             return { text, isError: result.isError }
           },
         })

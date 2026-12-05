@@ -1,8 +1,16 @@
 import { expect, test } from "vitest"
+
 import { engineWorld, PLAN, say, use } from "./engine-helpers.ts"
 
 test("a plan skipped because an earlier call in the same reply paused for approval tells the model it was not submitted and must be called again", async () => {
-  const proposal = { name: "upstream-sync", prompt: "Check upstream.", mode: "plan", rrule: "FREQ=DAILY;INTERVAL=2", dtstart: "2030-01-07T09:00:00", tzid: "Asia/Tokyo" }
+  const proposal = {
+    name: "upstream-sync",
+    prompt: "Check upstream.",
+    mode: "plan",
+    rrule: "FREQ=DAILY;INTERVAL=2",
+    dtstart: "2030-01-07T09:00:00",
+    tzid: "Asia/Tokyo",
+  }
   const w = engineWorld([use(["request_schedule", proposal], ["submit_plan", { markdown: PLAN }]), say("done")], {})
   const id = await w.start({ text: "port it and keep it in sync" })
   expect(w.row(id).status).toBe("awaiting_approval")

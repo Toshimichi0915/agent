@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { duplexPair, type Duplex } from "node:stream"
 import { promisify } from "node:util"
 import ssh2, { type Client, type ConnectConfig } from "ssh2"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { newId, nowIso } from "../src/daemon/crypto.ts"
 import type { UserRow } from "../src/daemon/db/rows.ts"
@@ -28,7 +29,12 @@ export function fakeShellVms(ctx: Ctx): FakeShellVm[] {
     const [host, guest] = duplexPair()
     const agentDir = join(spec.home!, "..", `agent-${booted.length}`)
     mkdirSync(join(agentDir, ".."), { recursive: true })
-    const guestShell = serveShell(portOf(guest), { cwd: join(spec.share!, "workspace"), sftpServer: SFTP_SERVER, agentDir, env: { PATH: process.env.PATH, HOME: spec.home, LANG: "C.UTF-8" } })
+    const guestShell = serveShell(portOf(guest), {
+      cwd: join(spec.share!, "workspace"),
+      sftpServer: SFTP_SERVER,
+      agentDir,
+      env: { PATH: process.env.PATH, HOME: spec.home, LANG: "C.UTF-8" },
+    })
     const record: FakeShellVm = { spec, destroyed: false, host, guest, exit }
     booted.push(record)
     const destroy = () => {
@@ -48,7 +54,15 @@ export function addKey(ctx: Ctx, user: UserRow, name = `${user.username}'s lapto
   const pair = generateEd25519()
   const key = parsePublicKey(pair.public)
   const id = newId("sshk")
-  ctx.db.run("INSERT INTO user_ssh_keys (id, user_id, name, public_key, fingerprint, created) VALUES (?, ?, ?, ?, ?, ?)", id, user.id, name, key.line, key.fingerprint, nowIso())
+  ctx.db.run(
+    "INSERT INTO user_ssh_keys (id, user_id, name, public_key, fingerprint, created) VALUES (?, ?, ?, ?, ?, ?)",
+    id,
+    user.id,
+    name,
+    key.line,
+    key.fingerprint,
+    nowIso(),
+  )
   return { id, private: pair.private, public: pair.public }
 }
 
@@ -95,9 +109,34 @@ export async function sshWorld() {
 
 export const closed = (client: Client) => new Promise<void>((resolve) => client.once("close", () => resolve()))
 
-export async function openssh(port: number, identity: string, target: string, command: string, extra: string[] = []): Promise<{ stdout: string; stderr: string }> {
-  const args = ["-p", String(port), "-i", identity, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", ...extra, target, command]
-  return promisify(execFile)("ssh", args, { encoding: "utf8", timeout: 15_000 }).catch((error: { stdout: string; stderr: string }) => ({ stdout: error.stdout, stderr: error.stderr }))
+export async function openssh(
+  port: number,
+  identity: string,
+  target: string,
+  command: string,
+  extra: string[] = [],
+): Promise<{ stdout: string; stderr: string }> {
+  const args = [
+    "-p",
+    String(port),
+    "-i",
+    identity,
+    "-o",
+    "IdentitiesOnly=yes",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "StrictHostKeyChecking=no",
+    "-o",
+    "UserKnownHostsFile=/dev/null",
+    ...extra,
+    target,
+    command,
+  ]
+  return promisify(execFile)("ssh", args, { encoding: "utf8", timeout: 15_000 }).catch((error: { stdout: string; stderr: string }) => ({
+    stdout: error.stdout,
+    stderr: error.stderr,
+  }))
 }
 
 export function identityFile(dir: string, privateKey: string): string {

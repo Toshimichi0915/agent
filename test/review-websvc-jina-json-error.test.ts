@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { ADAPTERS, type ServiceTools } from "../src/daemon/engine/web-services.ts"
 
 test("Jina Reader's JSON error answer is not taken as the page's text", async () => {

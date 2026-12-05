@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("u4-showall", async (t) => {
@@ -29,5 +29,8 @@ await run("u4-showall", async (t) => {
   await more.waitFor({ state: "detached" })
   await A.waitForTimeout(300)
   const where = await A.evaluate(() => (document.activeElement === document.body ? "the page body" : document.activeElement?.outerHTML.slice(0, 80)))
-  assert(where !== "the page body", `pressing "Show all …k characters" under a long command output removes the button and keyboard focus falls back to ${where}, so a keyboard user loses their place in the transcript`)
+  assert(
+    where !== "the page body",
+    `pressing "Show all …k characters" under a long command output removes the button and keyboard focus falls back to ${where}, so a keyboard user loses their place in the transcript`,
+  )
 })

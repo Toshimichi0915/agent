@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { client } from "./client.ts"
 import { world } from "./helpers.ts"
 
@@ -7,7 +8,16 @@ import { world } from "./helpers.ts"
 const list = (n: number, from = 0) => Array.from({ length: n }, (_, i) => i + from).join(",")
 const DENSE_WEEKS = `FREQ=YEARLY;BYWEEKNO=${list(53, 1)};BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR=${list(24)};BYMINUTE=${list(60)};BYSECOND=${list(60)}`
 const EVERY_MINUTE = `FREQ=YEARLY;BYMONTH=${list(12, 1)};BYMONTHDAY=${list(31, 1)};BYHOUR=${list(24)};BYMINUTE=${list(60)}`
-const body = (rrule: string) => ({ name: "dense", prompt: "Check the build.", mode: "plan", credentialIds: [], mcpServerIds: [], rrule, dtstart: "2026-01-01T00:00:00", tzid: "UTC" })
+const body = (rrule: string) => ({
+  name: "dense",
+  prompt: "Check the build.",
+  mode: "plan",
+  credentialIds: [],
+  mcpServerIds: [],
+  rrule,
+  dtstart: "2026-01-01T00:00:00",
+  tzid: "UTC",
+})
 
 async function lagWhile(work: () => Promise<unknown>): Promise<number> {
   let worst = 0

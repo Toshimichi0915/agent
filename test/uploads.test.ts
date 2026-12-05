@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { getWorkspace } from "../src/daemon/core/acl.ts"
 import { extractableText, sanitizeFilename } from "../src/daemon/core/uploads.ts"
@@ -27,7 +28,11 @@ async function upload(ctx: Ctx, as: UserRow, workspaceId: string, name: string, 
   const form = new FormData()
   form.set("file", new File([data], name, { type }))
   const api = client(ctx, as)
-  const res = await api.raw(`/api/workspaces/${workspaceId}/uploads`, { method: "POST", body: form, headers: { origin: ORIGIN, host: "localhost:7443", "x-hortus": "1" } })
+  const res = await api.raw(`/api/workspaces/${workspaceId}/uploads`, {
+    method: "POST",
+    body: form,
+    headers: { origin: ORIGIN, host: "localhost:7443", "x-hortus": "1" },
+  })
   return { status: res.status, body: (await res.json()) as any, api }
 }
 
@@ -44,7 +49,17 @@ test("an upload is stored flat under a sanitized name, scanned once and listed t
   expect(readdirSync(dir)).toEqual([`${body.id}_Quarterly_report_final_.txt`])
   expect(readFileSync(join(dir, readdirSync(dir)[0]!), "utf8")).toBe("plain notes about the quarter")
 
-  expect(await uploadsOf(w.ctx, w.alice)).toMatchObject([{ id: body.id, workspaceId: w.teamWs, uploadedBy: w.bob.id, filename: "Quarterly report (final).txt", mimeType: "text/plain", sizeBytes: 29, piFlagged: false }])
+  expect(await uploadsOf(w.ctx, w.alice)).toMatchObject([
+    {
+      id: body.id,
+      workspaceId: w.teamWs,
+      uploadedBy: w.bob.id,
+      filename: "Quarterly report (final).txt",
+      mimeType: "text/plain",
+      sizeBytes: 29,
+      piFlagged: false,
+    },
+  ])
   expect(await uploadsOf(w.ctx, w.carol)).toEqual([])
   expect(await uploadsOf(w.ctx, w.root)).toEqual([])
 

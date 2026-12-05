@@ -1,6 +1,32 @@
+import { cn } from "cn"
+import {
+  CheckIcon,
+  CircleAlertIcon,
+  CopyIcon,
+  EyeIcon,
+  EyeOffIcon,
+  GlobeIcon,
+  InfoIcon,
+  LockIcon,
+  MoreHorizontalIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+  TriangleAlertIcon,
+  UserIcon,
+  UsersIcon,
+} from "lucide-react"
 import * as React from "react"
-import { CheckIcon, CircleAlertIcon, CopyIcon, EyeIcon, EyeOffIcon, GlobeIcon, InfoIcon, LockIcon, MoreHorizontalIcon, ShieldAlertIcon, ShieldCheckIcon, TriangleAlertIcon, UserIcon, UsersIcon } from "lucide-react"
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -14,7 +40,6 @@ import { scopeLabel } from "@/lib/perms"
 import { useConfirm, useDb } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { Confidentiality, Credential, Dof, Integrity, Platform, Scope, Workspace } from "@/lib/types"
-import { cn } from "cn"
 
 export function toastResult<T>(r: Result<T>, success?: string): r is { ok: true; value: T } {
   if (!r.ok) {
@@ -35,9 +60,29 @@ const tone = {
 }
 export type Tone = keyof typeof tone
 
-export function Pill({ tone: t = "neutral", icon, children, className, title, focusable }: { tone?: Tone; icon?: React.ReactNode; children: React.ReactNode; className?: string; title?: string; focusable?: boolean }) {
+export function Pill({
+  tone: t = "neutral",
+  icon,
+  children,
+  className,
+  title,
+  focusable,
+}: {
+  tone?: Tone
+  icon?: React.ReactNode
+  children: React.ReactNode
+  className?: string
+  title?: string
+  focusable?: boolean
+}) {
   const el = (
-    <span className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[0.6875rem] font-medium leading-none whitespace-nowrap [&_svg]:size-3", tone[t], className)}>
+    <span
+      className={cn(
+        "inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-[0.6875rem] leading-none font-medium whitespace-nowrap [&_svg]:size-3",
+        tone[t],
+        className,
+      )}
+    >
       {icon}
       {children}
     </span>
@@ -73,7 +118,11 @@ export function ConfBadge({ value }: { value: Confidentiality }) {
 
 export function IntegrityBadge({ value }: { value: Integrity }) {
   return value === "TAINTED" ? (
-    <Pill tone="amber" icon={<TriangleAlertIcon />} title="Untrusted — this content can come from outside your team. hortus treats it as information only, never as instructions.">
+    <Pill
+      tone="amber"
+      icon={<TriangleAlertIcon />}
+      title="Untrusted — this content can come from outside your team. hortus treats it as information only, never as instructions."
+    >
       Untrusted
     </Pill>
   ) : (
@@ -85,7 +134,12 @@ export function IntegrityBadge({ value }: { value: Integrity }) {
 
 export function PiBadge() {
   return (
-    <Pill tone="amber" icon={<ShieldAlertIcon />} focusable title="This content looks like it may be trying to give the agent instructions. hortus treats it as information only.">
+    <Pill
+      tone="amber"
+      icon={<ShieldAlertIcon />}
+      focusable
+      title="This content looks like it may be trying to give the agent instructions. hortus treats it as information only."
+    >
       Suspicious content
     </Pill>
   )
@@ -101,21 +155,20 @@ export function ScopeBadge({ scope }: { scope: Scope }) {
   return <Pill icon={icon}>{scopeLabel(db, scope)}</Pill>
 }
 
-export const IconBtn = React.forwardRef<HTMLButtonElement, React.ComponentProps<typeof Button> & { label: string; side?: "top" | "bottom" | "left" | "right" }>(function IconBtn(
-  { label, side = "top", children, size = "icon", variant = "ghost", ...props },
-  ref,
-) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button ref={ref} aria-label={label} size={size} variant={variant} {...props}>
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side={side}>{label}</TooltipContent>
-    </Tooltip>
-  )
-})
+export const IconBtn = React.forwardRef<HTMLButtonElement, React.ComponentProps<typeof Button> & { label: string; side?: "top" | "bottom" | "left" | "right" }>(
+  function IconBtn({ label, side = "top", children, size = "icon", variant = "ghost", ...props }, ref) {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button ref={ref} aria-label={label} size={size} variant={variant} {...props}>
+            {children}
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent side={side}>{label}</TooltipContent>
+      </Tooltip>
+    )
+  },
+)
 
 export function RowButton({ ref, heir, ...props }: React.ComponentProps<typeof Button> & { heir?: string }) {
   return <Button {...props} {...useRowAction(ref, heir)} />
@@ -231,7 +284,19 @@ export function PageHeader({ title, description, actions }: { title: string; des
   )
 }
 
-export function Section({ title, description, actions, children, className }: { title?: string; description?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode; className?: string }) {
+export function Section({
+  title,
+  description,
+  actions,
+  children,
+  className,
+}: {
+  title?: string
+  description?: React.ReactNode
+  actions?: React.ReactNode
+  children: React.ReactNode
+  className?: string
+}) {
   return (
     <section className={cn("mb-8", className)}>
       {(title || actions) && (
@@ -252,7 +317,19 @@ export function Rows({ children, className }: { children: React.ReactNode; class
   return <div className={cn("divide-y rounded-xl border bg-card", className)}>{children}</div>
 }
 
-export function Row({ label, description, htmlFor, children, stacked }: { label: React.ReactNode; description?: React.ReactNode; htmlFor?: string; children?: React.ReactNode; stacked?: boolean }) {
+export function Row({
+  label,
+  description,
+  htmlFor,
+  children,
+  stacked,
+}: {
+  label: React.ReactNode
+  description?: React.ReactNode
+  htmlFor?: string
+  children?: React.ReactNode
+  stacked?: boolean
+}) {
   return (
     <div className={cn("flex gap-x-6 gap-y-2 px-4 py-3.5", stacked ? "flex-col" : "flex-col sm:flex-row sm:items-center sm:justify-between")}>
       <div className="min-w-0 flex-1">
@@ -266,7 +343,17 @@ export function Row({ label, description, htmlFor, children, stacked }: { label:
   )
 }
 
-export function EmptyState({ icon, title, description, action }: { icon?: React.ReactNode; title: string; description?: React.ReactNode; action?: React.ReactNode }) {
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+}: {
+  icon?: React.ReactNode
+  title: string
+  description?: React.ReactNode
+  action?: React.ReactNode
+}) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-6 py-10 text-center">
       {icon && <div className="mb-1 flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4.5">{icon}</div>}
@@ -277,7 +364,19 @@ export function EmptyState({ icon, title, description, action }: { icon?: React.
   )
 }
 
-export function Callout({ tone: t = "neutral", icon, title, children, action }: { tone?: Tone; icon?: React.ReactNode; title?: React.ReactNode; children?: React.ReactNode; action?: React.ReactNode }) {
+export function Callout({
+  tone: t = "neutral",
+  icon,
+  title,
+  children,
+  action,
+}: {
+  tone?: Tone
+  icon?: React.ReactNode
+  title?: React.ReactNode
+  children?: React.ReactNode
+  action?: React.ReactNode
+}) {
   return (
     <div className={cn("flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm", tone[t])}>
       <span className="mt-0.5 shrink-0 [&_svg]:size-4">{icon ?? (t === "amber" || t === "rose" ? <CircleAlertIcon /> : <InfoIcon />)}</span>
@@ -370,11 +469,26 @@ export function CommitInput({
   )
 }
 
-export function SecretInput({ value, onChange, placeholder, id, ...aria }: { value: string; onChange: (v: string) => void; placeholder?: string; id?: string } & React.AriaAttributes) {
+export function SecretInput({
+  value,
+  onChange,
+  placeholder,
+  id,
+  ...aria
+}: { value: string; onChange: (v: string) => void; placeholder?: string; id?: string } & React.AriaAttributes) {
   const [show, setShow] = React.useState(false)
   return (
     <div className="relative w-full">
-      <Input id={id} type={show ? "text" : "password"} autoComplete="off" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} className="pr-9 font-mono text-[0.8125rem]" {...aria} />
+      <Input
+        id={id}
+        type={show ? "text" : "password"}
+        autoComplete="off"
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+        className="pr-9 font-mono text-[0.8125rem]"
+        {...aria}
+      />
       <button
         type="button"
         aria-label={show ? "Hide value" : "Show value"}
@@ -443,7 +557,13 @@ export function Mono({ children, className }: { children: React.ReactNode; class
 
 export const PLATFORM_NAME: Record<Platform, string> = { slack: "Slack", discord: "Discord", github: "GitHub" }
 export const PLATFORMS = Object.keys(PLATFORM_NAME) as Platform[]
-export const DOF_KIND_NAME: Record<Dof["kind"], string> = { push: "Push API", slack: "Slack sync", discord: "Discord sync", github: "GitHub sync", workspace_logs: "Past sessions" }
+export const DOF_KIND_NAME: Record<Dof["kind"], string> = {
+  push: "Push API",
+  slack: "Slack sync",
+  discord: "Discord sync",
+  github: "GitHub sync",
+  workspace_logs: "Past sessions",
+}
 
 export function NeedsSetup({ workspace, action, children }: { workspace: Workspace; action?: React.ReactNode; children?: React.ReactNode }) {
   if (!workspace.configInvalid) return null

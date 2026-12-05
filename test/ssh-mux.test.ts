@@ -1,5 +1,6 @@
 import { duplexPair } from "node:stream"
 import { expect, test } from "vitest"
+
 import { MAX_CHANNELS, ShellMux, windowFor } from "../src/daemon/ssh/mux.ts"
 import { encodeFrame, FIRST_GUEST_ID, FRAME, FrameReader, GUEST_WINDOW, u32 } from "../src/shared/ssh-mux.ts"
 import { run, sshWorld } from "./ssh-helpers.ts"
@@ -77,7 +78,14 @@ test("a sandbox can't open agent channels on a connection that didn't ask for ag
   const connId = [...w.ctx.runtime.shells.values()][0]!.conns.keys().next().value!
   const reader = new FrameReader()
   const replies: number[] = []
-  w.vms[0]!.guest.on("data", (chunk: Buffer) => replies.push(...reader.push(chunk).filter((f) => f.id === FIRST_GUEST_ID + 99).map((f) => f.type)))
+  w.vms[0]!.guest.on("data", (chunk: Buffer) =>
+    replies.push(
+      ...reader
+        .push(chunk)
+        .filter((f) => f.id === FIRST_GUEST_ID + 99)
+        .map((f) => f.type),
+    ),
+  )
   w.vms[0]!.guest.write(encodeFrame(FRAME.AGENT_OPEN, FIRST_GUEST_ID + 99, u32(connId)))
   await expect.poll(() => replies).toEqual([FRAME.OPEN_FAIL])
   expect(w.vms[0]!.destroyed).toBe(false)

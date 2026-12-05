@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
 import { readLog, stopWebVm, webVmOf } from "../src/daemon/web/sandbox.ts"
 import { createSite } from "../src/daemon/web/sites.ts"
@@ -42,7 +43,16 @@ test.skipIf(!vmsUsable())(
     setResourceEnabled(w.ctx, w.alice, w.teamWs, "credential", token, true)
     cleanup(() => void stopWebVm(w.ctx, w.teamWs, null))
 
-    const id = await createSite(w.ctx, w.alice, w.teamWs, { name: "demo", subdomain: "demo", command: "ADDRESS=::1 exec node app.js", port: 3000, cwd: "web", visibility: "public", credentialIds: [token], enabled: true })
+    const id = await createSite(w.ctx, w.alice, w.teamWs, {
+      name: "demo",
+      subdomain: "demo",
+      command: "ADDRESS=::1 exec node app.js",
+      port: 3000,
+      cwd: "web",
+      visibility: "public",
+      credentialIds: [token],
+      enabled: true,
+    })
     await until(() => webVmOf(w.ctx, w.teamWs)?.sites.get(id)?.state === "running", "the app in the sandbox", 90_000)
     expect(readFileSync(join(fsPath, "workspace", "web", "started-by-app"), "utf8")).toBe("1000")
     expect(readLog(w.ctx, id).lines.map((line) => line.text)).toContain("listening on 3000")

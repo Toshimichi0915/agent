@@ -1,10 +1,22 @@
 import { expect, test } from "vitest"
+
 import { createSchedule, tickSchedules, type ScheduleInput } from "../src/daemon/engine/schedules.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
 
 // A rule whose next run lies after the year 9999 is stored as "+0XXXXX-…". The scheduler compares ISO strings,
 // and "+" sorts before "2", so the schedule counts as due on every tick and runs back to back.
-const FAR: ScheduleInput = { name: "far", prompt: "Check the build.", mode: "plan", credentialIds: [], mcpServerIds: [], rrule: "FREQ=WEEKLY;INTERVAL=1000000", dtstart: "2026-01-01T00:00:00", tzid: "UTC", maxRuntimeMin: 20, enabled: true }
+const FAR: ScheduleInput = {
+  name: "far",
+  prompt: "Check the build.",
+  mode: "plan",
+  credentialIds: [],
+  mcpServerIds: [],
+  rrule: "FREQ=WEEKLY;INTERVAL=1000000",
+  dtstart: "2026-01-01T00:00:00",
+  tzid: "UTC",
+  maxRuntimeMin: 20,
+  enabled: true,
+}
 
 test("a rule whose next run lies after the year 9999 counts as never running again", () => {
   const w = engineWorld([])

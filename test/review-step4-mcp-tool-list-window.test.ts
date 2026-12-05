@@ -1,9 +1,10 @@
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
-import { createServer } from "node:http"
-import type { AddressInfo } from "node:net"
 import { afterEach, expect, test } from "vitest"
+
 import { createMcpServer } from "../src/daemon/core/resources.ts"
 import type { LlmCall } from "../src/daemon/llm/index.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
@@ -42,11 +43,22 @@ test("connector tool definitions larger than the context window don't make every
   })
   const { port } = server.address() as AddressInfo
   w.ctx.runtime.egressOverrides = { route: () => ({ host: "127.0.0.1", port }) }
-  const id = createMcpServer(w.ctx, w.alice, { scope: `group:${w.team}`, name: "tracker", description: "", confidentiality: "PRIVATE", acl: [], url: "http://151.101.1.1/mcp", headers: [], integrity: "TAINTED" })
+  const id = createMcpServer(w.ctx, w.alice, {
+    scope: `group:${w.team}`,
+    name: "tracker",
+    description: "",
+    confidentiality: "PRIVATE",
+    acl: [],
+    url: "http://151.101.1.1/mcp",
+    headers: [],
+    integrity: "TAINTED",
+  })
   w.enable("mcp_server", id)
   const session = await w.start({ text: "hello", entryMode: "direct_execution", mcpServerIds: [id] })
 
   const events = await w.events(session)
-  expect(events.filter((event) => event.kind === "system_notice" && String(event.text).startsWith("The model request failed")).map((event) => event.text)).toEqual([])
+  expect(
+    events.filter((event) => event.kind === "system_notice" && String(event.text).startsWith("The model request failed")).map((event) => event.text),
+  ).toEqual([])
   expect(events.at(-1)).toMatchObject({ kind: "assistant_msg", text: "Done." })
 })

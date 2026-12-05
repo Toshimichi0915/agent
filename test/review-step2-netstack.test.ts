@@ -1,6 +1,7 @@
-import dnsPacket from "dns-packet"
 import { createServer, type AddressInfo, type Socket } from "node:net"
+import dnsPacket from "dns-packet"
 import { afterEach, expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import type { DnsTransport } from "../src/daemon/net/dns.ts"
 import { buildPolicy } from "../src/daemon/net/firewall.ts"
@@ -43,7 +44,7 @@ test("a guest that ignores the advertised window can't make hortusd buffer unbou
 
   const segment = Buffer.alloc(1460, 0x61)
   let seq = socket.sequence
-  for (let i = 0; i < 24 * 1024 * 1024 / segment.length; i++) {
+  for (let i = 0; i < (24 * 1024 * 1024) / segment.length; i++) {
     socket.raw(p.ACK | p.PSH, segment, seq)
     seq = (seq + segment.length) >>> 0
   }

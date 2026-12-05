@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
 test("the prompt-injection scan of an agent's rollback reason is charged to the session", async () => {

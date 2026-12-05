@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { expect, test } from "vitest"
+
 import { parsePublicKey } from "../src/daemon/ssh/keys.ts"
 
 test("a public key in the PuTTY (RFC 4716) format is accepted and stored as the one-line OpenSSH form", () => {

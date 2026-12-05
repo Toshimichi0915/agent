@@ -1,16 +1,17 @@
-import * as React from "react"
+import { cn } from "cn"
 import { ArrowUpIcon, FileIcon, PaperclipIcon, SquareIcon, UploadIcon, XIcon } from "lucide-react"
-import { Spinner } from "@/components/ui/spinner"
+import * as React from "react"
+
 import { IconBtn, PiBadge } from "@/components/shared"
+import { Spinner } from "@/components/ui/spinner"
 import { useLeave } from "@/hooks/use-leave"
 import { touchOnly } from "@/hooks/use-mobile"
-import { focusSibling } from "@/lib/focus"
 import { deleteUpload, uploadFile } from "@/lib/actions"
+import { focusSibling } from "@/lib/focus"
 import { bytes } from "@/lib/format"
 import { useDb, useDraft } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { ID, Workspace } from "@/lib/types"
-import { cn } from "cn"
 
 export type ComposerHandle = { focus: () => void }
 
@@ -129,7 +130,13 @@ export function Composer({
   }, [])
 
   return (
-    <div className={cn("relative rounded-[1.4rem] border bg-background shadow-sm transition-shadow focus-within:border-foreground/25 focus-within:shadow-md dark:bg-muted/40", dragging && "border-brand ring-2 ring-brand/30", disabled && "opacity-70")}>
+    <div
+      className={cn(
+        "relative rounded-[1.4rem] border bg-background shadow-sm transition-shadow focus-within:border-foreground/25 focus-within:shadow-md dark:bg-muted/40",
+        dragging && "border-brand ring-2 ring-brand/30",
+        disabled && "opacity-70",
+      )}
+    >
       {dragging && (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-[1.4rem] bg-background/90 text-sm font-medium">
           <UploadIcon className="size-4" aria-hidden /> Drop files to attach them
@@ -199,7 +206,12 @@ export function Composer({
             e.target.value = ""
           }}
         />
-        <IconBtn label={`Attach files (up to ${db.limits.maxUploadMb} MB each)`} className="rounded-full" disabled={disabled || !!busy} onClick={() => picker.current?.click()}>
+        <IconBtn
+          label={`Attach files (up to ${db.limits.maxUploadMb} MB each)`}
+          className="rounded-full"
+          disabled={disabled || !!busy}
+          onClick={() => picker.current?.click()}
+        >
           <PaperclipIcon />
         </IconBtn>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { expect, test } from "vitest"
+
 import { generateEd25519, parsePublicKey } from "../src/daemon/ssh/keys.ts"
 
 test("pasting a PuTTY private key file (.ppk) is refused with a warning that it is a private key", () => {

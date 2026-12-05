@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { createAdaptorServer } from "@hono/node-server"
 import { mkdirSync, readFileSync } from "node:fs"
 import type { Server } from "node:http"
 import { createServer as createHttpsServer } from "node:https"
 import { fileURLToPath } from "node:url"
+import { createAdaptorServer } from "@hono/node-server"
+
 import { assertSocketPath, claimHome, serveCli } from "./cli-server.ts"
 import { createContext } from "./context.ts"
 import { enforceDisk } from "./core/disk.ts"
@@ -56,9 +57,18 @@ const exclusive = (task: () => Promise<void>) => {
 }
 const background = (task: () => Promise<void>, everyMs: number) => setInterval(() => void task().catch((e) => console.error("hortusd:", e)), everyMs).unref()
 background(() => refreshHardBlocked(ctx), HARD_BLOCK_REFRESH_MS)
-background(exclusive(() => enforceDisk(ctx)), DISK_MONITOR_MS)
-background(exclusive(() => syncAll(ctx)), ctx.config.integrations.sync_interval_s * 1000)
-background(exclusive(() => pollDiscord(ctx)), ctx.config.integrations.poll_interval_s * 1000)
+background(
+  exclusive(() => enforceDisk(ctx)),
+  DISK_MONITOR_MS,
+)
+background(
+  exclusive(() => syncAll(ctx)),
+  ctx.config.integrations.sync_interval_s * 1000,
+)
+background(
+  exclusive(() => pollDiscord(ctx)),
+  ctx.config.integrations.poll_interval_s * 1000,
+)
 background(async () => closeInactiveSessions(ctx), INACTIVE_SWEEP_MS)
 startEngine(ctx)
 for (const problem of hostProblems(ctx)) console.warn(`hortusd: VMs can't start yet: ${problem}`)
@@ -89,7 +99,9 @@ if (ssh && reachableOnlyHere(ctx)) {
   )
 }
 server.listen(port, hostname, () => {
-  console.log(`hortusd listening on ${tls ? "https" : "http"}://${listen} (Console: ${ctx.config.console.base_url}${ssh ? `, SSH: ${ctx.config.ssh.listen}` : ""})`)
+  console.log(
+    `hortusd listening on ${tls ? "https" : "http"}://${listen} (Console: ${ctx.config.console.base_url}${ssh ? `, SSH: ${ctx.config.ssh.listen}` : ""})`,
+  )
   process.off("uncaughtException", refuseToStart)
   process.on("uncaughtException", (error) => console.error("hortusd: uncaught exception", error))
   process.on("unhandledRejection", (reason) => console.error("hortusd: unhandled rejection", reason))

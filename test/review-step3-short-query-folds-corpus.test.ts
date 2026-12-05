@@ -1,11 +1,20 @@
 import { expect, test } from "vitest"
+
 import { createDof, getDof, searchDocuments, upsertDocument } from "../src/daemon/core/dofs.ts"
 import { fold } from "../src/daemon/db/index.ts"
 import { world } from "./helpers.ts"
 
 test("a two-letter Cyrillic query does not run the JavaScript case fold over every document in scope", () => {
   const { ctx, root } = world()
-  const { id } = createDof(ctx, root, { kind: "push", name: "wiki", integrationId: null, confidentiality: "PUBLIC", integrity: "CLEAN", sourceConfig: "{}", acl: [] })
+  const { id } = createDof(ctx, root, {
+    kind: "push",
+    name: "wiki",
+    integrationId: null,
+    confidentiality: "PUBLIC",
+    integrity: "CLEAN",
+    sourceConfig: "{}",
+    acl: [],
+  })
   const dof = getDof(ctx, id)!
   const body = "the quick brown fox jumps over the lazy dog. ".repeat(4000)
   for (let i = 0; i < 300; i++) upsertDocument(ctx, dof, { docId: `d${i}`, body })

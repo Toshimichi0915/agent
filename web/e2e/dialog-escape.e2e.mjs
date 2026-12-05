@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedNotification, seedSession } from "./seed.mjs"
 
 await run("ss-escape", async (t) => {
@@ -7,10 +7,25 @@ await run("ss-escape", async (t) => {
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
   const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
   t.db((db) => {
-    for (const id of ["s_one", "s_two"]) seedSession(db, { id, workspaceId: wid, userId: me.id, status: "running", events: [["plan", "user_msg", { text: `Task ${id}`, userId: me.id, attachmentIds: [] }]] })
-    seedSession(db, { id: "s_idle", workspaceId: wid, userId: me.id, events: [["plan", "user_msg", { text: "Task s_idle", userId: me.id, attachmentIds: [] }]] })
+    for (const id of ["s_one", "s_two"])
+      seedSession(db, {
+        id,
+        workspaceId: wid,
+        userId: me.id,
+        status: "running",
+        events: [["plan", "user_msg", { text: `Task ${id}`, userId: me.id, attachmentIds: [] }]],
+      })
+    seedSession(db, {
+      id: "s_idle",
+      workspaceId: wid,
+      userId: me.id,
+      events: [["plan", "user_msg", { text: "Task s_idle", userId: me.id, attachmentIds: [] }]],
+    })
   })
-  const composing = (target) => target.evaluate((el) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 229, isComposing: true, bubbles: true, cancelable: true })))
+  const composing = (target) =>
+    target.evaluate((el) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 229, isComposing: true, bubbles: true, cancelable: true })),
+    )
   const focused = () => A.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim())
   const survives = async (surface, target, what, opener) => {
     await composing(target)
@@ -45,14 +60,18 @@ await run("ss-escape", async (t) => {
   await A.goto(`${t.BASE}/w/${wid}/s/s_idle`)
   await A.getByRole("button", { name: "Start working without a plan" }).click()
   await A.getByRole("dialog").getByRole("heading", { name: "Start working without a plan" }).waitFor()
-  await A.getByRole("dialog").getByText("Nothing is selected by default. When a session has access to something, its risky actions get an automatic safety check before they run.").waitFor()
+  await A.getByRole("dialog")
+    .getByText("Nothing is selected by default. When a session has access to something, its risky actions get an automatic safety check before they run.")
+    .waitFor()
   await outside("start working dialog")
   await A.keyboard.press("Escape")
   await A.getByRole("dialog").waitFor({ state: "detached" })
 
   await A.goto(`${t.BASE}/w/${wid}/s/s_one`)
   await A.getByText("Task s_one").waitFor()
-  const current = await A.getByRole("navigation", { name: /Sessions in/ }).getByRole("link").evaluateAll((links) => links.filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.getAttribute("href")))
+  const current = await A.getByRole("navigation", { name: /Sessions in/ })
+    .getByRole("link")
+    .evaluateAll((links) => links.filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.getAttribute("href")))
   assert(current.length === 1 && current[0].endsWith("/s/s_one"), `only the open session should be marked current, got ${JSON.stringify(current)}`)
   await A.getByRole("button", { name: "Session actions" }).click()
   await A.getByRole("menuitem", { name: "Rename" }).click()
@@ -76,7 +95,16 @@ await run("ss-escape", async (t) => {
 
   const unread = async () => (await t.api(A, "GET", "/api/snapshot")).body.notifications.filter((n) => !n.read).length
   const notify = async (id) => {
-    t.db((db) => seedNotification(db, { workspace_id: wid, user_id: me.id, session_id: id, event_type: "plan_approval_needed", title: `About ${id}`, console_url: `/w/${wid}/s/${id}` }))
+    t.db((db) =>
+      seedNotification(db, {
+        workspace_id: wid,
+        user_id: me.id,
+        session_id: id,
+        event_type: "plan_approval_needed",
+        title: `About ${id}`,
+        console_url: `/w/${wid}/s/${id}`,
+      }),
+    )
     await t.api(A, "PATCH", `/api/sessions/${id}`, { title: `${id} poke` })
   }
   await notify("s_one")

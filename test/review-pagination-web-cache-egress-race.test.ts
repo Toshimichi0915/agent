@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { updateNetwork } from "../src/daemon/core/egress.ts"
 import { webFetchCached } from "../src/daemon/engine/web.ts"
 import { serve } from "./engine-helpers.ts"

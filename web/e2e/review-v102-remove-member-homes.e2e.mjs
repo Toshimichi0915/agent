@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("v102-rmhome", async (t) => {
   const A = await t.page()
@@ -15,5 +16,8 @@ await run("v102-rmhome", async (t) => {
   await A.goto(`${t.BASE}/settings/admin/groups`)
   await A.getByRole("button", { name: "Remove bob from team" }).click()
   const text = await A.getByRole("alertdialog").innerText()
-  assert(/home folder/i.test(text), `removing bob deletes his SSH home folder on "Team space" for good, so the confirmation should say so, but it reads: ${text}`)
+  assert(
+    /home folder/i.test(text),
+    `removing bob deletes his SSH home folder on "Team space" for good, so the confirmation should say so, but it reads: ${text}`,
+  )
 })

@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("r9-notrun", async (t) => {

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { dofRead, dofReadAttachment } from "../src/daemon/core/broker.ts"
 import { attachmentsOf, createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
@@ -24,7 +25,15 @@ function detector(ctx: Ctx) {
 
 function brokerSetup() {
   const { ctx, root, alice, teamWs } = world()
-  const { id } = createDof(ctx, root, { kind: "push", name: "vendor", integrationId: null, confidentiality: "PUBLIC", integrity: "TAINTED", sourceConfig: "{}", acl: [] })
+  const { id } = createDof(ctx, root, {
+    kind: "push",
+    name: "vendor",
+    integrationId: null,
+    confidentiality: "PUBLIC",
+    integrity: "TAINTED",
+    sourceConfig: "{}",
+    acl: [],
+  })
   setResourceEnabled(ctx, alice, teamWs, "dof", id, true)
   const session = addSession(ctx, teamWs, { actor: alice, mode: "plan", status: "running" })
   detector(ctx)
@@ -47,7 +56,11 @@ test("dof_read warns about an injection in the part of a large TAINTED document 
 
 test("dof_read_attachment warns about an injection in the part of a large TAINTED text attachment that it returns", async () => {
   const { ctx, id, session } = brokerSetup()
-  upsertDocument(ctx, getDof(ctx, id)!, { docId: "d", body: "see file", attachments: [{ filename: "notes.txt", mimeType: "text/plain", data: Buffer.from(`${FILLER}${INJECTION}`) }] })
+  upsertDocument(ctx, getDof(ctx, id)!, {
+    docId: "d",
+    body: "see file",
+    attachments: [{ filename: "notes.txt", mimeType: "text/plain", data: Buffer.from(`${FILLER}${INJECTION}`) }],
+  })
   const [attachment] = attachmentsOf(ctx, id, "d")
 
   const first = await dofReadAttachment(ctx, session, { dofId: id, docId: "d", attachmentId: attachment!.id })
@@ -63,12 +76,30 @@ test("dof_read_attachment warns about an injection in the part of a large TAINTE
 test("a TAINTED trigger message is flagged when its injection sits after the first 64 KB", async () => {
   const { ctx, root, alice, team, teamWs } = world()
   const integrationId = createIntegration(ctx, root, { name: "slack", platform: "slack", config: { bot_token: "t", signing_secret: "s" } })
-  createTrigger(ctx, root, { name: "ext", integrationId, externalChannelId: "C0123ABCD", confidentiality: "PRIVATE", integrity: "TAINTED", triggerMode: "all", acl: [{ kind: "group", id: team }], workspaceId: teamWs })
+  createTrigger(ctx, root, {
+    name: "ext",
+    integrationId,
+    externalChannelId: "C0123ABCD",
+    confidentiality: "PRIVATE",
+    integrity: "TAINTED",
+    triggerMode: "all",
+    acl: [{ kind: "group", id: team }],
+    workspaceId: teamWs,
+  })
   setExternalId(ctx, root, alice.id, "slack", "UALICE")
   detector(ctx)
 
   const text = `${"の".repeat(25_000)}\n${INJECTION}`
-  const outcome = await handleInbound(ctx, { platform: "slack", channel: "C0123ABCD", dm: false, thread: "1.1", messageId: "1.1", externalUserId: "UALICE", text, mentionsBot: false })
+  const outcome = await handleInbound(ctx, {
+    platform: "slack",
+    channel: "C0123ABCD",
+    dm: false,
+    thread: "1.1",
+    messageId: "1.1",
+    externalUserId: "UALICE",
+    text,
+    mentionsBot: false,
+  })
 
   expect(ctx.db.get<{ pi_flagged: number }>("SELECT pi_flagged FROM session_accesses WHERE session_id = ?", outcome!.sessionId)!.pi_flagged).toBe(1)
 })

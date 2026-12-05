@@ -1,10 +1,19 @@
 import { expect, test } from "vitest"
+
 import { createDof, getDof, searchDocuments, upsertDocument } from "../src/daemon/core/dofs.ts"
 import { world } from "./helpers.ts"
 
 function wiki() {
   const { ctx, root } = world()
-  const { id } = createDof(ctx, root, { kind: "push", name: "wiki", integrationId: null, confidentiality: "PUBLIC", integrity: "CLEAN", sourceConfig: "{}", acl: [] })
+  const { id } = createDof(ctx, root, {
+    kind: "push",
+    name: "wiki",
+    integrationId: null,
+    confidentiality: "PUBLIC",
+    integrity: "CLEAN",
+    sourceConfig: "{}",
+    acl: [],
+  })
   upsertDocument(ctx, getDof(ctx, id)!, { docId: "d1", body: `${"lorem ipsum ".repeat(40)}ΤΟ ΣΥΣΤΗΜΑ v2 ΕΙΝΑΙ ΕΤΟΙΜΟ. ${"tail ".repeat(100)}` })
   return { ctx, id }
 }

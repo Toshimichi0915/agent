@@ -1,5 +1,6 @@
-import { Link, useParams } from "react-router"
 import { GlobeIcon } from "lucide-react"
+import { Link, useParams } from "react-router"
+
 import { TopBar } from "@/components/layout/app-shell"
 import { Callout, Mono, PageHeader, Section } from "@/components/shared"
 import { WebSandboxPanel, WebSitesList } from "@/components/web"
@@ -31,15 +32,26 @@ function GoodToKnow({ w }: { w: Workspace }) {
   return (
     <ul className="list-disc space-y-1.5 rounded-xl border bg-card py-3 pr-4 pl-8 text-[0.8125rem]">
       <li>
-        Apps open to <strong>Workspace members</strong> ask visitors to sign in to hortus, then only let in members of this workspace. Apps open to <strong>Anyone with the link</strong> need no sign-in.
+        Apps open to <strong>Workspace members</strong> ask visitors to sign in to hortus, then only let in members of this workspace. Apps open to{" "}
+        <strong>Anyone with the link</strong> need no sign-in.
       </li>
       <li>
         Apps run the files in <Mono>/workspace</Mono> directly. After you or the agent change an app's code, restart the app to load the change.
       </li>
       <li>Apps keep running after sessions end, and start again by themselves when the hortus server restarts.</li>
-      <li>Apps can reach the public internet{w.webAllowInternalEgress ? " and the internal networks this workspace is allowed to reach" : ", but not internal company networks"}. They can't reach other hortus apps.</li>
-      <li>If an app writes to a database file such as SQLite, don't change that file from a session or over SSH at the same time. Stop the app first, or go through the app.</li>
-      <li>Anything in this workspace, including other apps and agent sessions, can read the files and secrets an app uses. Keep sensitive apps in their own workspace.</li>
+      <li>
+        Apps can reach the public internet
+        {w.webAllowInternalEgress ? " and the internal networks this workspace is allowed to reach" : ", but not internal company networks"}. They can't reach
+        other hortus apps.
+      </li>
+      <li>
+        If an app writes to a database file such as SQLite, don't change that file from a session or over SSH at the same time. Stop the app first, or go
+        through the app.
+      </li>
+      <li>
+        Anything in this workspace, including other apps and agent sessions, can read the files and secrets an app uses. Keep sensitive apps in their own
+        workspace.
+      </li>
     </ul>
   )
 }

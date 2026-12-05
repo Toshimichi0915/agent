@@ -26,7 +26,13 @@ function handOver(el: HTMLElement | null, given?: HTMLElement | null) {
   if (!el) return
   const main = document.getElementById("main") ?? document.body
   const row = el.closest("li, tr, section")
-  const heir = given ?? neighbour(row, "nextElementSibling") ?? neighbour(row, "previousElementSibling") ?? row?.parentElement?.closest("section")?.querySelector<HTMLElement>("h2") ?? main.querySelector<HTMLElement>("h1") ?? main
+  const heir =
+    given ??
+    neighbour(row, "nextElementSibling") ??
+    neighbour(row, "previousElementSibling") ??
+    row?.parentElement?.closest("section")?.querySelector<HTMLElement>("h2") ??
+    main.querySelector<HTMLElement>("h1") ??
+    main
   heirs.set(el, heir)
   if (document.activeElement === el) focusOrHeir(heir)
 }

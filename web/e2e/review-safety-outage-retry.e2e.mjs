@@ -1,13 +1,17 @@
 import { createServer, request } from "node:http"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
 import { bash } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 function front(target) {
   const server = createServer(async (req, res) => {
     let raw = ""
     for await (const chunk of req) raw += chunk
     const body = JSON.parse(raw)
-    const system = [body.system ?? ""].flat().map((b) => (typeof b === "string" ? b : b.text)).join("")
+    const system = [body.system ?? ""]
+      .flat()
+      .map((b) => (typeof b === "string" ? b : b.text))
+      .join("")
     if (system.startsWith("You are the safety classifier")) {
       res.writeHead(529, { "Content-Type": "application/json", "x-should-retry": "false" })
       return res.end(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }))
@@ -44,7 +48,10 @@ await run(
     await notice.waitFor({ timeout: 90000 })
     const text = (await notice.innerText()).trim()
     assert(/overloaded or unavailable/.test(text) && !/[{}]/.test(text), `the notice does not explain the outage in plain words: ${text}`)
-    assert((await A.getByRole("heading", { name: "Paused by a safety check" }).count()) === 0, "an outage of the safety check is presented as a safety block with an override card")
+    assert(
+      (await A.getByRole("heading", { name: "Paused by a safety check" }).count()) === 0,
+      "an outage of the safety check is presented as a safety block with an override card",
+    )
     assert((await conversation.getByText("Blocked by safety check").count()) === 0, "a call that was never judged is labelled as blocked by the safety check")
     await conversation.getByText("Not run").first().waitFor()
     await A.getByLabel("Message to hortus").fill("try again")

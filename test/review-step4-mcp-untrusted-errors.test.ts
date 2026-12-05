@@ -1,9 +1,10 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+import type { AddressInfo } from "node:net"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { CallToolRequestSchema, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js"
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
-import type { AddressInfo } from "node:net"
 import { afterEach, expect, test } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { createMcpServer } from "../src/daemon/core/resources.ts"
 import type { LlmCall } from "../src/daemon/llm/index.ts"
@@ -42,7 +43,9 @@ function connector(w: ReturnType<typeof engineWorld>) {
 }
 
 const notices = (call: LlmCall) =>
-  call.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).flatMap((b) => (b.type === "text" && b.text.startsWith("<system-notice>") ? [b.text] : []))
+  call.messages
+    .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+    .flatMap((b) => (b.type === "text" && b.text.startsWith("<system-notice>") ? [b.text] : []))
 
 test("text sent by an unreachable TAINTED connector is not presented to the model as a trusted <system-notice>", async () => {
   const w = engineWorld([say("ok")])

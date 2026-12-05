@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { initAdmin } from "../src/daemon/core/auth.ts"
 import { createInvite, setUserDisabled } from "../src/daemon/core/users.ts"
 import { sha256hex } from "../src/daemon/crypto.ts"
@@ -39,7 +40,12 @@ test("password login sets an HttpOnly SameSite=Lax cookie stored only as a hash"
 test("HTTPS deployments use a Secure __Host- cookie", async () => {
   const { ctx } = await initialized()
   ctx.config.console.base_url = "https://hortus.example.net"
-  const res = await client(ctx)("POST", "/api/auth/login", { username: "root", password: PASSWORD }, { origin: "https://hortus.example.net", host: "hortus.example.net" })
+  const res = await client(ctx)(
+    "POST",
+    "/api/auth/login",
+    { username: "root", password: PASSWORD },
+    { origin: "https://hortus.example.net", host: "hortus.example.net" },
+  )
   expect(res.headers.get("set-cookie")).toMatch(/^__Host-hortus=.*; Secure/)
 })
 
@@ -68,7 +74,11 @@ test("a disabled account can't sign in with its passkey", async () => {
   const authenticator = new VirtualAuthenticator(ORIGIN)
   const api = client(ctx)
   const registration = await api.json("POST", "/api/auth/enroll/passkey-options", { code: invite.code, username: "pat" })
-  await api.json("POST", "/api/auth/enroll", { code: invite.code, username: "pat", passkey: { ceremonyId: registration.ceremonyId, response: authenticator.create(registration.options) } })
+  await api.json("POST", "/api/auth/enroll", {
+    code: invite.code,
+    username: "pat",
+    passkey: { ceremonyId: registration.ceremonyId, response: authenticator.create(registration.options) },
+  })
   const pat = (await api.json<Snapshot>("GET", "/api/snapshot")).me
   setUserDisabled(ctx, root, pat.id, true)
   const fresh = client(ctx)
@@ -86,7 +96,11 @@ test("X-Forwarded-For is honoured only behind a trusted loopback proxy", async (
   await login("203.0.113.9")
   ctx.config.console.tls = { cert: "c", key: "k" }
   await login("203.0.113.10")
-  expect(ctx.db.all<{ address: string }>("SELECT address FROM console_sessions ORDER BY created").map((r) => r.address)).toEqual(["unknown", "203.0.113.9", "unknown"])
+  expect(ctx.db.all<{ address: string }>("SELECT address FROM console_sessions ORDER BY created").map((r) => r.address)).toEqual([
+    "unknown",
+    "203.0.113.9",
+    "unknown",
+  ])
 })
 
 test("invites are stored hashed, expire, and work once", async () => {
@@ -114,7 +128,11 @@ test("a passkey-only account can enroll, sign in, and cannot remove its last sig
   const authenticator = new VirtualAuthenticator(ORIGIN)
   const api = client(ctx)
   const registration = await api.json("POST", "/api/auth/enroll/passkey-options", { code: invite.code, username: "pat" })
-  await api.json("POST", "/api/auth/enroll", { code: invite.code, username: "pat", passkey: { ceremonyId: registration.ceremonyId, response: authenticator.create(registration.options) } })
+  await api.json("POST", "/api/auth/enroll", {
+    code: invite.code,
+    username: "pat",
+    passkey: { ceremonyId: registration.ceremonyId, response: authenticator.create(registration.options) },
+  })
   const enrolled = await api.json<Snapshot>("GET", "/api/snapshot")
   expect(enrolled.me).toMatchObject({ username: "pat", hasPassword: false })
   expect(enrolled.passkeys).toHaveLength(1)
@@ -127,7 +145,10 @@ test("a passkey-only account can enroll, sign in, and cannot remove its last sig
   const replay = await client(ctx)("POST", "/api/auth/passkey/login", { ceremonyId: challenge.ceremonyId, response: authenticator.get(challenge.options) })
   expect(replay.status).toBe(400)
   const stranger = await client(ctx).json("POST", "/api/auth/passkey/options")
-  const forged = await client(ctx)("POST", "/api/auth/passkey/login", { ceremonyId: stranger.ceremonyId, response: new VirtualAuthenticator(ORIGIN).get(stranger.options) })
+  const forged = await client(ctx)("POST", "/api/auth/passkey/login", {
+    ceremonyId: stranger.ceremonyId,
+    response: new VirtualAuthenticator(ORIGIN).get(stranger.options),
+  })
   expect(forged.status).toBe(401)
 
   expect(await status(api.json("DELETE", `/api/me/passkeys/${enrolled.passkeys[0]!.id}`))).toBe(409)
@@ -140,7 +161,11 @@ test("a logged-in user can add a passkey and then drop the password", async () =
   const { ctx, root } = await initialized()
   const api = client(ctx, root)
   const registration = await api.json("POST", "/api/me/passkeys/options")
-  await api.json("POST", "/api/me/passkeys", { ceremonyId: registration.ceremonyId, response: new VirtualAuthenticator(ORIGIN).create(registration.options), device: "Laptop" })
+  await api.json("POST", "/api/me/passkeys", {
+    ceremonyId: registration.ceremonyId,
+    response: new VirtualAuthenticator(ORIGIN).create(registration.options),
+    device: "Laptop",
+  })
   expect(await status(api.json("DELETE", "/api/me/password", { current: "not my password" }))).toBe(403)
   await api.json("DELETE", "/api/me/password", { current: PASSWORD })
   const snapshot = await api.json<Snapshot>("GET", "/api/snapshot")
@@ -155,7 +180,11 @@ test("adding a sign-in method without proving a password needs a recent sign-in"
   const add = async (afterOptions = () => {}) => {
     const registration = await api.json("POST", "/api/me/passkeys/options")
     afterOptions()
-    return api("POST", "/api/me/passkeys", { ceremonyId: registration.ceremonyId, response: new VirtualAuthenticator(ORIGIN).create(registration.options), device: "Laptop" })
+    return api("POST", "/api/me/passkeys", {
+      ceremonyId: registration.ceremonyId,
+      response: new VirtualAuthenticator(ORIGIN).create(registration.options),
+      device: "Laptop",
+    })
   }
   const stale = await add(() => age(11))
   expect(stale.status).toBe(403)

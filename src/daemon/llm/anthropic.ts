@@ -1,10 +1,24 @@
 import Anthropic from "@anthropic-ai/sdk"
+
 import { cannotDisableReasoning, DEFAULT_BASE_URL } from "../../shared/llm.ts"
-import { noRedirectFetch, opaqueSource, resolveMaxTokens, type LlmBlock, type LlmCall, type LlmMessage, type LlmReply, type LlmStopReason, type ModelConfig, type ModelPrice, type ProviderConfig } from "./types.ts"
+import {
+  noRedirectFetch,
+  opaqueSource,
+  resolveMaxTokens,
+  type LlmBlock,
+  type LlmCall,
+  type LlmMessage,
+  type LlmReply,
+  type LlmStopReason,
+  type ModelConfig,
+  type ModelPrice,
+  type ProviderConfig,
+} from "./types.ts"
 
 const CACHE: Anthropic.CacheControlEphemeral = { type: "ephemeral" }
 
-const supportsAdaptiveThinking = (model: string): boolean => /(?:^|\/)claude-(?:(?:opus|sonnet|haiku|fable|mythos)-5|(?:opus|sonnet)-4[.-][6-9])/i.test(model.trim())
+const supportsAdaptiveThinking = (model: string): boolean =>
+  /(?:^|\/)claude-(?:(?:opus|sonnet|haiku|fable|mythos)-5|(?:opus|sonnet)-4[.-][6-9])/i.test(model.trim())
 
 function thinking(model: string, reasoning: boolean | undefined): Anthropic.ThinkingConfigParam | undefined {
   if (!supportsAdaptiveThinking(model)) return undefined

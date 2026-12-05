@@ -1,5 +1,6 @@
 import * as React from "react"
 import { Navigate, Route, Routes, useLocation } from "react-router"
+
 import { AppShell } from "@/components/layout/app-shell"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -64,7 +65,9 @@ export default function App() {
     return (
       <main className="flex h-svh flex-col items-center justify-center gap-4 p-6 text-center">
         <h1 className="text-xl font-semibold">Can't reach the hortus server</h1>
-        <p className="max-w-md text-sm text-muted-foreground">The Console could not load your data. Check your connection, or ask the operator whether the server is running.</p>
+        <p className="max-w-md text-sm text-muted-foreground">
+          The Console could not load your data. Check your connection, or ask the operator whether the server is running.
+        </p>
         <Button onClick={retry}>Try again</Button>
       </main>
     )

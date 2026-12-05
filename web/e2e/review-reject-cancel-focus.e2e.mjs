@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 const PLAN = "## Summary\nShip the fix.\n\n## Actions\n1. Edit `src/app.ts`.\n"
@@ -29,6 +29,13 @@ await run("u2-rejfoc", async (t) => {
   await A.getByRole("button", { name: "Cancel" }).focus()
   await A.keyboard.press("Enter")
   await A.getByRole("button", { name: "Request changes" }).waitFor()
-  const focused = await A.evaluate(() => (document.activeElement === document.body ? "the page body" : `${document.activeElement?.tagName} "${document.activeElement?.textContent?.trim().slice(0, 40)}"`))
-  assert(!focused.startsWith("the page body"), `after cancelling "Request changes" with the keyboard, focus is lost to ${focused}; a keyboard user has to tab from the top of the page again`)
+  const focused = await A.evaluate(() =>
+    document.activeElement === document.body
+      ? "the page body"
+      : `${document.activeElement?.tagName} "${document.activeElement?.textContent?.trim().slice(0, 40)}"`,
+  )
+  assert(
+    !focused.startsWith("the page body"),
+    `after cancelling "Request changes" with the keyboard, focus is lost to ${focused}; a keyboard user has to tab from the top of the page again`,
+  )
 })

@@ -1,22 +1,64 @@
+import { cn } from "cn"
+import {
+  ArrowDownIcon,
+  BanIcon,
+  CalendarClockIcon,
+  CircleCheckIcon,
+  CoinsIcon,
+  HistoryIcon,
+  InfoIcon,
+  KeyRoundIcon,
+  MessageSquareOffIcon,
+  PencilIcon,
+  PlayIcon,
+  ScissorsIcon,
+  SquarePenIcon,
+  TriangleAlertIcon,
+  Undo2Icon,
+} from "lucide-react"
 import * as React from "react"
 import { Link, Navigate, useParams } from "react-router"
-import { ArrowDownIcon, BanIcon, CalendarClockIcon, CircleCheckIcon, CoinsIcon, HistoryIcon, InfoIcon, KeyRoundIcon, MessageSquareOffIcon, PencilIcon, PlayIcon, ScissorsIcon, SquarePenIcon, TriangleAlertIcon, Undo2Icon } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import { Spinner } from "@/components/ui/spinner"
-import { Textarea } from "@/components/ui/textarea"
+
 import { SourcesRead } from "@/components/chat/approval-card"
 import { Composer, ComposerNote, type ComposerHandle } from "@/components/chat/composer"
 import { Markdown } from "@/components/chat/markdown"
 import { Transcript } from "@/components/chat/transcript"
 import { DialogForm, FieldBlock, FormDialog } from "@/components/editors"
 import { TopBar } from "@/components/layout/app-shell"
-import { ACCESS_NOTE, BlockedNotice, confirmAbort, envClashes, ModeBadge, RenameSessionForm, ResourceChecklist, SafetyBadge, safetyText, ScheduledBadge, StatusBadge, useFollowUp } from "@/components/sessions"
+import {
+  ACCESS_NOTE,
+  BlockedNotice,
+  confirmAbort,
+  envClashes,
+  ModeBadge,
+  RenameSessionForm,
+  ResourceChecklist,
+  SafetyBadge,
+  safetyText,
+  ScheduledBadge,
+  StatusBadge,
+  useFollowUp,
+} from "@/components/sessions"
 import { Callout, EmptyState, Pill, RowButton, RowMenu, toastResult, UnavailableMenuItem } from "@/components/shared"
+import { Button } from "@/components/ui/button"
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
+import { Spinner } from "@/components/ui/spinner"
+import { Textarea } from "@/components/ui/textarea"
 import { useBusy } from "@/hooks/use-busy"
-import { addSessionConnector, addSessionCredential, closeSession, compactSession, enterExecution, extendSession, interruptSession, markSessionNotificationsRead, rollbackSession, sendMessage } from "@/lib/actions"
+import {
+  addSessionConnector,
+  addSessionCredential,
+  closeSession,
+  compactSession,
+  enterExecution,
+  extendSession,
+  interruptSession,
+  markSessionNotificationsRead,
+  rollbackSession,
+  sendMessage,
+} from "@/lib/actions"
 import type { Result } from "@/lib/api"
 import { fullTime, plural, truncate, usd } from "@/lib/format"
 import { isMember, usableConnectors, usableCredentials, userName } from "@/lib/perms"
@@ -25,7 +67,6 @@ import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { ID, Session, Workspace } from "@/lib/types"
 import { WorkspaceUnavailable } from "@/pages/workspace"
-import { cn } from "cn"
 
 type DialogKind = "rename" | "execute" | "access" | "extend"
 
@@ -54,7 +95,13 @@ function EnterExecutionForm({ session, workspace, onDone }: { session: Session; 
       <div>
         <p className="mb-0.5 text-sm font-medium">Access for this session</p>
         <p className="mb-2 text-xs text-muted-foreground">{ACCESS_NOTE}</p>
-        <ResourceChecklist credentials={credentials} connectors={usableConnectors(db, workspace)} credentialIds={credentialIds} mcpServerIds={mcpServerIds} onChange={(c, m) => (setCredentialIds(c), setMcpServerIds(m))} />
+        <ResourceChecklist
+          credentials={credentials}
+          connectors={usableConnectors(db, workspace)}
+          credentialIds={credentialIds}
+          mcpServerIds={mcpServerIds}
+          onChange={(c, m) => (setCredentialIds(c), setMcpServerIds(m))}
+        />
       </div>
     </DialogForm>
   )
@@ -103,11 +150,16 @@ function AddAccessForm({ session, workspace, onDone }: { session: Session; works
         credentialIds={credentialIds}
         mcpServerIds={mcpServerIds}
         onChange={(c, m) => (setCredentialIds(c), setMcpServerIds(m))}
-        empty={usableCredentials(db, workspace).length + usableConnectors(db, workspace).length ? "Everything that is turned on for this workspace is already available to this session." : undefined}
+        empty={
+          usableCredentials(db, workspace).length + usableConnectors(db, workspace).length
+            ? "Everything that is turned on for this workspace is already available to this session."
+            : undefined
+        }
       />
       {clashes.some((clash) => clash.names.some((name) => mounted.some((c) => c.name === name))) && (
         <Callout tone="rose" title="Already set in this session">
-          {clashes.map((clash) => `${clash.key} (${clash.names.join(", ")})`).join("; ")}. A credential that sets the same variable as one already in use can't be added.
+          {clashes.map((clash) => `${clash.key} (${clash.names.join(", ")})`).join("; ")}. A credential that sets the same variable as one already in use can't
+          be added.
         </Callout>
       )}
     </DialogForm>
@@ -118,7 +170,9 @@ function ExtendForm({ session, workspace, onDone }: { session: Session; workspac
   const db = useDb()
   const cap = capHit(session)
   const headroom = Math.max(0, workspace.dailyUsd - workspace.spentTodayUsd)
-  const [budget, setBudget] = React.useState(cap === "turns" ? "" : String(Math.min(workspace.defaultSessionUsd ?? db.limits.defaultSessionUsd, Math.floor(headroom * 100) / 100)))
+  const [budget, setBudget] = React.useState(
+    cap === "turns" ? "" : String(Math.min(workspace.defaultSessionUsd ?? db.limits.defaultSessionUsd, Math.floor(headroom * 100) / 100)),
+  )
   const [turns, setTurns] = React.useState(cap === "budget" ? "" : String(workspace.defaultMaxTurns ?? db.limits.defaultMaxTurns))
   const budgetUsd = Number(budget) || 0
   const extraTurns = Math.floor(Number(turns)) || 0
@@ -135,7 +189,11 @@ function ExtendForm({ session, workspace, onDone }: { session: Session; workspac
       }}
       onCancel={onDone}
     >
-      <FieldBlock label="Budget to add (USD)" htmlFor="extend-budget" hint={`This workspace has ${usd(headroom)} left of today's ${usd(workspace.dailyUsd)} spending limit.`}>
+      <FieldBlock
+        label="Budget to add (USD)"
+        htmlFor="extend-budget"
+        hint={`This workspace has ${usd(headroom)} left of today's ${usd(workspace.dailyUsd)} spending limit.`}
+      >
         <Input id="extend-budget" type="number" inputMode="decimal" min="0" step="0.01" value={budget} onChange={(e) => setBudget(e.target.value)} />
       </FieldBlock>
       <FieldBlock label="Turns to add" htmlFor="extend-turns">
@@ -153,8 +211,19 @@ function Meter({ label, used, max, text }: { label: string; used: number; max: n
         <span>{label}</span>
         <span className="text-muted-foreground tabular-nums">{text}</span>
       </div>
-      <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(ratio * 100)} aria-valuetext={text} className="h-1.5 overflow-hidden rounded-full bg-muted">
-        <div className={cn("h-full rounded-full", ratio >= 1 ? "bg-rose-600" : ratio >= 0.8 ? "bg-amber-500" : "bg-brand")} style={{ width: `${ratio * 100}%` }} />
+      <div
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(ratio * 100)}
+        aria-valuetext={text}
+        className="h-1.5 overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          className={cn("h-full rounded-full", ratio >= 1 ? "bg-rose-600" : ratio >= 0.8 ? "bg-amber-500" : "bg-brand")}
+          style={{ width: `${ratio * 100}%` }}
+        />
       </div>
     </div>
   )
@@ -173,10 +242,18 @@ function SessionDetails({ detail, workspace }: { detail: Detail; workspace: Work
   const db = useDb()
   const s = detail.session
   const schedule = db.schedules.find((x) => x.id === s.scheduleId)
-  const mounted = [...db.credentials.filter((c) => s.approvedCredentialIds.includes(c.id)), ...db.mcpServers.filter((m) => s.approvedMcpServerIds.includes(m.id))]
+  const mounted = [
+    ...db.credentials.filter((c) => s.approvedCredentialIds.includes(c.id)),
+    ...db.mcpServers.filter((m) => s.approvedMcpServerIds.includes(m.id)),
+  ]
   const hiddenAccess = s.approvedCredentialIds.length + s.approvedMcpServerIds.length - mounted.length
   return (
-    <div tabIndex={0} role="region" aria-label="Session details" className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label="Session details"
+      className="min-h-0 flex-1 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    >
       <DetailsBlock title="Session">
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
           <dt className="text-muted-foreground">Workspace</dt>
@@ -202,7 +279,11 @@ function SessionDetails({ detail, workspace }: { detail: Detail; workspace: Work
       <DetailsBlock title="Usage and limits">
         <Meter label="Budget" used={s.usageUsd} max={s.budgetUsd} text={`${usd(s.usageUsd)} of ${usd(s.budgetUsd)}`} />
         <Meter label="Turns" used={s.turns} max={s.maxTurns} text={`${s.turns} of ${s.maxTurns}`} />
-        <p className="text-xs text-muted-foreground">{s.isScheduled ? "A scheduled run ends as failed when either limit is reached. Its limits can't be raised." : "The agent stops and waits for you when either limit is reached. You can then add more."}</p>
+        <p className="text-xs text-muted-foreground">
+          {s.isScheduled
+            ? "A scheduled run ends as failed when either limit is reached. Its limits can't be raised."
+            : "The agent stops and waits for you when either limit is reached. You can then add more."}
+        </p>
       </DetailsBlock>
       <DetailsBlock title="Safety checks">
         <p className="text-sm">{safetyText(s)}</p>
@@ -268,7 +349,15 @@ function useAnnouncements(detail: Detail | undefined): string {
     seen.current = { id: session.id, seq: events.at(-1)?.seq ?? 0, status: session.status, safety: session.safety }
     if (previous?.id !== session.id) return
     const reply = events.findLast((e) => e.seq > previous.seq && e.kind === "assistant_msg" && e.payload.text?.trim())
-    const parts = [reply ? `hortus replied: ${truncate((reply.payload.text ?? "").replace(/[*_`#>|]+/g, ""), 300)}` : "", previous.status !== session.status ? `Session status: ${statusLabel(session)}.` : "", previous.safety === session.safety ? "" : previous.safety === "web_restricted" && session.safety === "off" ? "Web access is no longer restricted." : SAFETY_CHANGED[session.safety]].filter(Boolean)
+    const parts = [
+      reply ? `hortus replied: ${truncate((reply.payload.text ?? "").replace(/[*_`#>|]+/g, ""), 300)}` : "",
+      previous.status !== session.status ? `Session status: ${statusLabel(session)}.` : "",
+      previous.safety === session.safety
+        ? ""
+        : previous.safety === "web_restricted" && session.safety === "off"
+          ? "Web access is no longer restricted."
+          : SAFETY_CHANGED[session.safety],
+    ].filter(Boolean)
     if (parts.length) setMessage(parts.join(" "))
   }, [detail])
   return message
@@ -304,7 +393,8 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
     const fresh = topped.current !== pendingId
     topped.current = pendingId
     const active = document.activeElement
-    if (fresh && (!active || active === document.body || active.id === "main" || active.matches(":disabled"))) el?.querySelector<HTMLElement>("[data-pending-approval]")?.focus({ preventScroll: true })
+    if (fresh && (!active || active === document.body || active.id === "main" || active.matches(":disabled")))
+      el?.querySelector<HTMLElement>("[data-pending-approval]")?.focus({ preventScroll: true })
     if (!el || !pinned.current) return
     el.scrollTop = el.scrollHeight
     const above = fresh ? (el.querySelector("[data-pending-approval]")?.getBoundingClientRect().top ?? Infinity) - el.getBoundingClientRect().top - 16 : 0
@@ -328,7 +418,13 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
   const tainted = detail.accesses.some((a) => a.integrity === "TAINTED")
   const confidential = detail.accesses.some((a) => wasRead(a) && a.confidentiality === "PRIVATE")
   const earlierAccess = s.mode === "plan" && detail.accesses.some((a) => !wasRead(a))
-  const notWaiting = summarizing ? "Available once the earlier conversation has been summarized." : s.isScheduled ? "Not available for scheduled runs: they work on their own." : isTerminal(s) ? "This session has ended." : "Available when the agent is waiting for you."
+  const notWaiting = summarizing
+    ? "Available once the earlier conversation has been summarized."
+    : s.isScheduled
+      ? "Not available for scheduled runs: they work on their own."
+      : isTerminal(s)
+        ? "This session has ended."
+        : "Available when the agent is waiting for you."
   const act = (task: () => Promise<Result<unknown>>, done: string) => run(async () => void toastResult(await task(), done))
   const summarize = async () => {
     setSummarizing(true)
@@ -339,32 +435,37 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
   const rollback = async () => {
     const confirmed = await confirm({
       title: "Go back to Plan mode?",
-      description: "The agent can only read and research again. Credentials and connectors are taken away from the session, and the agent forgets its work in Execution. Files it already changed are kept.",
+      description:
+        "The agent can only read and research again. Credentials and connectors are taken away from the session, and the agent forgets its work in Execution. Files it already changed are kept.",
       confirmText: "Back to Plan mode",
     })
     if (confirmed) await act(() => rollbackSession(s.id), "Back in Plan mode")
   }
   const close = async () => {
-    const confirmed = await confirm({ title: "Close this session?", description: "A closed session can still be read, but not continued. Files in the workspace are kept.", confirmText: "Close session" })
+    const confirmed = await confirm({
+      title: "Close this session?",
+      description: "A closed session can still be read, but not continued. Files in the workspace are kept.",
+      confirmText: "Close session",
+    })
     if (confirmed) await act(() => closeSession(s.id), "Session closed")
   }
   const note = summarizing
     ? "You can reply again once the summary is ready."
     : s.status === "awaiting_approval"
-    ? "The agent is waiting for a decision on the request above."
-    : s.isScheduled
-      ? "Scheduled runs work on their own, so you can't reply here."
-      : s.status === "classifier_halted"
-        ? "The session is paused until someone decides the safety check above."
-        : s.status === "queued"
-          ? queueText(s)
-          : s.status === "running"
-            ? "The agent is working. Stop it to send another message."
-            : cap
-              ? "Add budget or turns to continue."
-              : s.mode === "plan"
-                ? "Plan mode: the agent reads and researches, then asks you to approve a plan."
-                : "Execution mode: the agent can change files and use the internet."
+      ? "The agent is waiting for a decision on the request above."
+      : s.isScheduled
+        ? "Scheduled runs work on their own, so you can't reply here."
+        : s.status === "classifier_halted"
+          ? "The session is paused until someone decides the safety check above."
+          : s.status === "queued"
+            ? queueText(s)
+            : s.status === "running"
+              ? "The agent is working. Stop it to send another message."
+              : cap
+                ? "Add budget or turns to continue."
+                : s.mode === "plan"
+                  ? "Plan mode: the agent reads and researches, then asks you to approve a plan."
+                  : "Execution mode: the agent can change files and use the internet."
 
   return (
     <>
@@ -412,17 +513,31 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
         {s.isScheduled && <ScheduledBadge />}
         <SafetyBadge session={s} />
         {tainted && (
-          <Pill tone="amber" icon={<TriangleAlertIcon />} focusable title="The agent has read content written by people outside your team (web pages, uploads or chat messages), or a note it wrote itself while it could read such content. It treats that content as information only, and a person must approve a plan before it can act on it.">
+          <Pill
+            tone="amber"
+            icon={<TriangleAlertIcon />}
+            focusable
+            title="The agent has read content written by people outside your team (web pages, uploads or chat messages), or a note it wrote itself while it could read such content. It treats that content as information only, and a person must approve a plan before it can act on it."
+          >
             Untrusted content read
           </Pill>
         )}
         {confidential && (
-          <Pill tone="violet" focusable title="The agent has read private data from your team's data sources. What it may do with the internet is restricted from here on.">
+          <Pill
+            tone="violet"
+            focusable
+            title="The agent has read private data from your team's data sources. What it may do with the internet is restricted from here on."
+          >
             Private data read
           </Pill>
         )}
         {earlierAccess && (
-          <Pill tone="violet" icon={<HistoryIcon />} focusable title="Earlier Execution work in this session had credentials, connectors or internal network access. Web lookups stay checked, and going back to Execution needs an approved plan.">
+          <Pill
+            tone="violet"
+            icon={<HistoryIcon />}
+            focusable
+            title="Earlier Execution work in this session had credentials, connectors or internal network access. Web lookups stay checked, and going back to Execution needs an approved plan."
+          >
             Used access earlier
           </Pill>
         )}
@@ -485,7 +600,11 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
             }
           >
             {endedText(s)}
-            {s.isScheduled && <span className="block text-xs text-muted-foreground">A follow-up starts a new Plan session that begins with a summary of this run. If you already have one open, the button takes you back to it.</span>}
+            {s.isScheduled && (
+              <span className="block text-xs text-muted-foreground">
+                A follow-up starts a new Plan session that begins with a summary of this run. If you already have one open, the button takes you back to it.
+              </span>
+            )}
           </EndBar>
         ) : s.isScheduled ? (
           <EndBar
@@ -519,7 +638,15 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
             {waiting && !cap && (s.mode === "execution" || s.clean) && (
               <div className="flex flex-wrap gap-1.5">
                 {s.mode === "plan" ? (
-                  <RowButton heir="conversation" variant="outline" size="sm" className="rounded-full" disabled={!!blocked} aria-describedby={blocked ? "session-blocked" : undefined} onClick={() => setDialog("execute")}>
+                  <RowButton
+                    heir="conversation"
+                    variant="outline"
+                    size="sm"
+                    className="rounded-full"
+                    disabled={!!blocked}
+                    aria-describedby={blocked ? "session-blocked" : undefined}
+                    onClick={() => setDialog("execute")}
+                  >
                     <PlayIcon /> Start working without a plan
                   </RowButton>
                 ) : (

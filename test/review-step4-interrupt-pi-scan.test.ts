@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
 test("Interrupt Turn cancels a prompt-injection scan in flight, so the user's next message runs right away", async () => {

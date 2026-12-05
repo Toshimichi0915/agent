@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { createDof } from "../src/daemon/core/dofs.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
 import { syncDof } from "../src/daemon/core/sync.ts"
@@ -13,7 +14,11 @@ test("a failing Slack user lookup is not repeated for every message of the same 
     "GET /conversations.history": () => ({ ok: true, messages }),
     "GET /users.info": () => ({ ok: false, error: "missing_scope" }),
   })
-  const integrationId = createIntegration(ctx, w.root, { name: "slack", platform: "slack", config: { bot_token: "xoxb", signing_secret: "s", api_base: API_BASE } })
+  const integrationId = createIntegration(ctx, w.root, {
+    name: "slack",
+    platform: "slack",
+    config: { bot_token: "xoxb", signing_secret: "s", api_base: API_BASE },
+  })
   const { id } = createDof(ctx, w.root, {
     kind: "slack",
     name: "slack-source",

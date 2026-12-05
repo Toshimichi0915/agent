@@ -1,6 +1,7 @@
 import { expect, test } from "vitest"
-import { interruptSession } from "../src/daemon/engine/actions.ts"
+
 import { spentToday } from "../src/daemon/core/usage.ts"
+import { interruptSession } from "../src/daemon/engine/actions.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
 const OK = { exitCode: 0, signal: null, timedOut: false, output: "done", omittedBytes: 0 }

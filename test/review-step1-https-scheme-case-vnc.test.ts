@@ -1,8 +1,9 @@
-import { createAdaptorServer } from "@hono/node-server"
 import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
+import { createAdaptorServer } from "@hono/node-server"
 import { afterEach, expect, test } from "vitest"
 import { WebSocket } from "ws"
+
 import { createConsoleSession } from "../src/daemon/core/auth.ts"
 import { createApp } from "../src/daemon/http/app.ts"
 import { serveVnc } from "../src/daemon/http/vnc.ts"
@@ -27,7 +28,13 @@ test("with console.base_url written as HTTPS://..., the sign-in browser viewer a
     server.close()
   })
   const token = createConsoleSession(ctx, alice.id, { address: "test", device: "test" })
-  const headers = { origin: "https://localhost:7443", host: "localhost:7443", "x-hortus": "1", "content-type": "application/json", cookie: `__Host-hortus=${token}` }
+  const headers = {
+    origin: "https://localhost:7443",
+    host: "localhost:7443",
+    "x-hortus": "1",
+    "content-type": "application/json",
+    cookie: `__Host-hortus=${token}`,
+  }
   const started = await app.request("/api/login-vms", { method: "POST", headers, body: JSON.stringify({ targetScope: `user:${alice.id}` }) })
   expect(started.status).toBe(200)
   const { id } = (await started.json()) as { id: string }

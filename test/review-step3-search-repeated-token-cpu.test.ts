@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { dofSearch } from "../src/daemon/core/broker.ts"
 import { createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
@@ -8,7 +9,15 @@ import { fakeLlm } from "./platform.ts"
 
 test("a dof_search query repeating one short non-ASCII word does not fold every matching body once per repetition", async () => {
   const { ctx, root, alice, team, teamWs } = world()
-  const { id } = createDof(ctx, root, { kind: "push", name: "notes", integrationId: null, confidentiality: "PRIVATE", integrity: "CLEAN", sourceConfig: "{}", acl: [{ kind: "group", id: team }] })
+  const { id } = createDof(ctx, root, {
+    kind: "push",
+    name: "notes",
+    integrationId: null,
+    confidentiality: "PRIVATE",
+    integrity: "CLEAN",
+    sourceConfig: "{}",
+    acl: [{ kind: "group", id: team }],
+  })
   setResourceEnabled(ctx, alice, teamWs, "dof", id, true)
   const body = `é ${"lorem ipsum dolor sit amet ".repeat(4000)}`
   for (let i = 0; i < 20; i++) upsertDocument(ctx, getDof(ctx, id)!, { docId: `d${i}`, body })

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("v102-fpnarrow", async (t) => {
   const A = await t.page("light", { width: 380, height: 800 })

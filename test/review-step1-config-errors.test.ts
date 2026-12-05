@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
 import { configSchema, loadConfig } from "../src/daemon/config.ts"
 import { resolvePaths } from "../src/daemon/paths.ts"
 

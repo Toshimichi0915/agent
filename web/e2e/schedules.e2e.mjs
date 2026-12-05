@@ -1,5 +1,5 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { say } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run(
@@ -38,7 +38,10 @@ await run(
     await report.getByText(/Every week on Monday and Thursday at 9:30 AM/).waitFor()
     await report.getByText("Not yet").waitFor()
     let [saved] = await schedules()
-    assert(saved.rrule === "FREQ=WEEKLY;BYDAY=MO,TH;BYHOUR=9;BYMINUTE=30" && saved.tzid === zone && /^\d{4}-\d\d-\d\dT09:30:00$/.test(saved.dtstart), `unexpected schedule ${JSON.stringify(saved)}`)
+    assert(
+      saved.rrule === "FREQ=WEEKLY;BYDAY=MO,TH;BYHOUR=9;BYMINUTE=30" && saved.tzid === zone && /^\d{4}-\d\d-\d\dT09:30:00$/.test(saved.dtstart),
+      `unexpected schedule ${JSON.stringify(saved)}`,
+    )
 
     const toggle = report.getByRole("switch")
     await toggle.click()
@@ -59,12 +62,30 @@ await run(
     await report.getByText(/Every 2 hours at minute 15/i).waitFor()
     await rowMenu("Dependency report", "Edit")
     assert((await dialog.getByLabel("Repeats").inputValue()) === "hourly", "the hourly preset should be recognised when editing")
-    assert((await dialog.getByLabel("Every (hours)").inputValue()) === "2" && (await dialog.getByLabel("At minute").inputValue()) === "15", "the hourly fields were not restored")
+    assert(
+      (await dialog.getByLabel("Every (hours)").inputValue()) === "2" && (await dialog.getByLabel("At minute").inputValue()) === "15",
+      "the hourly fields were not restored",
+    )
     await dialog.getByRole("button", { name: "Cancel" }).click()
     await dialog.waitFor({ state: "hidden" })
     ;[saved] = await schedules()
 
-    t.model.push({ tools: [{ name: "request_schedule", input: { name: "Nightly report", prompt: "Write the nightly report.", mode: "plan", rrule: "FREQ=DAILY;BYHOUR=2;BYMINUTE=0", dtstart: "2026-12-04T02:00:00", tzid: "UTC", max_runtime_min: 20 } }] })
+    t.model.push({
+      tools: [
+        {
+          name: "request_schedule",
+          input: {
+            name: "Nightly report",
+            prompt: "Write the nightly report.",
+            mode: "plan",
+            rrule: "FREQ=DAILY;BYHOUR=2;BYMINUTE=0",
+            dtstart: "2026-12-04T02:00:00",
+            tzid: "UTC",
+            max_runtime_min: 20,
+          },
+        },
+      ],
+    })
     await A.goto(`${t.BASE}/w/${wid}/new`)
     const composer = A.getByLabel("Message to hortus")
     await composer.fill("Set up a nightly report")
@@ -75,7 +96,10 @@ await run(
     await request.getByText(/^\w{3}, \w{3} \d+, 02:00 AM · /).waitFor()
     await request.getByText("20 minutes per run").waitFor()
     await A.goto(`${t.BASE}/inbox`)
-    await main.locator("section", { hasText: "Waiting for a decision" }).getByRole("link", { name: /Schedule request/ }).click()
+    await main
+      .locator("section", { hasText: "Waiting for a decision" })
+      .getByRole("link", { name: /Schedule request/ })
+      .click()
     await request.getByLabel("What each run is told to do").fill("Write the nightly report and keep it under one page.")
     t.model.push(say("The nightly report is scheduled."))
     await request.getByRole("button", { name: "Approve schedule" }).click()
@@ -96,12 +120,19 @@ await run(
         closed: new Date().toISOString(),
         events: [["plan", "assistant_msg", { text: "Two dependencies are outdated." }]],
       })
-      db.prepare("UPDATE schedules SET last_fire_at = ?, last_skip_at = ?, last_skip_reason = ? WHERE id = ?").run(new Date().toISOString(), new Date().toISOString(), "the previous run is still going", saved.id)
+      db.prepare("UPDATE schedules SET last_fire_at = ?, last_skip_at = ?, last_skip_reason = ? WHERE id = ?").run(
+        new Date().toISOString(),
+        new Date().toISOString(),
+        "the previous run is still going",
+        saved.id,
+      )
     })
     await A.reload()
     await report.getByText(/Skipped .+: the previous run is still going/).waitFor()
     await report.getByText("Finished", { exact: true }).waitFor()
-    await A.getByRole("navigation", { name: /Sessions in/ }).getByRole("img", { name: "Scheduled run" }).waitFor()
+    await A.getByRole("navigation", { name: /Sessions in/ })
+      .getByRole("img", { name: "Scheduled run" })
+      .waitFor()
     await report.getByRole("link", { name: /ago|just now/ }).click()
     await A.waitForURL(/\/s\/s_run$/)
     await main.getByText("This scheduled run finished.").waitFor()

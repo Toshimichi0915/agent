@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import type { LlmCall } from "../src/daemon/llm/index.ts"
 import { status } from "./client.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
@@ -8,9 +9,17 @@ const estimate = (call: LlmCall) => Math.ceil(JSON.stringify({ system: call.syst
 
 test("one turn of large tool results that overflows the context window does not leave the session permanently unusable", async () => {
   const page = "lorem ipsum dolor sit amet ".repeat(2300)
-  const w = engineWorld([use(["Read", { path: "a.txt" }], ["Read", { path: "b.txt" }], ["Read", { path: "c.txt" }]), say("Summary of the earlier work."), say("Continuing."), say("Continuing.")], {
-    read: () => ({ content: page, totalLines: 1, uploads: [] }),
-  })
+  const w = engineWorld(
+    [
+      use(["Read", { path: "a.txt" }], ["Read", { path: "b.txt" }], ["Read", { path: "c.txt" }]),
+      say("Summary of the earlier work."),
+      say("Continuing."),
+      say("Continuing."),
+    ],
+    {
+      read: () => ({ content: page, totalLines: 1, uploads: [] }),
+    },
+  )
   w.ctx.config.models.agent.context_tokens = WINDOW
   const scripted = w.ctx.llm
   w.ctx.llm = async (call) => {

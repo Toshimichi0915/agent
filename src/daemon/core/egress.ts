@@ -1,6 +1,7 @@
-import { closeSync, existsSync, openSync, rmSync } from "node:fs"
 import { lookup } from "node:dns/promises"
+import { closeSync, existsSync, openSync, rmSync } from "node:fs"
 import type { Agent } from "undici"
+
 import type { NetworkInput } from "../../shared/api.ts"
 import type { CidrRule } from "../../shared/model.ts"
 import { saveConfig, splitHostPort } from "../config.ts"
@@ -23,7 +24,11 @@ export function egressFor(ctx: Ctx, target: EgressTarget): Egress {
     if (target.allow === "web" && !w?.web_allow_internal_egress) return { allow: "none" }
     return { allow: "workspace", rules: json<CidrRule[]>(w?.egress_allow_cidrs ?? "[]") }
   }
-  return { policy: () => buildPolicy(ctx.config.network, ctx.runtime.hardBlocked, scope(), ctx.config.web.base_domain), connections: ctx.runtime.connections, ...ctx.runtime.egressOverrides }
+  return {
+    policy: () => buildPolicy(ctx.config.network, ctx.runtime.hardBlocked, scope(), ctx.config.web.base_domain),
+    connections: ctx.runtime.connections,
+    ...ctx.runtime.egressOverrides,
+  }
 }
 
 export function dispatcherFor(ctx: Ctx, target: EgressTarget): Agent {
@@ -38,7 +43,11 @@ let probeWarned = false
 export async function refreshHardBlocked(ctx: Ctx): Promise<void> {
   const blocked = localAddresses()
   const probe = ctx.config.web.base_domain ? `_hortus-probe.${ctx.config.web.base_domain}` : null
-  const hosts = [new URL(ctx.config.console.base_url).hostname, ...(ctx.config.ssh.public_host ? [splitHostPort(ctx.config.ssh.public_host, 22)!.host] : []), ...(probe ? [probe] : [])]
+  const hosts = [
+    new URL(ctx.config.console.base_url).hostname,
+    ...(ctx.config.ssh.public_host ? [splitHostPort(ctx.config.ssh.public_host, 22)!.host] : []),
+    ...(probe ? [probe] : []),
+  ]
   let failed = false
   for (const host of hosts) {
     try {
@@ -47,7 +56,9 @@ export async function refreshHardBlocked(ctx: Ctx): Promise<void> {
       failed = true
       if (host === probe && !probeWarned) {
         probeWarned = true
-        console.warn(`hortusd: ${probe} does not resolve, so web apps may not be reachable. Add a wildcard DNS record for *.${ctx.config.web.base_domain} that points at this server. hortus keeps checking.`)
+        console.warn(
+          `hortusd: ${probe} does not resolve, so web apps may not be reachable. Add a wildcard DNS record for *.${ctx.config.web.base_domain} that points at this server. hortus keeps checking.`,
+        )
       }
     }
   }
@@ -69,7 +80,8 @@ export function updateNetwork(ctx: Ctx, actor: UserRow, input: NetworkInput): vo
   const zones = input.internalDnsZones.map(({ zone, resolver }) => {
     const name = zoneName(zone.trim())
     if (!name) throw invalid(`"${zone}" is not a valid DNS zone.`)
-    if (!parseEndpoint(resolver.trim())) throw invalid(`"${resolver}" is not a valid resolver. Use an IP address with an optional port, like 10.0.0.53:5353 or [fd00::53]:5353.`)
+    if (!parseEndpoint(resolver.trim()))
+      throw invalid(`"${resolver}" is not a valid resolver. Use an IP address with an optional port, like 10.0.0.53:5353 or [fd00::53]:5353.`)
     return { zone: name, resolver: resolver.trim() }
   })
   const deny = input.egressDenyCidrs.map((cidr) => {
@@ -77,7 +89,12 @@ export function updateNetwork(ctx: Ctx, actor: UserRow, input: NetworkInput): vo
     if (!range) throw invalid(NOT_A_CIDR(cidr))
     return range
   })
-  ctx.config.network = { dns_resolvers: resolvers, internal_dns_zones: zones, egress_deny_cidrs: deny, egress_allow_cidrs: normalizeCidrs(input.egressAllowCidrs) }
+  ctx.config.network = {
+    dns_resolvers: resolvers,
+    internal_dns_zones: zones,
+    egress_deny_cidrs: deny,
+    egress_allow_cidrs: normalizeCidrs(input.egressAllowCidrs),
+  }
   saveConfig(ctx.paths, ctx.config)
   ctx.runtime.connections.reevaluate()
   ctx.runtime.clearWebCache()

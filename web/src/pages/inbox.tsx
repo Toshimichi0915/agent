@@ -1,19 +1,37 @@
+import { cn } from "cn"
+import { BellIcon, CheckCheckIcon, ChevronRightIcon, MailIcon, MailOpenIcon, SettingsIcon } from "lucide-react"
 import * as React from "react"
 import { Link } from "react-router"
-import { BellIcon, CheckCheckIcon, ChevronRightIcon, MailIcon, MailOpenIcon, SettingsIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
+
 import { TopBar } from "@/components/layout/app-shell"
 import { EmptyState, IconBtn, PageHeader, Pill, Section, toastResult, type Tone } from "@/components/shared"
+import { Button } from "@/components/ui/button"
 import { markNotificationsRead } from "@/lib/actions"
 import { EVENT_LABEL } from "@/lib/events"
 import { fullTime, plural, relTime } from "@/lib/format"
 import { approvalSummary, approvalTitle } from "@/lib/sessions"
 import { useDb } from "@/lib/store"
 import type { EventType } from "@/lib/types"
-import { cn } from "cn"
 
-const NEEDS_YOU: EventType[] = ["plan_approval_needed", "credential_approval_needed", "mcp_approval_needed", "rollback_approval_needed", "schedule_approval_needed", "web_site_approval_needed", "classifier_halted"]
-const PROBLEMS: EventType[] = ["session_failed", "budget_or_timeout_reached", "quota_exceeded", "workspace_config_invalid", "resource_revoked", "credential_revoked", "web_site_crashed", "web_vm_stopped"]
+const NEEDS_YOU: EventType[] = [
+  "plan_approval_needed",
+  "credential_approval_needed",
+  "mcp_approval_needed",
+  "rollback_approval_needed",
+  "schedule_approval_needed",
+  "web_site_approval_needed",
+  "classifier_halted",
+]
+const PROBLEMS: EventType[] = [
+  "session_failed",
+  "budget_or_timeout_reached",
+  "quota_exceeded",
+  "workspace_config_invalid",
+  "resource_revoked",
+  "credential_revoked",
+  "web_site_crashed",
+  "web_vm_stopped",
+]
 const toneOf = (event: EventType): Tone => (NEEDS_YOU.includes(event) ? "amber" : PROBLEMS.includes(event) ? "rose" : "neutral")
 
 function Approvals() {
@@ -29,7 +47,10 @@ function Approvals() {
           const summary = approvalSummary(a, db)
           return (
             <li key={a.id}>
-              <Link to={`/w/${a.workspaceId}/s/${a.sessionId}`} className="flex items-center gap-3 px-4 py-3 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+              <Link
+                to={`/w/${a.workspaceId}/s/${a.sessionId}`}
+                className="flex items-center gap-3 px-4 py-3 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              >
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5">
                     <Pill tone={a.kind === "classifier_override" ? "rose" : "amber"}>{approvalTitle(a)}</Pill>
@@ -64,13 +85,23 @@ function Notifications() {
       title="Notifications"
       description={unread ? `${plural(unread, "unread notification")}. Unread ones are listed first.` : "You're all caught up."}
       actions={
-        <Button variant="ghost" size="sm" aria-disabled={!unread || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={() => unread && void mark(true)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-disabled={!unread || undefined}
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          onClick={() => unread && void mark(true)}
+        >
           <CheckCheckIcon /> Mark all as read
         </Button>
       }
     >
       {unreadFirst.length === 0 ? (
-        <EmptyState icon={<BellIcon />} title="No notifications yet" description="You'll be told here when a turn finishes, a request needs you, or something goes wrong." />
+        <EmptyState
+          icon={<BellIcon />}
+          title="No notifications yet"
+          description="You'll be told here when a turn finishes, a request needs you, or something goes wrong."
+        />
       ) : (
         <ul className="divide-y rounded-xl border bg-card">
           {unreadFirst.map((n) => {
@@ -78,7 +109,11 @@ function Notifications() {
             return (
               <li key={n.id} className="flex items-center gap-3 px-4 py-3">
                 <span className={cn("size-2 shrink-0 rounded-full", !n.read && "bg-brand")} aria-hidden />
-                <Link to={n.consoleUrl} onClick={() => !n.read && void mark(true, [n.id])} className="min-w-0 flex-1 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <Link
+                  to={n.consoleUrl}
+                  onClick={() => !n.read && void mark(true, [n.id])}
+                  className="min-w-0 flex-1 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
                   <span className="flex flex-wrap items-center gap-1.5">
                     <Pill tone={toneOf(n.eventType)}>{EVENT_LABEL[n.eventType]}</Pill>
                     {!n.read && <span className="sr-only">Unread</span>}

@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs"
-import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run, USER_PW } from "./lib.mjs"
 
 await run(
   "web-settings",
@@ -12,7 +13,16 @@ await run(
     await t.api(A, "PUT", `/api/groups/${gid}/members/${admin.id}`, { isAdmin: true })
     await t.api(A, "PUT", `/api/groups/${gid}/members/${bob}`, { isAdmin: false })
     const wid = (await t.api(A, "POST", "/api/workspaces", { name: "team", ownerKind: "group", ownerId: gid })).body.id
-    const created = await t.api(A, "POST", `/api/workspaces/${wid}/web-sites`, { name: "dash", subdomain: "dash", command: "npm start", port: 3000, cwd: ".", visibility: "private", credentialIds: [], enabled: true })
+    const created = await t.api(A, "POST", `/api/workspaces/${wid}/web-sites`, {
+      name: "dash",
+      subdomain: "dash",
+      command: "npm start",
+      port: 3000,
+      cwd: ".",
+      visibility: "private",
+      credentialIds: [],
+      enabled: true,
+    })
     assert(created.status === 200, `creating an app failed: ${JSON.stringify(created)}`)
     const main = (page) => page.locator("#main")
     const internal = (page) => page.getByRole("switch", { name: "Let web apps reach internal networks" })
@@ -20,7 +30,9 @@ await run(
     await A.goto(`${t.BASE}/settings/workspace/${wid}/web`)
     await main(A).getByRole("heading", { name: "Web apps", level: 1 }).waitFor()
     await main(A).getByRole("button", { name: "Actions for dash" }).waitFor()
-    await main(A).getByRole("heading", { name: /Web sandbox/ }).waitFor()
+    await main(A)
+      .getByRole("heading", { name: /Web sandbox/ })
+      .waitFor()
     assert(await internal(A).isEnabled(), "a System Admin should be able to let web apps reach internal networks")
     await internal(A).click()
     await A.getByText("Web apps can now reach internal networks", { exact: true }).waitFor()
@@ -34,9 +46,16 @@ await run(
     await B.goto(`${t.BASE}/settings/workspace/${wid}/web`)
     await main(B).getByRole("button", { name: "Actions for dash" }).waitFor()
     assert(await internal(B).isDisabled(), "only a System Admin should be able to change internal network access")
-    await main(B).getByText(/^Set by a System Admin\./).waitFor()
+    await main(B)
+      .getByText(/^Set by a System Admin\./)
+      .waitFor()
     assert((await main(B).getByRole("button", { name: "New web app" }).count()) === 0, "a member should not be offered to add apps")
-    assert((await main(B).getByRole("button", { name: /^(Start|Stop|Restart)$/ }).count()) === 0, "a member should not control the web sandbox")
+    assert(
+      (await main(B)
+        .getByRole("button", { name: /^(Start|Stop|Restart)$/ })
+        .count()) === 0,
+      "a member should not control the web sandbox",
+    )
 
     await A.goto(`${t.BASE}/settings/admin/workspaces`)
     const wsRow = main(A).locator("tr", { has: A.getByRole("link", { name: "team" }) })

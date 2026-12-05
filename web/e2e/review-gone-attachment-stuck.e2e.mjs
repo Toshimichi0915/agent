@@ -1,5 +1,5 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { say } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run(
   "r5-gone-att",
@@ -25,7 +25,10 @@ await run(
     t.model.push(say("ok"))
     await A.getByLabel("Message to hortus").fill("Start without the file then")
     await A.getByRole("button", { name: "Send message" }).click()
-    const started = await A.waitForURL(/\/s\//, { timeout: 5000 }).then(() => true, () => false)
+    const started = await A.waitForURL(/\/s\//, { timeout: 5000 }).then(
+      () => true,
+      () => false,
+    )
     const error = (await A.locator("body").innerText()).includes("An attached file no longer exists. Remove it and try again.")
     assert(
       started,

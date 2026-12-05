@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { ipKey } from "../src/daemon/core/auth.ts"
 
 test("every spelling of an IPv4-mapped address is rate-limited as its IPv4 address, not as one shared ::/64", () => {

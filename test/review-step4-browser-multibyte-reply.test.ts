@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { egressFor } from "../src/daemon/core/egress.ts"
 import { cleanup, serveSite, vmContext, vmsUsable } from "./vm-helpers.ts"
 
@@ -29,7 +30,11 @@ test("every reply hortus-exec writes fits the host channel's 32 MiB line limit, 
   const { serve } = await import("../src/exec/server.ts")
   const lines: string[] = []
   let deliver: (chunk: Buffer) => void = () => {}
-  serve({ onData: (listener) => (deliver = listener), write: (text) => void lines.push(text) }, { bash: async () => ({ output: "中".repeat(12 * 1024 * 1024), exitCode: 0, signal: null, timedOut: false, omittedBytes: 0 }) } as never, "execution")
+  serve(
+    { onData: (listener) => (deliver = listener), write: (text) => void lines.push(text) },
+    { bash: async () => ({ output: "中".repeat(12 * 1024 * 1024), exitCode: 0, signal: null, timedOut: false, omittedBytes: 0 }) } as never,
+    "execution",
+  )
   deliver(Buffer.from(`${JSON.stringify({ id: 1, method: "bash", params: { command: "x" } })}\n`))
   await new Promise((resolve) => setTimeout(resolve, 200))
   const reply = lines.find((line) => line.startsWith('{"id":1'))!

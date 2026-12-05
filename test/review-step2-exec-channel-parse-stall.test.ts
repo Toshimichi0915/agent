@@ -1,5 +1,6 @@
 import { duplexPair } from "node:stream"
 import { expect, test } from "vitest"
+
 import { ExecChannel } from "../src/daemon/vm/channel.ts"
 import { EXEC_PROTOCOL } from "../src/shared/exec.ts"
 

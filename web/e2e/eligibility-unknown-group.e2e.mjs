@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run, USER_PW } from "./lib.mjs"
 
 await run("eligibility-unknown-group", async (t) => {
   const A = await t.page()
@@ -11,7 +11,19 @@ await run("eligibility-unknown-group", async (t) => {
   await t.api(A, "PUT", `/api/groups/${G}/members/${bob}`, { isAdmin: false })
   const W = (await t.api(A, "POST", "/api/workspaces", { name: "platform-api", ownerKind: "group", ownerId: G })).body.id
   await t.api(A, "POST", "/api/workspaces", { name: "alice-ws", ownerKind: "user", ownerId: alice })
-  const c = await t.api(A, "POST", "/api/credentials", { scope: "global", kind: "env", name: "aws-dev", description: "", confidentiality: "PRIVATE", acl: [{ kind: "user", id: alice }, { kind: "group", id: H }], targetDomains: [], env: [{ key: "AWS_KEY", value: "x", secret: true }] })
+  const c = await t.api(A, "POST", "/api/credentials", {
+    scope: "global",
+    kind: "env",
+    name: "aws-dev",
+    description: "",
+    confidentiality: "PRIVATE",
+    acl: [
+      { kind: "user", id: alice },
+      { kind: "group", id: H },
+    ],
+    targetDomains: [],
+    env: [{ key: "AWS_KEY", value: "x", secret: true }],
+  })
   assert(c.status === 200, `seed credential ${JSON.stringify(c)}`)
 
   const B = await t.page()
@@ -28,5 +40,8 @@ await run("eligibility-unknown-group", async (t) => {
     await t2.waitFor()
     serverSays = (await t2.innerText()).replace(/\n/g, " ")
   }
-  assert(!enabled || note > 0, `alice sees the "aws-dev" switch enabled with no "Can't be enabled" note on a workspace where bob is not on its access list (perms.ts aclCovers treats the invisible group "secops" as covering everyone); clicking it fails on the server: "${serverSays}"`)
+  assert(
+    !enabled || note > 0,
+    `alice sees the "aws-dev" switch enabled with no "Can't be enabled" note on a workspace where bob is not on its access list (perms.ts aclCovers treats the invisible group "secops" as covering everyone); clicking it fails on the server: "${serverSays}"`,
+  )
 })

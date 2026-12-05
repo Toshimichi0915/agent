@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { createInvite, setUserDisabled } from "../src/daemon/core/users.ts"
 import { client } from "./client.ts"
 import { addUser, testContext } from "./helpers.ts"

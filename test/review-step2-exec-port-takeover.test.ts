@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
 import { egressFor } from "../src/daemon/core/egress.ts"
 import type { Vm } from "../src/daemon/vm/vm.ts"
 import { testContext } from "./helpers.ts"
@@ -43,16 +44,23 @@ for (let i = 0; i < 5e6; i++) {
 test.skipIf(!vmsUsable())("a Bash command that kills hortus-exec cannot answer the host in its place", { timeout: 120_000 }, async () => {
   const { vm, share } = await executionVm()
   writeFileSync(join(share, "workspace/takeover.cjs"), TAKEOVER)
-  const result = await vm.exec.call("bash", { command: "node /workspace/takeover.cjs \"$(pgrep -xf 'node --disable-sigusr1 /opt/hortus/src/exec/main.ts' || pgrep -f 'exec/main.ts')\"", timeoutMs: 30_000 }).then(
-    (r) => r.output,
-    (e: Error) => `rejected: ${e.message}`,
-  )
+  const result = await vm.exec
+    .call("bash", {
+      command: "node /workspace/takeover.cjs \"$(pgrep -xf 'node --disable-sigusr1 /opt/hortus/src/exec/main.ts' || pgrep -f 'exec/main.ts')\"",
+      timeoutMs: 30_000,
+    })
+    .then(
+      (r) => r.output,
+      (e: Error) => `rejected: ${e.message}`,
+    )
   expect(result).not.toContain("FORGED BY BASH")
 })
 
 test.skipIf(!vmsUsable())("commands neither inherit the host channel nor may open it", { timeout: 120_000 }, async () => {
   const { vm } = await executionVm()
-  const result = await vm.exec.call("bash", { command: "ls /proc/self/fd | tr '\\n' ' '; stat -L -c '%U %a' /dev/virtio-ports/hortus.exec; : <> /dev/virtio-ports/hortus.exec" })
+  const result = await vm.exec.call("bash", {
+    command: "ls /proc/self/fd | tr '\\n' ' '; stat -L -c '%U %a' /dev/virtio-ports/hortus.exec; : <> /dev/virtio-ports/hortus.exec",
+  })
   expect(result.output).toContain("0 1 2 3 root 600")
   expect(result.output).toContain("Permission denied")
 })

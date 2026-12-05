@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test, vi } from "vitest"
+
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
 import { world } from "./helpers.ts"
 
@@ -11,7 +12,19 @@ test("LLM clients ignore ambient ANTHROPIC_BASE_URL, OPENAI_BASE_URL, OPENAI_ORG
   const seenUrls: string[] = []
   const origFetch = globalThis.fetch
   const antReply = sse([
-    { type: "message_start", message: { id: "m1", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } },
+    {
+      type: "message_start",
+      message: {
+        id: "m1",
+        type: "message",
+        role: "assistant",
+        model: "m",
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 10, output_tokens: 1 },
+      },
+    },
     { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
     { type: "content_block_stop", index: 0 },
@@ -23,7 +36,17 @@ test("LLM clients ignore ambient ANTHROPIC_BASE_URL, OPENAI_BASE_URL, OPENAI_ORG
     "[DONE]",
   ])
   const respReply = sse([
-    { type: "response.completed", response: { id: "r1", object: "response", status: "completed", model: "m", output: [{ type: "message", id: "m1", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] }], usage: { input_tokens: 10, output_tokens: 1 } } },
+    {
+      type: "response.completed",
+      response: {
+        id: "r1",
+        object: "response",
+        status: "completed",
+        model: "m",
+        output: [{ type: "message", id: "m1", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] }],
+        usage: { input_tokens: 10, output_tokens: 1 },
+      },
+    },
   ])
 
   const thirdPartyHeaders: IncomingMessage["headers"][] = []
@@ -82,11 +105,7 @@ test("LLM clients ignore ambient ANTHROPIC_BASE_URL, OPENAI_BASE_URL, OPENAI_ORG
   ctx.config.models.agent = { provider: "openai-chat", model: "gpt-4o-mini" }
   await llm({ role: "agent", system: "s", messages })
 
-  expect(seenUrls).toEqual([
-    "https://api.anthropic.com/v1/messages",
-    "https://api.openai.com/v1/responses",
-    "https://api.openai.com/v1/chat/completions",
-  ])
+  expect(seenUrls).toEqual(["https://api.anthropic.com/v1/messages", "https://api.openai.com/v1/responses", "https://api.openai.com/v1/chat/completions"])
 
   ctx.config.models.agent = { provider: "openrouter", model: "gpt-4o-mini" }
   await llm({ role: "agent", system: "s", messages })

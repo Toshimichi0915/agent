@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run, USER_PW } from "./lib.mjs"
 
 await run(
   "r22-glim",
@@ -29,18 +29,28 @@ await run(
       if (await composer.isEnabled()) {
         await composer.fill("Summarize the open issues")
         await composer.press("Enter")
-        const toast = page.locator("[data-sonner-toast], [role=status], [role=alert]").filter({ hasText: /spending limit/ }).first()
+        const toast = page
+          .locator("[data-sonner-toast], [role=status], [role=alert]")
+          .filter({ hasText: /spending limit/ })
+          .first()
         await toast.waitFor({ timeout: 10000 })
-        said = (await toast.innerText()).replace(/\s+/g, " ").trim().replace(/^Notification /, "")
+        said = (await toast.innerText())
+          .replace(/\s+/g, " ")
+          .trim()
+          .replace(/^Notification /, "")
       }
       seen[who] = { before, said }
     }
     const explained = Object.values(seen).every(({ before, said }) => /resets|tomorrow|00:00/.test(before + said) && /admin/i.test(before + said))
     assert(
       explained,
-      `the server-wide daily spending limit has been reached (the workspace's own limit has not). On "What should hortus work on?" nothing warns about it before typing, and sending only shows a toast: ${Object.entries(seen)
+      `the server-wide daily spending limit has been reached (the workspace's own limit has not). On "What should hortus work on?" nothing warns about it before typing, and sending only shows a toast: ${Object.entries(
+        seen,
+      )
         .map(([who, { before, said }]) => `${who}: notice before sending ${JSON.stringify(before)}, toast ${JSON.stringify(said)}`)
-        .join("; ")}. Neither says when it resets or who can raise it — unlike the workspace limit, whose notice round 21 made say "It resets at 00:00 UTC …, or a Workspace Admin can raise it." The same bare sentence is the transcript notice when a running session hits it.`,
+        .join(
+          "; ",
+        )}. Neither says when it resets or who can raise it — unlike the workspace limit, whose notice round 21 made say "It resets at 00:00 UTC …, or a Workspace Admin can raise it." The same bare sentence is the transcript notice when a running session hits it.`,
     )
   },
   { vm: true, config: { limits: { global_daily_usd: 10 } } },

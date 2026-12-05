@@ -21,6 +21,7 @@ import {
   UsersIcon,
   type LucideIcon,
 } from "lucide-react"
+
 import type { Workspace } from "@/lib/types"
 
 export type NavItem = { id: string; label: string; icon: LucideIcon }

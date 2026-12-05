@@ -40,6 +40,7 @@ export function buildImage(imageDir: string, log: (line: string) => void): strin
   rmSync(link, { force: true })
   symlinkSync(output, link)
   renameSync(link, imageDir)
-  for (const entry of readdirSync(imagesRoot)) if (entry.startsWith("build-") && entry !== basename(output)) rmSync(join(imagesRoot, entry), { recursive: true, force: true })
+  for (const entry of readdirSync(imagesRoot))
+    if (entry.startsWith("build-") && entry !== basename(output)) rmSync(join(imagesRoot, entry), { recursive: true, force: true })
   return output
 }

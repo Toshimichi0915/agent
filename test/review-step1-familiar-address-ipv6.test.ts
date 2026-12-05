@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { login, resetPassword } from "../src/daemon/core/auth.ts"
 import { world } from "./helpers.ts"
 

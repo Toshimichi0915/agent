@@ -1,10 +1,18 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("rv-unsecret", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
-  await t.api(A, "POST", "/api/credentials", { scope: `user:${me.id}`, kind: "env", name: "aws", description: "", confidentiality: "PRIVATE", acl: [{ kind: "user", id: me.id }], env: [{ key: "AWS_REGION", value: "eu-west-1", secret: true }] })
+  await t.api(A, "POST", "/api/credentials", {
+    scope: `user:${me.id}`,
+    kind: "env",
+    name: "aws",
+    description: "",
+    confidentiality: "PRIVATE",
+    acl: [{ kind: "user", id: me.id }],
+    env: [{ key: "AWS_REGION", value: "eu-west-1", secret: true }],
+  })
   await A.goto(`${t.BASE}/settings/credentials`)
   await A.getByRole("button", { name: "Actions for aws" }).click()
   await A.getByRole("menuitem", { name: "Edit" }).click()

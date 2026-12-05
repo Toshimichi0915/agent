@@ -3,7 +3,20 @@ import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readdi
 import { connect, createServer, type Server, type Socket } from "node:net"
 import { join } from "node:path"
 import * as pty from "node-pty"
-import { chunks, encodeFrame, FIRST_GUEST_ID, FRAME, FrameReader, GUEST_WINDOW, SIGNALS, u32, type ExitStatus, type FrameType, type OpenRequest } from "../shared/ssh-mux.ts"
+
+import {
+  chunks,
+  encodeFrame,
+  FIRST_GUEST_ID,
+  FRAME,
+  FrameReader,
+  GUEST_WINDOW,
+  SIGNALS,
+  u32,
+  type ExitStatus,
+  type FrameType,
+  type OpenRequest,
+} from "../shared/ssh-mux.ts"
 import type { Port } from "./port.ts"
 import { dialLoopback } from "./web.ts"
 
@@ -90,7 +103,8 @@ export function serveShell(port: Port, options: ShellEnv): { stop(): void } {
   function out(channel: Channel, type: FrameType, payload: Buffer | string | object = Buffer.alloc(0)) {
     if (channel.sentClose) return
     if (type === FRAME.DATA || type === FRAME.STDERR) for (const part of chunks(payload as Buffer)) channel.queue.push({ type, payload: part })
-    else channel.queue.push({ type, payload: Buffer.isBuffer(payload) ? payload : Buffer.from(typeof payload === "string" ? payload : JSON.stringify(payload)) })
+    else
+      channel.queue.push({ type, payload: Buffer.isBuffer(payload) ? payload : Buffer.from(typeof payload === "string" ? payload : JSON.stringify(payload)) })
     if (type === FRAME.CLOSE) channel.sentClose = true
     flush(channel)
   }
@@ -161,7 +175,8 @@ export function serveShell(port: Port, options: ShellEnv): { stop(): void } {
     const done = () => {
       if (!exit || finished) return
       if (open > 0) {
-        if (!grace && !channel.queue.length) grace = setTimeout(() => ((grace = undefined), (open = 0), stdout.destroy(), stderr.destroy(), done()), EXIT_GRACE_MS)
+        if (!grace && !channel.queue.length)
+          grace = setTimeout(() => ((grace = undefined), (open = 0), stdout.destroy(), stderr.destroy(), done()), EXIT_GRACE_MS)
         return
       }
       finished = true
@@ -262,7 +277,8 @@ export function serveShell(port: Port, options: ShellEnv): { stop(): void } {
       } else {
         const agent = request.agent && request.kind !== "sftp" ? await agentSocket(request.conn) : null
         const env = processEnv(request, agent)
-        const [file, args] = request.kind === "sftp" ? [options.sftpServer, []] : ["/bin/bash", request.kind === "shell" ? ["-l"] : ["-c", request.command ?? ""]]
+        const [file, args] =
+          request.kind === "sftp" ? [options.sftpServer, []] : ["/bin/bash", request.kind === "shell" ? ["-l"] : ["-c", request.command ?? ""]]
         if (request.pty && request.kind !== "sftp") runPty(channel, file, args, request, env)
         else runPiped(channel, file, args, env)
       }
@@ -333,5 +349,19 @@ function killGroup(pid: number, name: string) {
   }
 }
 
-const SIGNAL_NUMBERS: Record<number, string> = { 1: "HUP", 2: "INT", 3: "QUIT", 4: "ILL", 6: "ABRT", 8: "FPE", 9: "KILL", 11: "SEGV", 13: "PIPE", 14: "ALRM", 15: "TERM", 10: "USR1", 12: "USR2" }
+const SIGNAL_NUMBERS: Record<number, string> = {
+  1: "HUP",
+  2: "INT",
+  3: "QUIT",
+  4: "ILL",
+  6: "ABRT",
+  8: "FPE",
+  9: "KILL",
+  11: "SEGV",
+  13: "PIPE",
+  14: "ALRM",
+  15: "TERM",
+  10: "USR1",
+  12: "USR2",
+}
 const signalName = (signal: number) => SIGNAL_NUMBERS[signal] ?? "KILL"

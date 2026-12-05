@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { dofRead } from "../src/daemon/core/broker.ts"
 import { createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
@@ -7,7 +8,15 @@ import { addSession, world } from "./helpers.ts"
 
 test("a data source unlinked while its document is being scanned is not returned to the session", async () => {
   const { ctx, root, alice, team, teamWs } = world()
-  const { id } = createDof(ctx, root, { kind: "push", name: "vendor", integrationId: null, confidentiality: "PRIVATE", integrity: "TAINTED", sourceConfig: "{}", acl: [{ kind: "group", id: team }] })
+  const { id } = createDof(ctx, root, {
+    kind: "push",
+    name: "vendor",
+    integrationId: null,
+    confidentiality: "PRIVATE",
+    integrity: "TAINTED",
+    sourceConfig: "{}",
+    acl: [{ kind: "group", id: team }],
+  })
   upsertDocument(ctx, getDof(ctx, id)!, { docId: "d1", body: "confidential vendor pricing" })
   setResourceEnabled(ctx, alice, teamWs, "dof", id, true)
   const session = addSession(ctx, teamWs, { actor: alice, mode: "plan", status: "running" })

@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("integrations", async (t) => {
   const A = await t.page()
@@ -64,7 +65,10 @@ await run("integrations", async (t) => {
   await form.getByLabel("Team ID (optional)").fill("T0123ABCD")
   await submit("Save changes", "Integration updated")
   const kept = (await snapshot()).integrations[0]
-  assert(kept.name === "Acme chat" && kept.config.team_id === "T0123ABCD" && kept.config.bot_token === null && kept.config.signing_secret === null, `secrets were not kept on edit: ${JSON.stringify(kept)}`)
+  assert(
+    kept.name === "Acme chat" && kept.config.team_id === "T0123ABCD" && kept.config.bot_token === null && kept.config.signing_secret === null,
+    `secrets were not kept on edit: ${JSON.stringify(kept)}`,
+  )
 
   await rowMenu("Acme chat", "Edit")
   await form.getByLabel("API base URL (optional)").fill("https://slack.internal.example")
@@ -85,7 +89,11 @@ await run("integrations", async (t) => {
   const token = await revealed("Push token")
   const handbook = (await snapshot()).dofs.find((d) => d.name === "handbook")
   const push = (bearer, docId) =>
-    fetch(`${t.BASE}/api/dofs/${handbook.id}/documents`, { method: "POST", headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" }, body: JSON.stringify({ doc_id: docId, body: "Water the tomatoes." }) }).then((r) => r.status)
+    fetch(`${t.BASE}/api/dofs/${handbook.id}/documents`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+      body: JSON.stringify({ doc_id: docId, body: "Water the tomatoes." }),
+    }).then((r) => r.status)
   assert((await push(token, "one")) === 200, "the revealed push token was not accepted")
   const row = A.getByRole("listitem").filter({ hasText: "handbook" })
   await row.getByText("1 document").waitFor()
@@ -146,7 +154,10 @@ await run("integrations", async (t) => {
   await submit("Save changes", "Chat trigger updated")
   await trigger.getByText("on every message · starts sessions in garden").waitFor()
   const saved = (await snapshot()).triggerChannels[0]
-  assert(saved.triggerMode === "all" && saved.confidentiality === "PUBLIC" && saved.workspaceId === wid, `the trigger edit was not saved: ${JSON.stringify(saved)}`)
+  assert(
+    saved.triggerMode === "all" && saved.confidentiality === "PUBLIC" && saved.workspaceId === wid,
+    `the trigger edit was not saved: ${JSON.stringify(saved)}`,
+  )
 
   await open("/settings/admin/integrations", "Integrations")
   await A.getByText("Used by data source “eng-history”, chat trigger “eng-chat”").waitFor()
@@ -211,7 +222,12 @@ await run("integrations", async (t) => {
 
   await open("/inbox", "Inbox")
   await A.getByText("No notifications yet").waitFor()
-  const invalid = await t.api(A, "PUT", `/api/dofs/${handbook.id}`, { name: "handbook", confidentiality: "PRIVATE", integrity: "TAINTED", acl: [{ kind: "user", id: bob }] })
+  const invalid = await t.api(A, "PUT", `/api/dofs/${handbook.id}`, {
+    name: "handbook",
+    confidentiality: "PRIVATE",
+    integrity: "TAINTED",
+    acl: [{ kind: "user", id: bob }],
+  })
   assert(invalid.status === 200, `could not narrow the access list: ${JSON.stringify(invalid)}`)
   const item = A.getByRole("listitem").filter({ hasText: "Workspace needs attention" })
   await item.getByText("garden").waitFor()
@@ -220,7 +236,10 @@ await run("integrations", async (t) => {
   await item.getByRole("button", { name: "Mark “garden” as read" }).click()
   await A.getByText("You're all caught up.").waitFor()
   await A.getByRole("link", { name: "Inbox", exact: true }).waitFor()
-  assert((await snapshot()).notifications.every((n) => n.read), "mark as read was not saved")
+  assert(
+    (await snapshot()).notifications.every((n) => n.read),
+    "mark as read was not saved",
+  )
   await item.getByRole("button", { name: "Mark “garden” as unread" }).click()
   await A.getByText("1 unread notification").waitFor()
   await A.getByRole("button", { name: "Mark all as read" }).click()

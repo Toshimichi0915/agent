@@ -1,7 +1,16 @@
-import { request as httpRequest, STATUS_CODES, type IncomingHttpHeaders, type IncomingMessage, type OutgoingHttpHeaders, type Server, type ServerResponse } from "node:http"
+import {
+  request as httpRequest,
+  STATUS_CODES,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type Server,
+  type ServerResponse,
+} from "node:http"
 import type { Socket } from "node:net"
 import { Duplex } from "node:stream"
 import { RateLimiterMemory } from "rate-limiter-flexible"
+
 import { AUTH_PREFIX, SUBDOMAIN_RE, validReturnTo } from "../../shared/web.ts"
 import type { Ctx } from "../context.ts"
 import { getWorkspace } from "../core/acl.ts"
@@ -97,7 +106,16 @@ function upstreamCookies(header: string | undefined): string | undefined {
   const kept = header
     .split(";")
     .map((part) => part.trim())
-    .filter((part) => part && !RESERVED_COOKIES.has(part.slice(0, part.includes("=") ? part.indexOf("=") : undefined).trim().toLowerCase()))
+    .filter(
+      (part) =>
+        part &&
+        !RESERVED_COOKIES.has(
+          part
+            .slice(0, part.includes("=") ? part.indexOf("=") : undefined)
+            .trim()
+            .toLowerCase(),
+        ),
+    )
   return kept.length ? kept.join("; ") : undefined
 }
 
@@ -264,7 +282,8 @@ export function createWebProxy(ctx: Ctx) {
   async function connect(site: WebSiteRow): Promise<Refusal | ChannelSocket> {
     const state = webVmOf(ctx, site.workspace_id)
     const process = state?.sites.get(site.id)
-    if (state?.status === "starting" || (state?.status === "running" && (!process || process.state === "starting"))) return { status: 503, text: SAY.starting, headers: RETRY }
+    if (state?.status === "starting" || (state?.status === "running" && (!process || process.state === "starting")))
+      return { status: 503, text: SAY.starting, headers: RETRY }
     const mux = state?.status === "running" ? state.handle?.mux : null
     if (!mux) return { status: 503, text: SAY.stopped, headers: RETRY }
     if (mux.size >= MAX_STREAMS) return { status: 503, text: SAY.busy, headers: RETRY }
@@ -391,7 +410,12 @@ export function createWebProxy(ctx: Ctx) {
     idle.touch()
     res.once("close", finish)
 
-    const upstream = httpRequest({ method: req.method, path: req.url, headers: upstreamHeaders(site, req, visitor, false), createConnection: () => socket as unknown as Socket })
+    const upstream = httpRequest({
+      method: req.method,
+      path: req.url,
+      headers: upstreamHeaders(site, req, visitor, false),
+      createConnection: () => socket as unknown as Socket,
+    })
     upstream.on("error", () => {
       if (finished) return
       if (!res.headersSent) answer(res, 502, SAY.badGateway)
@@ -471,7 +495,12 @@ export function createWebProxy(ctx: Ctx) {
     client.on("error", close)
     idle.touch()
 
-    const upstream = httpRequest({ method: "GET", path: req.url, headers: upstreamHeaders(site, req, visitor, true), createConnection: () => socket as unknown as Socket })
+    const upstream = httpRequest({
+      method: "GET",
+      path: req.url,
+      headers: upstreamHeaders(site, req, visitor, true),
+      createConnection: () => socket as unknown as Socket,
+    })
     upstream.on("error", () => (answered ? close() : refuse(502, SAY.badGateway)))
     upstream.on("response", (reply) => {
       answered = true

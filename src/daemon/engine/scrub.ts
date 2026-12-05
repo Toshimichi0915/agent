@@ -26,7 +26,13 @@ export function createScrubber(): Scrubber {
 
   const scrubText = (text: string) => {
     if (!labels.size) return text
-    pattern ??= new RegExp([...labels.keys()].sort((a, b) => b.length - a.length).map(escapeRegExp).join("|"), "g")
+    pattern ??= new RegExp(
+      [...labels.keys()]
+        .sort((a, b) => b.length - a.length)
+        .map(escapeRegExp)
+        .join("|"),
+      "g",
+    )
     return text.replace(pattern, (match) => `[REDACTED:${labels.get(match)}]`)
   }
   const scrub = (value: unknown): unknown => {
@@ -57,7 +63,8 @@ export function scrubberOf(ctx: Ctx, sessionId: string): Scrubber {
   return scrubber
 }
 
-export const envSecrets = (env: { value: string; secret: boolean }[]) => env.filter((entry) => entry.secret && entry.value.length >= MIN_SECRET).map((entry) => entry.value)
+export const envSecrets = (env: { value: string; secret: boolean }[]) =>
+  env.filter((entry) => entry.secret && entry.value.length >= MIN_SECRET).map((entry) => entry.value)
 
 export function headerSecrets(headers: { value: string; secret: boolean }[]): string[] {
   return headers.filter((header) => header.secret).flatMap((header) => [header.value, ...header.value.split(/\s+/)].filter((part) => part.length >= MIN_SECRET))
@@ -75,7 +82,9 @@ function entropyBits(text: string): number {
 const highEntropy = (value: string) => value.length >= MIN_STORAGE_VALUE && entropyBits(value) >= MIN_ENTROPY_BITS
 
 export function storageSecrets(state: StorageState): string[] {
-  const cookies = state.cookies.filter((cookie) => highEntropy(cookie.value) || (cookie.httpOnly && cookie.value.length >= MIN_HTTP_ONLY_COOKIE)).map((cookie) => cookie.value)
+  const cookies = state.cookies
+    .filter((cookie) => highEntropy(cookie.value) || (cookie.httpOnly && cookie.value.length >= MIN_HTTP_ONLY_COOKIE))
+    .map((cookie) => cookie.value)
   const stored = state.origins.flatMap((origin) => origin.localStorage.map((item) => item.value).filter(highEntropy))
   return [...cookies, ...stored]
 }
@@ -97,6 +106,8 @@ export function hideSecretsOf(ctx: Ctx, sessionId: string, ids: string[]): void 
 }
 
 export function restoreScrubbers(ctx: Ctx): void {
-  const sessions = ctx.db.all<{ id: string; scrub_sources: string }>("SELECT id, scrub_sources FROM sessions WHERE scrub_sources != '[]' AND status NOT IN ('done', 'failed', 'aborted')")
+  const sessions = ctx.db.all<{ id: string; scrub_sources: string }>(
+    "SELECT id, scrub_sources FROM sessions WHERE scrub_sources != '[]' AND status NOT IN ('done', 'failed', 'aborted')",
+  )
   for (const session of sessions) hideSecretsOf(ctx, session.id, json<string[]>(session.scrub_sources))
 }

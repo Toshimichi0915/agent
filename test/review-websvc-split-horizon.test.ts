@@ -1,5 +1,6 @@
 import dnsPacket from "dns-packet"
 import { expect, test } from "vitest"
+
 import { webFetch } from "../src/daemon/engine/web.ts"
 import { setProvider } from "../src/daemon/llm/index.ts"
 import type { DnsTransport } from "../src/daemon/net/dns.ts"
@@ -23,6 +24,8 @@ test("web_fetch never hands an internal-zone address to a reading service, even 
     return dnsPacket.encode({ type: "response", id: q.id, flags: dnsPacket.RECURSION_DESIRED, questions: q.questions, answers })
   }
   w.ctx.runtime.egressOverrides = { ...w.ctx.runtime.egressOverrides, transport }
-  await expect(webFetch(w.ctx, { allow: "global" }, "http://wiki.corp.example/secret-project?id=42", new AbortController().signal)).rejects.toThrow("The server answered 403.")
+  await expect(webFetch(w.ctx, { allow: "global" }, "http://wiki.corp.example/secret-project?id=42", new AbortController().signal)).rejects.toThrow(
+    "The server answered 403.",
+  )
   expect(seen).toEqual(["/secret-project?id=42"])
 })

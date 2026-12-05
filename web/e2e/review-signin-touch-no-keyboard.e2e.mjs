@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW, launch } from "./lib.mjs"
+import { ADMIN_PW, assert, launch, run } from "./lib.mjs"
 
 await run(
   "r26kbd",
@@ -26,7 +26,13 @@ await run(
       await A.waitForTimeout(300)
       const focused = await A.evaluate(() => {
         const e = document.activeElement
-        return { tag: e?.tagName.toLowerCase(), editable: !!e && (e.matches("input:not([type=button]):not([type=checkbox]):not([type=radio]), textarea, [contenteditable=''], [contenteditable=true]") || e.isContentEditable) }
+        return {
+          tag: e?.tagName.toLowerCase(),
+          editable:
+            !!e &&
+            (e.matches("input:not([type=button]):not([type=checkbox]):not([type=radio]), textarea, [contenteditable=''], [contenteditable=true]") ||
+              e.isContentEditable),
+        }
       })
       const keyboardButton = await dialog.getByRole("button", { name: /keyboard/i }).count()
 

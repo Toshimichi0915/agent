@@ -9,7 +9,8 @@ const MIN_ENTRY_BYTES = 4096
 
 type Name = string | Buffer
 
-export const childPath = (dirFd: number, name: Name) => (typeof name === "string" ? `/proc/self/fd/${dirFd}/${name}` : Buffer.concat([Buffer.from(`/proc/self/fd/${dirFd}/`), name]))
+export const childPath = (dirFd: number, name: Name) =>
+  typeof name === "string" ? `/proc/self/fd/${dirFd}/${name}` : Buffer.concat([Buffer.from(`/proc/self/fd/${dirFd}/`), name])
 
 export function* namesIn(dirFd: number): Generator<Buffer> {
   const dir = opendirSync(`/proc/self/fd/${dirFd}`, { encoding: "buffer" as BufferEncoding, bufferSize: READ_BATCH })

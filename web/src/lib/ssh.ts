@@ -30,4 +30,5 @@ export function sshSnippets(server: SshServer, w: Workspace) {
   }
 }
 
-export const shellOf = (db: Snapshot, workspaceId: ID, userId: ID): ShellSandbox | undefined => db.shells.find((s) => s.workspaceId === workspaceId && s.userId === userId)
+export const shellOf = (db: Snapshot, workspaceId: ID, userId: ID): ShellSandbox | undefined =>
+  db.shells.find((s) => s.workspaceId === workspaceId && s.userId === userId)

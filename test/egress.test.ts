@@ -1,7 +1,8 @@
-import dnsPacket, { type Answer } from "dns-packet"
 import { createServer, type IncomingMessage, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
+import dnsPacket, { type Answer } from "dns-packet"
 import { afterEach, expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import { dnsExchange, resolveHost, type DnsServer, type DnsTransport } from "../src/daemon/net/dns.ts"
 import { buildPolicy, type EgressScope } from "../src/daemon/net/firewall.ts"
@@ -30,8 +31,10 @@ function fakeDns(records: Record<string, Answer[]>, log: { server: DnsServer; na
 }
 
 const a = (name: string, data: string): Answer => ({ type: "A", name, data, ttl: 60 })
-const query = (name: string, type: "A" | "AAAA" | "TXT" | "SRV" | "CNAME" | "MX" = "A") => dnsPacket.encode({ type: "query", id: 7, flags: dnsPacket.RECURSION_DESIRED, questions: [{ name, type }] })
-const answersOf = (raw: Buffer | null) => dnsPacket.decode(raw!).answers!.map((r) => `${r.type} ${"data" in r && typeof r.data === "string" ? r.data : ""}`.trim())
+const query = (name: string, type: "A" | "AAAA" | "TXT" | "SRV" | "CNAME" | "MX" = "A") =>
+  dnsPacket.encode({ type: "query", id: 7, flags: dnsPacket.RECURSION_DESIRED, questions: [{ name, type }] })
+const answersOf = (raw: Buffer | null) =>
+  dnsPacket.decode(raw!).answers!.map((r) => `${r.type} ${"data" in r && typeof r.data === "string" ? r.data : ""}`.trim())
 
 test("public names go to the configured resolvers and private answers are stripped", async () => {
   const log: { server: DnsServer }[] = []
@@ -81,7 +84,10 @@ test("internal zone answers only carry allow-listed record types", async () => {
       type: "response",
       id: request.id,
       questions: request.questions,
-      answers: [{ type: "SRV", name: "_db._tcp.corp", data: { port: 5432, target: "db.corp", priority: 0, weight: 0 } }, { type: "TXT", name: "_db._tcp.corp", data: "secret" }],
+      answers: [
+        { type: "SRV", name: "_db._tcp.corp", data: { port: 5432, target: "db.corp", priority: 0, weight: 0 } },
+        { type: "TXT", name: "_db._tcp.corp", data: "secret" },
+      ],
       additionals: [a("db.corp", "10.1.1.1"), a("db.corp", "192.168.1.1")],
     })
   }
@@ -98,7 +104,13 @@ test("host lookups return literals as-is and retry truncated answers over TCP", 
   const truncating: DnsTransport = async (_server, q, tcp) => {
     seen.push(tcp)
     const request = dnsPacket.decode(q)
-    return dnsPacket.encode({ type: "response", id: request.id, flags: tcp ? 0 : dnsPacket.TRUNCATED_RESPONSE, questions: request.questions, answers: tcp ? [a("big.example", "93.184.216.34")] : [] })
+    return dnsPacket.encode({
+      type: "response",
+      id: request.id,
+      flags: tcp ? 0 : dnsPacket.TRUNCATED_RESPONSE,
+      questions: request.questions,
+      answers: tcp ? [a("big.example", "93.184.216.34")] : [],
+    })
   }
   expect((await resolveHost(policy, "big.example", truncating)).ips).toEqual(["93.184.216.34"])
   expect(seen).toEqual([false, true])
@@ -114,7 +126,9 @@ function origin(handler: (req: IncomingMessage) => { status?: number; headers?: 
     res.writeHead(out.status ?? 200, out.headers).end(out.body ?? "ok")
   })
   servers.push(server)
-  return new Promise<{ port: number; seen: typeof seen }>((resolve) => server.listen(0, "127.0.0.1", () => resolve({ port: (server.address() as AddressInfo).port, seen })))
+  return new Promise<{ port: number; seen: typeof seen }>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve({ port: (server.address() as AddressInfo).port, seen })),
+  )
 }
 
 function egress(routes: Record<string, number>, records: Record<string, Answer[]>, net = network(), scope: EgressScope = { allow: "none" }) {
@@ -143,8 +157,21 @@ test("requests dial the verified address and keep the original Host header", asy
 })
 
 test("private, loopback and unresolvable targets are refused before any connection", async () => {
-  const { dispatcher, dialled } = egress({}, { "intranet.example": [a("intranet.example", "192.168.1.10")], "rebind.example": [a("rebind.example", "127.0.0.1")] })
-  for (const url of ["http://intranet.example/", "http://rebind.example/", "http://127.0.0.1/", "http://[::1]/", "http://169.254.169.254/latest/meta-data", "http://0x7f.1/", "http://[::ffff:10.0.0.1]/", "http://nowhere.example/", "http://93.184.216.34:53/"])
+  const { dispatcher, dialled } = egress(
+    {},
+    { "intranet.example": [a("intranet.example", "192.168.1.10")], "rebind.example": [a("rebind.example", "127.0.0.1")] },
+  )
+  for (const url of [
+    "http://intranet.example/",
+    "http://rebind.example/",
+    "http://127.0.0.1/",
+    "http://[::1]/",
+    "http://169.254.169.254/latest/meta-data",
+    "http://0x7f.1/",
+    "http://[::ffff:10.0.0.1]/",
+    "http://nowhere.example/",
+    "http://93.184.216.34:53/",
+  ])
     await expect(safeFetch(url, { dispatcher, redirects: { max: 5 } }), url).rejects.toThrow()
   expect(dialled).toEqual([])
   for (const url of ["file:///etc/passwd", "ftp://example.com/", "gopher://example.com/", "not a url"])
@@ -180,7 +207,8 @@ test("a 303 turns a POST into a GET, a 307 replays it", async () => {
     return {}
   })
   const { dispatcher } = egress({ "93.184.216.34": site.port }, { "example.com": [a("example.com", "93.184.216.34")] })
-  const post = (path: string) => safeFetch(`http://example.com${path}`, { dispatcher, method: "POST", body: "payload", headers: { "content-type": "text/plain" }, redirects: { max: 5 } })
+  const post = (path: string) =>
+    safeFetch(`http://example.com${path}`, { dispatcher, method: "POST", body: "payload", headers: { "content-type": "text/plain" }, redirects: { max: 5 } })
   await post("/see-other")
   expect(site.seen.at(-1)).toMatchObject({ method: "GET", body: "" })
   await post("/replay")

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { accessibleWorkspace, getUser } from "../src/daemon/core/acl.ts"
 import { setUserDisabled } from "../src/daemon/core/users.ts"
 import { client, ORIGIN } from "./client.ts"
@@ -35,7 +36,13 @@ test("a member disabled while their request body is still arriving cannot start 
     method: "POST",
     body,
     duplex: "half",
-    headers: { origin: ORIGIN, host: "localhost:7443", "x-hortus": "1", "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) },
+    headers: {
+      origin: ORIGIN,
+      host: "localhost:7443",
+      "x-hortus": "1",
+      "content-type": "application/json",
+      "content-length": String(Buffer.byteLength(payload)),
+    },
   } as RequestInit)
   await tick()
   setUserDisabled(w.ctx, w.root, w.bob.id, true)
@@ -59,7 +66,9 @@ test("a member disabled while their upload is still arriving cannot store a file
   } as RequestInit)
   await tick()
   setUserDisabled(w.ctx, w.root, w.bob.id, true)
-  finish(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="late.txt"\r\nContent-Type: text/plain\r\n\r\nuploaded after my account was disabled\r\n--${boundary}--\r\n`)
+  finish(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="late.txt"\r\nContent-Type: text/plain\r\n\r\nuploaded after my account was disabled\r\n--${boundary}--\r\n`,
+  )
   const res = await pending
   expect(w.ctx.db.all("SELECT id FROM workspace_uploads WHERE uploaded_by_user_id = ?", w.bob.id)).toEqual([])
   expect(res.status).not.toBe(200)

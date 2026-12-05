@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { gitInspect } from "../src/daemon/core/inspect.ts"
 import type { Vm } from "../src/daemon/vm/vm.ts"
 import { world } from "./helpers.ts"

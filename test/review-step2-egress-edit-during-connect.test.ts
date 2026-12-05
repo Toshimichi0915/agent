@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import { buildPolicy } from "../src/daemon/net/firewall.ts"
 import { Connections, createDispatcher, safeFetch } from "../src/daemon/net/http.ts"
@@ -44,7 +45,10 @@ test("a host HTTP connection that was being opened while the admin denied its ad
     () => null,
   )
   await new Promise((resolve) => setTimeout(resolve, 100))
-  const later = await safeFetch("http://93.184.216.34/", { dispatcher, redirects: { max: 0 } }).then((r) => r.text(), (e: { code?: string }) => e.code ?? "error")
+  const later = await safeFetch("http://93.184.216.34/", { dispatcher, redirects: { max: 0 } }).then(
+    (r) => r.text(),
+    (e: { code?: string }) => e.code ?? "error",
+  )
   expect(later).toBe("egress_blocked")
   await dispatcher.close()
 })

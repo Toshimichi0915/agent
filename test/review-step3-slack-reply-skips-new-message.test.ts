@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { createDof } from "../src/daemon/core/dofs.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
 import { syncDof } from "../src/daemon/core/sync.ts"

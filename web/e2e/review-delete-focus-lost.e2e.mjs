@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("rv-delfocus", async (t) => {
   const A = await t.page()
@@ -14,5 +15,8 @@ await run("rv-delfocus", async (t) => {
   await A.getByRole("button", { name: "Actions for a.txt" }).waitFor({ state: "detached" })
   await A.waitForTimeout(500)
   const focused = await A.evaluate(() => document.activeElement?.tagName)
-  assert(focused !== "BODY", "after deleting a row through its actions menu, keyboard focus falls back to <body> (the menu button it returns to was removed), so keyboard and screen-reader users lose their place")
+  assert(
+    focused !== "BODY",
+    "after deleting a row through its actions menu, keyboard focus falls back to <body> (the menu button it returns to was removed), so keyboard and screen-reader users lose their place",
+  )
 })

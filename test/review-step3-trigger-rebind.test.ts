@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { createIntegration, getIntegration } from "../src/daemon/core/integrations.ts"
 import { getSession } from "../src/daemon/core/sessions.ts"
 import { createTrigger, deliver, updateTrigger, type Inbound, type TriggerInput } from "../src/daemon/core/triggers.ts"

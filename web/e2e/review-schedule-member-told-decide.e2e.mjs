@@ -1,7 +1,8 @@
-import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run, USER_PW } from "./lib.mjs"
 import { seedSchedule, seedSession } from "./seed.mjs"
 
-const PLAN = "## Summary\nRefresh the report.\n\n## Actions\n1. Rewrite `reports/weekly.md`.\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n"
+const PLAN =
+  "## Summary\nRefresh the report.\n\n## Actions\n1. Rewrite `reports/weekly.md`.\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n"
 
 await run("r15-memdec", async (t) => {
   const A = await t.page()
@@ -24,7 +25,10 @@ await run("r15-memdec", async (t) => {
       schedule_id: "sc_rep",
       schedule_prompt: "Refresh the weekly report.",
       events: [["plan", "tool_call", { callId: "p1", name: "submit_plan", args: { markdown: PLAN, credentials: [], mcp_servers: [] } }]],
-      approval: { kind: "plan_to_execution", payload: { callId: "p1", planMd: PLAN, credentialIds: [], mcpServerIds: [], review: { warnings: [], taintedOrigin: false } } },
+      approval: {
+        kind: "plan_to_execution",
+        payload: { callId: "p1", planMd: PLAN, credentialIds: [], mcpServerIds: [], review: { warnings: [], taintedOrigin: false } },
+      },
     })
     db.prepare("UPDATE schedules SET active_session_id = 's_run' WHERE id = 'sc_rep'").run()
   })

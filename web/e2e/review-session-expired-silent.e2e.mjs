@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("rv-expired", async (t) => {
   const A = await t.page()
@@ -18,7 +18,13 @@ await run("rv-expired", async (t) => {
   await A.waitForURL((u) => u.pathname !== "/login")
   const back = new URL(A.url())
   const problems = []
-  if (!explained) problems.push("when the Console session ends (signed out from another browser, password reset, account disabled), the page jumps to the sign-in form with no message saying why")
-  if (back.search !== "?tab=uploads") problems.push(`after signing in again you return to ${back.pathname}${back.search} instead of ${back.pathname}?tab=uploads: the query string (tab) is dropped from the return address`)
+  if (!explained)
+    problems.push(
+      "when the Console session ends (signed out from another browser, password reset, account disabled), the page jumps to the sign-in form with no message saying why",
+    )
+  if (back.search !== "?tab=uploads")
+    problems.push(
+      `after signing in again you return to ${back.pathname}${back.search} instead of ${back.pathname}?tab=uploads: the query string (tab) is dropped from the return address`,
+    )
   assert(problems.length === 0, problems.join("; "))
 })

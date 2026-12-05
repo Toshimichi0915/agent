@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
@@ -16,7 +17,9 @@ test("only the most recent screenshots stay visible to the model, and older ones
 })
 
 test("a screenshot the guest sends that is not a real image is stored as a note, never as an image", async () => {
-  const w = engineWorld([use(["browser_screenshot", {}]), say("Hm.")], { browser: () => ({ text: "page", url: "https://example.com/", png: Buffer.from("not an image").toString("base64") }) })
+  const w = engineWorld([use(["browser_screenshot", {}]), say("Hm.")], {
+    browser: () => ({ text: "page", url: "https://example.com/", png: Buffer.from("not an image").toString("base64") }),
+  })
   const id = await w.start({ text: "show me", entryMode: "direct_execution" })
   const result = (await w.events(id)).find((e) => e.kind === "tool_result")!
   expect(result.image).toBeUndefined()

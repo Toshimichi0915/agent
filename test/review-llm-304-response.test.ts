@@ -1,6 +1,7 @@
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test } from "vitest"
+
 import { noRedirectFetch } from "../src/daemon/llm/types.ts"
 
 test("noRedirectFetch does not throw a TypeError on a 304 response", async () => {

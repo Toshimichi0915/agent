@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { COMPACTION_REQUEST } from "../src/daemon/engine/prompt.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
 

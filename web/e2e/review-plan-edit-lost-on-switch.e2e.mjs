@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("r9-planlost", async (t) => {
@@ -17,9 +17,19 @@ await run("r9-planlost", async (t) => {
         ["plan", "user_msg", { text: "Migrate the database", userId: me.id, attachmentIds: [] }],
         ["plan", "tool_call", { callId: "p1", name: "submit_plan", args: {} }],
       ],
-      approval: { kind: "plan_to_execution", payload: { callId: "p1", planMd: "## Plan\n1. Drop the old table.\n2. Create the new one.", credentialIds: [], mcpServerIds: [] } },
+      approval: {
+        kind: "plan_to_execution",
+        payload: { callId: "p1", planMd: "## Plan\n1. Drop the old table.\n2. Create the new one.", credentialIds: [], mcpServerIds: [] },
+      },
     })
-    seedSession(db, { id: "s_other", workspaceId: wid, userId: me.id, title: "Earlier research", minutesAgo: 60, events: [["plan", "user_msg", { text: "What does the old table hold?", userId: me.id, attachmentIds: [] }]] })
+    seedSession(db, {
+      id: "s_other",
+      workspaceId: wid,
+      userId: me.id,
+      title: "Earlier research",
+      minutesAgo: 60,
+      events: [["plan", "user_msg", { text: "What does the old table hold?", userId: me.id, attachmentIds: [] }]],
+    })
   })
   const sidebar = A.getByRole("navigation", { name: /Sessions in/ })
   await A.goto(`${t.BASE}/w/${wid}/s/s_plan`)

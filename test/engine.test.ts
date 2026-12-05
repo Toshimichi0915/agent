@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { expect, test } from "vitest"
+
 import { markWorkspaceMutated } from "../src/daemon/core/sessions.ts"
 import type { ExecMethods } from "../src/shared/exec.ts"
 import type { Snapshot } from "../src/shared/model.ts"
@@ -7,13 +8,21 @@ import { client, status } from "./client.ts"
 import { engineWorld, PLAN, say, toolNames, use, view } from "./engine-helpers.ts"
 import { envCredential, notificationsOf } from "./helpers.ts"
 
-const toolResults = (message: { content: unknown }) => (message.content as { type: string; callId?: string; content?: { text: string }[]; isError?: boolean }[]).filter((b) => b.type === "tool_result")
+const toolResults = (message: { content: unknown }) =>
+  (message.content as { type: string; callId?: string; content?: { text: string }[]; isError?: boolean }[]).filter((b) => b.type === "tool_result")
 
 test("a question in Plan mode boots a Plan VM, answers once and waits for the next message", async () => {
   const w = engineWorld([say("The answer is 42.")])
   const id = await w.start({ text: "What is the answer?\nPlease be brief." })
 
-  expect(w.row(id)).toMatchObject({ status: "waiting", mode: "plan", title: "What is the answer?", turns: 1, usage_usd: 0.01, current_actor_user_id: w.alice.id })
+  expect(w.row(id)).toMatchObject({
+    status: "waiting",
+    mode: "plan",
+    title: "What is the answer?",
+    turns: 1,
+    usage_usd: 0.01,
+    current_actor_user_id: w.alice.id,
+  })
   expect(await w.events(id)).toEqual([
     { kind: "user_msg", text: "What is the answer?\nPlease be brief.", userId: w.alice.id, attachmentIds: [] },
     { kind: "assistant_msg", text: "The answer is 42." },
@@ -84,7 +93,13 @@ test("submit_plan pauses for approval, destroys the Plan VM and skips the calls 
 
 test("an approved plan starts a fresh Execution transcript with the approved credentials and nothing else", async () => {
   const w = engineWorld([], {
-    bash: () => ({ exitCode: 0, signal: null, timedOut: false, output: "token is deploy-TOKEN-secret-value and ZGVwbG95LVRPS0VOLXNlY3JldC12YWx1ZQ", omittedBytes: 0 }),
+    bash: () => ({
+      exitCode: 0,
+      signal: null,
+      timedOut: false,
+      output: "token is deploy-TOKEN-secret-value and ZGVwbG95LVRPS0VOLXNlY3JldC12YWx1ZQ",
+      omittedBytes: 0,
+    }),
   })
   const credential = envCredential(w.ctx, w.alice, `group:${w.team}`, "deploy")
   w.enable("credential", credential)
@@ -95,10 +110,18 @@ test("an approved plan starts a fresh Execution transcript with the approved cre
   w.llm.script.push(use(["Bash", { command: "echo $TOKEN" }]), say("Deployed."))
   await w.decide(id, { decision: "approve", planMd: `${PLAN}\n(edited)` })
 
-  expect(w.row(id)).toMatchObject({ status: "waiting", mode: "execution", approved_plan_md: `${PLAN}\n(edited)`, approved_credential_ids: JSON.stringify([credential]) })
+  expect(w.row(id)).toMatchObject({
+    status: "waiting",
+    mode: "execution",
+    approved_plan_md: `${PLAN}\n(edited)`,
+    approved_credential_ids: JSON.stringify([credential]),
+  })
   expect(w.vms.map((vm) => vm.spec.kind)).toEqual(["plan", "execution"])
   expect(w.vms[1]!.spec.egress).toBeDefined()
-  expect(w.vms[1]!.calls[0]).toEqual({ method: "secrets", params: { env: { [credential]: [{ key: "TOKEN", value: "deploy-TOKEN-secret-value" }] }, storage: {} } })
+  expect(w.vms[1]!.calls[0]).toEqual({
+    method: "secrets",
+    params: { env: { [credential]: [{ key: "TOKEN", value: "deploy-TOKEN-secret-value" }] }, storage: {} },
+  })
   expect(w.vms[1]!.calls.map((c) => c.method)).toEqual(["secrets", "bash"])
 
   const execution = w.llm.calls[1]!
@@ -209,7 +232,10 @@ test("a clean Plan session can enter Execution in one click and keeps its transc
 test("one-click Execution is refused once the session has read untrusted content", async () => {
   const w = engineWorld([say("ok")])
   const id = await w.start({ text: "hi" })
-  w.ctx.db.run("INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'web', 'example.com', 'PUBLIC', 'TAINTED', '')", id)
+  w.ctx.db.run(
+    "INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'web', 'example.com', 'PUBLIC', 'TAINTED', '')",
+    id,
+  )
   const error = await w.api.json("POST", `/api/sessions/${id}/enter-execution`, {}).catch((e: Error) => e.message)
   expect(error).toContain("needs an approved plan")
   expect(w.row(id).mode).toBe("plan")
@@ -222,7 +248,9 @@ test("Direct Execution starts in Execution with the chosen credentials and refus
   const two = envCredential(w.ctx, w.alice, `group:${w.team}`, "two")
   w.enable("credential", one)
   w.enable("credential", two)
-  expect(await status(w.api.json("POST", `/api/workspaces/${w.teamWs}/sessions`, { text: "go", entryMode: "direct_execution", credentialIds: [one, two] }))).toBe(409)
+  expect(
+    await status(w.api.json("POST", `/api/workspaces/${w.teamWs}/sessions`, { text: "go", entryMode: "direct_execution", credentialIds: [one, two] })),
+  ).toBe(409)
   expect(await status(w.api.json("POST", `/api/workspaces/${w.teamWs}/sessions`, { text: "go", credentialIds: [one] }))).toBe(400)
 
   const id = await w.start({ text: "go", entryMode: "direct_execution", credentialIds: [one] })
@@ -286,7 +314,9 @@ test("Console actions on a waiting Execution session apply at once without booti
   await w.api.json("POST", `/api/sessions/${id}/rollback`)
   expect(w.row(id)).toMatchObject({ status: "waiting", mode: "plan", approved_credential_ids: "[]" })
   expect(w.vms[0]!.destroyed).toBe(true)
-  expect((await w.detail(id)).accesses).toEqual([expect.objectContaining({ kind: "rollback", ref: "privileged", confidentiality: "PRIVATE", integrity: "CLEAN" })])
+  expect((await w.detail(id)).accesses).toEqual([
+    expect.objectContaining({ kind: "rollback", ref: "privileged", confidentiality: "PRIVATE", integrity: "CLEAN" }),
+  ])
   expect((await w.events(id)).at(-1)).toMatchObject({ kind: "mode_transition", to: "plan", userId: w.alice.id })
   expect(w.vms).toHaveLength(1)
 })
@@ -318,8 +348,20 @@ test("an agent that asks to go back to Plan after Execution work with access lea
   w.llm.script.push(say("Replanning."))
   await w.decide(id, { decision: "approve" })
   expect((await w.detail(id)).accesses).toEqual([
-    expect.objectContaining({ kind: "rollback", ref: "agent", label: "The agent's reason for going back to Plan mode", confidentiality: "PUBLIC", integrity: "TAINTED" }),
-    expect.objectContaining({ kind: "rollback", ref: "privileged", label: "Earlier Execution work with credentials, connectors or internal network access", confidentiality: "PRIVATE", integrity: "CLEAN" }),
+    expect.objectContaining({
+      kind: "rollback",
+      ref: "agent",
+      label: "The agent's reason for going back to Plan mode",
+      confidentiality: "PUBLIC",
+      integrity: "TAINTED",
+    }),
+    expect.objectContaining({
+      kind: "rollback",
+      ref: "privileged",
+      label: "Earlier Execution work with credentials, connectors or internal network access",
+      confidentiality: "PRIVATE",
+      integrity: "CLEAN",
+    }),
   ])
 })
 
@@ -335,17 +377,16 @@ test("sessions wait for a VM slot and take over the least recently used idle VM"
 
 test("a session queued behind a busy VM starts when the slot frees up", async () => {
   let release = () => {}
-  const w = engineWorld(
-    [
-      () => new Promise((resolve) => (release = () => resolve(say("one")))),
-      say("two"),
-    ],
-  )
+  const w = engineWorld([() => new Promise((resolve) => (release = () => resolve(say("one")))), say("two")])
   w.ctx.config.vm.max_concurrent = 1
   const { id: first } = await w.api.json<{ id: string }>("POST", `/api/workspaces/${w.teamWs}/sessions`, { text: "first" })
   await expect.poll(() => w.row(first).status).toBe("running")
   const { id: second } = await w.api.json<{ id: string }>("POST", `/api/workspaces/${w.teamWs}/sessions`, { text: "second" })
-  await expect.poll(() => view((w.ctx.runtime.queueReasons.size ? [{ id: second, queueReason: w.ctx.runtime.queueReasons.get(second) }] : []) as never, second)?.queueReason).toBe("waiting for VM slot")
+  await expect
+    .poll(
+      () => view((w.ctx.runtime.queueReasons.size ? [{ id: second, queueReason: w.ctx.runtime.queueReasons.get(second) }] : []) as never, second)?.queueReason,
+    )
+    .toBe("waiting for VM slot")
   expect(w.row(second).status).toBe("queued")
 
   release()
@@ -365,7 +406,10 @@ test("a Plan VM that predates a workspace change is replaced before the next tur
 test("the context is compacted automatically near the 1M default limit while preserving the cached prefix and opaque thinking", async () => {
   const withThinking = {
     ...use(["LS", {}]),
-    content: [{ type: "opaque" as const, source: "anthropic:anthropic:claude-opus-5-5", data: { type: "thinking", thinking: "plan", signature: "sig_1" } }, ...use(["LS", {}]).content],
+    content: [
+      { type: "opaque" as const, source: "anthropic:anthropic:claude-opus-5-5", data: { type: "thinking", thinking: "plan", signature: "sig_1" } },
+      ...use(["LS", {}]).content,
+    ],
   }
   const w = engineWorld([withThinking, say("SUMMARY: listed files"), say("All done.")], { ls: () => ({ entries: [], truncated: false, uploads: [] }) })
   const scripted = w.ctx.llm
@@ -399,7 +443,9 @@ test("the context is compacted automatically near the 1M default limit while pre
 })
 
 test("if the model calls a tool during compaction, compaction retries once with toolChoice none and charges both replies", async () => {
-  const w = engineWorld([use(["LS", {}]), use(["LS", {}]), say("SUMMARY: clean summary"), say("Finished.")], { ls: () => ({ entries: [], truncated: false, uploads: [] }) })
+  const w = engineWorld([use(["LS", {}]), use(["LS", {}]), say("SUMMARY: clean summary"), say("Finished.")], {
+    ls: () => ({ entries: [], truncated: false, uploads: [] }),
+  })
   const scripted = w.ctx.llm
   w.ctx.llm = async (call) => {
     const reply = await scripted(call)
@@ -417,7 +463,11 @@ test("if the model calls a tool during compaction, compaction retries once with 
 test("when a provider's real context limit is smaller than the default 1M, overflow compaction shrinks the history until it fits", async () => {
   const big = Array.from({ length: 200 }, (_, i) => `     ${i + 1}\tentry line with repeated payload content ${"x".repeat(60)}`).join("\n")
   const w = engineWorld(
-    [use(["Read", { path: "a.txt" }], ["Read", { path: "b.txt" }], ["Read", { path: "c.txt" }], ["Read", { path: "d.txt" }]), say("SUMMARY: read files"), say("Done.")],
+    [
+      use(["Read", { path: "a.txt" }], ["Read", { path: "b.txt" }], ["Read", { path: "c.txt" }], ["Read", { path: "d.txt" }]),
+      say("SUMMARY: read files"),
+      say("Done."),
+    ],
     {
       read: () => ({ content: big, totalLines: 200, uploads: [] }),
     },
@@ -491,12 +541,17 @@ test("a credential that can't be delivered stops the turn and discards the VM", 
   expect(w.vms[0]!.destroyed).toBe(true)
   const events = await w.events(id)
   expect(events.at(-2)).toMatchObject({ kind: "tool_result", output: "interrupted" })
-  expect(events.at(-1)).toMatchObject({ kind: "system_notice", text: "The session's credentials could not be delivered to its sandbox, so the agent was stopped. Send a message to try again." })
+  expect(events.at(-1)).toMatchObject({
+    kind: "system_notice",
+    text: "The session's credentials could not be delivered to its sandbox, so the agent was stopped. Send a message to try again.",
+  })
 })
 
 test("screenshots are stored as session images and served only to members", async () => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64")
-  const w = engineWorld([use(["browser_screenshot", {}]), say("See above.")], { browser: () => ({ text: "Example Domain", url: "https://example.com/", png: png.toString("base64") }) })
+  const w = engineWorld([use(["browser_screenshot", {}]), say("See above.")], {
+    browser: () => ({ text: "Example Domain", url: "https://example.com/", png: png.toString("base64") }),
+  })
   const id = await w.start({ text: "show me", entryMode: "direct_execution" })
   const result = (await w.events(id)).find((e) => e.kind === "tool_result")!
   expect(result.image).toMatchObject({ mimeType: "image/png" })

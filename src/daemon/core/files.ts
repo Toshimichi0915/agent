@@ -1,11 +1,26 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs"
 import { join } from "node:path"
+
 import type { FileEntry, FileListing } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
-import { SAY, shellsInUse, stopShells } from "../ssh/shells.ts"
 import type { UserRow } from "../db/rows.ts"
 import { ApiError, conflict, invalid, notFound } from "../errors.ts"
-import { childPath, emptyDir, ensureDir, MAX_LISTED, namesIn, O_PATH, openBeneath, openDir, paced, present, removeEntry, storedName, validParts } from "../fs-safe.ts"
+import {
+  childPath,
+  emptyDir,
+  ensureDir,
+  MAX_LISTED,
+  namesIn,
+  O_PATH,
+  openBeneath,
+  openDir,
+  paced,
+  present,
+  removeEntry,
+  storedName,
+  validParts,
+} from "../fs-safe.ts"
+import { SAY, shellsInUse, stopShells } from "../ssh/shells.ts"
 import { accessibleWorkspace } from "./acl.ts"
 import { markWorkspaceMutated } from "./sessions.ts"
 import { CACHE_DIRS } from "./workspaces.ts"

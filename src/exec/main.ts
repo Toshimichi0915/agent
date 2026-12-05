@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { join } from "node:path"
+
+import type { ExecEvent } from "../shared/exec.ts"
 import { createBrowser, launchChromium } from "./browser.ts"
 import { createLogin } from "./login.ts"
 import { EXEC_FD, openPort, SSH_FD, VNC_FD, WEB_FD } from "./port.ts"
@@ -9,7 +11,6 @@ import { serve } from "./server.ts"
 import { seedHome, serveShell } from "./shell.ts"
 import { createTools, type Handlers } from "./tools.ts"
 import { createWebHost } from "./web.ts"
-import type { ExecEvent } from "../shared/exec.ts"
 
 const kind = process.env.HORTUS_VM_KIND ?? "execution"
 const port = openPort(EXEC_FD)
@@ -29,7 +30,14 @@ const browser = createBrowser({ storageStatePath: join(SECRETS, "storageState.js
 const secrets = createSecrets(SECRETS, browser.storageChanged)
 const scanEnv: ScanEnv = { workspace: "/workspace", uploads: "/uploads", forbidden: [SECRETS, "/proc"], retryStale: kind === "plan" }
 const { git_inspect, ...files } = createTools({ ...scanEnv, spillDir: "/tmp/hortus-output", env: process.env, secretEnv: secrets.env })
-const tools: Partial<Handlers> = kind === "shell" ? {} : web ? { web_sites: web.web_sites, web_restart: web.web_restart, web_shutdown: web.web_shutdown } : kind === "inspect" ? { git_inspect } : { ...files, ...createScans(scanEnv) }
+const tools: Partial<Handlers> =
+  kind === "shell"
+    ? {}
+    : web
+      ? { web_sites: web.web_sites, web_restart: web.web_restart, web_shutdown: web.web_shutdown }
+      : kind === "inspect"
+        ? { git_inspect }
+        : { ...files, ...createScans(scanEnv) }
 if (kind === "execution") Object.assign(tools, { secrets: secrets.sync, browser: browser.handle })
 if (kind === "login") Object.assign(tools, createLogin(openPort(VNC_FD)))
 

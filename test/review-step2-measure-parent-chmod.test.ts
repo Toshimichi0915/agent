@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
 import { getWorkspace } from "../src/daemon/core/acl.ts"
 import { enforceDisk } from "../src/daemon/core/disk.ts"
 import { measure } from "../src/daemon/fs-safe.ts"
@@ -45,7 +46,10 @@ test("one guest toggling a directory's mode does not switch off quota enforcemen
     chmodSync(join(hostile.fs_path, "workspace/a"), 0o000)
     locked.push(join(hostile.fs_path, "workspace/a"))
   }, 5)
-  const failure = await enforceDisk(w.ctx).then(() => null, (error: Error) => error.message)
+  const failure = await enforceDisk(w.ctx).then(
+    () => null,
+    (error: Error) => error.message,
+  )
   clearTimeout(toggle)
   expect(failure).toBeNull()
   expect(sessionOf(w.ctx, victimSession)).toMatchObject({ status: "failed", error: "quota_exceeded" })

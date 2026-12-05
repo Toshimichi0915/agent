@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("ss-focus", async (t) => {
@@ -30,7 +30,9 @@ await run("ss-focus", async (t) => {
   const plan = async (id) => {
     t.db((db) =>
       db
-        .prepare("INSERT INTO approvals (id, session_id, requested_by_user_id, status, created, kind, payload) VALUES (?, ?, ?, 'pending', ?, 'plan_to_execution', ?)")
+        .prepare(
+          "INSERT INTO approvals (id, session_id, requested_by_user_id, status, created, kind, payload) VALUES (?, ?, ?, 'pending', ?, 'plan_to_execution', ?)",
+        )
         .run(`a_${id}`, id, me.id, new Date().toISOString(), JSON.stringify({ planMd: "## Plan\n1. Do it.", credentialIds: [], mcpServerIds: [] })),
     )
     await change(id, "UPDATE sessions SET status = 'awaiting_approval' WHERE id = ?", id)
@@ -57,7 +59,10 @@ await run("ss-focus", async (t) => {
   await A.getByRole("button", { name: "Request changes" }).click()
   await A.getByLabel("What should change?").press("Escape")
   await A.getByLabel("What should change?").waitFor({ state: "hidden" })
-  assert(await A.getByRole("button", { name: "Request changes" }).evaluate((el) => el === document.activeElement), "Escape should close the reason form and return focus to its button")
+  assert(
+    await A.getByRole("button", { name: "Request changes" }).evaluate((el) => el === document.activeElement),
+    "Escape should close the reason form and return focus to its button",
+  )
 
   await open("s_transcript")
   await A.getByRole("button", { name: /Read README.md/ }).focus()

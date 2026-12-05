@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import type { LlmReply, LlmTextBlock } from "../src/daemon/llm/index.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
 
@@ -22,7 +23,10 @@ test("after a Console rollback, Enter Execution still carries the user's origina
 
 test("a reply whose only text is whitespace is not replayed as a whitespace-only text block", async () => {
   const blank: LlmReply = {
-    content: [{ type: "text", text: "\n\n" }, { type: "tool_use", id: "call_ws", name: "LS", input: {} }],
+    content: [
+      { type: "text", text: "\n\n" },
+      { type: "tool_use", id: "call_ws", name: "LS", input: {} },
+    ],
     stopReason: "tool_use",
     tokensIn: 100,
     tokensOut: 10,

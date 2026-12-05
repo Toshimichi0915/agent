@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
 import { emit } from "../src/daemon/core/notify.ts"
@@ -27,11 +28,19 @@ test("people manage their own channels, Workspace Admins manage the workspace's 
   expect(await status(mine.json("POST", "/api/notification-channels", { ...webhook, events: ["made_up_event"] }))).toBe(400)
   expect(await status(mine.json("POST", "/api/notification-channels", { ...webhook, events: ["*", "turn_completed"] }))).toBe(400)
   expect(await status(mine.json("POST", "/api/notification-channels", { ...webhook, kind: "slack_dm" }))).toBe(409)
-  expect(await status(mine.json("POST", "/api/notification-channels", { ownerKind: "workspace", workspaceId: teamWs, kind: "slack_dm", events: ["*"] }))).toBe(400)
+  expect(await status(mine.json("POST", "/api/notification-channels", { ownerKind: "workspace", workspaceId: teamWs, kind: "slack_dm", events: ["*"] }))).toBe(
+    400,
+  )
   expect(await status(client(ctx, bob).json("POST", "/api/notification-channels", { ...webhook, ownerKind: "workspace", workspaceId: teamWs }))).toBe(403)
 
   const personal = await mine.json("POST", "/api/notification-channels", webhook)
-  const shared = await mine.json("POST", "/api/notification-channels", { ...webhook, ownerKind: "workspace", workspaceId: teamWs, label: "Team alerts", events: ["session_failed", "quota_exceeded"] })
+  const shared = await mine.json("POST", "/api/notification-channels", {
+    ...webhook,
+    ownerKind: "workspace",
+    workspaceId: teamWs,
+    label: "Team alerts",
+    events: ["session_failed", "quota_exceeded"],
+  })
   createIntegration(ctx, root, { name: "Slack", platform: "slack", config: { bot_token: "t", signing_secret: "s" } })
   await mine.json("POST", "/api/notification-channels", { ownerKind: "user", kind: "slack_dm", events: ["plan_approval_needed"] })
   expect(await status(mine.json("POST", "/api/notification-channels", { ownerKind: "user", kind: "slack_dm", events: ["*"] }))).toBe(409)
@@ -51,7 +60,12 @@ test("people manage their own channels, Workspace Admins manage the workspace's 
   expect(await status(client(ctx, bob).json("PUT", `/api/notification-channels/${shared.id}`, { label: "x", events: ["*"] }))).toBe(404)
   expect(await status(client(ctx, bob).json("DELETE", `/api/notification-channels/${personal.id}`))).toBe(404)
   await mine.json("PUT", `/api/notification-channels/${personal.id}`, { label: "Renamed", url: null, events: ["turn_completed"], enabled: false })
-  expect((await channelsOf(ctx, alice)).find((c) => c.id === personal.id)).toMatchObject({ label: "Renamed", urlHost: "151.101.2.2", events: ["turn_completed"], enabled: false })
+  expect((await channelsOf(ctx, alice)).find((c) => c.id === personal.id)).toMatchObject({
+    label: "Renamed",
+    urlHost: "151.101.2.2",
+    events: ["turn_completed"],
+    enabled: false,
+  })
   await mine.json("DELETE", `/api/notification-channels/${shared.id}`)
   expect((await channelsOf(ctx, alice)).map((c) => c.id)).not.toContain(shared.id)
 })
@@ -70,7 +84,8 @@ test("an event reaches the workspace webhook and each recipient's own matching c
   createIntegration(ctx, root, { name: "Slack", platform: "slack", config: { bot_token: "xoxb-token", signing_secret: "s", api_base: API_BASE } })
   setExternalId(ctx, root, alice.id, "slack", "UALICE")
   const hook = (path: string) => `http://151.101.2.2/hooks/${path}`
-  const create = (user: typeof alice, body: object) => client(ctx, user).json("POST", "/api/notification-channels", { ownerKind: "user", kind: "webhook", events: ["*"], ...body })
+  const create = (user: typeof alice, body: object) =>
+    client(ctx, user).json("POST", "/api/notification-channels", { ownerKind: "user", kind: "webhook", events: ["*"], ...body })
   await create(alice, { ownerKind: "workspace", workspaceId: teamWs, url: hook("team") })
   await create(alice, { url: hook("alice") })
   await create(alice, { url: hook("muted"), enabled: false })
@@ -85,7 +100,15 @@ test("an event reaches the workspace webhook and each recipient's own matching c
   const url = `http://localhost:7443/w/${teamWs}/s/${session}`
   const text = `Plan approval needed · team-ws: test session\n${url}`
   expect(platform.requests.map((r) => r.path).sort()).toEqual(["/chat.postMessage", "/conversations.open", "/hooks/alice", "/hooks/team"])
-  expect(platform.calls("POST /hooks/team")[0]!.body).toEqual({ event_type: "plan_approval_needed", workspace_name: "team-ws", session_title: "test session", console_url: url, text, content: text, allowed_mentions: { parse: [] } })
+  expect(platform.calls("POST /hooks/team")[0]!.body).toEqual({
+    event_type: "plan_approval_needed",
+    workspace_name: "team-ws",
+    session_title: "test session",
+    console_url: url,
+    text,
+    content: text,
+    allowed_mentions: { parse: [] },
+  })
   expect(platform.calls("POST /conversations.open")[0]).toMatchObject({ authorization: "Bearer xoxb-token", body: { users: "UALICE" } })
   expect(platform.calls("POST /chat.postMessage")[0]!.body).toMatchObject({ channel: "D0ALICE", text })
 })
@@ -98,7 +121,9 @@ test("a webhook that redirects or fails is reported by the test button and never
     "POST /hooks/broken": () => reply(500, {}),
   })
   const api = client(ctx, alice)
-  const create = async (path: string) => (await api.json("POST", "/api/notification-channels", { ownerKind: "user", kind: "webhook", url: `http://151.101.2.2/hooks/${path}`, events: ["*"] })).id as string
+  const create = async (path: string) =>
+    (await api.json("POST", "/api/notification-channels", { ownerKind: "user", kind: "webhook", url: `http://151.101.2.2/hooks/${path}`, events: ["*"] }))
+      .id as string
 
   await api.json("POST", `/api/notification-channels/${await create("ok")}/test`)
   expect(platform.calls("POST /hooks/ok")[0]!.body).toMatchObject({ event_type: "test", workspace_name: "hortus", session_title: null })
@@ -107,7 +132,10 @@ test("a webhook that redirects or fails is reported by the test button and never
   const broken = await api("POST", `/api/notification-channels/${await create("broken")}/test`)
   expect(broken.status).toBe(502)
   expect(((await broken.json()) as { error: { message: string } }).error.message).toBe("The webhook answered 500.")
-  const internal = await api("POST", `/api/notification-channels/${await api.json("POST", "/api/notification-channels", { ownerKind: "user", kind: "webhook", url: "http://169.254.169.254/latest", events: ["*"] }).then((r) => r.id as string)}/test`)
+  const internal = await api(
+    "POST",
+    `/api/notification-channels/${await api.json("POST", "/api/notification-channels", { ownerKind: "user", kind: "webhook", url: "http://169.254.169.254/latest", events: ["*"] }).then((r) => r.id as string)}/test`,
+  )
   expect(internal.status).toBe(502)
 })
 

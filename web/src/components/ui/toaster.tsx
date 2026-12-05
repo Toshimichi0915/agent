@@ -1,5 +1,6 @@
 import { CircleCheckIcon, InfoIcon, OctagonXIcon, XIcon } from "lucide-react"
 import { Toast as ToastPrimitive } from "radix-ui"
+
 import { dismissToast, useToasts, type ToastKind } from "@/lib/toast"
 
 const ICON: Record<ToastKind, React.ReactNode> = {
@@ -18,11 +19,14 @@ export function Toaster() {
           type={t.kind === "error" ? "foreground" : "background"}
           duration={t.kind === "error" ? 8000 : 4000}
           onOpenChange={(open) => !open && dismissToast(t.id)}
-          className="pointer-events-auto flex items-start gap-2.5 rounded-xl bg-popover py-3 pr-2 pl-3.5 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 animate-in fade-in-0 slide-in-from-top-2 [&_svg]:size-4 [&_svg]:shrink-0"
+          className="pointer-events-auto flex animate-in items-start gap-2.5 rounded-xl bg-popover py-3 pr-2 pl-3.5 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 fade-in-0 slide-in-from-top-2 [&_svg]:size-4 [&_svg]:shrink-0"
         >
           <span className="mt-0.5">{ICON[t.kind]}</span>
           <ToastPrimitive.Description className="min-w-0 flex-1 leading-snug">{t.text}</ToastPrimitive.Description>
-          <ToastPrimitive.Close aria-label="Dismiss" className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          <ToastPrimitive.Close
+            aria-label="Dismiss"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
             <XIcon />
           </ToastPrimitive.Close>
         </ToastPrimitive.Root>

@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 const fakeProvider = createServer((req, res) => {
   if (req.url === "/models") {
@@ -38,7 +39,10 @@ try {
           bodyCw: body.clientWidth,
         }
       })
-      assert(m.dlgSw <= m.dlgCw + 1 && m.bodySw <= m.bodyCw + 1, `${label} overflows horizontally at 380px: dialog=${m.dlgSw}/${m.dlgCw}, body=${m.bodySw}/${m.bodyCw}`)
+      assert(
+        m.dlgSw <= m.dlgCw + 1 && m.bodySw <= m.bodyCw + 1,
+        `${label} overflows horizontally at 380px: dialog=${m.dlgSw}/${m.dlgCw}, body=${m.bodySw}/${m.bodyCw}`,
+      )
     }
 
     // 1. Loaded-models status line with a 64-character provider name

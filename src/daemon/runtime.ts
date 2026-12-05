@@ -1,4 +1,5 @@
 import type { Agent } from "undici"
+
 import type { Mode, Scope } from "../shared/model.ts"
 import type { DnsTransport } from "./net/dns.ts"
 import { Connections } from "./net/http.ts"
@@ -11,7 +12,16 @@ export type McpBinding = { signature: string; connection: { close(): void } }
 export type SessionMcp = { close(): void; servers?: Map<string, McpBinding> }
 export type Turn = { abort: AbortController; again: boolean; done?: Promise<void> }
 export type Scrubber = { add(label: string, values: string[]): void; scrub<T>(value: T): T; longest(): number }
-export type CachedWebPage = { text: string; finalUrl: string; host: string; bytes: number; fetchedAt: number; lastUsedAt: number; nonText?: boolean; formatType?: string }
+export type CachedWebPage = {
+  text: string
+  finalUrl: string
+  host: string
+  bytes: number
+  fetchedAt: number
+  lastUsedAt: number
+  nonText?: boolean
+  formatType?: string
+}
 export type InspectSlot = { vm: Promise<Vm>; booted: Vm | null; lastUsed: number; busy: number; timer: NodeJS.Timeout | null }
 export type DiskUsage = { workspace: number; cache: number; uploads: number; shell: number; shellHomes: Record<string, number> }
 
@@ -94,7 +104,11 @@ export class Runtime {
     this.inspectVms.delete(workspaceId)
     if (slot.timer) clearTimeout(slot.timer)
     if (slot.booted) slot.booted.destroy()
-    else void slot.vm.then((vm) => vm.destroy(), () => {})
+    else
+      void slot.vm.then(
+        (vm) => vm.destroy(),
+        () => {},
+      )
   }
 
   destroyAllVms(): void {

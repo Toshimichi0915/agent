@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
 import { createTools } from "../src/exec/tools.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
 import { envCredential } from "./helpers.ts"
@@ -23,7 +24,10 @@ test("a Grep match on a long line (e.g. a minified bundle with an inlined token)
   w.enable("credential", credential)
 
   // `npm run build` with the credential in the environment inlined it into a one-line bundle.
-  writeFileSync(join(root, "workspace", "bundle.min.js"), `${"a".repeat(1000)}apiUrl:"https://api.example.com",${"b".repeat(340)}apiKey:"${secret}",${"c".repeat(1000)}\n`)
+  writeFileSync(
+    join(root, "workspace", "bundle.min.js"),
+    `${"a".repeat(1000)}apiUrl:"https://api.example.com",${"b".repeat(340)}apiKey:"${secret}",${"c".repeat(1000)}\n`,
+  )
 
   w.llm.script.push(use(["Grep", { pattern: "apiUrl" }]), say("Found it."))
   const id = await w.start({ text: "where is the API configured?", entryMode: "direct_execution", credentialIds: [credential] })

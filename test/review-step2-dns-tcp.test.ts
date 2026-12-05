@@ -1,5 +1,6 @@
 import dnsPacket from "dns-packet"
 import { afterEach, expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import type { DnsTransport } from "../src/daemon/net/dns.ts"
 import { buildPolicy } from "../src/daemon/net/firewall.ts"
@@ -69,7 +70,9 @@ test("a guest that never reads DNS-over-TCP answers can't make hortusd buffer th
   const { guest, stack } = setup(async (_server, query) => answer(query))
   const socket = await guest.connect(p.DNS_IP, 53)
   guest.window = 0
-  const queries = Array.from({ length: 1500 }, (_, i) => framed(dnsPacket.encode({ type: "query", id: i, flags: dnsPacket.RECURSION_DESIRED, questions: [{ type: "TXT", name: `q${i}.example.com` }] })))
+  const queries = Array.from({ length: 1500 }, (_, i) =>
+    framed(dnsPacket.encode({ type: "query", id: i, flags: dnsPacket.RECURSION_DESIRED, questions: [{ type: "TXT", name: `q${i}.example.com` }] })),
+  )
   await socket.write(Buffer.concat(queries))
   await guest.quiet(1500)
 

@@ -1,8 +1,11 @@
 import { createServer } from "node:http"
 
-const PLAN = (actions) => `## Summary\nDo what was asked.\n\n## Actions\n${actions}\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n`
+const PLAN = (actions) =>
+  `## Summary\nDo what was asked.\n\n## Actions\n${actions}\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n`
 
-export const plan = (actions = "1. Run the agreed command.", extra = {}) => ({ tools: [{ name: "submit_plan", input: { markdown: PLAN(actions), credentials: [], mcp_servers: [], ...extra } }] })
+export const plan = (actions = "1. Run the agreed command.", extra = {}) => ({
+  tools: [{ name: "submit_plan", input: { markdown: PLAN(actions), credentials: [], mcp_servers: [], ...extra } }],
+})
 export const bash = (command, text = "") => ({ text, tools: [{ name: "Bash", input: { command } }] })
 export const say = (text) => ({ text })
 
@@ -29,7 +32,8 @@ export async function startFakeModel() {
     if (system.startsWith("You review a document")) return { role: "prescan", text: JSON.stringify({ warnings: state.warnings }) }
     if (system.startsWith("You are a prompt-injection detector")) return { role: "pi", text: state.pi }
     if (system.startsWith("You name conversations")) return { role: "title", text: state.title }
-    if (lastText(body).includes("Your context is being compacted.")) return { role: "compaction", text: "Summary: the earlier conversation was about running a few test commands." }
+    if (lastText(body).includes("Your context is being compacted."))
+      return { role: "compaction", text: "Summary: the earlier conversation was about running a few test commands." }
     return { role: "agent", ...(queue.shift() ?? say("Done.")) }
   }
 
@@ -37,14 +41,29 @@ export async function startFakeModel() {
     let raw = ""
     for await (const chunk of req) raw += chunk
     const body = JSON.parse(raw)
-    const system = [body.system ?? ""].flat().map((block) => (typeof block === "string" ? block : block.text)).join("")
+    const system = [body.system ?? ""]
+      .flat()
+      .map((block) => (typeof block === "string" ? block : block.text))
+      .join("")
     const reply = answer(system, body)
     requests.push({ role: reply.role, system, body })
     let open = true
     res.on("close", () => (open = false))
     res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" })
     const id = `msg_${++calls}`
-    sse(res, { type: "message_start", message: { id, type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: reply.inputTokens ?? 100, output_tokens: 0 } } })
+    sse(res, {
+      type: "message_start",
+      message: {
+        id,
+        type: "message",
+        role: "assistant",
+        model: body.model,
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: reply.inputTokens ?? 100, output_tokens: 0 },
+      },
+    })
     await reply.until
     for (let waited = 0; open && waited < (reply.delayMs ?? 0); waited += 50) await sleep(50)
     if (!open) return
@@ -59,7 +78,11 @@ export async function startFakeModel() {
       sse(res, { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(tool.input) } })
       sse(res, { type: "content_block_stop", index: index++ })
     }
-    sse(res, { type: "message_delta", delta: { stop_reason: reply.tools?.length ? "tool_use" : "end_turn", stop_sequence: null }, usage: { output_tokens: 20 } })
+    sse(res, {
+      type: "message_delta",
+      delta: { stop_reason: reply.tools?.length ? "tool_use" : "end_turn", stop_sequence: null },
+      usage: { output_tokens: 20 },
+    })
     sse(res, { type: "message_stop" })
     res.end()
   })

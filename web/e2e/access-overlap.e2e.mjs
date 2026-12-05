@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("ss-overlap", async (t) => {
@@ -7,7 +7,16 @@ await run("ss-overlap", async (t) => {
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
   const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
   const signIn = async (name, domain) => {
-    const r = await t.api(A, "POST", "/api/credentials", { scope: "global", kind: "storage_state", name, description: "", confidentiality: "PRIVATE", acl: [{ kind: "user", id: me.id }], targetDomains: [domain], storageState: { cookies: [{ name: "sid", value: name, domain, path: "/" }], origins: [] } })
+    const r = await t.api(A, "POST", "/api/credentials", {
+      scope: "global",
+      kind: "storage_state",
+      name,
+      description: "",
+      confidentiality: "PRIVATE",
+      acl: [{ kind: "user", id: me.id }],
+      targetDomains: [domain],
+      storageState: { cookies: [{ name: "sid", value: name, domain, path: "/" }], origins: [] },
+    })
     assert(r.status === 200, `could not create ${name}: ${JSON.stringify(r)}`)
     await t.api(A, "PUT", `/api/workspaces/${wid}/resources/credential/${r.body.id}`)
     return r.body.id
@@ -28,19 +37,39 @@ await run("ss-overlap", async (t) => {
       ],
       approval: { kind: "plan_to_execution", payload: { callId: "p1", planMd: "## Plan\n1. Look.", credentialIds: [viewer, parent, other], mcpServerIds: [] } },
     })
-    seedSession(db, { id: "s_exec", workspaceId: wid, userId: me.id, mode: "execution", entry_mode: "direct_execution", events: [["execution", "user_msg", { text: "Deploy", userId: me.id, attachmentIds: [] }]] })
+    seedSession(db, {
+      id: "s_exec",
+      workspaceId: wid,
+      userId: me.id,
+      mode: "execution",
+      entry_mode: "direct_execution",
+      events: [["execution", "user_msg", { text: "Deploy", userId: me.id, attachmentIds: [] }]],
+    })
   })
-  const warnings = async (scope) => (await scope.getByText(/both sign in to/).allInnerTexts()).map((text) => text.replace(/^(\S+) and (\S+) /, (_, a, b) => `${[a, b].sort().join(" and ")} `)).join(" / ")
-  const tick = (scope, name) => scope.locator("label", { hasText: new RegExp(`^${name}`) }).getByRole("checkbox").click()
+  const warnings = async (scope) =>
+    (await scope.getByText(/both sign in to/).allInnerTexts())
+      .map((text) => text.replace(/^(\S+) and (\S+) /, (_, a, b) => `${[a, b].sort().join(" and ")} `))
+      .join(" / ")
+  const tick = (scope, name) =>
+    scope
+      .locator("label", { hasText: new RegExp(`^${name}`) })
+      .getByRole("checkbox")
+      .click()
   const surface = async (scope, where) => {
     await tick(scope, "viewer")
     await tick(scope, "other")
     assert((await warnings(scope)) === "", `${where}: unrelated sites should not be flagged, got: ${await warnings(scope)}`)
     await tick(scope, "parent")
-    assert((await warnings(scope)) === "parent and viewer both sign in to grafana.acme.dev", `${where}: a site and its parent should be flagged, got: ${await warnings(scope)}`)
+    assert(
+      (await warnings(scope)) === "parent and viewer both sign in to grafana.acme.dev",
+      `${where}: a site and its parent should be flagged, got: ${await warnings(scope)}`,
+    )
     await tick(scope, "parent")
     await tick(scope, "admin-login")
-    assert((await warnings(scope)) === "admin-login and viewer both sign in to grafana.acme.dev", `${where}: the same site should be flagged, got: ${await warnings(scope)}`)
+    assert(
+      (await warnings(scope)) === "admin-login and viewer both sign in to grafana.acme.dev",
+      `${where}: the same site should be flagged, got: ${await warnings(scope)}`,
+    )
     await tick(scope, "viewer")
     assert((await warnings(scope)) === "", `${where}: sign-ins that are not ticked should not be flagged, got: ${await warnings(scope)}`)
   }

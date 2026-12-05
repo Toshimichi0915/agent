@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { engineWorld, say, serve, use } from "./engine-helpers.ts"
 
 test("web_fetch with pattern on a non-text response reports the non-text notice instead of searching the placeholder", async () => {

@@ -1,15 +1,31 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("ss-popover", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
   const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
-  const id = (await t.api(A, "POST", "/api/credentials", { scope: "global", kind: "env", name: "deploy-token", description: "", confidentiality: "PRIVATE", acl: [{ kind: "user", id: me.id }], targetDomains: [], env: [{ key: "DEPLOY", value: "x", secret: true }] })).body.id
+  const id = (
+    await t.api(A, "POST", "/api/credentials", {
+      scope: "global",
+      kind: "env",
+      name: "deploy-token",
+      description: "",
+      confidentiality: "PRIVATE",
+      acl: [{ kind: "user", id: me.id }],
+      targetDomains: [],
+      env: [{ key: "DEPLOY", value: "x", secret: true }],
+    })
+  ).body.id
   await t.api(A, "PUT", `/api/workspaces/${wid}/resources/credential/${id}`)
   const named = (popup) =>
     popup.evaluate((el) => {
-      const text = (attr) => (el.getAttribute(attr) ?? "").split(" ").map((x) => document.getElementById(x)?.textContent ?? "").join(" ").trim()
+      const text = (attr) =>
+        (el.getAttribute(attr) ?? "")
+          .split(" ")
+          .map((x) => document.getElementById(x)?.textContent ?? "")
+          .join(" ")
+          .trim()
       return { name: el.getAttribute("aria-label") ?? text("aria-labelledby"), about: text("aria-describedby") }
     })
   const focused = () => A.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent?.trim())
@@ -38,7 +54,11 @@ await run("ss-popover", async (t) => {
     }
     const text = label.querySelector("span.text-muted-foreground")
     const back = paint([getComputedStyle(label.closest("[role=dialog]")).backgroundColor, getComputedStyle(label).backgroundColor])
-    const fore = paint([getComputedStyle(label.closest("[role=dialog]")).backgroundColor, getComputedStyle(label).backgroundColor, getComputedStyle(text).color])
+    const fore = paint([
+      getComputedStyle(label.closest("[role=dialog]")).backgroundColor,
+      getComputedStyle(label).backgroundColor,
+      getComputedStyle(text).color,
+    ])
     return (Math.max(back, fore) + 0.05) / (Math.min(back, fore) + 0.05)
   })
   console.log(`hovered checklist row description contrast: ${contrast.toFixed(2)}`)
@@ -56,7 +76,9 @@ await run("ss-popover", async (t) => {
   await composer.fill(Array.from({ length: 40 }, (_, i) => `line ${i}`).join("\n"))
   await A.getByRole("link", { name: "Schedules" }).click()
   await A.waitForURL(/schedules/)
-  await A.getByRole("link", { name: /New session/ }).first().click()
+  await A.getByRole("link", { name: /New session/ })
+    .first()
+    .click()
   await A.getByRole("heading", { name: "What should hortus work on?" }).waitFor()
   const scrolled = await composer.evaluate((el) => ({ end: el.selectionStart === el.value.length, bottom: el.scrollHeight - el.scrollTop - el.clientHeight }))
   assert(scrolled.end && scrolled.bottom < 4, `a long restored draft should show its end, got ${JSON.stringify(scrolled)}`)

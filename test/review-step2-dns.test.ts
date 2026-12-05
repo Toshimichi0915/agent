@@ -1,11 +1,14 @@
 import dnsPacket from "dns-packet"
 import { expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import { guestDnsExchange, type DnsTransport } from "../src/daemon/net/dns.ts"
 import { buildPolicy } from "../src/daemon/net/firewall.ts"
 
 test("only standard QUERY messages are forwarded; a guest DNS UPDATE never reaches the internal zone resolver", async () => {
-  const network = configSchema.parse({ network: { internal_dns_zones: [{ zone: "internal.corp", resolver: "10.0.0.53" }], egress_allow_cidrs: [{ cidr: "10.20.0.0/16" }] } }).network
+  const network = configSchema.parse({
+    network: { internal_dns_zones: [{ zone: "internal.corp", resolver: "10.0.0.53" }], egress_allow_cidrs: [{ cidr: "10.20.0.0/16" }] },
+  }).network
   const policy = buildPolicy(network, new Set(), { allow: "global" })
   const forwarded: Buffer[] = []
   const transport: DnsTransport = async (_server, query) => {

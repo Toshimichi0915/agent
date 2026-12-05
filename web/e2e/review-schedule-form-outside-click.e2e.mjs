@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("r17-outclk", async (t) => {
   const A = await t.page()
@@ -6,7 +6,8 @@ await run("r17-outclk", async (t) => {
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
   const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
   await A.goto(`${t.BASE}/w/${wid}/schedules`)
-  const prompt = "Every Monday, read the incident channel export in reports/incidents/, group last week's incidents by service, and write a summary with links to reports/weekly.md. Keep it under one page."
+  const prompt =
+    "Every Monday, read the incident channel export in reports/incidents/, group last week's incidents by service, and write a summary with links to reports/weekly.md. Keep it under one page."
   await A.getByRole("button", { name: "New schedule" }).click()
   const dialog = A.getByRole("dialog")
   await dialog.getByLabel("Name").fill("Weekly incident summary")

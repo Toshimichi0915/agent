@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run(
   "r17-unst",
@@ -15,14 +16,22 @@ await run(
         { name: "Bash", input: { command: "touch /workspace/published.txt" } },
       ],
     })
-    const started = await t.api(A, "POST", `/api/workspaces/${wid}/sessions`, { text: "Build and publish", attachmentIds: [], entryMode: "direct_execution", credentialIds: [], mcpServerIds: [] })
+    const started = await t.api(A, "POST", `/api/workspaces/${wid}/sessions`, {
+      text: "Build and publish",
+      attachmentIds: [],
+      entryMode: "direct_execution",
+      credentialIds: [],
+      mcpServerIds: [],
+    })
     assert(started.status === 200, `could not start a session: ${JSON.stringify(started)}`)
     await A.goto(`${t.BASE}/w/${wid}/s/${started.body.id}`)
     const conversation = A.locator("#conversation")
     await conversation.getByRole("img", { name: "In progress" }).first().waitFor({ timeout: 120000 })
     await A.waitForTimeout(1500)
     const second = conversation.getByRole("button", { name: /published\.txt/ })
-    const queued = await second.getAttribute("aria-label").catch(() => null) ?? (await second.evaluate((el) => el.textContent + (el.querySelector("[aria-label]")?.getAttribute("aria-label") ?? "")))
+    const queued =
+      (await second.getAttribute("aria-label").catch(() => null)) ??
+      (await second.evaluate((el) => el.textContent + (el.querySelector("[aria-label]")?.getAttribute("aria-label") ?? "")))
     await A.getByRole("button", { name: /Stop the agent/ }).click()
     await A.locator("#main").getByText("Waiting for you", { exact: true }).first().waitFor()
     await second.waitFor()

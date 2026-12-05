@@ -1,18 +1,30 @@
+import { cn } from "cn"
 import { ChevronDownIcon, KeyRoundIcon, MapIcon, ZapIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+
 import { ACCESS_NOTE, ResourceChecklist } from "@/components/sessions"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { usableConnectors, usableCredentials } from "@/lib/perms"
 import { useDb } from "@/lib/store"
 import type { CreateSessionBody, ID, Workspace } from "@/lib/types"
-import { cn } from "cn"
 
 export type Entry = NonNullable<CreateSessionBody["entryMode"]>
 
 const ENTRY = {
   plan: { label: "Plan first", icon: MapIcon, about: "The agent only reads and researches. Nothing changes until you approve its plan. Best for most tasks." },
-  direct_execution: { label: "Start working", icon: ZapIcon, about: "The agent changes files and uses the internet right away, without a plan. It can't read your team's data sources." },
+  direct_execution: {
+    label: "Start working",
+    icon: ZapIcon,
+    about: "The agent changes files and uses the internet right away, without a plan. It can't read your team's data sources.",
+  },
 } as const
 
 export function EntrySelect({ value, onChange, disabled }: { value: Entry; onChange: (v: Entry) => void; disabled?: boolean }) {
@@ -20,7 +32,12 @@ export function EntrySelect({ value, onChange, disabled }: { value: Entry; onCha
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" disabled={disabled} className="rounded-full px-2.5 text-muted-foreground hover:text-foreground" aria-label={`How to start: ${current.label}`}>
+        <Button
+          variant="ghost"
+          disabled={disabled}
+          className="rounded-full px-2.5 text-muted-foreground hover:text-foreground"
+          aria-label={`How to start: ${current.label}`}
+        >
           <current.icon /> {current.label} <ChevronDownIcon className="opacity-60" />
         </Button>
       </DropdownMenuTrigger>
@@ -45,24 +62,52 @@ export function EntrySelect({ value, onChange, disabled }: { value: Entry; onCha
   )
 }
 
-export function ResourcePicker({ workspace, credentialIds, mcpServerIds, onChange, disabled }: { workspace: Workspace; credentialIds: ID[]; mcpServerIds: ID[]; onChange: (c: ID[], m: ID[]) => void; disabled?: boolean }) {
+export function ResourcePicker({
+  workspace,
+  credentialIds,
+  mcpServerIds,
+  onChange,
+  disabled,
+}: {
+  workspace: Workspace
+  credentialIds: ID[]
+  mcpServerIds: ID[]
+  onChange: (c: ID[], m: ID[]) => void
+  disabled?: boolean
+}) {
   const db = useDb()
   const count = credentialIds.length + mcpServerIds.length
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" disabled={disabled} className={cn("rounded-full px-2.5 text-muted-foreground hover:text-foreground", count > 0 && "text-foreground")} aria-label={`Credentials and connectors: ${count} selected`}>
+        <Button
+          variant="ghost"
+          disabled={disabled}
+          className={cn("rounded-full px-2.5 text-muted-foreground hover:text-foreground", count > 0 && "text-foreground")}
+          aria-label={`Credentials and connectors: ${count} selected`}
+        >
           <KeyRoundIcon /> {count === 0 ? "None selected" : `${count} selected`} <ChevronDownIcon className="opacity-60" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" aria-labelledby="access-picker-title" aria-describedby="access-picker-about" className="max-h-[60svh] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto">
+      <PopoverContent
+        align="start"
+        aria-labelledby="access-picker-title"
+        aria-describedby="access-picker-about"
+        className="max-h-[60svh] w-[min(24rem,calc(100vw-2rem))] overflow-y-auto"
+      >
         <p id="access-picker-title" className="mb-0.5 text-sm font-medium">
           Give this session access to
         </p>
         <p id="access-picker-about" className="mb-3 text-xs text-muted-foreground">
           {ACCESS_NOTE}
         </p>
-        <ResourceChecklist credentials={usableCredentials(db, workspace)} connectors={usableConnectors(db, workspace)} credentialIds={credentialIds} mcpServerIds={mcpServerIds} onChange={onChange} />
+        <ResourceChecklist
+          credentials={usableCredentials(db, workspace)}
+          connectors={usableConnectors(db, workspace)}
+          credentialIds={credentialIds}
+          mcpServerIds={mcpServerIds}
+          onChange={onChange}
+        />
       </PopoverContent>
     </Popover>
   )

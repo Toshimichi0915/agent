@@ -1,5 +1,5 @@
-import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
 import { plan } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run, USER_PW } from "./lib.mjs"
 
 await run(
   "r23-takeover",

@@ -1,15 +1,16 @@
 #!/usr/bin/env node
-import { Command } from "commander"
 import { readFileSync } from "node:fs"
 import { request } from "node:http"
 import { createInterface } from "node:readline/promises"
 import { Writable } from "node:stream"
 import { text } from "node:stream/consumers"
+import { Command } from "commander"
+
 import { loadConfig } from "../daemon/config.ts"
 import { expandHome, resolvePaths } from "../daemon/paths.ts"
 import { buildImage } from "../daemon/vm/image.ts"
-import { webErrorText } from "../shared/wording.ts"
 import { WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf } from "../shared/search.ts"
+import { webErrorText } from "../shared/wording.ts"
 
 function call<T>(path: string, payload: unknown): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -120,7 +121,15 @@ program
     const keyless = !!service && WEB_SERVICES[service].key === "none"
     const blank = !service ? "" : WEB_SERVICES[service].key === "required" ? " (Enter keeps a stored key)" : " (Enter keeps a stored key, or goes without one)"
     const apiKey = keyless || !opts.key ? "" : (process.env.HORTUS_PROVIDER_KEY ?? (await ask(`API key for ${name}${blank}: `, true)))
-    await call("/provider", { name, api: opts.api, apiKey, baseUrl: opts.baseUrl, readPages: opts.readPages, ...(opts.key ? {} : { clearKey: true }), ...(opts.set.length ? { options } : {}) })
+    await call("/provider", {
+      name,
+      api: opts.api,
+      apiKey,
+      baseUrl: opts.baseUrl,
+      readPages: opts.readPages,
+      ...(opts.key ? {} : { clearKey: true }),
+      ...(opts.set.length ? { options } : {}),
+    })
     console.log(`Saved "${name}".`)
   })
 
@@ -142,9 +151,23 @@ program
     } catch (error) {
       throw new Error(`${file} could not be read as JSON: ${(error as Error).message}`, { cause: error })
     }
-    const targetDomains = opts.domains.split(",").map((domain) => domain.trim()).filter(Boolean)
-    await call("/cred/import-storage-state", { username: opts.user, name: opts.name, credentialId: opts.credential, description: opts.description, targetDomains, storageState })
-    console.log(opts.credential ? "Replaced the stored sign-in." : `Saved "${opts.name}" as a personal browser sign-in of ${opts.user}. Enable it in a workspace to use it.`)
+    const targetDomains = opts.domains
+      .split(",")
+      .map((domain) => domain.trim())
+      .filter(Boolean)
+    await call("/cred/import-storage-state", {
+      username: opts.user,
+      name: opts.name,
+      credentialId: opts.credential,
+      description: opts.description,
+      targetDomains,
+      storageState,
+    })
+    console.log(
+      opts.credential
+        ? "Replaced the stored sign-in."
+        : `Saved "${opts.name}" as a personal browser sign-in of ${opts.user}. Enable it in a workspace to use it.`,
+    )
   })
 
 program
@@ -174,7 +197,10 @@ web
   .command("status")
   .description("list workspaces that host web apps and the state of their web sandboxes")
   .action(async () => {
-    const { baseDomain, workspaces } = await call<{ baseDomain: string | null; workspaces: { id: string; name: string; sites: number; enabled: number; status: string; error: string | null }[] }>("/web/status", {})
+    const { baseDomain, workspaces } = await call<{
+      baseDomain: string | null
+      workspaces: { id: string; name: string; sites: number; enabled: number; status: string; error: string | null }[]
+    }>("/web/status", {})
     console.log(baseDomain ? `Web hosting is on for *.${baseDomain}.` : "Web hosting is off (web.base_domain is not set).")
     for (const w of workspaces) console.log(`${w.id}  ${w.name}  ${w.enabled}/${w.sites} apps on  ${w.status}${w.error ? `  ${webErrorText(w.error)}` : ""}`)
   })

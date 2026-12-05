@@ -1,10 +1,11 @@
-import { convert } from "html-to-text"
 import { randomBytes } from "node:crypto"
 import { Worker } from "node:worker_threads"
+import { convert } from "html-to-text"
+
 import { PAGE_BYTES, trimUtf8End } from "../../shared/exec.ts"
 import type { Mode } from "../../shared/model.ts"
-import type { Ctx } from "../context.ts"
 import { optionValues, WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf, type WebServiceId } from "../../shared/search.ts"
+import type { Ctx } from "../context.ts"
 import { dispatcherFor, egressFor, type EgressTarget } from "../core/egress.ts"
 import { deterministicPi, inert } from "../core/pi.ts"
 import { getSession } from "../core/sessions.ts"
@@ -17,9 +18,9 @@ import { resolveHost } from "../net/dns.ts"
 import { permits } from "../net/firewall.ts"
 import { readCapped, safeFetch } from "../net/http.ts"
 import type { CachedWebPage } from "../runtime.ts"
+import { connectMcp } from "./mcp.ts"
 import { scrubberOf } from "./scrub.ts"
 import { DEFAULT_CONTEXT_TOKENS } from "./transcript.ts"
-import { connectMcp } from "./mcp.ts"
 import { ADAPTERS, ServiceFailed, type SearchAnswer, type ServiceRequest, type ServiceSettings, type ServiceTools } from "./web-services.ts"
 
 const MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024
@@ -89,8 +90,18 @@ async function htmlToText(html: string, pageUrl: string, signal?: AbortSignal): 
 
 const deadline = (signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
 
-export async function webFetch(ctx: Ctx, egress: EgressTarget, url: string, signal: AbortSignal): Promise<{ text: string; finalUrl: string; nonText?: boolean; formatType?: string }> {
-  const response = await safeFetch(url, { dispatcher: dispatcherFor(ctx, egress), signal: deadline(signal), redirects: { max: 5 }, headers: { accept: "text/html,text/plain;q=0.9,*/*;q=0.5" } })
+export async function webFetch(
+  ctx: Ctx,
+  egress: EgressTarget,
+  url: string,
+  signal: AbortSignal,
+): Promise<{ text: string; finalUrl: string; nonText?: boolean; formatType?: string }> {
+  const response = await safeFetch(url, {
+    dispatcher: dispatcherFor(ctx, egress),
+    signal: deadline(signal),
+    redirects: { max: 5 },
+    headers: { accept: "text/html,text/plain;q=0.9,*/*;q=0.5" },
+  })
   const type = (response.headers.get("content-type") ?? "").toLowerCase()
   const finalUrl = response.url || url
   const viaService = async (reason: string) => {
@@ -229,7 +240,9 @@ export async function extractFromPage(
   const maxBytes = Math.min(EXTRACT_MAX_INPUT_BYTES, Math.max(8 * 1024, Math.floor(modelWindow * 0.5 * 3)))
   const rawBytes = Buffer.from(scrubbed)
   const truncatedInput = rawBytes.length > maxBytes
-  const slice = truncatedInput ? `${trimUtf8End(rawBytes.subarray(0, maxBytes)).toString("utf8")}\n[Page truncated at ${Math.round(maxBytes / 1024)} KB.]` : scrubbed
+  const slice = truncatedInput
+    ? `${trimUtf8End(rawBytes.subarray(0, maxBytes)).toString("utf8")}\n[Page truncated at ${Math.round(maxBytes / 1024)} KB.]`
+    : scrubbed
   const sourceFlagged = deterministicPi(slice)
   const boundary = `=====${randomBytes(12).toString("hex")}=====`
   try {
@@ -248,7 +261,10 @@ export async function extractFromPage(
       ],
     })
     spend(ctx, liveSession, { tokensIn: reply.tokensIn, tokensOut: reply.tokensOut, usd: reply.usd })
-    const answer = reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("").trim()
+    const answer = reply.content
+      .flatMap((block) => (block.type === "text" ? [block.text] : []))
+      .join("")
+      .trim()
     if (reply.stopReason === "refusal" || !answer) return { text: null, reason: "the summary model returned no answer" }
     return { text: answer, truncatedInput, truncatedOutput: reply.stopReason === "max_tokens", sourceFlagged }
   } catch (error) {
@@ -314,7 +330,15 @@ async function callService(ctx: Ctx, service: StoredService, request: ServiceReq
   return body
 }
 
-async function callMcpTool(ctx: Ctx, service: StoredService, url: URL, headers: Record<string, string>, tool: string | string[], args: Json, signal: AbortSignal): Promise<string> {
+async function callMcpTool(
+  ctx: Ctx,
+  service: StoredService,
+  url: URL,
+  headers: Record<string, string>,
+  tool: string | string[],
+  args: Json,
+  signal: AbortSignal,
+): Promise<string> {
   const connection = connectMcp({ url: url.href, headers, dispatcher: dispatcherFor(ctx, { allow: "global" }), redirects: 0 })
   const timed = AbortSignal.any([signal, AbortSignal.timeout(MCP_TIMEOUT_MS)])
   try {
@@ -326,7 +350,8 @@ async function callMcpTool(ctx: Ctx, service: StoredService, url: URL, headers: 
       console.error(`hortusd: ${service.label} reported an error:`, hider(service.settings.key)(result.text.slice(0, 500)))
       throw new ServiceFailed("it reported an error")
     }
-    if (Object.entries(result.meta ?? {}).some(([name, value]) => /ratelimited$/i.test(name) && value === true)) throw new ServiceFailed("it reported a rate limit")
+    if (Object.entries(result.meta ?? {}).some(([name, value]) => /ratelimited$/i.test(name) && value === true))
+      throw new ServiceFailed("it reported a rate limit")
     return result.text
   } catch (error) {
     if (signal.aborted || error instanceof ServiceFailed) throw error
@@ -347,7 +372,9 @@ const toolsFor = (ctx: Ctx, service: StoredService, signal: AbortSignal): Servic
 const failureOf = (error: unknown) => (error instanceof ServiceFailed ? error.message : "its answer could not be read")
 
 const oneLine = (text: string, max: number) => {
-  const flat = convert(text.slice(0, max * 4), { wordwrap: false }).replace(/\s+/g, " ").trim()
+  const flat = convert(text.slice(0, max * 4), { wordwrap: false })
+    .replace(/\s+/g, " ")
+    .trim()
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
 }
 

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("v102-keyfocus", async (t) => {
   const A = await t.page()
@@ -17,6 +18,11 @@ await run("v102-keyfocus", async (t) => {
   await confirmDialog.waitFor({ state: "hidden" })
   await A.getByRole("button", { name: "Delete laptop" }).waitFor({ state: "detached" })
   await A.waitForTimeout(500)
-  const focused = await A.evaluate(() => (document.activeElement === document.body ? "the page body" : document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName))
-  assert(focused !== "the page body", `after deleting an SSH key with the keyboard, focus should move to the next key's delete button (as revoking an invite does), but it is on ${focused}`)
+  const focused = await A.evaluate(() =>
+    document.activeElement === document.body ? "the page body" : (document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName),
+  )
+  assert(
+    focused !== "the page body",
+    `after deleting an SSH key with the keyboard, focus should move to the next key's delete button (as revoking an invite does), but it is on ${focused}`,
+  )
 })

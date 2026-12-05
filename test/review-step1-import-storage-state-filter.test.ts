@@ -1,7 +1,8 @@
 import { expect, test } from "vitest"
+
 import { createCliApp } from "../src/daemon/cli-server.ts"
-import { openJson } from "../src/daemon/crypto.ts"
 import type { StorageState } from "../src/daemon/core/resources.ts"
+import { openJson } from "../src/daemon/crypto.ts"
 import { world } from "./helpers.ts"
 
 const STATE = {
@@ -13,7 +14,11 @@ const STATE = {
 }
 
 function post(ctx: ReturnType<typeof world>["ctx"], body: object) {
-  return createCliApp(ctx).request("/cred/import-storage-state", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  return createCliApp(ctx).request("/cred/import-storage-state", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
 }
 
 test("an imported sign-in keeps only the cookies and local storage of its --domains, like Login VM Preview & Save", async () => {

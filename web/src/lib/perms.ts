@@ -73,7 +73,9 @@ export function scopeOk(w: Workspace, scope: Scope): boolean {
 
 export function whyIneligible(db: Db, w: Workspace, res: { id: ID; scope?: Scope }): string | null {
   if (!w.ineligibleIds.includes(res.id)) return null
-  return !res.scope || scopeOk(w, res.scope) ? "not every workspace member is on its access list" : `it is ${scopeOwner(db, res.scope)}, so it can't be used on this workspace`
+  return !res.scope || scopeOk(w, res.scope)
+    ? "not every workspace member is on its access list"
+    : `it is ${scopeOwner(db, res.scope)}, so it can't be used on this workspace`
 }
 
 function scopeOwner(db: Db, scope: Scope): string {
@@ -109,7 +111,10 @@ export const usableConnectors = (db: Db, w: Workspace): McpServer[] => db.mcpSer
 export function unavailableAccess(db: Db, w: Workspace, credentialIds: ID[], mcpServerIds: ID[]): { id: ID; name: string }[] {
   const off = (ids: ID[], enabled: ID[]) => ids.filter((id) => !enabled.includes(id) || w.ineligibleIds.includes(id))
   const known = [...db.credentials, ...db.mcpServers]
-  return [...off(credentialIds, w.enabledCredentialIds), ...off(mcpServerIds, w.enabledMcpServerIds)].map((id) => ({ id, name: known.find((r) => r.id === id)?.name ?? "A credential or connector you can't see" }))
+  return [...off(credentialIds, w.enabledCredentialIds), ...off(mcpServerIds, w.enabledMcpServerIds)].map((id) => ({
+    id,
+    name: known.find((r) => r.id === id)?.name ?? "A credential or connector you can't see",
+  }))
 }
 
 export function workspaceAdminNames(db: Db, w: Workspace): string[] {

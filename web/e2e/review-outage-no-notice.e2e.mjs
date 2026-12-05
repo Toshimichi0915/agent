@@ -1,13 +1,17 @@
 import { createServer, request } from "node:http"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
 import { bash } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 function front(target) {
   const server = createServer(async (req, res) => {
     let raw = ""
     for await (const chunk of req) raw += chunk
     const body = JSON.parse(raw)
-    const system = [body.system ?? ""].flat().map((b) => (typeof b === "string" ? b : b.text)).join("")
+    const system = [body.system ?? ""]
+      .flat()
+      .map((b) => (typeof b === "string" ? b : b.text))
+      .join("")
     if (system.startsWith("You are the safety classifier")) {
       res.writeHead(529, { "Content-Type": "application/json", "x-should-retry": "false" })
       return res.end(JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }))
@@ -33,7 +37,13 @@ await run(
     const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
     assert((await t.api(A, "PATCH", `/api/workspaces/${wid}`, { alwaysEnableSafetyChecks: true })).status === 200, "could not turn on safety checks")
     t.model.push(bash("npm run build"))
-    const started = await t.api(A, "POST", `/api/workspaces/${wid}/sessions`, { text: "Build the project", attachmentIds: [], entryMode: "direct_execution", credentialIds: [], mcpServerIds: [] })
+    const started = await t.api(A, "POST", `/api/workspaces/${wid}/sessions`, {
+      text: "Build the project",
+      attachmentIds: [],
+      entryMode: "direct_execution",
+      credentialIds: [],
+      mcpServerIds: [],
+    })
     assert(started.status === 200, `could not start a session: ${JSON.stringify(started)}`)
     await A.goto(`${t.BASE}/inbox`)
     for (let i = 0; i < 180; i++) {

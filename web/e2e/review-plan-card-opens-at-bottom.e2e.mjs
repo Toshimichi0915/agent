@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 const PLAN = `## Summary\nClean up the build.\n\n## Actions\n${Array.from({ length: 12 }, (_, i) => `${i + 1}. Step ${i + 1}.`).join("\n")}\n`
@@ -19,7 +19,16 @@ await run("u2-plantop", async (t) => {
         ["plan", "user_msg", { text: "Clean up", userId: me.id, attachmentIds: [] }],
         ["plan", "tool_call", { callId: "p1", name: "submit_plan", args: {} }],
       ],
-      approval: { kind: "plan_to_execution", payload: { callId: "p1", planMd: PLAN, credentialIds: [], mcpServerIds: [], review: { warnings: [{ issue: "The plan deletes files the request did not mention.", quote: "Step 3." }], taintedOrigin: false } } },
+      approval: {
+        kind: "plan_to_execution",
+        payload: {
+          callId: "p1",
+          planMd: PLAN,
+          credentialIds: [],
+          mcpServerIds: [],
+          review: { warnings: [{ issue: "The plan deletes files the request did not mention.", quote: "Step 3." }], taintedOrigin: false },
+        },
+      },
     }),
   )
   await A.goto(`${t.BASE}/w/${wid}/s/s_plan`)
@@ -30,5 +39,8 @@ await run("u2-plantop", async (t) => {
     const view = el.closest("[aria-label='Conversation']").getBoundingClientRect()
     return box.top >= view.top && box.bottom <= view.bottom
   })
-  assert(visible, "a waiting plan opens scrolled to its bottom: the Approve button is in view but the card's heading and the automatic review's warning are scrolled out of sight above it")
+  assert(
+    visible,
+    "a waiting plan opens scrolled to its bottom: the Approve button is in view but the card's heading and the automatic review's warning are scrolled out of sight above it",
+  )
 })

@@ -1,16 +1,19 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
-import { appendEvent, getSession } from "../src/daemon/core/sessions.ts"
-import { closeInactiveSessions, recoverSessions, RESTART_NOTICE } from "../src/daemon/engine/recovery.ts"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { credentialEnv } from "../src/daemon/core/resources.ts"
+import { appendEvent, getSession } from "../src/daemon/core/sessions.ts"
 import type { CredentialRow } from "../src/daemon/db/rows.ts"
+import { closeInactiveSessions, recoverSessions, RESTART_NOTICE } from "../src/daemon/engine/recovery.ts"
 import { hideSecretsOf } from "../src/daemon/engine/scrub.ts"
 import { addSession, envCredential, notificationsOf, world } from "./helpers.ts"
 
 const eventsOf = (ctx: Ctx, sessionId: string) =>
-  ctx.db.all<{ kind: string; payload: string }>("SELECT kind, payload FROM session_events WHERE session_id = ? ORDER BY seq", sessionId).map((e) => ({ kind: e.kind, ...(JSON.parse(e.payload) as object) }))
+  ctx.db
+    .all<{ kind: string; payload: string }>("SELECT kind, payload FROM session_events WHERE session_id = ? ORDER BY seq", sessionId)
+    .map((e) => ({ kind: e.kind, ...(JSON.parse(e.payload) as object) }))
 
 test("after a restart, interrupted interactive sessions wait with their open tool calls closed and scheduled runs fail", () => {
   const { ctx, alice, teamWs } = world()
@@ -39,7 +42,9 @@ test("after a restart, interrupted interactive sessions wait with their open too
   ])
   expect(eventsOf(ctx, waiting)).toEqual([])
   expect(getSession(ctx, scheduled)).toMatchObject({ status: "failed", error: "daemon_restarted" })
-  expect(ctx.db.all("SELECT event_type, session_id FROM notifications WHERE user_id = ?", alice.id)).toEqual([{ event_type: "session_failed", session_id: scheduled }])
+  expect(ctx.db.all("SELECT event_type, session_id FROM notifications WHERE user_id = ?", alice.id)).toEqual([
+    { event_type: "session_failed", session_id: scheduled },
+  ])
   expect(ctx.db.all("SELECT id, active_session_id FROM schedules ORDER BY id")).toEqual([
     { id: "sch_a", active_session_id: null },
     { id: "sch_b", active_session_id: approval },

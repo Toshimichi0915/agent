@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run(
   "u4-relogin",
@@ -17,8 +17,14 @@ await run(
     const warned = await dialog.getByText("You already have a sign-in browser open").isVisible()
     await dialog.getByRole("button", { name: "Open sign-in browser" }).click()
     const outcome = await Promise.race([
-      dialog.getByText(/closes by itself in/).waitFor({ timeout: 60000 }).then(() => "opened"),
-      dialog.getByRole("alert").waitFor({ timeout: 60000 }).then(async () => (await dialog.getByRole("alert").innerText()).replace(/\s+/g, " ")),
+      dialog
+        .getByText(/closes by itself in/)
+        .waitFor({ timeout: 60000 })
+        .then(() => "opened"),
+      dialog
+        .getByRole("alert")
+        .waitFor({ timeout: 60000 })
+        .then(async () => (await dialog.getByRole("alert").innerText()).replace(/\s+/g, " ")),
     ])
     assert(
       outcome === "opened",

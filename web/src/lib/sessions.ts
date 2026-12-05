@@ -1,9 +1,10 @@
 import * as React from "react"
+
+import { errorText, toolSummary } from "@shared/wording"
 import { api, type Failure } from "./api"
-import { useStore } from "./store"
 import { plural, resetTime, truncate } from "./format"
 import { isSysAdmin, isWorkspaceAdmin } from "./perms"
-import { errorText, toolSummary } from "@shared/wording"
+import { useStore } from "./store"
 import type { Approval, ApprovalKind, ID, Session, SessionAccess, SessionDetail, SessionStatus, Snapshot, Workspace } from "./types"
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
@@ -34,7 +35,8 @@ export function approvalSummary(a: Approval, db: Pick<Snapshot, "credentials" | 
   if (a.kind === "add_credential") return db.credentials.find((c) => c.id === p.credentialId)?.name ?? ""
   if (a.kind === "add_mcp_server") return db.mcpServers.find((m) => m.id === p.mcpServerId)?.name ?? ""
   const asked = (p.credentialIds?.length ?? 0) + (p.mcpServerIds?.length ?? 0)
-  if (a.kind === "plan_to_execution") return asked ? `${plural(asked, "credential or connector", "credentials or connectors")} requested` : "No access requested"
+  if (a.kind === "plan_to_execution")
+    return asked ? `${plural(asked, "credential or connector", "credentials or connectors")} requested` : "No access requested"
   if (a.kind === "schedule_register") return p.schedule?.name ?? ""
   if (a.kind === "web_site_register") return p.site?.name ?? ""
   if (a.kind === "classifier_override") return truncate(triedText(p.toolName ?? "", p.args), 120)
@@ -49,9 +51,14 @@ export function startBlocked(db: Snapshot, w?: Workspace): Block | null {
   const sys = isSysAdmin(db.me)
   const server = sys ? "/settings/admin/spending" : null
   if (w?.configInvalid) return { kind: "setup", text: "This workspace needs setup before the agent can work in it." }
-  if (db.serverBlock === "paused") return { kind: "paused", text: "hortus is paused by a System Admin.", fix: server ? { to: server, label: "Resume in Admin settings" } : undefined }
+  if (db.serverBlock === "paused")
+    return { kind: "paused", text: "hortus is paused by a System Admin.", fix: server ? { to: server, label: "Resume in Admin settings" } : undefined }
   if (db.serverBlock === "global_daily_usd")
-    return { kind: "server_limit", text: `Today's spending limit for this server has been reached. It resets at ${resetTime()}, or a System Admin can raise it.`, fix: server ? { to: server, label: "Raise the limit in Admin settings" } : undefined }
+    return {
+      kind: "server_limit",
+      text: `Today's spending limit for this server has been reached. It resets at ${resetTime()}, or a System Admin can raise it.`,
+      fix: server ? { to: server, label: "Raise the limit in Admin settings" } : undefined,
+    }
   if (!w || w.spentTodayUsd < w.dailyUsd) return null
   const capped = w.dailyUsd >= w.maxDailyUsd
   return {
@@ -98,7 +105,8 @@ export function capHit(s: Session): "budget" | "turns" | null {
   return s.usageUsd >= s.budgetUsd ? "budget" : s.turns >= s.maxTurns ? "turns" : null
 }
 
-export const queueText = (s: Session) => (s.queueReason ? "Queued: every sandbox is busy. This starts by itself as soon as another session finishes." : "Starting…")
+export const queueText = (s: Session) =>
+  s.queueReason ? "Queued: every sandbox is busy. This starts by itself as soon as another session finishes." : "Starting…"
 
 export type Detail = Omit<SessionDetail, "hasMore"> & { loaded: boolean }
 type Loader = { id: ID; detail: Detail | null; busy: boolean; again: boolean }
@@ -114,7 +122,7 @@ export function useSessionDetail(id: ID | undefined): { detail: Detail | undefin
     if (own.busy) return void (own.again = true)
     own.busy = true
     void (async () => {
-      for (let more = true; more && loader.current === own; ) {
+      for (let more = true; more && loader.current === own;) {
         const r = await api<SessionDetail>("GET", `/api/sessions/${id}?after=${own.detail?.events.at(-1)?.seq ?? 0}`)
         if (loader.current !== own) return
         if (r.ok) {

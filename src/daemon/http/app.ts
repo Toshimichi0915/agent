@@ -1,34 +1,36 @@
+import { closeSync, createReadStream, existsSync, fstatSync } from "node:fs"
+import { extname, join } from "node:path"
+import { Readable } from "node:stream"
 import { getConnInfo } from "@hono/node-server/conninfo"
 import { serveStatic } from "@hono/node-server/serve-static"
 import { zValidator } from "@hono/zod-validator"
 import { Hono, type Context } from "hono"
+import { bodyLimit } from "hono/body-limit"
 import { deleteCookie, getCookie, setCookie } from "hono/cookie"
 import { HTTPException } from "hono/http-exception"
 import { streamSSE } from "hono/streaming"
 import ipaddr from "ipaddr.js"
-import { bodyLimit } from "hono/body-limit"
-import { closeSync, createReadStream, existsSync, fstatSync } from "node:fs"
-import { extname, join } from "node:path"
-import { Readable } from "node:stream"
 import type { z } from "zod"
+
 import * as schema from "../../shared/api.ts"
 import type { ApiErrorBody, DiskUsage, Platform, ResourceKind } from "../../shared/model.ts"
+import { validReturnTo } from "../../shared/web.ts"
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
 import * as auth from "../core/auth.ts"
 import * as channels from "../core/channels.ts"
-import * as dofs from "../core/dofs.ts"
-import * as integrations from "../core/integrations.ts"
-import * as loginVms from "../core/loginvm.ts"
-import { syncNow } from "../core/sync.ts"
-import * as triggers from "../core/triggers.ts"
 import { workspaceUsage } from "../core/disk.ts"
+import * as dofs from "../core/dofs.ts"
 import * as egress from "../core/egress.ts"
 import * as files from "../core/files.ts"
 import * as groups from "../core/groups.ts"
 import { gitInspect } from "../core/inspect.ts"
+import * as integrations from "../core/integrations.ts"
+import * as loginVms from "../core/loginvm.ts"
 import { markNotificationsRead } from "../core/notify.ts"
 import * as resources from "../core/resources.ts"
+import { syncNow } from "../core/sync.ts"
+import * as triggers from "../core/triggers.ts"
 import * as uploads from "../core/uploads.ts"
 import * as users from "../core/users.ts"
 import * as workspaces from "../core/workspaces.ts"
@@ -42,7 +44,6 @@ import * as llm from "../llm/index.ts"
 import type { Stream } from "../runtime.ts"
 import { addSshKey, removeSshKey } from "../ssh/keys.ts"
 import { resetShellHome, stopShellFromConsole } from "../ssh/shells.ts"
-import { validReturnTo } from "../../shared/web.ts"
 import { mintTicket, originOf, siteViewer } from "../web/auth.ts"
 import * as sites from "../web/sites.ts"
 import { buildSnapshot } from "./snapshot.ts"
@@ -57,8 +58,26 @@ export function contentSecurityPolicy(baseUrl: string): string {
 }
 
 function describeDevice(userAgent = ""): string {
-  const browser = /Edg\//.test(userAgent) ? "Edge" : /Firefox\//.test(userAgent) ? "Firefox" : /Chrome\//.test(userAgent) ? "Chrome" : /Safari\//.test(userAgent) ? "Safari" : ""
-  const os = /Android/.test(userAgent) ? "Android" : /iPhone|iPad/.test(userAgent) ? "iOS" : /Mac OS X/.test(userAgent) ? "macOS" : /Windows/.test(userAgent) ? "Windows" : /Linux/.test(userAgent) ? "Linux" : ""
+  const browser = /Edg\//.test(userAgent)
+    ? "Edge"
+    : /Firefox\//.test(userAgent)
+      ? "Firefox"
+      : /Chrome\//.test(userAgent)
+        ? "Chrome"
+        : /Safari\//.test(userAgent)
+          ? "Safari"
+          : ""
+  const os = /Android/.test(userAgent)
+    ? "Android"
+    : /iPhone|iPad/.test(userAgent)
+      ? "iOS"
+      : /Mac OS X/.test(userAgent)
+        ? "macOS"
+        : /Windows/.test(userAgent)
+          ? "Windows"
+          : /Linux/.test(userAgent)
+            ? "Linux"
+            : ""
   return browser && os ? `${browser} on ${os}` : browser || os || userAgent.slice(0, 64) || "Unknown device"
 }
 
@@ -98,7 +117,8 @@ const body = <T extends z.ZodType>(s: T) => {
     throw invalid(!issue ? "Invalid request." : issue.code === "custom" ? issue.message : `${issue.path.join(".") || "request"}: ${issue.message}`)
   })
   return ((c, next) => {
-    if (!/^application\/([\w.-]+\+)?json\b/i.test(c.req.header("content-type") ?? "")) throw new ApiError(415, "not_json", "Send the request body as JSON (Content-Type: application/json).")
+    if (!/^application\/([\w.-]+\+)?json\b/i.test(c.req.header("content-type") ?? ""))
+      throw new ApiError(415, "not_json", "Send the request body as JSON (Content-Type: application/json).")
     return validate(c, next)
   }) as typeof validate
 }
@@ -151,7 +171,10 @@ export function createApp(ctx: Ctx, webDist?: string) {
       return c.json<ApiErrorBody>({ error: { code: e.code, message: e.message, details: e.details } }, e.status as 400)
     }
     if (e instanceof HTTPException) {
-      return c.json<ApiErrorBody>({ error: { code: e.status === 400 ? "invalid" : "http_error", message: e.message || "The request could not be processed." } }, e.status)
+      return c.json<ApiErrorBody>(
+        { error: { code: e.status === 400 ? "invalid" : "http_error", message: e.message || "The request could not be processed." } },
+        e.status,
+      )
     }
     console.error(e)
     return c.json<ApiErrorBody>({ error: { code: "internal", message: "Something went wrong on the server." } }, 500)
@@ -202,7 +225,10 @@ export function createApp(ctx: Ctx, webDist?: string) {
     return c.json(result.body, result.status)
   }
   app.post("/api/hooks/slack", hookLimit, async (c) =>
-    hook(c, triggers.slackWebhook(ctx, await c.req.text(), { timestamp: c.req.header("x-slack-request-timestamp"), signature: c.req.header("x-slack-signature") })),
+    hook(
+      c,
+      triggers.slackWebhook(ctx, await c.req.text(), { timestamp: c.req.header("x-slack-request-timestamp"), signature: c.req.header("x-slack-signature") }),
+    ),
   )
   app.post("/api/hooks/github", hookLimit, async (c) =>
     hook(c, triggers.githubWebhook(ctx, await c.req.text(), { event: c.req.header("x-github-event"), signature: c.req.header("x-hub-signature-256") })),
@@ -214,11 +240,16 @@ export function createApp(ctx: Ctx, webDist?: string) {
       const host = c.req.header("host")
       const origin = c.req.header("origin")
       if (origin && origin !== base().origin && fetchSite === "same-origin") {
-        throw forbidden(`This Console was opened at ${origin}, but console.base_url is ${base().origin}. Open ${base().origin}, or change console.base_url in hortusd.json.`)
+        throw forbidden(
+          `This Console was opened at ${origin}, but console.base_url is ${base().origin}. Open ${base().origin}, or change console.base_url in hortusd.json.`,
+        )
       }
       const crossSite = origin !== base().origin || (fetchSite !== undefined && fetchSite !== "same-origin") || c.req.header("x-hortus") !== "1"
       if (crossSite) throw forbidden("Cross-site request blocked.")
-      if (host !== base().host) throw forbidden(`This request's Host (${host ?? "none"}) doesn't match console.base_url (${base().host}). If hortus is behind a reverse proxy, make it pass the original Host header.`)
+      if (host !== base().host)
+        throw forbidden(
+          `This request's Host (${host ?? "none"}) doesn't match console.base_url (${base().host}). If hortus is behind a reverse proxy, make it pass the original Host header.`,
+        )
     }
     c.header("Cache-Control", "no-store")
     await next()
@@ -232,7 +263,9 @@ export function createApp(ctx: Ctx, webDist?: string) {
   }
   app.get("/api/auth/state", (c) => c.json({ initialized: !!ctx.db.get("SELECT 1 FROM users"), authenticated: !!currentSession(c) }))
   app.post("/api/auth/login", body(schema.loginBody), async (c) => startSession(c, await auth.login(ctx, { ...c.req.valid("json"), ...clientMeta(c) })))
-  app.post("/api/auth/enroll/passkey-options", body(schema.enrollOptionsBody), async (c) => c.json(await auth.enrollPasskeyOptions(ctx, { ...c.req.valid("json"), ...clientMeta(c) })))
+  app.post("/api/auth/enroll/passkey-options", body(schema.enrollOptionsBody), async (c) =>
+    c.json(await auth.enrollPasskeyOptions(ctx, { ...c.req.valid("json"), ...clientMeta(c) })),
+  )
   app.post("/api/auth/enroll", body(schema.enrollBody), async (c) => startSession(c, await auth.enroll(ctx, { ...c.req.valid("json"), ...clientMeta(c) })))
   app.post("/api/auth/passkey/options", async (c) => c.json(await auth.passkeyLoginOptions(ctx, clientMeta(c))))
   app.post("/api/auth/passkey/login", body(schema.passkeyLoginBody), async (c) =>
@@ -249,7 +282,8 @@ export function createApp(ctx: Ctx, webDist?: string) {
     const returnTo = validReturnTo(c.req.query("return_to"), originOf(ctx, site))
     const session = currentSession(c)
     if (!session) return c.redirect(`/login?${new URLSearchParams({ next: `/auth/web?${new URLSearchParams({ site: site.id, return_to: returnTo })}` })}`, 302)
-    if (!siteViewer(ctx, session.sessionHash, site)) return c.text("You can't open this app, because you are not a member of its workspace. Ask a Workspace Admin to add you.", 403)
+    if (!siteViewer(ctx, session.sessionHash, site))
+      return c.text("You can't open this app, because you are not a member of its workspace. Ask a Workspace Admin to add you.", 403)
     const ticket = mintTicket(ctx, { sessionHash: session.sessionHash, userId: session.user.id, siteId: site.id, returnTo })
     return c.redirect(`${originOf(ctx, site)}/__hortus_auth/callback?${new URLSearchParams({ ticket, return_to: returnTo })}`, 302)
   })
@@ -309,7 +343,11 @@ export function createApp(ctx: Ctx, webDist?: string) {
     await auth.addPasskey(ctx, c.var.user, { ...c.req.valid("json"), sessionHash: c.var.sessionHash })
     return c.json({ ok: true })
   })
-  app.patch("/api/me/passkeys/:id", body(schema.renamePasskeyBody), (c) => (auth.renamePasskey(ctx, c.var.user, c.req.param("id"), c.req.valid("json").device), c.json({ ok: true })))
+  app.patch(
+    "/api/me/passkeys/:id",
+    body(schema.renamePasskeyBody),
+    (c) => (auth.renamePasskey(ctx, c.var.user, c.req.param("id"), c.req.valid("json").device), c.json({ ok: true })),
+  )
   app.delete("/api/me/passkeys/:id", (c) => (auth.removePasskey(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/me/ssh-keys", body(schema.sshKeyBody), (c) => c.json({ id: addSshKey(ctx, c.var.user, c.var.sessionHash, c.req.valid("json")) }))
   app.delete("/api/ssh-keys/:id", (c) => (removeSshKey(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
@@ -322,7 +360,11 @@ export function createApp(ctx: Ctx, webDist?: string) {
     ctx.runtime.closeStreams((s) => s.userId === c.var.user.id && s.sessionHash !== c.var.sessionHash)
     return c.json({ ok: true })
   })
-  app.post("/api/notifications/read", body(schema.notificationsReadBody), (c) => (markNotificationsRead(ctx, c.var.user, c.req.valid("json")), c.json({ ok: true })))
+  app.post(
+    "/api/notifications/read",
+    body(schema.notificationsReadBody),
+    (c) => (markNotificationsRead(ctx, c.var.user, c.req.valid("json")), c.json({ ok: true })),
+  )
 
   app.patch("/api/users/:id", body(schema.userPatchBody), (c) => {
     const patch = c.req.valid("json")
@@ -344,16 +386,27 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.delete("/api/invites/:id", (c) => (users.revokeInvite(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
 
   app.post("/api/groups", body(schema.groupBody), (c) => c.json({ id: groups.createGroup(ctx, c.var.user, c.req.valid("json").name) }))
-  app.patch("/api/groups/:id", body(schema.groupBody), (c) => (groups.renameGroup(ctx, c.var.user, c.req.param("id"), c.req.valid("json").name), c.json({ ok: true })))
+  app.patch(
+    "/api/groups/:id",
+    body(schema.groupBody),
+    (c) => (groups.renameGroup(ctx, c.var.user, c.req.param("id"), c.req.valid("json").name), c.json({ ok: true })),
+  )
   app.delete("/api/groups/:id", (c) => (groups.deleteGroup(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.put("/api/groups/:id/members/:userId", body(schema.groupMemberBody), (c) => {
     groups.setGroupMember(ctx, c.var.user, c.req.param("id"), c.req.param("userId"), c.req.valid("json").isAdmin)
     return c.json({ ok: true })
   })
-  app.delete("/api/groups/:id/members/:userId", (c) => (groups.removeGroupMember(ctx, c.var.user, c.req.param("id"), c.req.param("userId")), c.json({ ok: true })))
+  app.delete(
+    "/api/groups/:id/members/:userId",
+    (c) => (groups.removeGroupMember(ctx, c.var.user, c.req.param("id"), c.req.param("userId")), c.json({ ok: true })),
+  )
 
   app.post("/api/workspaces", body(schema.workspaceBody), (c) => c.json({ id: workspaces.createWorkspace(ctx, c.var.user, c.req.valid("json")) }))
-  app.patch("/api/workspaces/:id", body(schema.workspacePatchBody), (c) => (workspaces.updateWorkspace(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.patch(
+    "/api/workspaces/:id",
+    body(schema.workspacePatchBody),
+    (c) => (workspaces.updateWorkspace(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+  )
   app.delete("/api/workspaces/:id", async (c) => (await workspaces.deleteWorkspace(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
 
   const subPath = (c: C, prefix: string) => {
@@ -375,7 +428,10 @@ export function createApp(ctx: Ctx, webDist?: string) {
     if (opened.kind === "dir") throw invalid("Folders can't be downloaded. Pick a file.")
     return sendFile(c, opened.fd, { type: "application/octet-stream", attachment: opened.name })
   })
-  app.delete("/api/workspaces/:id/files/*", async (c) => (await files.deleteWorkspacePath(ctx, c.var.user, c.req.param("id"), subPath(c, "files")), c.json({ ok: true })))
+  app.delete(
+    "/api/workspaces/:id/files/*",
+    async (c) => (await files.deleteWorkspacePath(ctx, c.var.user, c.req.param("id"), subPath(c, "files")), c.json({ ok: true })),
+  )
   app.post("/api/workspaces/:id/cache/clear", async (c) => (await files.clearCache(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.get("/api/workspaces/:id/usage", async (c) => {
     const w = accessibleWorkspace(ctx, c.var.user, c.req.param("id"))
@@ -384,8 +440,14 @@ export function createApp(ctx: Ctx, webDist?: string) {
     const homes = Object.entries(shellHomes).filter(([userId]) => admin || userId === c.var.user.id)
     return c.json<DiskUsage>({ ...usage, shellHomes: homes.map(([userId, bytes]) => ({ userId, bytes })), quotaBytes: w.quota_mb * 1024 * 1024 })
   })
-  app.post("/api/workspaces/:id/web-sites", body(schema.webSiteBody), async (c) => c.json({ id: await sites.createSite(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }))
-  app.put("/api/web-sites/:id", body(schema.webSiteBody), async (c) => (await sites.updateSite(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.post("/api/workspaces/:id/web-sites", body(schema.webSiteBody), async (c) =>
+    c.json({ id: await sites.createSite(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }),
+  )
+  app.put(
+    "/api/web-sites/:id",
+    body(schema.webSiteBody),
+    async (c) => (await sites.updateSite(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+  )
   app.post("/api/web-sites/:id/enabled", body(schema.webSiteEnabledBody), async (c) => {
     await sites.setSiteEnabled(ctx, c.var.user, c.req.param("id"), c.req.valid("json").enabled)
     return c.json({ ok: true })
@@ -396,7 +458,10 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.post("/api/workspaces/:id/web-sandbox/start", async (c) => (await sites.startWebSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/workspaces/:id/web-sandbox/stop", async (c) => (await sites.stopWebSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/workspaces/:id/web-sandbox/reboot", async (c) => (await sites.rebootWebSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
-  app.delete("/api/workspaces/:id/shells/:userId", (c) => (stopShellFromConsole(ctx, c.var.user, c.req.param("id"), c.req.param("userId")), c.json({ ok: true })))
+  app.delete(
+    "/api/workspaces/:id/shells/:userId",
+    (c) => (stopShellFromConsole(ctx, c.var.user, c.req.param("id"), c.req.param("userId")), c.json({ ok: true })),
+  )
   app.post("/api/workspaces/:id/shell/home/reset", body(schema.resetShellHomeBody), async (c) => {
     await resetShellHome(ctx, c.var.user, c.req.param("id"), { userId: c.req.valid("json").userId, disconnect: c.req.query("disconnect") === "true" })
     return c.json({ ok: true })
@@ -417,7 +482,7 @@ export function createApp(ctx: Ctx, webDist?: string) {
     async (c) => {
       accessibleWorkspace(ctx, c.var.user, c.req.param("id"))
       const file = (await c.req.parseBody()).file
-      if (!(file instanceof File)) throw invalid("Attach a file in the \"file\" field.")
+      if (!(file instanceof File)) throw invalid('Attach a file in the "file" field.')
       const data = Buffer.from(await file.arrayBuffer())
       return c.json({ id: await uploads.createUpload(ctx, c.var.user, c.req.param("id"), { filename: file.name, mimeType: file.type, data }) })
     },
@@ -431,10 +496,20 @@ export function createApp(ctx: Ctx, webDist?: string) {
     return c.json({ ok: true })
   })
 
-  app.post("/api/workspaces/:id/sessions", body(schema.createSessionBody), async (c) => c.json({ id: await sessions.startSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }))
+  app.post("/api/workspaces/:id/sessions", body(schema.createSessionBody), async (c) =>
+    c.json({ id: await sessions.startSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }),
+  )
   app.get("/api/sessions/:id", (c) => c.json(sessionDetail(ctx, c.var.user, c.req.param("id"), Number(c.req.query("after") ?? 0))))
-  app.patch("/api/sessions/:id", body(schema.sessionPatchBody), (c) => (sessions.renameSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json").title), c.json({ ok: true })))
-  app.post("/api/sessions/:id/messages", body(schema.messageBody), async (c) => (await sessions.postMessage(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.patch(
+    "/api/sessions/:id",
+    body(schema.sessionPatchBody),
+    (c) => (sessions.renameSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json").title), c.json({ ok: true })),
+  )
+  app.post(
+    "/api/sessions/:id/messages",
+    body(schema.messageBody),
+    async (c) => (await sessions.postMessage(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+  )
   app.post("/api/sessions/:id/interrupt", (c) => (sessions.interruptSession(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/sessions/:id/close", (c) => (sessions.closeSession(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/sessions/:id/abort", (c) => (sessions.abortByUser(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
@@ -452,11 +527,24 @@ export function createApp(ctx: Ctx, webDist?: string) {
     return c.json({ ok: true })
   })
   app.post("/api/sessions/:id/rollback", (c) => (sessions.rollbackByUser(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
-  app.post("/api/sessions/:id/extend", body(schema.extendSessionBody), (c) => (sessions.extendSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.post(
+    "/api/sessions/:id/extend",
+    body(schema.extendSessionBody),
+    (c) => (sessions.extendSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+  )
   app.post("/api/sessions/:id/follow-up", (c) => c.json({ id: sessions.followUp(ctx, c.var.user, c.req.param("id")) }))
-  app.post("/api/workspaces/:id/schedules", body(schema.scheduleBody), (c) => c.json({ id: schedules.createSchedule(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }))
-  app.put("/api/workspaces/:id/schedules/:sid", body(schema.scheduleUpdateBody), (c) => (schedules.updateSchedule(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.valid("json")), c.json({ ok: true })))
-  app.delete("/api/workspaces/:id/schedules/:sid", (c) => (schedules.deleteSchedule(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.query("abort_active") === "true"), c.json({ ok: true })))
+  app.post("/api/workspaces/:id/schedules", body(schema.scheduleBody), (c) =>
+    c.json({ id: schedules.createSchedule(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }),
+  )
+  app.put(
+    "/api/workspaces/:id/schedules/:sid",
+    body(schema.scheduleUpdateBody),
+    (c) => (schedules.updateSchedule(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.valid("json")), c.json({ ok: true })),
+  )
+  app.delete(
+    "/api/workspaces/:id/schedules/:sid",
+    (c) => (schedules.deleteSchedule(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.query("abort_active") === "true"), c.json({ ok: true })),
+  )
   app.get("/api/sessions/:id/blobs/:blobId", (c) => {
     const blob = sessions.openBlob(ctx, c.var.user, c.req.param("id"), c.req.param("blobId"))
     return sendFile(c, blob.fd, { type: blob.type })
@@ -467,7 +555,11 @@ export function createApp(ctx: Ctx, webDist?: string) {
   })
 
   app.put("/api/admin/network", body(schema.networkBody), (c) => (egress.updateNetwork(ctx, c.var.user, c.req.valid("json")), c.json({ ok: true })))
-  app.put("/api/admin/limits", body(schema.adminLimitsBody), (c) => (egress.updateGlobalDailyUsd(ctx, c.var.user, c.req.valid("json").globalDailyUsd), c.json({ ok: true })))
+  app.put(
+    "/api/admin/limits",
+    body(schema.adminLimitsBody),
+    (c) => (egress.updateGlobalDailyUsd(ctx, c.var.user, c.req.valid("json").globalDailyUsd), c.json({ ok: true })),
+  )
   app.put("/api/admin/paused", body(schema.pausedBody), (c) => (egress.setPaused(ctx, c.var.user, c.req.valid("json").paused), c.json({ ok: true })))
   app.post("/api/admin/providers", body(schema.createProviderBody), (c) => {
     const { name, ...rest } = c.req.valid("json")
@@ -496,7 +588,11 @@ export function createApp(ctx: Ctx, webDist?: string) {
   })
 
   app.post("/api/integrations", body(schema.createIntegrationBody), (c) => c.json({ id: integrations.createIntegration(ctx, c.var.user, c.req.valid("json")) }))
-  app.put("/api/integrations/:id", body(schema.integrationBody), (c) => (integrations.updateIntegration(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.put(
+    "/api/integrations/:id",
+    body(schema.integrationBody),
+    (c) => (integrations.updateIntegration(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+  )
   app.delete("/api/integrations/:id", (c) => (integrations.deleteIntegration(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/dofs", body(schema.createDofBody), (c) => c.json(dofs.createDof(ctx, c.var.user, c.req.valid("json"))))
   app.put("/api/dofs/:id", body(schema.dofBody), (c) => (dofs.updateDof(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
@@ -504,10 +600,20 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.post("/api/dofs/:id/token", (c) => c.json({ token: dofs.rotateDofToken(ctx, c.var.user, c.req.param("id")) }))
   app.post("/api/dofs/:id/sync", async (c) => (await syncNow(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/trigger-channels", body(schema.triggerChannelBody), (c) => c.json({ id: triggers.createTrigger(ctx, c.var.user, c.req.valid("json")) }))
-  app.put("/api/trigger-channels/:id", body(schema.triggerChannelBody), (c) => (triggers.updateTrigger(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.put(
+    "/api/trigger-channels/:id",
+    body(schema.triggerChannelBody),
+    (c) => (triggers.updateTrigger(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+  )
   app.delete("/api/trigger-channels/:id", (c) => (triggers.deleteTrigger(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
-  app.post("/api/notification-channels", body(schema.createNotificationChannelBody), (c) => c.json({ id: channels.createChannel(ctx, c.var.user, c.req.valid("json")) }))
-  app.put("/api/notification-channels/:id", body(schema.notificationChannelBody), (c) => (channels.updateChannel(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.post("/api/notification-channels", body(schema.createNotificationChannelBody), (c) =>
+    c.json({ id: channels.createChannel(ctx, c.var.user, c.req.valid("json")) }),
+  )
+  app.put(
+    "/api/notification-channels/:id",
+    body(schema.notificationChannelBody),
+    (c) => (channels.updateChannel(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+  )
   app.delete("/api/notification-channels/:id", (c) => (channels.deleteChannel(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/notification-channels/:id/test", async (c) => (await channels.testChannel(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
 
@@ -527,11 +633,21 @@ export function createApp(ctx: Ctx, webDist?: string) {
 
   const minimal = <T extends { storageState?: resources.StorageState; targetDomains: string[] }>(input: T): T =>
     input.storageState ? { ...input, storageState: resources.minimalState(input.storageState, input.targetDomains) } : input
-  app.post("/api/credentials", body(schema.createCredentialBody), (c) => c.json({ id: resources.createCredential(ctx, c.var.user, minimal(c.req.valid("json"))) }))
-  app.put("/api/credentials/:id", body(schema.credentialBody), (c) => (resources.updateCredential(ctx, c.var.user, c.req.param("id"), minimal(c.req.valid("json"))), c.json({ ok: true })))
+  app.post("/api/credentials", body(schema.createCredentialBody), (c) =>
+    c.json({ id: resources.createCredential(ctx, c.var.user, minimal(c.req.valid("json"))) }),
+  )
+  app.put(
+    "/api/credentials/:id",
+    body(schema.credentialBody),
+    (c) => (resources.updateCredential(ctx, c.var.user, c.req.param("id"), minimal(c.req.valid("json"))), c.json({ ok: true })),
+  )
   app.delete("/api/credentials/:id", (c) => (resources.deleteScoped(ctx, c.var.user, "credential", c.req.param("id")), c.json({ ok: true })))
   app.post("/api/mcp-servers", body(schema.createMcpServerBody), (c) => c.json({ id: resources.createMcpServer(ctx, c.var.user, c.req.valid("json")) }))
-  app.put("/api/mcp-servers/:id", body(schema.mcpServerBody), (c) => (resources.updateMcpServer(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
+  app.put(
+    "/api/mcp-servers/:id",
+    body(schema.mcpServerBody),
+    (c) => (resources.updateMcpServer(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+  )
   app.delete("/api/mcp-servers/:id", (c) => (resources.deleteScoped(ctx, c.var.user, "mcp_server", c.req.param("id")), c.json({ ok: true })))
 
   app.post("/api/login-vms", body(schema.loginVmBody), async (c) => {
@@ -544,7 +660,9 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.post("/api/login-vms/:id/preview", body(schema.loginVmPreviewBody), async (c) =>
     c.json(await loginVms.previewLoginVm(ctx, c.var.user, c.req.param("id"), c.req.valid("json").targetDomains)),
   )
-  app.post("/api/login-vms/:id/save", body(schema.loginVmSaveBody), async (c) => c.json({ credentialId: await loginVms.saveLoginVm(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }))
+  app.post("/api/login-vms/:id/save", body(schema.loginVmSaveBody), async (c) =>
+    c.json({ credentialId: await loginVms.saveLoginVm(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }),
+  )
   app.delete("/api/login-vms/:id", (c) => (loginVms.closeLoginVm(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
 
   app.all("/api/*", () => {

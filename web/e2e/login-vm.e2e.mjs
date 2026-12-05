@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW, watchScreen } from "./lib.mjs"
+import { ADMIN_PW, assert, run, watchScreen } from "./lib.mjs"
 
 await run(
   "ss-login",
@@ -23,7 +23,10 @@ await run(
     const [vm] = await vms()
     assert(vm, "the sign-in browser is not listed")
     await dialog.getByText(/closes by itself in 1[34]:\d\d/).waitFor()
-    assert(await dialog.locator("canvas").evaluate((canvas) => canvas.width >= 640 && canvas.getBoundingClientRect().width > 300), "the browser screen has no size")
+    assert(
+      await dialog.locator("canvas").evaluate((canvas) => canvas.width >= 640 && canvas.getBoundingClientRect().width > 300),
+      "the browser screen has no size",
+    )
     assert(await dialog.getByRole("button", { name: "Save sign-in" }).isDisabled(), "saving should need a name")
     await dialog.getByText("Add at least one site above.").waitFor()
     await dialog.getByLabel("Site to keep").fill("example.com")
@@ -45,12 +48,18 @@ await run(
     const toggle = dialog.getByRole("button", { name: "Actual size" })
     await dialog.getByText("Click the screen or Tab to it to type in it. Press Shift+Esc to move the keyboard back out.").waitFor()
     assert((await dialog.getByRole("button", { name: "Show keyboard" }).count()) === 0, "a mouse and keyboard should not get the on-screen keyboard button")
-    assert((await size()).remote === 1280 && (await dialog.getByText("Drag the screen to move around the page.").count()) === 0, `a wide window should start fitted, got ${JSON.stringify(await size())}`)
+    assert(
+      (await size()).remote === 1280 && (await dialog.getByText("Drag the screen to move around the page.").count()) === 0,
+      `a wide window should start fitted, got ${JSON.stringify(await size())}`,
+    )
 
     await toggle.focus()
     await A.keyboard.press("Shift+Tab")
     assert(await canvas.evaluate((c) => c === document.activeElement), "Shift+Tab from the control after the screen should put the keyboard in the screen")
-    assert((await canvas.evaluate((c) => getComputedStyle(c.closest("[data-vnc-screen]").parentElement).boxShadow)) !== "none", "the screen should show a focus ring while it has the keyboard")
+    assert(
+      (await canvas.evaluate((c) => getComputedStyle(c.closest("[data-vnc-screen]").parentElement).boxShadow)) !== "none",
+      "the screen should show a focus ring while it has the keyboard",
+    )
     await changed()
     await A.keyboard.press("Control+l")
     await A.keyboard.type("typed with the keyboard only")
@@ -59,7 +68,9 @@ await run(
     await A.keyboard.press("Shift+Escape")
     assert(!(await inScreen()), "Shift+Escape should move the keyboard out of the screen")
     await A.keyboard.press("Tab")
-    const landed = await A.evaluate(() => `${document.activeElement.tagName} ${document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.slice(0, 30)}`)
+    const landed = await A.evaluate(
+      () => `${document.activeElement.tagName} ${document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.slice(0, 30)}`,
+    )
     assert(landed === "BUTTON Remove example.com", `after Shift+Escape, Tab should go to the first control after the screen, got ${landed}`)
 
     const typeAt = async (x, y, text) => {
@@ -125,7 +136,10 @@ await run(
     await dialog.getByText("Drag the screen to move around the page.").waitFor()
     await A.waitForFunction(() => document.querySelector("[data-vnc-screen] canvas").width < 1280)
     const phone = await size()
-    assert(Math.abs(phone.remote - phone.shown) <= 1 && (await canvas.evaluate((c) => c.getBoundingClientRect().height)) > 300, `a narrow window should start at actual size with a tall screen, got ${JSON.stringify(phone)}`)
+    assert(
+      Math.abs(phone.remote - phone.shown) <= 1 && (await canvas.evaluate((c) => c.getBoundingClientRect().height)) > 300,
+      `a narrow window should start at actual size with a tall screen, got ${JSON.stringify(phone)}`,
+    )
     assert(await A.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the dialog should not make the page scroll sideways")
     await dialog.getByRole("button", { name: "Cancel" }).click()
     await ask.getByRole("button", { name: "Discard" }).click()

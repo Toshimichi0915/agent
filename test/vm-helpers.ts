@@ -1,9 +1,10 @@
-import dnsPacket from "dns-packet"
 import { accessSync, constants, mkdirSync } from "node:fs"
 import { createServer, type RequestListener } from "node:http"
 import type { AddressInfo } from "node:net"
 import { join, resolve } from "node:path"
+import dnsPacket from "dns-packet"
 import { afterEach } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import type { DnsTransport } from "../src/daemon/net/dns.ts"
 import { imageProblem } from "../src/daemon/vm/image.ts"

@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 const LEAD_MS = 20_000
 const realNow = Date.now()

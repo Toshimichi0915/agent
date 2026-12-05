@@ -4,7 +4,10 @@ import { dirname } from "node:path"
 
 export function loadOrCreateMasterKey(path: string, create = true): Buffer {
   if (!existsSync(path)) {
-    if (!create) throw new Error(`${path} is missing, but this home already has a database whose secrets were encrypted with it. Restore the key file, or point HORTUS_HOME at a fresh directory.`)
+    if (!create)
+      throw new Error(
+        `${path} is missing, but this home already has a database whose secrets were encrypted with it. Restore the key file, or point HORTUS_HOME at a fresh directory.`,
+      )
     const temp = `${path}.${process.pid}.tmp`
     const fd = openSync(temp, "w", 0o600)
     writeSync(fd, randomBytes(32))

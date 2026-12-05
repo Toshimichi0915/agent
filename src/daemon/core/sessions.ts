@@ -1,5 +1,4 @@
-import type { Mode } from "../../shared/model.ts"
-import { MAX_SESSION_TITLE } from "../../shared/model.ts"
+import { MAX_SESSION_TITLE, type Mode } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso } from "../crypto.ts"
 import type { ApprovalRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
@@ -28,7 +27,14 @@ export function getSession(ctx: Ctx, id: string): SessionRow | undefined {
   return ctx.db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", id)
 }
 
-export type NewSession = { workspace: WorkspaceRow; actor: UserRow; entryMode: "plan" | "direct_execution"; title: string; trigger?: { channelId: string; threadRef: string }; status?: "queued" | "waiting" }
+export type NewSession = {
+  workspace: WorkspaceRow
+  actor: UserRow
+  entryMode: "plan" | "direct_execution"
+  title: string
+  trigger?: { channelId: string; threadRef: string }
+  status?: "queued" | "waiting"
+}
 
 export function createSession(ctx: Ctx, input: NewSession): SessionRow {
   return ctx.db.tx(() => {
@@ -62,7 +68,12 @@ export function createSession(ctx: Ctx, input: NewSession): SessionRow {
 
 export function queueTurn(ctx: Ctx, sessionId: string, actorId: string): void {
   ctx.db.tx(() => {
-    ctx.db.run("UPDATE sessions SET status = 'queued', current_actor_user_id = ?, updated = ? WHERE id = ? AND status = 'waiting'", actorId, nowIso(), sessionId)
+    ctx.db.run(
+      "UPDATE sessions SET status = 'queued', current_actor_user_id = ?, updated = ? WHERE id = ? AND status = 'waiting'",
+      actorId,
+      nowIso(),
+      sessionId,
+    )
     ctx.db.after(() => ctx.runtime.dispatch(sessionId))
   })
 }
@@ -107,7 +118,13 @@ export function closeUnanswered(ctx: Ctx, session: { id: string; mode: Mode }, o
     session.id,
   )
   for (const [index, call] of open.entries()) {
-    appendEvent(ctx, session, "tool_result", { callId: call.call_id, name: call.name, output: output === "interrupted" && (index > 0 || call.blocked) ? NOT_STARTED : output, isError: true, synthetic: true })
+    appendEvent(ctx, session, "tool_result", {
+      callId: call.call_id,
+      name: call.name,
+      output: output === "interrupted" && (index > 0 || call.blocked) ? NOT_STARTED : output,
+      isError: true,
+      synthetic: true,
+    })
   }
 }
 

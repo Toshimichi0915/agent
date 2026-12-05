@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
 import { assertSocketPath, claimHome } from "../src/daemon/cli-server.ts"
 import { resolvePaths } from "../src/daemon/paths.ts"
 

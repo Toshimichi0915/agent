@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, test } from "vitest"
+
 import { createTools } from "../src/exec/tools.ts"
 import { IMAGE, reviewContext, tempDir, vmsUsable } from "./review-step2-helpers.ts"
 
@@ -12,7 +13,10 @@ test("git_inspect never runs a program named by the repository's config, even wh
   const repo = join(workspace, "repo")
   mkdirSync(repo, { recursive: true })
   mkdirSync(uploads)
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { cwd: repo }).toString().trim()
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { cwd: repo })
+      .toString()
+      .trim()
   git("init", "-q")
   writeFileSync(join(repo, "a.txt"), "one\n")
   git("add", ".")
@@ -42,7 +46,12 @@ describe.skipIf(!vmsUsable())("Inspect VM (real microVM)", { timeout: 120_000 },
     ctx.config.workspaces.min_free_disk_mb = 0
     const share = tempDir("repo-")
     const git = (...args: string[]) =>
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd: share, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } }).toString().trim()
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], {
+        cwd: share,
+        env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+      })
+        .toString()
+        .trim()
     git("init", "-q")
     writeFileSync(join(share, "a.txt"), "one\n")
     git("add", "a.txt")

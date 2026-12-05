@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("rv-mobsearch", async (t) => {
   const A = await t.page("light", { width: 380, height: 800 })
@@ -12,5 +12,8 @@ await run("rv-mobsearch", async (t) => {
   await A.waitForURL((u) => u.pathname === "/settings/security")
   await A.waitForTimeout(600)
   const sheetOpen = await A.locator('[data-mobile="true"][data-sidebar="sidebar"]').isVisible()
-  assert(!sheetOpen, "on a narrow screen, choosing a result from Search (opened from the sidebar) navigates but leaves the sidebar drawer open over the new page; the sidebar's own links close it")
+  assert(
+    !sheetOpen,
+    "on a narrow screen, choosing a result from Search (opened from the sidebar) navigates but leaves the sidebar drawer open over the new page; the sidebar's own links close it",
+  )
 })

@@ -1,9 +1,10 @@
-import dnsPacket from "dns-packet"
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { join, resolve } from "node:path"
+import dnsPacket from "dns-packet"
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { egressFor } from "../src/daemon/core/egress.ts"
 import type { DnsTransport } from "../src/daemon/net/dns.ts"
@@ -67,7 +68,12 @@ describe.skipIf(!kvmUsable() || imageProblem(IMAGE) !== null)("real microVMs", {
     const request = dnsPacket.decode(query)
     const { name, type } = request.questions![0]!
     const records: Record<string, string> = { "site.test": "151.101.1.1", "internal.test": "10.1.2.3", "rebind.test": "127.0.0.1" }
-    const answers = type === "A" && records[name] ? [{ type: "A" as const, name, ttl: 60, data: records[name] }] : type === "AAAA" ? [{ type: "AAAA" as const, name, ttl: 60, data: "2606:4700::1" }] : []
+    const answers =
+      type === "A" && records[name]
+        ? [{ type: "A" as const, name, ttl: 60, data: records[name] }]
+        : type === "AAAA"
+          ? [{ type: "AAAA" as const, name, ttl: 60, data: "2606:4700::1" }]
+          : []
     return dnsPacket.encode({ type: "response", id: request.id, questions: request.questions, answers })
   }
 
@@ -76,9 +82,14 @@ describe.skipIf(!kvmUsable() || imageProblem(IMAGE) !== null)("real microVMs", {
     const { sh, vm } = await boot(ctx, { kind: "execution", share, egress: egressFor(ctx, { allow: "none" }) })
     expect(vm.kind).toBe("execution")
 
-    expect((await sh("id -u; id -un; cat /proc/1/comm; awk '/^Uid/ {print $2}' /proc/1/status; sudo -n true 2>&1 | head -c 0; echo done")).out.split("\n")).toEqual(["1000", "agent", "tini", "1000", "done"])
+    expect(
+      (await sh("id -u; id -un; cat /proc/1/comm; awk '/^Uid/ {print $2}' /proc/1/status; sudo -n true 2>&1 | head -c 0; echo done")).out.split("\n"),
+    ).toEqual(["1000", "agent", "tini", "1000", "done"])
     expect((await sh("cat /workspace/hello.txt && stat -c '%u:%g' /workspace/hello.txt")).out).toBe("hello from the host\n1000:1000")
-    expect((await sh("echo from-guest > /workspace/guest.txt && echo cached > /cache/npm/pkg && mkdir /workspace/sub && ln -s /etc/passwd /workspace/sub/link")).code).toBe(0)
+    expect(
+      (await sh("echo from-guest > /workspace/guest.txt && echo cached > /cache/npm/pkg && mkdir /workspace/sub && ln -s /etc/passwd /workspace/sub/link"))
+        .code,
+    ).toBe(0)
     expect(readFileSync(join(share, "workspace/guest.txt"), "utf8")).toBe("from-guest\n")
     expect(statSync(join(share, "workspace/guest.txt")).uid).toBe(process.getuid!())
     expect(readFileSync(join(share, "cache/npm/pkg"), "utf8")).toBe("cached\n")
@@ -92,7 +103,12 @@ describe.skipIf(!kvmUsable() || imageProblem(IMAGE) !== null)("real microVMs", {
     expect((await sh("stat -c '%a %U' /run/hortus-secrets && echo s > /run/hortus-secrets/x && cat /run/hortus-secrets/x")).out).toBe("700 agent\ns")
     expect((await sh("touch /etc/forbidden")).code).not.toBe(0)
     expect((await sh("echo scratch > /tmp/t && cat /tmp/t && node --version && git --version && rg --version | head -1")).code).toBe(0)
-    expect((await sh("echo $HOME; echo $NPM_CONFIG_CACHE; echo $CARGO_HOME; echo $GOMODCACHE")).out.split("\n")).toEqual(["/home/agent", "/cache/npm", "/cache/cargo", "/cache/gomod"])
+    expect((await sh("echo $HOME; echo $NPM_CONFIG_CACHE; echo $CARGO_HOME; echo $GOMODCACHE")).out.split("\n")).toEqual([
+      "/home/agent",
+      "/cache/npm",
+      "/cache/cargo",
+      "/cache/gomod",
+    ])
   })
 
   test("Execution VM network: public allowed, private/metadata/daemon blocked, DNS through the proxy only", async () => {
@@ -104,12 +120,22 @@ describe.skipIf(!kvmUsable() || imageProblem(IMAGE) !== null)("real microVMs", {
 
     expect((await curl("http://site.test/a")).out).toBe("host=site.test path=/a")
     expect((await curl("http://151.101.1.1/b")).out).toBe("host=151.101.1.1 path=/b")
-    for (const url of ["http://internal.test/", "http://rebind.test/", "http://10.1.2.3/", "http://169.254.169.254/latest/meta-data/", "http://151.101.9.9/", "http://10.0.2.2/", "http://[2606:4700::1]/"]) {
+    for (const url of [
+      "http://internal.test/",
+      "http://rebind.test/",
+      "http://10.1.2.3/",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://151.101.9.9/",
+      "http://10.0.2.2/",
+      "http://[2606:4700::1]/",
+    ]) {
       expect((await curl(url)).code, url).not.toBe(0)
     }
     expect((await sh("getent ahostsv4 site.test | head -1")).out).toContain("151.101.1.1")
     expect((await sh("getent ahostsv6 site.test | grep -c 2606 || true")).out).toBe("0")
-    expect((await sh("dig +short +time=2 +tries=1 @151.101.1.1 site.test 2>&1 || nslookup -timeout=2 site.test 151.101.1.1 2>&1 || echo blocked")).out).toMatch(/blocked|timed out|no servers|unreachable|refused/i)
+    expect((await sh("dig +short +time=2 +tries=1 @151.101.1.1 site.test 2>&1 || nslookup -timeout=2 site.test 151.101.1.1 2>&1 || echo blocked")).out).toMatch(
+      /blocked|timed out|no servers|unreachable|refused/i,
+    )
     expect((await sh("ip -o -4 addr show eth0 | awk '{print $4}'; cat /etc/resolv.conf")).out).toBe("10.0.2.15/24\nnameserver 10.0.2.3")
   })
 
@@ -132,7 +158,13 @@ describe.skipIf(!kvmUsable() || imageProblem(IMAGE) !== null)("real microVMs", {
     const { sh } = await boot(ctx, { kind: "plan", share })
     expect((await sh("id -u")).out).toBe("1000")
     expect((await sh("ls /sys/class/net")).out).toBe("lo")
-    expect((await sh("cat /workspace/hello.txt; echo changed > /workspace/hello.txt; echo new > /workspace/new.txt; echo c > /cache/npm/c; cat /workspace/hello.txt")).out).toBe("hello from the host\nchanged")
+    expect(
+      (
+        await sh(
+          "cat /workspace/hello.txt; echo changed > /workspace/hello.txt; echo new > /workspace/new.txt; echo c > /cache/npm/c; cat /workspace/hello.txt",
+        )
+      ).out,
+    ).toBe("hello from the host\nchanged")
     expect(readFileSync(join(share, "workspace/hello.txt"), "utf8")).toBe("hello from the host\n")
     expect(existsSync(join(share, "workspace/new.txt"))).toBe(false)
     expect(readdirSync(join(share, "cache/npm"))).toEqual([])
@@ -153,7 +185,7 @@ describe.skipIf(!kvmUsable() || imageProblem(IMAGE) !== null)("real microVMs", {
     await expect(vm.exec.call("read", { path: "/run/hortus-secrets/token" })).rejects.toThrow()
     await expect(vm.exec.call("read", { path: "/workspace/env-link" })).rejects.toThrow()
     await expect(vm.exec.call("read", { path: "/proc/self/environ" })).rejects.toThrow()
-    const found = await vm.exec.call("grep", { pattern: "topsecret|uploaded|hello", path: "/" , glob: "**/{token,*.txt,notes-link}", maxResults: 50 })
+    const found = await vm.exec.call("grep", { pattern: "topsecret|uploaded|hello", path: "/", glob: "**/{token,*.txt,notes-link}", maxResults: 50 })
     expect(found.matches.map((m) => m.path).sort()).toEqual(["/uploads/upl_1_notes.txt", "/workspace/hello.txt", "/workspace/notes-link"])
     expect(found.uploads).toEqual(["upl_1_notes.txt"])
 
@@ -249,7 +281,11 @@ test("VMs refuse to start without an image or when the host is low on disk", asy
   const ctx = testContext()
   ctx.config.vm.image_dir = join(ctx.paths.home, "no-image")
   expect(hostProblems(ctx).join(" ")).toContain("hortus image build")
-  await expect(ctx.bootVm({ kind: "plan", share: ctx.paths.home })).rejects.toMatchObject({ status: 503, code: "image_missing", message: expect.stringContaining("hortus image build") })
+  await expect(ctx.bootVm({ kind: "plan", share: ctx.paths.home })).rejects.toMatchObject({
+    status: 503,
+    code: "image_missing",
+    message: expect.stringContaining("hortus image build"),
+  })
   if (imageProblem(IMAGE) === null) {
     ctx.config.vm.image_dir = IMAGE
     ctx.config.workspaces.min_free_disk_mb = Number.MAX_SAFE_INTEGER

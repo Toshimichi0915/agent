@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW, launch } from "./lib.mjs"
+import { ADMIN_PW, assert, launch, run } from "./lib.mjs"
 
 await run(
   "r26ret",

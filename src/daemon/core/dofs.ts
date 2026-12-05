@@ -2,10 +2,11 @@ import { timingSafeEqual } from "node:crypto"
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
+
 import type { Confidentiality, Integrity, Principal } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
-import { fold, sameFold } from "../db/index.ts"
 import { newId, nowIso, randomToken, sha256hex } from "../crypto.ts"
+import { fold, sameFold } from "../db/index.ts"
 import type { UserRow } from "../db/rows.ts"
 import { ApiError, conflict, invalid, notFound, unauthorized } from "../errors.ts"
 import { now, removeTree } from "../fs-safe.ts"
@@ -29,12 +30,49 @@ export type DofRow = {
   created: string
   generation?: number
 }
-export type DocumentRow = { id: number; dof_id: string; doc_id: string; title: string; author: string; ts: string; integrity: Integrity; body: string; metadata: string; updated: string }
-export type AttachmentRow = { id: string; dof_id: string; doc_id: string; filename: string; mime_type: string; size_bytes: number; sha256: string; blob_path: string; created: string }
+export type DocumentRow = {
+  id: number
+  dof_id: string
+  doc_id: string
+  title: string
+  author: string
+  ts: string
+  integrity: Integrity
+  body: string
+  metadata: string
+  updated: string
+}
+export type AttachmentRow = {
+  id: string
+  dof_id: string
+  doc_id: string
+  filename: string
+  mime_type: string
+  size_bytes: number
+  sha256: string
+  blob_path: string
+  created: string
+}
 
-export type DofInput = { name: string; integrationId: string | null; confidentiality: Confidentiality; integrity: Integrity; sourceConfig: string; acl: Principal[] }
+export type DofInput = {
+  name: string
+  integrationId: string | null
+  confidentiality: Confidentiality
+  integrity: Integrity
+  sourceConfig: string
+  acl: Principal[]
+}
 export type AttachmentInput = { filename: string; mimeType: string; data: Buffer }
-export type DocumentInput = { docId: string; title?: string; author?: string; ts?: string; integrity?: Integrity; body: string; metadata?: Record<string, unknown>; attachments?: AttachmentInput[] }
+export type DocumentInput = {
+  docId: string
+  title?: string
+  author?: string
+  ts?: string
+  integrity?: Integrity
+  body: string
+  metadata?: Record<string, unknown>
+  attachments?: AttachmentInput[]
+}
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 export const MAX_BODY_BYTES = 4 * 1024 * 1024
@@ -45,7 +83,12 @@ const TRUNCATED = "\n\n[truncated: the rest of this document did not fit in 4 MB
 export function fitBody(body: string): string {
   const bytes = Buffer.from(body)
   if (bytes.length <= MAX_BODY_BYTES) return body
-  return bytes.subarray(0, MAX_BODY_BYTES - Buffer.byteLength(TRUNCATED)).toString().replace(/\uFFFD$/, "") + TRUNCATED
+  return (
+    bytes
+      .subarray(0, MAX_BODY_BYTES - Buffer.byteLength(TRUNCATED))
+      .toString()
+      .replace(/\uFFFD$/, "") + TRUNCATED
+  )
 }
 
 function instant(name: string, value: string): string {
@@ -56,10 +99,16 @@ function instant(name: string, value: string): string {
 
 const SOURCE_SCHEMAS = {
   slack: z.object({ channels: z.array(z.string().regex(/^[A-Z0-9]+$/, "Slack channel IDs look like C0123ABCD")).min(1, "List at least one channel ID") }),
-  discord: z.object({ guild_id: z.string().regex(/^\d*$/).optional(), channels: z.array(z.string().regex(/^\d+$/, "Discord channel IDs are numbers")).min(1, "List at least one channel ID") }),
+  discord: z.object({
+    guild_id: z.string().regex(/^\d*$/).optional(),
+    channels: z.array(z.string().regex(/^\d+$/, "Discord channel IDs are numbers")).min(1, "List at least one channel ID"),
+  }),
   github: z.object({
     repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "Use the form owner/repository"),
-    include: z.array(z.enum(["issues", "pulls"])).min(1).default(["issues", "pulls"]),
+    include: z
+      .array(z.enum(["issues", "pulls"]))
+      .min(1)
+      .default(["issues", "pulls"]),
   }),
   push: z.object({}),
 }
@@ -112,7 +161,8 @@ function validated(ctx: Ctx, kind: keyof typeof SOURCE_SCHEMAS, input: DofInput,
 
 function writeAcl(ctx: Ctx, id: string, acl: Principal[]): void {
   ctx.db.run("DELETE FROM resource_acls WHERE resource_kind = 'dof' AND resource_id = ?", id)
-  for (const p of acl) ctx.db.run("INSERT INTO resource_acls (resource_kind, resource_id, principal_kind, principal_id) VALUES ('dof', ?, ?, ?)", id, p.kind, p.id)
+  for (const p of acl)
+    ctx.db.run("INSERT INTO resource_acls (resource_kind, resource_id, principal_kind, principal_id) VALUES ('dof', ?, ?, ?)", id, p.kind, p.id)
 }
 
 function managed(ctx: Ctx, actor: UserRow, id: string): DofRow & { kind: keyof typeof SOURCE_SCHEMAS } {
@@ -151,7 +201,15 @@ export function updateDof(ctx: Ctx, actor: UserRow, id: string, input: DofInput)
     const dof = managed(ctx, actor, id)
     const { name, acl, integrationId, source } = validated(ctx, dof.kind, input, id)
     if (source !== dof.source_config || integrationId !== dof.integration_id) discardDocuments(ctx, id)
-    ctx.db.run("UPDATE dofs SET name = ?, integration_id = ?, confidentiality = ?, integrity = ?, source_config = ? WHERE id = ?", name, integrationId, input.confidentiality, input.integrity, source, id)
+    ctx.db.run(
+      "UPDATE dofs SET name = ?, integration_id = ?, confidentiality = ?, integrity = ?, source_config = ? WHERE id = ?",
+      name,
+      integrationId,
+      input.confidentiality,
+      input.integrity,
+      source,
+      id,
+    )
     if (input.integrity === "TAINTED" || dof.kind !== "push") ctx.db.run("UPDATE dof_documents SET integrity = ? WHERE dof_id = ?", input.integrity, id)
     writeAcl(ctx, id, acl)
     revalidate(ctx)
@@ -190,7 +248,8 @@ export function dofForToken(ctx: Ctx, id: string, authorization: string | undefi
 
 function dropUnusedBlobs(ctx: Ctx, dofId: string, hashes: string[]): void {
   for (const hash of new Set(hashes)) {
-    if (!ctx.db.get("SELECT 1 FROM dof_attachments WHERE dof_id = ? AND sha256 = ?", dofId, hash)) rmSync(join(ctx.paths.dofBlobs, dofId, hash), { force: true })
+    if (!ctx.db.get("SELECT 1 FROM dof_attachments WHERE dof_id = ? AND sha256 = ?", dofId, hash))
+      rmSync(join(ctx.paths.dofBlobs, dofId, hash), { force: true })
   }
 }
 
@@ -198,7 +257,8 @@ export function upsertDocument(ctx: Ctx, dof: DofRow, doc: DocumentInput): void 
   const docId = doc.docId.trim()
   if (!docId || docId.length > 512) throw invalid("doc_id is required (up to 512 characters).")
   const ts = doc.ts ? instant("ts", doc.ts) : undefined
-  if (Buffer.byteLength(doc.body) > MAX_BODY_BYTES) throw new ApiError(413, "document_too_large", "Document bodies can be up to 4 MB. Put larger content in an attachment.")
+  if (Buffer.byteLength(doc.body) > MAX_BODY_BYTES)
+    throw new ApiError(413, "document_too_large", "Document bodies can be up to 4 MB. Put larger content in an attachment.")
   for (const attachment of doc.attachments ?? []) {
     if (attachment.data.length > MAX_ATTACHMENT_BYTES) throw new ApiError(413, "attachment_too_large", `"${attachment.filename}" is larger than 20 MB.`)
   }
@@ -211,7 +271,8 @@ export function upsertDocument(ctx: Ctx, dof: DofRow, doc: DocumentInput): void 
     ctx.db.tx(() => {
       const current = getDof(ctx, dof.id)
       if (!current) throw notFound("Data source")
-      if (dof.generation !== undefined && current.generation !== dof.generation) throw conflict("The data source's settings changed while it was being updated. Try again.")
+      if (dof.generation !== undefined && current.generation !== dof.generation)
+        throw conflict("The data source's settings changed while it was being updated. Try again.")
       const now = nowIso()
       ctx.db.run(
         `INSERT INTO dof_documents (dof_id, doc_id, title, author, ts, integrity, body, metadata, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -229,7 +290,9 @@ export function upsertDocument(ctx: Ctx, dof: DofRow, doc: DocumentInput): void 
       )
       if (dof.kind === "push") ctx.db.run("UPDATE dofs SET last_sync = ? WHERE id = ?", now, dof.id)
       if (!doc.attachments) return
-      const previous = ctx.db.all<{ sha256: string }>("SELECT sha256 FROM dof_attachments WHERE dof_id = ? AND doc_id = ?", dof.id, docId).map((row) => row.sha256)
+      const previous = ctx.db
+        .all<{ sha256: string }>("SELECT sha256 FROM dof_attachments WHERE dof_id = ? AND doc_id = ?", dof.id, docId)
+        .map((row) => row.sha256)
       ctx.db.run("DELETE FROM dof_attachments WHERE dof_id = ? AND doc_id = ?", dof.id, docId)
       for (const attachment of attachments) {
         ctx.db.run(
@@ -248,7 +311,11 @@ export function upsertDocument(ctx: Ctx, dof: DofRow, doc: DocumentInput): void 
       ctx.db.after(() => dropUnusedBlobs(ctx, dof.id, previous))
     })
   } catch (error) {
-    dropUnusedBlobs(ctx, dof.id, attachments.map((attachment) => attachment.sha256))
+    dropUnusedBlobs(
+      ctx,
+      dof.id,
+      attachments.map((attachment) => attachment.sha256),
+    )
     throw error
   }
 }
@@ -299,7 +366,10 @@ export function searchDocuments(ctx: Ctx, dofIds: string[], query: SearchQuery):
   const limit = Math.min(Math.max(Math.trunc(query.limit ?? 20), 1), 100)
   const filters = [`d.dof_id IN (${dofIds.map(() => "?").join(", ")})`]
   const params: string[] = [...dofIds]
-  for (const [bound, value] of [[">=", query.since], ["<=", query.until]] as const) {
+  for (const [bound, value] of [
+    [">=", query.since],
+    ["<=", query.until],
+  ] as const) {
     if (!value) continue
     filters.push(`d.ts ${bound} ?`)
     params.push(instant(bound === ">=" ? "since" : "until", value))
@@ -313,20 +383,45 @@ export function searchDocuments(ctx: Ctx, dofIds: string[], query: SearchQuery):
       const like = (column: string) => `(${patterns.map(() => `${column} LIKE ? ESCAPE '\\'`).join(" OR ")})`
       const contains = (column: string) => (folded ? `(${like(column)} AND instr(fold(${column}), fold(?)) > 0)` : like(column))
       filters.push(`(${contains("d.title")} OR ${contains("d.author")} OR ${contains("d.body")})`)
-      params.push(...Array<string[]>(3).fill(folded ? [...patterns, token] : patterns).flat())
+      params.push(
+        ...Array<string[]>(3)
+          .fill(folded ? [...patterns, token] : patterns)
+          .flat(),
+      )
     }
-    ids = ctx.db.all<{ id: number }>(`SELECT d.id FROM dof_documents d WHERE ${filters.join(" AND ")} ORDER BY d.ts DESC, d.id DESC LIMIT ?`, ...params, limit).map((row) => row.id)
+    ids = ctx.db
+      .all<{ id: number }>(`SELECT d.id FROM dof_documents d WHERE ${filters.join(" AND ")} ORDER BY d.ts DESC, d.id DESC LIMIT ?`, ...params, limit)
+      .map((row) => row.id)
   } else {
     const match = tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ")
     ids = ctx.db
-      .all<{ id: number }>(`SELECT d.id FROM dof_search_fts f JOIN dof_documents d ON d.id = f.rowid WHERE dof_search_fts MATCH ? AND ${filters.join(" AND ")} ORDER BY f.rank, d.ts DESC LIMIT ?`, match, ...params, limit)
+      .all<{ id: number }>(
+        `SELECT d.id FROM dof_search_fts f JOIN dof_documents d ON d.id = f.rowid WHERE dof_search_fts MATCH ? AND ${filters.join(" AND ")} ORDER BY f.rank, d.ts DESC LIMIT ?`,
+        match,
+        ...params,
+        limit,
+      )
       .map((row) => row.id)
   }
-  const found = ctx.db.all<HitRow & { id: number }>(`SELECT d.id, ${HIT_COLUMNS} FROM dof_documents d WHERE d.id IN (${ids.map(() => "?").join(", ")})`, tokens[0]!, tokens[0]!, ...ids)
+  const found = ctx.db.all<HitRow & { id: number }>(
+    `SELECT d.id, ${HIT_COLUMNS} FROM dof_documents d WHERE d.id IN (${ids.map(() => "?").join(", ")})`,
+    tokens[0]!,
+    tokens[0]!,
+    ...ids,
+  )
   const rows = ids.flatMap((id) => found.find((row) => row.id === id) ?? [])
-  return rows.map((row) => ({ dofId: row.dof_id, docId: row.doc_id, title: row.title, author: row.author, ts: row.ts, integrity: row.integrity, snippet: snippet(row, tokens) }))
+  return rows.map((row) => ({
+    dofId: row.dof_id,
+    docId: row.doc_id,
+    title: row.title,
+    author: row.author,
+    ts: row.ts,
+    integrity: row.integrity,
+    snippet: snippet(row, tokens),
+  }))
 }
 
-export const getDocument = (ctx: Ctx, dofId: string, docId: string) => ctx.db.get<DocumentRow>("SELECT * FROM dof_documents WHERE dof_id = ? AND doc_id = ?", dofId, docId)
+export const getDocument = (ctx: Ctx, dofId: string, docId: string) =>
+  ctx.db.get<DocumentRow>("SELECT * FROM dof_documents WHERE dof_id = ? AND doc_id = ?", dofId, docId)
 export const attachmentsOf = (ctx: Ctx, dofId: string, docId: string) =>
   ctx.db.all<AttachmentRow>("SELECT * FROM dof_attachments WHERE dof_id = ? AND doc_id = ? ORDER BY filename, id", dofId, docId)

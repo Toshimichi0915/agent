@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW, launch } from "./lib.mjs"
+import { ADMIN_PW, assert, launch, run } from "./lib.mjs"
 
 await run(
   "r27rck",
@@ -35,7 +35,10 @@ await run(
         const socket = new WebSocket(`ws://${location.host}/api/login-vms/${id}/vnc`, ["hortus.vnc", ticket])
         await new Promise((done) => (socket.onopen = socket.onerror = done))
       }, vm.id)
-      await dialog.getByText(/Reconnecting/).waitFor({ timeout: 10000 }).catch(() => {})
+      await dialog
+        .getByText(/Reconnecting/)
+        .waitFor({ timeout: 10000 })
+        .catch(() => {})
       await connected()
       assert((await active()) === "Type into the sign-in browser", `the typing field should still have focus after the reconnect, got ${await active()}`)
       await canvas.tap({ position: { x: 150, y: 300 } })

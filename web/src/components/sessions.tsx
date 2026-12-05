@@ -1,22 +1,49 @@
+import { cn } from "cn"
+import {
+  BanIcon,
+  CalendarClockIcon,
+  CircleCheckIcon,
+  CircleDashedIcon,
+  CircleXIcon,
+  ClockIcon,
+  GlobeLockIcon,
+  HandIcon,
+  KeyRoundIcon,
+  PlugIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+} from "lucide-react"
 import * as React from "react"
 import { Link, useLocation, useNavigate } from "react-router"
-import { BanIcon, CalendarClockIcon, CircleCheckIcon, CircleDashedIcon, CircleXIcon, ClockIcon, GlobeLockIcon, HandIcon, KeyRoundIcon, PlugIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react"
+
+import { MAX_SESSION_TITLE } from "@shared/model"
+import { DialogForm, FieldBlock } from "@/components/editors"
+import { Callout, KindBadge, Pill, toastResult, type Tone } from "@/components/shared"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { DialogForm, FieldBlock } from "@/components/editors"
-import { Callout, KindBadge, Pill, toastResult, type Tone } from "@/components/shared"
 import { abortSession, followUpSession, renameSession } from "@/lib/actions"
 import { errorText, statusLabel, type Block } from "@/lib/sessions"
 import { confirm } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { Credential, ID, McpServer, Mode, SafetyReason, Session, SessionStatus } from "@/lib/types"
-import { MAX_SESSION_TITLE } from "@shared/model"
-import { cn } from "cn"
 
-export const ACCESS_NOTE = "Nothing is selected by default. When a session has access to something, its risky actions get an automatic safety check before they run."
+export const ACCESS_NOTE =
+  "Nothing is selected by default. When a session has access to something, its risky actions get an automatic safety check before they run."
 
-export function BlockedNotice({ block, title, id, className, children }: { block: Block | null; title: string; id?: string; className?: string; children?: React.ReactNode }) {
+export function BlockedNotice({
+  block,
+  title,
+  id,
+  className,
+  children,
+}: {
+  block: Block | null
+  title: string
+  id?: string
+  className?: string
+  children?: React.ReactNode
+}) {
   const { pathname } = useLocation()
   if (!block) return null
   return (
@@ -60,7 +87,8 @@ const SAFETY_REASONS: Record<SafetyReason, string> = {
   earlier_access: "earlier Execution work in this session had credentials, connectors or internal network access",
 }
 
-export const safetyReasonList = (reasons: SafetyReason[]) => new Intl.ListFormat("en", { type: "conjunction" }).format(reasons.map((reason) => SAFETY_REASONS[reason]))
+export const safetyReasonList = (reasons: SafetyReason[]) =>
+  new Intl.ListFormat("en", { type: "conjunction" }).format(reasons.map((reason) => SAFETY_REASONS[reason]))
 
 const WEB_RESTRICTED =
   "This session was started by an untrusted chat message. Until a person replies here, the agent can't search the web and can only open pages whose address appeared in public content: a public chat message, a public data source or a page it already opened."
@@ -89,7 +117,12 @@ export function SafetyBadge({ session }: { session: Session }) {
   }
   if (session.safety === "off") return null
   return (
-    <Pill tone="emerald" icon={<ShieldCheckIcon />} focusable title={`A second AI model checks ${session.mode === "plan" ? "web searches and visits to new addresses" : "risky actions"} before they run, because ${safetyReasonList(session.safetyReasons)}.`}>
+    <Pill
+      tone="emerald"
+      icon={<ShieldCheckIcon />}
+      focusable
+      title={`A second AI model checks ${session.mode === "plan" ? "web searches and visits to new addresses" : "risky actions"} before they run, because ${safetyReasonList(session.safetyReasons)}.`}
+    >
       Safety checks on
     </Pill>
   )
@@ -97,7 +130,11 @@ export function SafetyBadge({ session }: { session: Session }) {
 
 export function ScheduledBadge({ plain }: { plain?: boolean }) {
   return (
-    <Pill icon={<CalendarClockIcon />} focusable={!plain} title={plain ? undefined : "A scheduled run works on its own. You can watch or stop it, but not reply to it."}>
+    <Pill
+      icon={<CalendarClockIcon />}
+      focusable={!plain}
+      title={plain ? undefined : "A scheduled run works on its own. You can watch or stop it, but not reply to it."}
+    >
       Scheduled
     </Pill>
   )
@@ -123,7 +160,12 @@ const STATUS_TONE: Partial<Record<SessionStatus, Tone>> = { running: "emerald", 
 
 export function StatusBadge({ session: s, plain }: { session: Pick<Session, "status" | "error" | "isScheduled">; plain?: boolean }) {
   return (
-    <Pill tone={STATUS_TONE[s.status]} icon={<StatusIcon status={s.status} className="text-current" />} focusable={!!s.error} title={s.error && !plain ? `${statusLabel(s)} because ${errorText(s.error)}.` : undefined}>
+    <Pill
+      tone={STATUS_TONE[s.status]}
+      icon={<StatusIcon status={s.status} className="text-current" />}
+      focusable={!!s.error}
+      title={s.error && !plain ? `${statusLabel(s)} because ${errorText(s.error)}.` : undefined}
+    >
       {statusLabel(s)}
     </Pill>
   )
@@ -182,7 +224,9 @@ function domainOverlaps(credentials: Credential[]): { names: string[]; domains: 
   const signIns = credentials.filter((c) => c.kind === "storage_state")
   return signIns.flatMap((a, i) =>
     signIns.slice(i + 1).flatMap((b) => {
-      const shared = a.targetDomains.flatMap((x) => b.targetDomains.filter((y) => x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`)).map((y) => (x.length > y.length ? x : y)))
+      const shared = a.targetDomains.flatMap((x) =>
+        b.targetDomains.filter((y) => x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`)).map((y) => (x.length > y.length ? x : y)),
+      )
       return shared.length ? [{ names: [a.name, b.name], domains: [...new Set(shared)] }] : []
     }),
   )
@@ -215,14 +259,21 @@ export function ResourceChecklist({
           <legend className="mb-1 text-xs font-medium text-muted-foreground">Credentials</legend>
           {credentials.map((c) => (
             <label key={c.id} className={row}>
-              <Checkbox className="mt-0.5" disabled={disabled} checked={credentialIds.includes(c.id)} onCheckedChange={() => onChange(toggled(credentialIds, c.id), mcpServerIds)} />
+              <Checkbox
+                className="mt-0.5"
+                disabled={disabled}
+                checked={credentialIds.includes(c.id)}
+                onCheckedChange={() => onChange(toggled(credentialIds, c.id), mcpServerIds)}
+              />
               <span className="min-w-0 flex-1 text-sm">
                 <span className="flex flex-wrap items-center gap-1.5">
                   <KeyRoundIcon className="size-3.5 text-muted-foreground" aria-hidden />
                   <span className="font-mono text-[0.8125rem]">{c.name}</span>
                   <KindBadge kind={c.kind} />
                 </span>
-                <span className="block text-xs break-words text-muted-foreground">{c.description || (c.kind === "env" ? c.env.map((e) => e.key).join(", ") : c.targetDomains.join(", "))}</span>
+                <span className="block text-xs break-words text-muted-foreground">
+                  {c.description || (c.kind === "env" ? c.env.map((e) => e.key).join(", ") : c.targetDomains.join(", "))}
+                </span>
               </span>
             </label>
           ))}
@@ -233,7 +284,12 @@ export function ResourceChecklist({
           <legend className="mb-1 text-xs font-medium text-muted-foreground">Connectors</legend>
           {connectors.map((m) => (
             <label key={m.id} className={row}>
-              <Checkbox className="mt-0.5" disabled={disabled} checked={mcpServerIds.includes(m.id)} onCheckedChange={() => onChange(credentialIds, toggled(mcpServerIds, m.id))} />
+              <Checkbox
+                className="mt-0.5"
+                disabled={disabled}
+                checked={mcpServerIds.includes(m.id)}
+                onCheckedChange={() => onChange(credentialIds, toggled(mcpServerIds, m.id))}
+              />
               <span className="min-w-0 flex-1 text-sm">
                 <span className="flex flex-wrap items-center gap-1.5">
                   <PlugIcon className="size-3.5 text-muted-foreground" aria-hidden />

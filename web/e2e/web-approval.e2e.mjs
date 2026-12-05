@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run, USER_PW } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run(
@@ -54,10 +54,15 @@ await run(
     await card.getByRole("button", { name: "Approve and start app" }).click()
     await A.getByRole("alertdialog").getByRole("button", { name: "Make public" }).click()
     await A.getByText("Approved. The app is starting.", { exact: true }).waitFor()
-    await A.locator("#main section", { has: A.getByRole("heading", { name: "Request to host a web app" }) }).getByText(/Approved by admin/).waitFor()
+    await A.locator("#main section", { has: A.getByRole("heading", { name: "Request to host a web app" }) })
+      .getByText(/Approved by admin/)
+      .waitFor()
 
     const saved = (await t.api(A, "GET", "/api/snapshot")).body.webSites.find((s) => s.name === "report")
-    assert(saved && saved.port === 8001 && saved.visibility === "public" && saved.enabled && /^report-[a-z0-9]{6}$/.test(saved.subdomain), `the approved app was not saved as edited: ${JSON.stringify(saved)}`)
+    assert(
+      saved && saved.port === 8001 && saved.visibility === "public" && saved.enabled && /^report-[a-z0-9]{6}$/.test(saved.subdomain),
+      `the approved app was not saved as edited: ${JSON.stringify(saved)}`,
+    )
 
     await B.goto(`${t.BASE}/w/${wid}/apps`)
     const row = B.locator("#main li", { has: B.getByRole("button", { name: "Actions for report" }) })
@@ -65,7 +70,10 @@ await run(
     assert((await B.getByRole("button", { name: "New web app" }).count()) === 0, "a member should not be offered to add apps")
     await B.getByRole("button", { name: "Actions for report" }).click()
     await B.getByRole("menuitem", { name: "Restart app" }).waitFor()
-    assert((await B.getByRole("menuitem", { name: "Edit" }).count()) === 0 && (await B.getByRole("menuitem", { name: "Delete" }).count()) === 0, "a member should not be offered to edit or delete apps")
+    assert(
+      (await B.getByRole("menuitem", { name: "Edit" }).count()) === 0 && (await B.getByRole("menuitem", { name: "Delete" }).count()) === 0,
+      "a member should not be offered to edit or delete apps",
+    )
     await B.keyboard.press("Escape")
     await B.getByText("Only Workspace Admins can add, change or turn off apps.", { exact: false }).waitFor()
   },

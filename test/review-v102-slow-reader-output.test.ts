@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { duplexPair } from "node:stream"
 import { expect, test } from "vitest"
+
 import { serveShell } from "../src/exec/shell.ts"
 import { encodeFrame, FRAME, FrameReader, u32, type OpenRequest } from "../src/shared/ssh-mux.ts"
 import { testContext } from "./helpers.ts"
@@ -41,5 +42,8 @@ test("a command's whole output reaches a client that is slow to take it, even wh
 
 test("a command run in a terminal also delivers its whole output to a slow client", async () => {
   const size = 128 * 1024
-  expect(await readSlowly({ kind: "exec", command: `head -c ${size} /dev/zero`, pty: { term: "xterm", cols: 80, rows: 24 } }, 8 * 1024)).toEqual({ received: size, exit: JSON.stringify({ code: 0 }) })
+  expect(await readSlowly({ kind: "exec", command: `head -c ${size} /dev/zero`, pty: { term: "xterm", cols: 80, rows: 24 } }, 8 * 1024)).toEqual({
+    received: size,
+    exit: JSON.stringify({ code: 0 }),
+  })
 }, 30_000)

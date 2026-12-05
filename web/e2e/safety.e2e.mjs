@@ -1,5 +1,5 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { bash, say } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run(
   "ss-safe",
@@ -30,7 +30,13 @@ await run(
     await main.getByText("Paused for safety", { exact: true }).first().waitFor()
     await card.locator("pre", { hasText: "rm -rf build" }).waitFor()
     await card.getByText("Deleting the build folder was not part of the request.").waitFor()
-    assert((await main.getByRole("button", { name: /Tried to run rm -rf build/ }).getByText("Blocked by safety check").count()) === 3, "three blocked commands should be listed")
+    assert(
+      (await main
+        .getByRole("button", { name: /Tried to run rm -rf build/ })
+        .getByText("Blocked by safety check")
+        .count()) === 3,
+      "three blocked commands should be listed",
+    )
     await main.getByRole("button", { name: /Ran echo checked-ok/ }).click()
     await main.getByText("Passed the safety check").waitFor()
     assert(await composer.isDisabled(), "the composer should be disabled while the session is paused")
@@ -76,7 +82,15 @@ await run(
     await composer.press("Enter")
     await main.getByText("Working", { exact: true }).first().waitFor()
     while (t.model.pending()) await A.waitForTimeout(100)
-    const second = (await t.api(A, "POST", `/api/workspaces/${wid}/sessions`, { text: "Second task", attachmentIds: [], entryMode: "plan", credentialIds: [], mcpServerIds: [] })).body.id
+    const second = (
+      await t.api(A, "POST", `/api/workspaces/${wid}/sessions`, {
+        text: "Second task",
+        attachmentIds: [],
+        entryMode: "plan",
+        credentialIds: [],
+        mcpServerIds: [],
+      })
+    ).body.id
     await A.goto(`${t.BASE}/w/${wid}/s/${second}`)
     await main.getByText("Queued: every sandbox is busy. This starts by itself as soon as another session finishes.").waitFor()
     await main.getByText("Queued", { exact: true }).first().waitFor()

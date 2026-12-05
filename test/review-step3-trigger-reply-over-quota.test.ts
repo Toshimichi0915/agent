@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { getWorkspace } from "../src/daemon/core/acl.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
 import { evictSession } from "../src/daemon/core/sessions.ts"
@@ -14,9 +15,27 @@ test("a chat reply to a waiting session in an over-quota workspace leaves the se
   const e = engineWorld([say("first answer")])
   const { ctx, root, alice, team, teamWs } = e
   const slack = createIntegration(ctx, root, { name: "slack", platform: "slack", config: { bot_token: "t", signing_secret: "s" } })
-  createTrigger(ctx, root, { name: "eng", integrationId: slack, externalChannelId: "C0123ABCD", confidentiality: "PRIVATE", integrity: "CLEAN", triggerMode: "all", acl: [{ kind: "group", id: team }], workspaceId: teamWs })
+  createTrigger(ctx, root, {
+    name: "eng",
+    integrationId: slack,
+    externalChannelId: "C0123ABCD",
+    confidentiality: "PRIVATE",
+    integrity: "CLEAN",
+    triggerMode: "all",
+    acl: [{ kind: "group", id: team }],
+    workspaceId: teamWs,
+  })
   setExternalId(ctx, root, alice.id, "slack", "UALICE")
-  const message = (messageId: string, text: string): Inbound => ({ platform: "slack", channel: "C0123ABCD", dm: false, thread: "1700000000.000100", messageId, externalUserId: "UALICE", text, mentionsBot: false })
+  const message = (messageId: string, text: string): Inbound => ({
+    platform: "slack",
+    channel: "C0123ABCD",
+    dm: false,
+    thread: "1700000000.000100",
+    messageId,
+    externalUserId: "UALICE",
+    text,
+    mentionsBot: false,
+  })
 
   const started = await handleInbound(ctx, message("1700000000.000100", "look at the deploy script"))
   await settled(ctx)
@@ -41,7 +60,16 @@ test("a chat message in an over-quota workspace is refused like the Console's 50
   const e = engineWorld([say("never reached")])
   const { ctx, root, alice, team, teamWs } = e
   const slack = createIntegration(ctx, root, { name: "slack", platform: "slack", config: { bot_token: "t", signing_secret: "s" } })
-  createTrigger(ctx, root, { name: "eng", integrationId: slack, externalChannelId: "C0123ABCD", confidentiality: "PRIVATE", integrity: "CLEAN", triggerMode: "all", acl: [{ kind: "group", id: team }], workspaceId: teamWs })
+  createTrigger(ctx, root, {
+    name: "eng",
+    integrationId: slack,
+    externalChannelId: "C0123ABCD",
+    confidentiality: "PRIVATE",
+    integrity: "CLEAN",
+    triggerMode: "all",
+    acl: [{ kind: "group", id: team }],
+    workspaceId: teamWs,
+  })
   setExternalId(ctx, root, alice.id, "slack", "UALICE")
   const ws = getWorkspace(ctx, teamWs)!
   mkdirSync(join(ws.fs_path, "cache/npm"), { recursive: true })
@@ -49,7 +77,16 @@ test("a chat message in an over-quota workspace is refused like the Console's 50
   ctx.db.run("UPDATE workspaces SET quota_mb = 1 WHERE id = ?", teamWs)
 
   expect(await status(client(ctx, alice).json("POST", `/api/workspaces/${teamWs}/sessions`, { text: "look at the deploy script" }))).toBe(507)
-  await handleInbound(ctx, { platform: "slack", channel: "C0123ABCD", dm: false, thread: "1700000000.000100", messageId: "1700000000.000100", externalUserId: "UALICE", text: "look at the deploy script", mentionsBot: false })
+  await handleInbound(ctx, {
+    platform: "slack",
+    channel: "C0123ABCD",
+    dm: false,
+    thread: "1700000000.000100",
+    messageId: "1700000000.000100",
+    externalUserId: "UALICE",
+    text: "look at the deploy script",
+    mentionsBot: false,
+  })
   await settled(ctx)
   expect(ctx.db.all<{ status: string; error: string | null }>("SELECT status, error FROM sessions")).toEqual([])
 })

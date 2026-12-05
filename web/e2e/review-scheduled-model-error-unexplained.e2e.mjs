@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSchedule } from "./seed.mjs"
 
 function refusingModel() {
@@ -20,7 +21,9 @@ await run(
     await t.login(A, "admin", ADMIN_PW)
     const me = (await t.api(A, "GET", "/api/snapshot")).body.me
     const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
-    t.db((db) => seedSchedule(db, { id: "sc_night", workspaceId: wid, userId: me.id, name: "Nightly digest", next_fire_at: new Date(Date.now() - 1000).toISOString() }))
+    t.db((db) =>
+      seedSchedule(db, { id: "sc_night", workspaceId: wid, userId: me.id, name: "Nightly digest", next_fire_at: new Date(Date.now() - 1000).toISOString() }),
+    )
     await A.goto(`${t.BASE}/w/${wid}/schedules`)
     const card = A.locator("#main li", { has: A.getByRole("heading", { name: /Nightly digest/ }) })
     await card.getByText("Failed", { exact: true }).waitFor({ timeout: 120000 })

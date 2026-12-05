@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run(
   "ssh",
@@ -60,9 +61,28 @@ await run(
 
     await A.goto(`${t.BASE}/w/${wid}/ssh`)
     await A.getByText("You're not connected, and you have no SSH sandbox running.").waitFor()
-    const ssh = spawn("ssh", ["-p", String(t.SSH_PORT), "-i", keyFile, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", `${wid}@127.0.0.1`, "echo connected; sleep 600"], {
-      stdio: ["ignore", "pipe", "pipe"],
-    })
+    const ssh = spawn(
+      "ssh",
+      [
+        "-p",
+        String(t.SSH_PORT),
+        "-i",
+        keyFile,
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=no",
+        "-o",
+        "UserKnownHostsFile=/dev/null",
+        `${wid}@127.0.0.1`,
+        "echo connected; sleep 600",
+      ],
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    )
     let out = ""
     let err = ""
     ssh.stdout.on("data", (d) => (out += d))
@@ -98,7 +118,26 @@ await run(
     await toast("SSH turned off")
     await A.goto(`${t.BASE}/w/${wid}/ssh`)
     await A.getByText("SSH is turned off for this workspace").waitFor()
-    const refused = spawnSync("ssh", ["-p", String(t.SSH_PORT), "-i", keyFile, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", `${wid}@127.0.0.1`, "true"], { encoding: "utf8", timeout: 20_000 })
+    const refused = spawnSync(
+      "ssh",
+      [
+        "-p",
+        String(t.SSH_PORT),
+        "-i",
+        keyFile,
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=no",
+        "-o",
+        "UserKnownHostsFile=/dev/null",
+        `${wid}@127.0.0.1`,
+        "true",
+      ],
+      { encoding: "utf8", timeout: 20_000 },
+    )
     assert(refused.stderr.includes("SSH is turned off for this workspace."), `ssh should explain the refusal: ${refused.stderr}`)
 
     await A.goto(`${t.BASE}/w/${wid}/files`)

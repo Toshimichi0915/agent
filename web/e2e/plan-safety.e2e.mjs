@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("plan-safety", async (t) => {
@@ -8,10 +8,29 @@ await run("plan-safety", async (t) => {
   const wid = (await t.api(A, "POST", "/api/workspaces", { name: "plan-safety", ownerKind: "user", ownerId: me.id })).body.id
   const asked = ["plan", "user_msg", { text: "Research the options", userId: me.id, attachmentIds: [] }]
   t.db((db) => {
-    seedSession(db, { id: "s_chat", workspaceId: wid, title: "From chat", events: [["plan", "trigger_msg", { text: "Summarise https://example.com/", integrity: "TAINTED", confidentiality: "PUBLIC" }]] })
-    seedSession(db, { id: "s_private", workspaceId: wid, userId: me.id, title: "Read private data", events: [asked], accesses: [{ source_kind: "dof", source_ref: "d1", confidentiality: "PRIVATE", integrity: "CLEAN" }] })
+    seedSession(db, {
+      id: "s_chat",
+      workspaceId: wid,
+      title: "From chat",
+      events: [["plan", "trigger_msg", { text: "Summarise https://example.com/", integrity: "TAINTED", confidentiality: "PUBLIC" }]],
+    })
+    seedSession(db, {
+      id: "s_private",
+      workspaceId: wid,
+      userId: me.id,
+      title: "Read private data",
+      events: [asked],
+      accesses: [{ source_kind: "dof", source_ref: "d1", confidentiality: "PRIVATE", integrity: "CLEAN" }],
+    })
     seedSession(db, { id: "s_free", workspaceId: wid, userId: me.id, title: "Nothing to protect", events: [asked] })
-    seedSession(db, { id: "s_back", workspaceId: wid, userId: me.id, title: "Back from Execution", events: [asked], accesses: [{ source_kind: "rollback", source_ref: "privileged", confidentiality: "PRIVATE", integrity: "CLEAN" }] })
+    seedSession(db, {
+      id: "s_back",
+      workspaceId: wid,
+      userId: me.id,
+      title: "Back from Execution",
+      events: [asked],
+      accesses: [{ source_kind: "rollback", source_ref: "privileged", confidentiality: "PRIVATE", integrity: "CLEAN" }],
+    })
   })
 
   const header = A.locator("#main")
@@ -32,7 +51,10 @@ await run("plan-safety", async (t) => {
   await header.getByText("Safety checks on").waitFor()
   assert((await header.getByText("Web restricted").count()) === 0, "a session a person has written in is not web restricted")
   const why = await details()
-  assert(/On, because the agent has read private data\. A second AI model checks the agent's web searches and page visits/.test(why), `the details should say why the checks are on, got: ${why}`)
+  assert(
+    /On, because the agent has read private data\. A second AI model checks the agent's web searches and page visits/.test(why),
+    `the details should say why the checks are on, got: ${why}`,
+  )
 
   await A.goto(`${t.BASE}/w/${wid}/s/s_back`)
   await header.getByText("Used access earlier").waitFor()
@@ -58,5 +80,8 @@ await run("plan-safety", async (t) => {
 
   await A.goto(`${t.BASE}/w/${wid}/s/s_free`)
   await header.getByText("Safety checks on").waitFor()
-  assert(/On, because the workspace is set to always check/.test(await details()), "turning on 'always check' should turn the checks on for an existing Plan session")
+  assert(
+    /On, because the workspace is set to always check/.test(await details()),
+    "turning on 'always check' should turn the checks on for an existing Plan session",
+  )
 })

@@ -1,6 +1,7 @@
 import OpenAI from "openai"
 import type { ChatCompletionContentPart, ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions"
 import type { ReasoningEffort } from "openai/resources/shared"
+
 import { DEFAULT_BASE_URL, isLegacyNonReasoningOpenAi } from "../../shared/llm.ts"
 import { newId } from "../crypto.ts"
 import {
@@ -26,7 +27,15 @@ import {
 const CACHE = { type: "ephemeral" as const }
 
 type CachePart = ChatCompletionContentPart & { cache_control?: typeof CACHE }
-type ReasoningDetail = Record<string, unknown> & { type?: string; index?: number; id?: string; text?: string; summary?: string; signature?: string; data?: string }
+type ReasoningDetail = Record<string, unknown> & {
+  type?: string
+  index?: number
+  id?: string
+  text?: string
+  summary?: string
+  signature?: string
+  data?: string
+}
 type OpaqueReasoning = { reasoning?: string; reasoning_content?: string; reasoning_details?: ReasoningDetail[] }
 
 function mergeReasoningDetails(acc: Map<string, ReasoningDetail>, incoming: unknown[]): void {
@@ -178,7 +187,8 @@ export async function callOpenAiChat(provider: ProviderConfig, settings: ModelCo
     const choice = chunk.choices?.[0]
     if (!choice) continue
     if (choice.finish_reason) finishReason = choice.finish_reason
-    const delta = choice.delta as (typeof choice.delta & { reasoning?: string | null; reasoning_content?: string | null; reasoning_details?: unknown[] }) | undefined
+    const delta = choice.delta as
+      (typeof choice.delta & { reasoning?: string | null; reasoning_content?: string | null; reasoning_details?: unknown[] }) | undefined
     if (!delta) continue
     if (delta.content) text += delta.content
     if (delta.refusal) refusal += delta.refusal
@@ -215,7 +225,9 @@ export async function callOpenAiChat(provider: ProviderConfig, settings: ModelCo
   const orderedCalls =
     finishReason === "content_filter"
       ? []
-      : [...calls.entries()].sort(([a], [b]) => a - b).map(([, entry]) => ({ id: entry.id || newId("call"), name: entry.name, input: parseToolArgs(entry.args) }))
+      : [...calls.entries()]
+          .sort(([a], [b]) => a - b)
+          .map(([, entry]) => ({ id: entry.id || newId("call"), name: entry.name, input: parseToolArgs(entry.args) }))
   const content: LlmBlock[] = []
   if (orderedCalls.length && (reasoningDetails.size || reasoningContent || reasoning)) {
     const data: OpaqueReasoning = reasoningDetails.size

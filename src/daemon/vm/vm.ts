@@ -1,9 +1,10 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statfsSync, writeFileSync } from "node:fs"
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from "node:fs"
 import { userInfo } from "node:os"
 import { join } from "node:path"
 import type { Duplex } from "node:stream"
 import { setTimeout as sleep } from "node:timers/promises"
+
 import type { Config } from "../config.ts"
 import { newId } from "../crypto.ts"
 import { ApiError } from "../errors.ts"
@@ -166,32 +167,78 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
     execFileSync("mke2fs", ["-q", "-t", "ext4", "-O", "^has_journal", "-m", "0", "-E", "lazy_itable_init=1,nodiscard", scratch], { stdio: "ignore" })
 
     const args = [
-      "-name", `hortus-${id}`,
-      "-M", arch.machine, "-accel", "kvm", "-cpu", "host", "-smp", String(settings.cpus), "-m", String(memMb),
-      "-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
-      "-object", `memory-backend-memfd,id=mem,size=${memMb}M,share=on`, "-numa", "node,memdev=mem",
-      "-nodefaults", "-no-user-config", "-display", "none", "-monitor", "none", "-serial", "stdio", "-no-reboot",
-      "-kernel", join(imageDir, "vmlinuz"), "-initrd", join(imageDir, "initramfs.img"),
-      "-append", `console=${arch.console} quiet panic=-1 hortus.kind=${spec.kind}`,
-      "-drive", `id=root,file=${join(imageDir, "agent.ext4")},format=raw,if=none,readonly=on`, "-device", "virtio-blk-device,drive=root,serial=hortus-root",
-      "-drive", `id=scratch,file=${scratch},format=raw,if=none,cache=unsafe,discard=unmap`, "-device", "virtio-blk-device,drive=scratch,serial=hortus-scratch",
-      "-device", "virtio-serial-device", "-chardev", "socket,id=exec,fd=3", "-device", "virtserialport,chardev=exec,name=hortus.exec",
+      "-name",
+      `hortus-${id}`,
+      "-M",
+      arch.machine,
+      "-accel",
+      "kvm",
+      "-cpu",
+      "host",
+      "-smp",
+      String(settings.cpus),
+      "-m",
+      String(memMb),
+      "-sandbox",
+      "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+      "-object",
+      `memory-backend-memfd,id=mem,size=${memMb}M,share=on`,
+      "-numa",
+      "node,memdev=mem",
+      "-nodefaults",
+      "-no-user-config",
+      "-display",
+      "none",
+      "-monitor",
+      "none",
+      "-serial",
+      "stdio",
+      "-no-reboot",
+      "-kernel",
+      join(imageDir, "vmlinuz"),
+      "-initrd",
+      join(imageDir, "initramfs.img"),
+      "-append",
+      `console=${arch.console} quiet panic=-1 hortus.kind=${spec.kind}`,
+      "-drive",
+      `id=root,file=${join(imageDir, "agent.ext4")},format=raw,if=none,readonly=on`,
+      "-device",
+      "virtio-blk-device,drive=root,serial=hortus-root",
+      "-drive",
+      `id=scratch,file=${scratch},format=raw,if=none,cache=unsafe,discard=unmap`,
+      "-device",
+      "virtio-blk-device,drive=scratch,serial=hortus-scratch",
+      "-device",
+      "virtio-serial-device",
+      "-chardev",
+      "socket,id=exec,fd=3",
+      "-device",
+      "virtserialport,chardev=exec,name=hortus.exec",
     ]
 
     const shareFlags = SHARE_FLAGS[spec.kind]
     if (shareFlags) {
       if (!spec.share) throw new Error(`${spec.kind} VMs need a shared directory`)
       if (spec.kind === "shell" && !spec.home) throw new Error("shell VMs need a home directory")
-      const shares = [{ tag: "hortusfs", socket: "fs.sock", dir: spec.share }, ...(spec.home ? [{ tag: "hortushome", socket: "home.sock", dir: spec.home }] : [])]
+      const shares = [
+        { tag: "hortusfs", socket: "fs.sock", dir: spec.share },
+        ...(spec.home ? [{ tag: "hortushome", socket: "home.sock", dir: spec.home }] : []),
+      ]
       const { uid, gid } = userInfo()
       for (const share of shares) {
         const socket = join(dir, share.socket)
         const virtiofsd = spawn(
           "virtiofsd",
           [
-            `--socket-path=${socket}`, `--shared-dir=${share.dir}`, ...shareFlags, "--sandbox=namespace", "--killpriv-v2",
-            `--translate-uid=squash-guest:0:${uid}:4294967295`, `--translate-uid=host:${uid}:1000:1`,
-            `--translate-gid=squash-guest:0:${gid}:4294967295`, `--translate-gid=host:${gid}:1000:1`,
+            `--socket-path=${socket}`,
+            `--shared-dir=${share.dir}`,
+            ...shareFlags,
+            "--sandbox=namespace",
+            "--killpriv-v2",
+            `--translate-uid=squash-guest:0:${uid}:4294967295`,
+            `--translate-uid=host:${uid}:1000:1`,
+            `--translate-gid=squash-guest:0:${gid}:4294967295`,
+            `--translate-gid=host:${gid}:1000:1`,
           ],
           { stdio: ["ignore", "ignore", "pipe"] },
         )
@@ -217,12 +264,23 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
     const stack = HAS_NETWORK[spec.kind] ? new NetStack(net!, spec.egress!) : null
     const vm = new Vm(id, spec.kind, dir, qemu, helpers, exec!, stack, side ?? null)
     const timeout = sleep(settings.boot_timeout_s * 1000, "timeout", { ref: false })
-    const outcome = await Promise.race([vm.exec.ready.then(() => "ready" as const, (error: Error) => error), vm.exited.then(() => "exited" as const), timeout])
+    const outcome = await Promise.race([
+      vm.exec.ready.then(
+        () => "ready" as const,
+        (error: Error) => error,
+      ),
+      vm.exited.then(() => "exited" as const),
+      timeout,
+    ])
     if (outcome !== "ready") {
       vm.destroy()
       const detail = outcome instanceof Error ? outcome.message : outcome === "timeout" ? "It took too long to start." : "It stopped while starting."
       console.error(`hortusd: ${spec.kind} VM ${id} failed to boot (${outcome instanceof Error ? outcome.message : outcome})\n${vm.console}`)
-      throw new ApiError(503, spec.signal?.aborted ? "vm_boot_cancelled" : "vm_boot_failed", spec.signal?.aborted ? "Starting the sandbox was cancelled." : detail)
+      throw new ApiError(
+        503,
+        spec.signal?.aborted ? "vm_boot_cancelled" : "vm_boot_failed",
+        spec.signal?.aborted ? "Starting the sandbox was cancelled." : detail,
+      )
     }
     return vm
   } catch (error) {
@@ -241,7 +299,10 @@ export function reapOrphans(paths: Paths): number {
     const dir = join(paths.vmRun, id)
     let pids: number[]
     try {
-      pids = readFileSync(join(dir, "pids"), "utf8").split("\n").map(Number).filter((pid) => pid > 1)
+      pids = readFileSync(join(dir, "pids"), "utf8")
+        .split("\n")
+        .map(Number)
+        .filter((pid) => pid > 1)
     } catch {
       pids = []
     }

@@ -39,7 +39,16 @@ export const discordSnowflake = (ms: number) => String((BigInt(ms) - DISCORD_EPO
 
 const store = (ctx: Ctx, dof: DofRow, doc: DocumentInput) => upsertDocument(ctx, dof, { ...doc, body: fitBody(doc.body) })
 
-type SlackMessage = { ts: string; user?: string; username?: string; text?: string; subtype?: string; reply_count?: number; latest_reply?: string; files?: { name: string }[] }
+type SlackMessage = {
+  ts: string
+  user?: string
+  username?: string
+  text?: string
+  subtype?: string
+  reply_count?: number
+  latest_reply?: string
+  files?: { name: string }[]
+}
 type SlackHistory = { messages: SlackMessage[]; response_metadata?: { next_cursor?: string } }
 
 function slackUsers(ctx: Ctx, integration: IntegrationRow): (id: string | undefined) => Promise<string> {
@@ -70,7 +79,9 @@ const syncSlack: Connector = async (ctx, dof, integration, cursor) => {
     let newest = resumed ? Number(cursor[unfinished.newest]) : since
     for (let pages = 0; pages < SLACK_MAX_PAGES; pages++) {
       const leading = !page
-      const history: SlackHistory | null = await slack<SlackHistory>(ctx, integration, "conversations.history", { query: { channel, oldest, limit: 200, cursor: page } }).catch((error: Error) => {
+      const history: SlackHistory | null = await slack<SlackHistory>(ctx, integration, "conversations.history", {
+        query: { channel, oldest, limit: 200, cursor: page },
+      }).catch((error: Error) => {
         if (page && page === resumed && error.message.includes("invalid_cursor")) return null
         throw error
       })
@@ -109,7 +120,13 @@ const syncSlack: Connector = async (ctx, dof, integration, cursor) => {
   })
 }
 
-type DiscordMessage = { id: string; content: string; timestamp: string; author: { id: string; username: string; global_name?: string | null }; attachments?: { filename: string; url: string }[] }
+type DiscordMessage = {
+  id: string
+  content: string
+  timestamp: string
+  author: { id: string; username: string; global_name?: string | null }
+  attachments?: { filename: string; url: string }[]
+}
 
 const syncDiscord: Connector = async (ctx, dof, integration, cursor) => {
   const next = { ...cursor }
@@ -165,8 +182,14 @@ const syncGithub: Connector = async (ctx, dof, integration, cursor) => {
       const docId = `${kind}/${issue.number}`
       const known = getDocument(ctx, dof.id, docId)
       if (!include.includes(kind) || (known && (JSON.parse(known.metadata) as { updated_at?: string }).updated_at === issue.updated_at)) continue
-      const comments = issue.comments ? await github<GithubComment[]>(ctx, integration, repo, `/issues/${issue.number}/comments`, { query: { per_page: 100 } }) : []
-      const header = [`state: ${issue.state}`, ...(issue.labels.length ? [`labels: ${issue.labels.map((label) => label.name).join(", ")}`] : []), `url: ${issue.html_url}`]
+      const comments = issue.comments
+        ? await github<GithubComment[]>(ctx, integration, repo, `/issues/${issue.number}/comments`, { query: { per_page: 100 } })
+        : []
+      const header = [
+        `state: ${issue.state}`,
+        ...(issue.labels.length ? [`labels: ${issue.labels.map((label) => label.name).join(", ")}`] : []),
+        `url: ${issue.html_url}`,
+      ]
       const thread = [{ body: issue.body, created_at: issue.created_at, user: issue.user }, ...comments].map(
         (entry) => `@${entry.user?.login ?? "ghost"} (${entry.created_at}):\n${entry.body ?? ""}`,
       )
@@ -197,7 +220,8 @@ export async function syncDof(ctx: Ctx, dofId: string): Promise<void> {
   const current = () => getDof(ctx, dof.id)?.generation === dof.generation
   const save = (cursor: Cursor, complete = true) =>
     ctx.db.tx(() => {
-      if (current()) ctx.db.run("UPDATE dofs SET cursor = ?, last_sync = coalesce(?, last_sync) WHERE id = ?", JSON.stringify(cursor), complete ? nowIso() : null, dof.id)
+      if (current())
+        ctx.db.run("UPDATE dofs SET cursor = ?, last_sync = coalesce(?, last_sync) WHERE id = ?", JSON.stringify(cursor), complete ? nowIso() : null, dof.id)
     })
   try {
     save(await connector(ctx, dof, integration, JSON.parse(dof.cursor ?? "{}") as Cursor))

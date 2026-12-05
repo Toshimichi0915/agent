@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("u2-lastday", async (t) => {
   const A = await t.page()
@@ -14,5 +14,8 @@ await run("u2-lastday", async (t) => {
   await monday.focus()
   await A.keyboard.press("Space")
   const explained = await dialog.getByText(/at least one day/i).count()
-  assert(!(await monday.isChecked()) || explained > 0, "unticking the only selected weekday does nothing and says nothing: the checkbox stays ticked with no explanation that at least one day is needed")
+  assert(
+    !(await monday.isChecked()) || explained > 0,
+    "unticking the only selected weekday does nothing and says nothing: the checkbox stays ticked with no explanation that at least one day is needed",
+  )
 })

@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises"
+
 import type { ExecEvent, GuestSite, SiteStatus } from "../../shared/exec.ts"
 import type { EventType, SiteLogLine, SiteLogs, WebSandbox } from "../../shared/model.ts"
 import { MAX_LOG_LINES } from "../../shared/web.ts"
@@ -13,9 +14,9 @@ import { markWorkspaceMutated } from "../core/sessions.ts"
 import { sha256hex } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, UserRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
+import { createScrubber, envSecrets } from "../engine/scrub.ts"
 import { ApiError, conflict } from "../errors.ts"
 import type { Scrubber, Stream } from "../runtime.ts"
-import { createScrubber, envSecrets } from "../engine/scrub.ts"
 import { ShellMux } from "../ssh/mux.ts"
 import type { Vm } from "../vm/vm.ts"
 
@@ -30,7 +31,17 @@ const MAX_CRASHES = 5
 
 export type SiteLog = { workspaceId: string; lines: SiteLogLine[]; bytes: number; next: number; partial: { out: string; err: string }; privateEnv: boolean }
 export type WebTicket = { sessionHash: string; userId: string; siteId: string; returnTo: string; expires: number }
-export type WebStream = { workspaceId: string; siteId: string; userId: string | null; sessionHash: string | null; ip: string; port: number; subdomain: string; visibility: string; close(): void }
+export type WebStream = {
+  workspaceId: string
+  siteId: string
+  userId: string | null
+  sessionHash: string | null
+  ip: string
+  port: number
+  subdomain: string
+  visibility: string
+  close(): void
+}
 
 type Handle = { abort: AbortController; cancelled: boolean; vm: Vm | null; mux: ShellMux | null; slot: boolean; settled: Promise<void>; settle(): void }
 
@@ -61,7 +72,20 @@ export function webLock<T>(ctx: Ctx, workspaceId: string, task: () => Promise<T>
 function stateOf(ctx: Ctx, workspaceId: string): WebVm {
   let state = ctx.runtime.webVms.get(workspaceId)
   if (!state) {
-    state = { workspaceId, status: "stopped", error: null, since: Date.now(), handle: null, sites: new Map(), scrubber: createScrubber(), pushed: null, privateEnv: false, envCredentials: false, crashes: [], retry: null }
+    state = {
+      workspaceId,
+      status: "stopped",
+      error: null,
+      since: Date.now(),
+      handle: null,
+      sites: new Map(),
+      scrubber: createScrubber(),
+      pushed: null,
+      privateEnv: false,
+      envCredentials: false,
+      crashes: [],
+      retry: null,
+    }
     ctx.runtime.webVms.set(workspaceId, state)
   }
   return state
@@ -380,7 +404,9 @@ export async function restartSiteProcess(ctx: Ctx, workspaceId: string, siteId: 
   const handle = state.handle
   if (state.status !== "running" || !handle?.vm) {
     const startable = !state.error || state.error === "stopped_manually" || state.error === "stopped_by_system_admin"
-    throw conflict(["The web sandbox is not running.", state.error && webErrorText(state.error), startable && "A Workspace Admin can start it."].filter(Boolean).join(" "))
+    throw conflict(
+      ["The web sandbox is not running.", state.error && webErrorText(state.error), startable && "A Workspace Admin can start it."].filter(Boolean).join(" "),
+    )
   }
   if (!state.sites.has(siteId)) throw conflict("That app is not running yet. Wait a moment and try again.")
   const status = await handle.vm.exec.call("web_restart", { id: siteId, waitMs: 10_000 }, signal)

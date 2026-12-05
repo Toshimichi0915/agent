@@ -1,8 +1,9 @@
-import dnsPacket from "dns-packet"
 import { createHash, randomBytes } from "node:crypto"
 import { createSocket } from "node:dgram"
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net"
+import dnsPacket from "dns-packet"
 import { afterEach, expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import type { DnsTransport } from "../src/daemon/net/dns.ts"
 import { buildPolicy } from "../src/daemon/net/firewall.ts"
@@ -102,7 +103,17 @@ test("the server closing first is passed on as a FIN, and the guest can still fi
 
 test("destinations the firewall forbids are reset without any host connection", async () => {
   const { guest, dialled } = setup({}, { egress_deny_cidrs: ["151.101.0.0/16"] })
-  for (const [ip, port] of [["10.1.2.3", 443], ["192.168.1.1", 80], ["127.0.0.1", 80], ["169.254.169.254", 80], ["198.18.0.1", 22], ["8.8.8.8", 53], ["151.101.1.1", 443], [p.GATEWAY_IP, 22], [p.DNS_IP, 80]] as const)
+  for (const [ip, port] of [
+    ["10.1.2.3", 443],
+    ["192.168.1.1", 80],
+    ["127.0.0.1", 80],
+    ["169.254.169.254", 80],
+    ["198.18.0.1", 22],
+    ["8.8.8.8", 53],
+    ["151.101.1.1", 443],
+    [p.GATEWAY_IP, 22],
+    [p.DNS_IP, 80],
+  ] as const)
     await expect(guest.connect(ip, port), `${ip}:${port}`).rejects.toThrow("refused")
   expect(dialled).toEqual([])
 })
@@ -205,7 +216,13 @@ test("a guest reset tears down the host connection", async () => {
 const fakeDns: DnsTransport = async (_server, query) => {
   const request = dnsPacket.decode(query)
   const name = request.questions![0]!.name
-  const answers = name === "big.example" ? Array.from({ length: 200 }, (_, i) => ({ type: "A" as const, name, data: `93.184.${i}.1`, ttl: 1 })) : [{ type: "A" as const, name, data: "93.184.216.34", ttl: 60 }, { type: "A" as const, name, data: "10.0.0.1", ttl: 60 }]
+  const answers =
+    name === "big.example"
+      ? Array.from({ length: 200 }, (_, i) => ({ type: "A" as const, name, data: `93.184.${i}.1`, ttl: 1 }))
+      : [
+          { type: "A" as const, name, data: "93.184.216.34", ttl: 60 },
+          { type: "A" as const, name, data: "10.0.0.1", ttl: 60 },
+        ]
   return dnsPacket.encode({ type: "response", id: request.id, questions: request.questions, answers })
 }
 const question = (name: string, id = 9) => dnsPacket.encode({ type: "query", id, flags: dnsPacket.RECURSION_DESIRED, questions: [{ type: "A", name }] })

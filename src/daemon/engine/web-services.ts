@@ -1,6 +1,7 @@
-import { DomUtils, parseDocument } from "htmlparser2"
 import { randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
+import { DomUtils, parseDocument } from "htmlparser2"
+
 import type { WebServiceId } from "../../shared/search.ts"
 
 export type SearchHit = { title: string; url: string; snippet: string }
@@ -79,7 +80,11 @@ const textBlocks = (text: string): SearchHit[] =>
     .map((raw) => {
       const block = raw.replace(/\n---\s*$/, "")
       const [title = "", ...rest] = block.split("\n")
-      const url = rest.find((line) => line.startsWith("URL: "))?.slice(5).trim() ?? ""
+      const url =
+        rest
+          .find((line) => line.startsWith("URL: "))
+          ?.slice(5)
+          .trim() ?? ""
       const body = block.split(/\n(?:Text|Highlights):\s*\n?/)[1] ?? ""
       return { title: title.trim(), url, snippet: body.trim().slice(0, 1000) }
     })
@@ -133,7 +138,9 @@ function responsesAnswer(body: Json): SearchAnswer {
   const output = list(body.output)
   const parts = output.filter((item) => item.type === "message").flatMap((item) => list(item.content))
   const cited = parts.flatMap((part) => list(part.annotations)).filter((note) => note.type === "url_citation")
-  const searched = output.filter((item) => /_search_call$/.test(str(item.type))).flatMap((item) => [...list(obj(item.action).sources), ...list(item.sources), ...list(item.results)])
+  const searched = output
+    .filter((item) => /_search_call$/.test(str(item.type)))
+    .flatMap((item) => [...list(obj(item.action).sources), ...list(item.sources), ...list(item.results)])
   const listed = (Array.isArray(body.citations) ? body.citations : []).map((c): Json => (typeof c === "string" ? { url: c } : obj(c)))
   const hits = hitsOf([...cited, ...searched, ...listed], ["title", "caption"], ["url", "source_website_url"], () => "")
   return found(uniqueByUrl(hits), parts.map((part) => str(part.text)).join("\n"))
@@ -142,7 +149,11 @@ function responsesAnswer(body: Json): SearchAnswer {
 function serverSentEvents(text: string): { event: string; data: unknown }[] {
   return text.split(/\r?\n\r?\n/).flatMap((frame) => {
     const lines = frame.split(/\r?\n/)
-    const event = lines.find((line) => line.startsWith("event:"))?.slice(6).trim() ?? "message"
+    const event =
+      lines
+        .find((line) => line.startsWith("event:"))
+        ?.slice(6)
+        .trim() ?? "message"
     const data = lines
       .filter((line) => line.startsWith("data:"))
       .map((line) => line.slice(5).trimStart())
@@ -202,27 +213,57 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   tavily: {
     base: "https://api.tavily.com",
     search: async (t, query, n) => {
-      const body = await json(t, post(endpoint(t.settings.base, "/search"), bearer(t.settings.key), { query, search_depth: "basic", max_results: n, include_answer: false, include_raw_content: false }))
+      const body = await json(
+        t,
+        post(endpoint(t.settings.base, "/search"), bearer(t.settings.key), {
+          query,
+          search_depth: "basic",
+          max_results: n,
+          include_answer: false,
+          include_raw_content: false,
+        }),
+      )
       return found(hitsOf(list(body.results), "title", "url", "content"))
     },
   },
   exa: {
     base: "https://api.exa.ai",
     search: async (t, query, n) => {
-      const body = await json(t, post(endpoint(t.settings.base, "/search"), { "x-api-key": t.settings.key }, { query, type: "auto", numResults: n, contents: { highlights: true } }))
-      return found(hitsOf(list(body.results), "title", "url", (r) => (Array.isArray(r.highlights) ? r.highlights.map(str).join(" ") : str(r.text).slice(0, 1000))))
+      const body = await json(
+        t,
+        post(endpoint(t.settings.base, "/search"), { "x-api-key": t.settings.key }, { query, type: "auto", numResults: n, contents: { highlights: true } }),
+      )
+      return found(
+        hitsOf(list(body.results), "title", "url", (r) => (Array.isArray(r.highlights) ? r.highlights.map(str).join(" ") : str(r.text).slice(0, 1000))),
+      )
     },
-    read: async (t, url) => str(list((await json(t, post(endpoint(t.settings.base, "/contents"), { "x-api-key": t.settings.key }, { urls: [url], text: true }))).results)[0]?.text) || null,
+    read: async (t, url) =>
+      str(list((await json(t, post(endpoint(t.settings.base, "/contents"), { "x-api-key": t.settings.key }, { urls: [url], text: true }))).results)[0]?.text) ||
+      null,
     failed: (body) => list(body.statuses).some((s) => s.status === "error"),
   },
   jina: {
     base: "https://s.jina.ai",
     search: async (t, q, n) => {
-      const body = await t.call(get(endpoint(t.settings.base, `/${encodeURIComponent(q)}`, { count: String(n) }), { ...bearer(t.settings.key), "x-respond-with": "no-content", "x-retain-images": "none" }))
+      const body = await t.call(
+        get(endpoint(t.settings.base, `/${encodeURIComponent(q)}`, { count: String(n) }), {
+          ...bearer(t.settings.key),
+          "x-respond-with": "no-content",
+          "x-retain-images": "none",
+        }),
+      )
       return found(hitsOf(Array.isArray(body) ? list(body) : list(obj(body).data), "title", "url", "description"))
     },
     read: async (t, url) => {
-      const text = str(await t.call(get(new URL(`https://r.jina.ai/${url}`), { accept: "text/markdown", "x-no-cache": "true", "x-retain-images": "none", ...bearer(t.settings.key) }, { answersText: true })))
+      const text = str(
+        await t.call(
+          get(
+            new URL(`https://r.jina.ai/${url}`),
+            { accept: "text/markdown", "x-no-cache": "true", "x-retain-images": "none", ...bearer(t.settings.key) },
+            { answersText: true },
+          ),
+        ),
+      )
       if (/^\s*\{/.test(text)) return null
       const marker = text.indexOf("Markdown Content:")
       const content = (marker >= 0 ? text.slice(marker + "Markdown Content:".length) : text).trim()
@@ -244,7 +285,11 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
         ),
       )
     },
-    read: async (t, url) => str(obj((await json(t, post(endpoint(t.settings.base, "/v2/scrape"), bearer(t.settings.key), { url, formats: ["markdown"], onlyMainContent: true }))).data).markdown) || null,
+    read: async (t, url) =>
+      str(
+        obj((await json(t, post(endpoint(t.settings.base, "/v2/scrape"), bearer(t.settings.key), { url, formats: ["markdown"], onlyMainContent: true }))).data)
+          .markdown,
+      ) || null,
     failed: (body) => body.success === false,
   },
   kagi: {
@@ -263,12 +308,23 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   },
   perplexity: {
     base: "https://api.perplexity.ai",
-    search: async (t, query, n) => found(hitsOf(list((await json(t, post(endpoint(t.settings.base, "/search"), bearer(t.settings.key), { query, max_results: n }))).results), "title", "url", "snippet")),
+    search: async (t, query, n) =>
+      found(
+        hitsOf(
+          list((await json(t, post(endpoint(t.settings.base, "/search"), bearer(t.settings.key), { query, max_results: n }))).results),
+          "title",
+          "url",
+          "snippet",
+        ),
+      ),
   },
   linkup: {
     base: "https://api.linkup.so",
     search: async (t, q, n) => {
-      const body = await json(t, post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { q, depth: "fast", outputType: "searchResults", maxResults: n }))
+      const body = await json(
+        t,
+        post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { q, depth: "fast", outputType: "searchResults", maxResults: n }),
+      )
       return found(
         hitsOf(
           list(body.results).filter((r) => r.type === undefined || r.type === "text"),
@@ -282,11 +338,28 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   parallel: {
     base: "https://api.parallel.ai",
     search: async (t, query, n) => {
-      const body = await json(t, post(endpoint(t.settings.base, "/v1/search"), { "x-api-key": t.settings.key }, { objective: query, search_queries: [query], advanced_settings: { max_results: n } }))
+      const body = await json(
+        t,
+        post(
+          endpoint(t.settings.base, "/v1/search"),
+          { "x-api-key": t.settings.key },
+          { objective: query, search_queries: [query], advanced_settings: { max_results: n } },
+        ),
+      )
       return found(hitsOf(list(body.results), "title", "url", firstExcerpt))
     },
     read: async (t, url) =>
-      pageOf(list((await json(t, post(endpoint(t.settings.base, "/v1/extract"), { "x-api-key": t.settings.key }, { urls: [url], advanced_settings: { full_content: true } }))).results), url),
+      pageOf(
+        list(
+          (
+            await json(
+              t,
+              post(endpoint(t.settings.base, "/v1/extract"), { "x-api-key": t.settings.key }, { urls: [url], advanced_settings: { full_content: true } }),
+            )
+          ).results,
+        ),
+        url,
+      ),
     failed: (body) => Array.isArray(body.errors) && body.errors.length > 0,
   },
   you: {
@@ -298,22 +371,55 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   },
   serper: {
     base: "https://google.serper.dev",
-    search: async (t, q, n) => found(hitsOf(list((await json(t, post(endpoint(t.settings.base, "/search"), { "x-api-key": t.settings.key }, { q, num: n }))).organic), "title", "link", "snippet")),
+    search: async (t, q, n) =>
+      found(
+        hitsOf(
+          list((await json(t, post(endpoint(t.settings.base, "/search"), { "x-api-key": t.settings.key }, { q, num: n }))).organic),
+          "title",
+          "link",
+          "snippet",
+        ),
+      ),
   },
   serpapi: {
     base: "https://serpapi.com",
     search: async (t, q, n) =>
-      found(hitsOf(list((await json(t, get(endpoint(t.settings.base, "/search.json", { engine: "google", q, num: String(n), api_key: t.settings.key })))).organic_results), "title", "link", "snippet")),
+      found(
+        hitsOf(
+          list(
+            (await json(t, get(endpoint(t.settings.base, "/search.json", { engine: "google", q, num: String(n), api_key: t.settings.key })))).organic_results,
+          ),
+          "title",
+          "link",
+          "snippet",
+        ),
+      ),
     failed: hasError,
   },
   searchapi: {
     base: "https://www.searchapi.io",
-    search: async (t, q) => found(hitsOf(list((await json(t, get(endpoint(t.settings.base, "/api/v1/search", { engine: "google", q }), bearer(t.settings.key)))).organic_results), "title", "link", "snippet")),
+    search: async (t, q) =>
+      found(
+        hitsOf(
+          list((await json(t, get(endpoint(t.settings.base, "/api/v1/search", { engine: "google", q }), bearer(t.settings.key)))).organic_results),
+          "title",
+          "link",
+          "snippet",
+        ),
+      ),
     failed: hasError,
   },
   searxng: {
     base: "",
-    search: async (t, q) => found(hitsOf(list((await json(t, get(endpoint(t.settings.base, "/search", { q, format: "json" }), bearer(t.settings.key)))).results), "title", "url", "content")),
+    search: async (t, q) =>
+      found(
+        hitsOf(
+          list((await json(t, get(endpoint(t.settings.base, "/search", { q, format: "json" }), bearer(t.settings.key)))).results),
+          "title",
+          "url",
+          "content",
+        ),
+      ),
   },
   openai: {
     base: "https://api.openai.com/v1",
@@ -367,7 +473,12 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
         post(
           endpoint(t.settings.base, "/v1/conversations"),
           bearer(t.settings.key),
-          { inputs: [{ role: "user", content: `Prefer up to ${n} distinct sources.\n\n${query}` }], stream: false, model: t.settings.options.model, tools: [{ type: "web_search" }] },
+          {
+            inputs: [{ role: "user", content: `Prefer up to ${n} distinct sources.\n\n${query}` }],
+            stream: false,
+            model: t.settings.options.model,
+            tools: [{ type: "web_search" }],
+          },
           { timeoutMs: SLOW_MS },
         ),
       )
@@ -407,22 +518,45 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   deepseek: {
     base: "https://api.deepseek.com",
     search: async (t, q, n) => {
-      const body = await json(t, post(endpoint(t.settings.base, "/v1/tools/search"), bearer(t.settings.key), { query: Array.from(q).slice(0, 128).join(""), count: n }))
+      const body = await json(
+        t,
+        post(endpoint(t.settings.base, "/v1/tools/search"), bearer(t.settings.key), { query: Array.from(q).slice(0, 128).join(""), count: n }),
+      )
       return found(hitsOf(list(body.results), "title", "url", ["summary", "snippet"]))
     },
-    read: async (t, url) => unescapeMarkdown(str((await json(t, post(endpoint(t.settings.base, "/v1/tools/fetch"), bearer(t.settings.key), { url }, { timeoutMs: 60_000 }))).content)).trim() || null,
+    read: async (t, url) =>
+      unescapeMarkdown(
+        str((await json(t, post(endpoint(t.settings.base, "/v1/tools/fetch"), bearer(t.settings.key), { url }, { timeoutMs: 60_000 }))).content),
+      ).trim() || null,
     failed: hasError,
   },
   ollama: {
     base: "https://ollama.com",
-    search: async (t, query, n) => found(hitsOf(list((await json(t, post(endpoint(t.settings.base, "/api/web_search"), bearer(t.settings.key), { query, max_results: Math.min(n, 10) }))).results), "title", "url", "content")),
-    read: async (t, url) => str((await json(t, post(endpoint(t.settings.base, "/api/web_fetch"), bearer(t.settings.key), { url }, { timeoutMs: 60_000 }))).content).trim() || null,
+    search: async (t, query, n) =>
+      found(
+        hitsOf(
+          list((await json(t, post(endpoint(t.settings.base, "/api/web_search"), bearer(t.settings.key), { query, max_results: Math.min(n, 10) }))).results),
+          "title",
+          "url",
+          "content",
+        ),
+      ),
+    read: async (t, url) =>
+      str((await json(t, post(endpoint(t.settings.base, "/api/web_fetch"), bearer(t.settings.key), { url }, { timeoutMs: 60_000 }))).content).trim() || null,
   },
   cloudflare: {
     base: "https://api.cloudflare.com",
     search: async (t, query, n) => {
       const path = `/client/v4/accounts/${encodeURIComponent(t.settings.options.account ?? "")}/ai/websearch/`
-      const body = await json(t, post(endpoint(t.settings.base, path), bearer(t.settings.key), { query, provider: t.settings.options.backend, limit: Math.min(n, 10), options: { gateway: { id: t.settings.options.gateway } } }))
+      const body = await json(
+        t,
+        post(endpoint(t.settings.base, path), bearer(t.settings.key), {
+          query,
+          provider: t.settings.options.backend,
+          limit: Math.min(n, 10),
+          options: { gateway: { id: t.settings.options.gateway } },
+        }),
+      )
       return found(hitsOf(Array.isArray(body.items) ? list(body.items) : list(obj(body.result).items), "title", "url", "description"))
     },
     failed: (body) => body.ok === false || body.success === false,
@@ -431,7 +565,15 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
     base: "https://api.brightdata.com",
     search: async (t, q, n) => {
       const google = endpoint("https://www.google.com", "/search", { q, num: String(Math.min(n + 5, 20)), brd_json: "1" })
-      const body = await json(t, post(endpoint(t.settings.base, "/request"), bearer(t.settings.key), { url: google.href, zone: t.settings.options.zone, format: "raw", data_format: "parsed_light" }, { timeoutMs: 60_000 }))
+      const body = await json(
+        t,
+        post(
+          endpoint(t.settings.base, "/request"),
+          bearer(t.settings.key),
+          { url: google.href, zone: t.settings.options.zone, format: "raw", data_format: "parsed_light" },
+          { timeoutMs: 60_000 },
+        ),
+      )
       return found(hitsOf(list(body.organic), "title", "link", "description"))
     },
     failed: hasErrors,
@@ -439,44 +581,108 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   brightdata_unlocker: {
     base: "https://api.brightdata.com",
     read: async (t, url) =>
-      str(await t.call(post(endpoint(t.settings.base, "/request"), bearer(t.settings.key), { url, zone: t.settings.options.zone, format: "raw", data_format: "markdown" }, { answersText: true, timeoutMs: 60_000 }))).trim() ||
-      null,
+      str(
+        await t.call(
+          post(
+            endpoint(t.settings.base, "/request"),
+            bearer(t.settings.key),
+            { url, zone: t.settings.options.zone, format: "raw", data_format: "markdown" },
+            { answersText: true, timeoutMs: 60_000 },
+          ),
+        ),
+      ).trim() || null,
   },
   crawl4ai: {
     base: "",
-    read: async (t, url) => str((await json(t, post(endpoint(t.settings.base, "/md"), bearer(t.settings.key), { url, f: "fit" }, { timeoutMs: 60_000 }))).markdown).trim() || null,
+    read: async (t, url) =>
+      str((await json(t, post(endpoint(t.settings.base, "/md"), bearer(t.settings.key), { url, f: "fit" }, { timeoutMs: 60_000 }))).markdown).trim() || null,
     failed: (body) => body.success !== true,
   },
   anysearch: {
     base: "https://api.anysearch.com",
-    search: async (t, query, n) => found(hitsOf(list(obj((await json(t, post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { query, max_results: Math.min(n, 10) }))).data).results), "title", "url", "snippet")),
+    search: async (t, query, n) =>
+      found(
+        hitsOf(
+          list(
+            obj((await json(t, post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { query, max_results: Math.min(n, 10) }))).data).results,
+          ),
+          "title",
+          "url",
+          "snippet",
+        ),
+      ),
     failed: (body) => body.code !== 0,
   },
   autom: {
     base: "https://api.autom.dev",
-    search: async (t, query) => found(hitsOf(list((await json(t, get(endpoint(t.settings.base, "/v1/google/search", { query }), { "x-api-key": t.settings.key }))).organic_results), "title", "link", "snippet")),
+    search: async (t, query) =>
+      found(
+        hitsOf(
+          list((await json(t, get(endpoint(t.settings.base, "/v1/google/search", { query }), { "x-api-key": t.settings.key }))).organic_results),
+          "title",
+          "link",
+          "snippet",
+        ),
+      ),
   },
   bocha: {
     base: "https://api.bochaai.com",
     search: async (t, query, n) => {
-      const body = await json(t, post(endpoint(t.settings.base, "/v1/web-search"), bearer(t.settings.key), { query, count: n, freshness: "noLimit", summary: true }))
-      return found(hitsOf(list(obj(obj(body.data).webPages).value), ["title", "name"], ["url", "link", "href"], ["summary", "snippet", "description", "content"]))
+      const body = await json(
+        t,
+        post(endpoint(t.settings.base, "/v1/web-search"), bearer(t.settings.key), { query, count: n, freshness: "noLimit", summary: true }),
+      )
+      return found(
+        hitsOf(list(obj(obj(body.data).webPages).value), ["title", "name"], ["url", "link", "href"], ["summary", "snippet", "description", "content"]),
+      )
     },
     failed: (body) => body.code !== undefined && Number(body.code) !== 200,
   },
   ceramic: {
     base: "https://api.ceramic.ai",
-    search: async (t, query, n) => found(hitsOf(list(obj((await json(t, post(endpoint(t.settings.base, "/search"), bearer(t.settings.key), { query, maxResults: n, maxDescriptionLength: 1000 }))).result).results), "title", "url", "description")),
+    search: async (t, query, n) =>
+      found(
+        hitsOf(
+          list(
+            obj(
+              (await json(t, post(endpoint(t.settings.base, "/search"), bearer(t.settings.key), { query, maxResults: n, maxDescriptionLength: 1000 }))).result,
+            ).results,
+          ),
+          "title",
+          "url",
+          "description",
+        ),
+      ),
   },
   cloro: {
     base: "https://api.cloro.dev",
     search: async (t, query) =>
-      found(hitsOf(list(obj((await json(t, post(endpoint(t.settings.base, "/v1/monitor/google"), bearer(t.settings.key), { query, country: "US" }, { timeoutMs: SLOW_MS }))).result).organicResults), "title", "link", "snippet")),
+      found(
+        hitsOf(
+          list(
+            obj(
+              (await json(t, post(endpoint(t.settings.base, "/v1/monitor/google"), bearer(t.settings.key), { query, country: "US" }, { timeoutMs: SLOW_MS })))
+                .result,
+            ).organicResults,
+          ),
+          "title",
+          "link",
+          "snippet",
+        ),
+      ),
     failed: (body) => body.success === false || !!str(obj(body.error).message),
   },
   outcrawl: {
     base: "https://api.outcrawl.ai",
-    search: async (t, query, n) => found(hitsOf(list((await json(t, post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { query, limit: n }))).hits), "title", "url", "snippet")),
+    search: async (t, query, n) =>
+      found(
+        hitsOf(
+          list((await json(t, post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { query, limit: n }))).hits),
+          "title",
+          "url",
+          "snippet",
+        ),
+      ),
     failed: hasError,
   },
   serpbase: {
@@ -491,18 +697,44 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
     base: "https://api.serpdive.com",
     search: async (t, query, n) => {
       const model = t.settings.options.model
-      const body = await json(t, post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { query, model, max_results: Math.min(n, 10), ...(model !== "krill" ? { answer: true } : {}) }))
+      const body = await json(
+        t,
+        post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), {
+          query,
+          model,
+          max_results: Math.min(n, 10),
+          ...(model !== "krill" ? { answer: true } : {}),
+        }),
+      )
       return found(hitsOf(list(body.results), "title", "url", "content"), str(body.answer))
     },
   },
   serply: {
     base: "https://api.serply.io",
-    search: async (t, q, n) => found(hitsOf(list((await json(t, get(endpoint(t.settings.base, "/v1/search", { q, num: String(n) }), { "x-api-key": t.settings.key }))).results), "title", "link", "description")),
+    search: async (t, q, n) =>
+      found(
+        hitsOf(
+          list((await json(t, get(endpoint(t.settings.base, "/v1/search", { q, num: String(n) }), { "x-api-key": t.settings.key }))).results),
+          "title",
+          "link",
+          "description",
+        ),
+      ),
     failed: hasDetail,
   },
   sofya: {
     base: "https://sofya.co",
-    search: async (t, query, n) => found(hitsOf(list((await json(t, post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { query, search_depth: "snippets", max_results: n }))).results), "title", "url", ["content", "description"])),
+    search: async (t, query, n) =>
+      found(
+        hitsOf(
+          list(
+            (await json(t, post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { query, search_depth: "snippets", max_results: n }))).results,
+          ),
+          "title",
+          "url",
+          ["content", "description"],
+        ),
+      ),
     failed: hasDetail,
   },
   xcrawl: {
@@ -528,19 +760,39 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
     base: "https://api.keenable.ai",
     search: async (t, query, n) => {
       const headers = { "x-keenable-title": "hortus", ...(t.settings.key ? { "x-api-key": t.settings.key } : {}) }
-      const body = await json(t, post(endpoint(t.settings.base, t.settings.key ? "/v1/search" : "/v1/search/public"), headers, { query, max_results: n, snippet_max_length: 500 }))
+      const body = await json(
+        t,
+        post(endpoint(t.settings.base, t.settings.key ? "/v1/search" : "/v1/search/public"), headers, { query, max_results: n, snippet_max_length: 500 }),
+      )
       return found(hitsOf(list(body.results), "title", "url", ["snippet", "description"]))
     },
   },
   search1api: {
     base: "https://api.search1api.com",
-    search: async (t, query, n) => found(hitsOf(list((await json(t, post(endpoint(t.settings.base, "/search"), bearer(t.settings.key), { query, max_results: n, crawl_results: 0 }))).results), "title", "link", "snippet")),
-    read: async (t, url) => str(obj((await json(t, post(endpoint(t.settings.base, "/crawl"), bearer(t.settings.key), { url }, { timeoutMs: 60_000 }))).results).content).trim() || null,
+    search: async (t, query, n) =>
+      found(
+        hitsOf(
+          list((await json(t, post(endpoint(t.settings.base, "/search"), bearer(t.settings.key), { query, max_results: n, crawl_results: 0 }))).results),
+          "title",
+          "link",
+          "snippet",
+        ),
+      ),
+    read: async (t, url) =>
+      str(obj((await json(t, post(endpoint(t.settings.base, "/crawl"), bearer(t.settings.key), { url }, { timeoutMs: 60_000 }))).results).content).trim() ||
+      null,
   },
   searchinfinity: {
     base: "https://torchlight.byteintlapi.com",
     search: async (t, Query, n) =>
-      found(hitsOf(list(obj((await json(t, post(endpoint(t.settings.base, "/search_api/web_search"), bearer(t.settings.key), { Query, Count: n }))).Result).WebResults), "Title", "Url", ["Summary", "Snippet"])),
+      found(
+        hitsOf(
+          list(obj((await json(t, post(endpoint(t.settings.base, "/search_api/web_search"), bearer(t.settings.key), { Query, Count: n }))).Result).WebResults),
+          "Title",
+          "Url",
+          ["Summary", "Snippet"],
+        ),
+      ),
     failed: (body) => {
       const error = obj(obj(body.ResponseMetadata).Error)
       return !!(error.Code || error.Message)
@@ -548,9 +800,25 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   },
   querit: {
     base: "https://api.querit.ai",
-    search: async (t, query, n) => found(hitsOf(list(obj((await json(t, post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { query, count: n }))).results).result), "title", "url", "snippet")),
+    search: async (t, query, n) =>
+      found(
+        hitsOf(
+          list(obj((await json(t, post(endpoint(t.settings.base, "/v1/search"), bearer(t.settings.key), { query, count: n }))).results).result),
+          "title",
+          "url",
+          "snippet",
+        ),
+      ),
     read: async (t, url) => {
-      const body = await json(t, post(endpoint(t.settings.base, "/v1/contents"), bearer(t.settings.key), { urls: [url], format: "markdown", crawlTimeout: 30, extrasMeta: true }, { timeoutMs: 60_000 }))
+      const body = await json(
+        t,
+        post(
+          endpoint(t.settings.base, "/v1/contents"),
+          bearer(t.settings.key),
+          { urls: [url], format: "markdown", crawlTimeout: 30, extrasMeta: true },
+          { timeoutMs: 60_000 },
+        ),
+      )
       const results = list(body.results)
       const result = results.find((r) => r.url === url || obj(r.extrasMeta).url === url) ?? results[0]
       return str(result?.content).trim() || null
@@ -559,9 +827,18 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   },
   tinyfish: {
     base: "https://api.search.tinyfish.ai",
-    search: async (t, query) => found(hitsOf(list((await json(t, get(endpoint(t.settings.base, "", { query }), { "x-api-key": t.settings.key }))).results), "title", "url", "snippet")),
+    search: async (t, query) =>
+      found(hitsOf(list((await json(t, get(endpoint(t.settings.base, "", { query }), { "x-api-key": t.settings.key }))).results), "title", "url", "snippet")),
     read: async (t, url) => {
-      const body = await json(t, post(new URL("https://api.fetch.tinyfish.ai"), { "x-api-key": t.settings.key }, { urls: [url], format: "markdown", per_url_timeout_ms: 110_000 }, { timeoutMs: SLOW_MS }))
+      const body = await json(
+        t,
+        post(
+          new URL("https://api.fetch.tinyfish.ai"),
+          { "x-api-key": t.settings.key },
+          { urls: [url], format: "markdown", per_url_timeout_ms: 110_000 },
+          { timeoutMs: SLOW_MS },
+        ),
+      )
       const results = list(body.results)
       const result = results.find((r) => r.url === url || r.final_url === url) ?? results[0]
       const text = result?.text
@@ -570,17 +847,36 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   },
   valyu: {
     base: "https://api.valyu.ai",
-    search: async (t, query, n) => found(hitsOf(list((await json(t, post(endpoint(t.settings.base, "/v1/search"), { "x-api-key": t.settings.key }, { query, max_num_results: n }))).results), "title", "url", ["content", "description"])),
+    search: async (t, query, n) =>
+      found(
+        hitsOf(
+          list((await json(t, post(endpoint(t.settings.base, "/v1/search"), { "x-api-key": t.settings.key }, { query, max_num_results: n }))).results),
+          "title",
+          "url",
+          ["content", "description"],
+        ),
+      ),
     failed: (body) => body.success !== true,
   },
   specstream: {
     base: "https://api.specstream.ai",
     search: async (t, q) => {
-      const body = await json(t, get(endpoint(t.settings.base, "/v1/web-search", { q: q.slice(0, 2000) }), { ...bearer(t.settings.key), "user-agent": "hortus" }))
+      const body = await json(
+        t,
+        get(endpoint(t.settings.base, "/v1/web-search", { q: q.slice(0, 2000) }), { ...bearer(t.settings.key), "user-agent": "hortus" }),
+      )
       return found(hitsOf(list(obj(body.data ?? body).sources), "title", "url", "snippet"))
     },
     read: async (t, url) => {
-      const body = await json(t, post(endpoint(t.settings.base, "/v1/extract"), { ...bearer(t.settings.key), "user-agent": "hortus" }, { urls: [url], format: "markdown" }, { timeoutMs: 60_000 }))
+      const body = await json(
+        t,
+        post(
+          endpoint(t.settings.base, "/v1/extract"),
+          { ...bearer(t.settings.key), "user-agent": "hortus" },
+          { urls: [url], format: "markdown" },
+          { timeoutMs: 60_000 },
+        ),
+      )
       const result = list(obj(body.data ?? body).results)[0]
       return result?.status === "ok" ? str(result.text).trim() || null : null
     },
@@ -606,12 +902,21 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
         complete.report,
       )
     },
-    read: async (t, url) => str((await json(t, post(endpoint(t.settings.base, "/v1/extract/markdown"), bearer(t.settings.key), { url, metadata: true }, { timeoutMs: 90_000 }))).content).trim() || null,
+    read: async (t, url) =>
+      str(
+        (await json(t, post(endpoint(t.settings.base, "/v1/extract/markdown"), bearer(t.settings.key), { url, metadata: true }, { timeoutMs: 90_000 })))
+          .content,
+      ).trim() || null,
   },
   baizhi: {
     base: "https://agent-toolkit.app.baizhi.cloud",
     search: async (t, query, n) => {
-      const text = await t.mcp(endpoint(t.settings.base, "/mcp"), bearer(t.settings.key), "websearch_search", { query, count: n, need_summary: false, time_range: "month" })
+      const text = await t.mcp(endpoint(t.settings.base, "/mcp"), bearer(t.settings.key), "websearch_search", {
+        query,
+        count: n,
+        need_summary: false,
+        time_range: "month",
+      })
       if (!text.trim()) throw new ServiceFailed("its answer could not be read")
       return found([], text)
     },
@@ -619,7 +924,8 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   zai: {
     base: "https://api.z.ai",
     search: async (t, search_query) => {
-      const url = t.settings.options.region === "china" ? "https://open.bigmodel.cn/api/mcp/web_search_prime/mcp" : "https://api.z.ai/api/mcp/web_search_prime/mcp"
+      const url =
+        t.settings.options.region === "china" ? "https://open.bigmodel.cn/api/mcp/web_search_prime/mcp" : "https://api.z.ai/api/mcp/web_search_prime/mcp"
       let parsed = parseMaybeJson(await t.mcp(new URL(url), bearer(t.settings.key), ["web_search_prime", "webSearchPrime"], { search_query }))
       if (typeof parsed === "string") parsed = parseMaybeJson(parsed)
       if (!Array.isArray(parsed)) throw new ServiceFailed("its answer could not be read")
@@ -629,32 +935,76 @@ export const ADAPTERS: Record<WebServiceId, Adapter> = {
   kimi: {
     base: "https://api.kimi.com/coding",
     search: async (t, text_query) =>
-      found(hitsOf(list((await json(t, post(endpoint(t.settings.base, "/v1/search"), { ...bearer(t.settings.key), "x-msh-tool-call-id": randomUUID() }, { text_query }))).search_results), "title", "url", "snippet")),
+      found(
+        hitsOf(
+          list(
+            (await json(t, post(endpoint(t.settings.base, "/v1/search"), { ...bearer(t.settings.key), "x-msh-tool-call-id": randomUUID() }, { text_query })))
+              .search_results,
+          ),
+          "title",
+          "url",
+          "snippet",
+        ),
+      ),
   },
   degoog: {
     base: "https://degoog.org",
-    search: async (t, query) => found(hitsOf(list((await json(t, post(endpoint(t.settings.base, "/api/search"), bearer(t.settings.key), { query, type: "web", page: 1 }))).results), (r) => str(r.title) || str(r.url), "url", ["snippet", "content"])),
+    search: async (t, query) =>
+      found(
+        hitsOf(
+          list((await json(t, post(endpoint(t.settings.base, "/api/search"), bearer(t.settings.key), { query, type: "web", page: 1 }))).results),
+          (r) => str(r.title) || str(r.url),
+          "url",
+          ["snippet", "content"],
+        ),
+      ),
   },
   ninerouter: {
     base: "",
     search: async (t, query, n) => {
-      const body = await json(t, post(endpoint(t.settings.base, "/search"), bearer(t.settings.key), { provider: t.settings.options.backend, query, max_results: n }))
+      const body = await json(
+        t,
+        post(endpoint(t.settings.base, "/search"), bearer(t.settings.key), { provider: t.settings.options.backend, query, max_results: n }),
+      )
       return found(hitsOf(list(body.results), "title", "url", "snippet"), str(body.answer))
     },
   },
   exa_mcp: {
     base: "https://mcp.exa.ai",
     search: async (t, query, n) => {
-      const text = await t.mcp(endpoint(t.settings.base, "/mcp", { tools: "web_search_exa" }), { "x-exa-source": "hortus" }, "web_search_exa", { query, numResults: n })
+      const text = await t.mcp(endpoint(t.settings.base, "/mcp", { tools: "web_search_exa" }), { "x-exa-source": "hortus" }, "web_search_exa", {
+        query,
+        numResults: n,
+      })
       return found(resultsOrBlocks(text, (r) => str(r.text).slice(0, 1000)))
     },
   },
   parallel_mcp: {
     base: "https://search.parallel.ai",
     search: async (t, query) =>
-      found(resultsOrBlocks(await t.mcp(endpoint(t.settings.base, "/mcp"), { ...bearer(t.settings.key), "user-agent": "hortus" }, "web_search", { objective: query, search_queries: [query] }), firstExcerpt)),
+      found(
+        resultsOrBlocks(
+          await t.mcp(endpoint(t.settings.base, "/mcp"), { ...bearer(t.settings.key), "user-agent": "hortus" }, "web_search", {
+            objective: query,
+            search_queries: [query],
+          }),
+          firstExcerpt,
+        ),
+      ),
     read: async (t, url) =>
-      pageOf(list(obj(parseMaybeJson(await t.mcp(endpoint(t.settings.base, "/mcp"), { ...bearer(t.settings.key), "user-agent": "hortus" }, "web_fetch", { urls: [url], full_content: true }))).results), url),
+      pageOf(
+        list(
+          obj(
+            parseMaybeJson(
+              await t.mcp(endpoint(t.settings.base, "/mcp"), { ...bearer(t.settings.key), "user-agent": "hortus" }, "web_fetch", {
+                urls: [url],
+                full_content: true,
+              }),
+            ),
+          ).results,
+        ),
+        url,
+      ),
   },
   duckduckgo: {
     base: "https://html.duckduckgo.com",

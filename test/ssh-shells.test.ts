@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { enforceDisk } from "../src/daemon/core/disk.ts"
 import { egressFor } from "../src/daemon/core/egress.ts"
 import { removeGroupMember } from "../src/daemon/core/groups.ts"
@@ -26,7 +27,8 @@ test("members see only their own sandbox, while Workspace Admins and System Admi
   const w = await sshWorld()
   await run(await w.connect(w.keys.bob, w.teamWs), "true")
   await run(await w.connect(w.keys.alice, w.teamWs), "true")
-  const shellsSeenBy = async (user: typeof w.bob) => ((await client(w.ctx, user).json("GET", "/api/snapshot")).shells as { userId: string }[]).map((s) => s.userId).sort()
+  const shellsSeenBy = async (user: typeof w.bob) =>
+    ((await client(w.ctx, user).json("GET", "/api/snapshot")).shells as { userId: string }[]).map((s) => s.userId).sort()
   expect(await shellsSeenBy(w.bob)).toEqual([w.bob.id])
   expect(await shellsSeenBy(w.alice)).toEqual([w.alice.id, w.bob.id].sort())
   expect(await shellsSeenBy(w.root)).toEqual([w.alice.id, w.bob.id].sort())
@@ -68,7 +70,10 @@ test("only a Workspace Admin turns SSH on or off, and only a System Admin lets s
   expect((await alice("PATCH", `/api/workspaces/${w.teamWs}`, { sshEnabled: false })).status).toBe(200)
   expect((await alice("PATCH", `/api/workspaces/${w.teamWs}`, { sshAllowInternalEgress: true })).status).toBe(403)
   expect((await client(w.ctx, w.root)("PATCH", `/api/workspaces/${w.teamWs}`, { sshAllowInternalEgress: true })).status).toBe(200)
-  expect((await alice.json("GET", "/api/snapshot")).workspaces.find((x: { id: string }) => x.id === w.teamWs)).toMatchObject({ sshEnabled: false, sshAllowInternalEgress: true })
+  expect((await alice.json("GET", "/api/snapshot")).workspaces.find((x: { id: string }) => x.id === w.teamWs)).toMatchObject({
+    sshEnabled: false,
+    sshAllowInternalEgress: true,
+  })
 })
 
 test("sandboxes reach only the public internet unless a System Admin allows the workspace's internal ranges", () => {
@@ -127,7 +132,8 @@ test("members see only their own home folder's size, Workspace Admins see everyo
   await run(await w.connect(w.keys.bob, w.teamWs), "echo hi > ~/a")
   await run(await w.connect(w.keys.alice, w.teamWs), "echo hi > ~/a")
   w.ctx.runtime.usage.clear()
-  const homesSeenBy = async (user: typeof w.bob) => ((await client(w.ctx, user).json("GET", `/api/workspaces/${w.teamWs}/usage`)).shellHomes as { userId: string }[]).map((h) => h.userId).sort()
+  const homesSeenBy = async (user: typeof w.bob) =>
+    ((await client(w.ctx, user).json("GET", `/api/workspaces/${w.teamWs}/usage`)).shellHomes as { userId: string }[]).map((h) => h.userId).sort()
   expect(await homesSeenBy(w.bob)).toEqual([w.bob.id])
   expect(await homesSeenBy(w.alice)).toEqual([w.alice.id, w.bob.id].sort())
 })
@@ -181,7 +187,8 @@ test("a sandbox that finishes starting after its key was deleted is thrown away"
 test("leftover home folders of deleted workspaces and former members are removed at startup", async () => {
   const w = await sshWorld()
   const root = join(w.ctx.workspacesRoot(), ".shell_homes")
-  for (const dir of [join(root, "w_gone", "u_x"), join(root, w.teamWs, w.carol.id), join(root, w.teamWs, w.bob.id), join(root, w.teamWs, ".deleted-u_y-abc")]) mkdirSync(dir, { recursive: true })
+  for (const dir of [join(root, "w_gone", "u_x"), join(root, w.teamWs, w.carol.id), join(root, w.teamWs, w.bob.id), join(root, w.teamWs, ".deleted-u_y-abc")])
+    mkdirSync(dir, { recursive: true })
   writeFileSync(join(root, w.teamWs, w.bob.id, ".bashrc"), "")
   await sweepShellHomes(w.ctx)
   expect(existsSync(join(root, "w_gone"))).toBe(false)

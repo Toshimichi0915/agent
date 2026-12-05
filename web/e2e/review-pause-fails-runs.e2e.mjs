@@ -1,5 +1,5 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { bash, say } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSchedule } from "./seed.mjs"
 
 await run(
@@ -11,7 +11,9 @@ await run(
     const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
     let release
     t.model.push({ ...bash("ls", "Looking at the files first."), until: new Promise((done) => (release = done)) }, say("Nightly digest written."))
-    t.db((db) => seedSchedule(db, { id: "sc_night", workspaceId: wid, userId: me.id, name: "Nightly digest", next_fire_at: new Date(Date.now() - 1000).toISOString() }))
+    t.db((db) =>
+      seedSchedule(db, { id: "sc_night", workspaceId: wid, userId: me.id, name: "Nightly digest", next_fire_at: new Date(Date.now() - 1000).toISOString() }),
+    )
     const running = async () => (await t.api(A, "GET", "/api/snapshot")).body.sessions.find((s) => s.scheduleId === "sc_night" && s.status === "running")
     for (let i = 0; i < 60 && !(await running()); i++) await A.waitForTimeout(500)
     const runId = (await running())?.id
@@ -25,7 +27,12 @@ await run(
     let asked = ""
     await pause.click()
     const dialog = A.getByRole("alertdialog").or(A.getByRole("dialog"))
-    if (await dialog.waitFor({ timeout: 1500 }).then(() => true, () => false)) {
+    if (
+      await dialog.waitFor({ timeout: 1500 }).then(
+        () => true,
+        () => false,
+      )
+    ) {
       asked = (await dialog.innerText()).replace(/\s+/g, " ")
       await dialog.getByRole("button").filter({ hasText: /pause/i }).last().click()
     }

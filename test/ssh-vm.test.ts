@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { startSsh } from "../src/daemon/ssh/server.ts"
 import { stopShells } from "../src/daemon/ssh/shells.ts"
 import { world } from "./helpers.ts"
@@ -25,7 +26,10 @@ test.skipIf(!vmsUsable())(
     const w = await vmWorld()
     writeFileSync(join(w.fsPath, "workspace", "README"), "shared\n")
     const ssh = await w.connect()
-    const who = await run(ssh, "id -u; pwd; echo $HOME; cat README; ls -a ~; echo kept > ~/note; echo made > made.txt; test -e /run/hortus-secrets || echo no-secrets")
+    const who = await run(
+      ssh,
+      "id -u; pwd; echo $HOME; cat README; ls -a ~; echo kept > ~/note; echo made > made.txt; test -e /run/hortus-secrets || echo no-secrets",
+    )
     expect(who.stdout.split("\n").slice(0, 4)).toEqual(["1000", "/workspace", "/home/agent", "shared"])
     expect(who.stdout).toContain(".bashrc")
     expect(who.stdout).toContain("no-secrets")
@@ -40,7 +44,9 @@ test.skipIf(!vmsUsable())(
     expect((await run(ssh, "pgrep -x sleep >/dev/null && echo still-running")).stdout).toBe("still-running\n")
 
     const sftp = await new Promise<import("ssh2").SFTPWrapper>((resolve, reject) => ssh.sftp((error, s) => (error ? reject(error) : resolve(s))))
-    const listed = await new Promise<string[]>((resolve, reject) => sftp.readdir("/workspace", (error, list) => (error ? reject(error) : resolve(list.map((e) => e.filename)))))
+    const listed = await new Promise<string[]>((resolve, reject) =>
+      sftp.readdir("/workspace", (error, list) => (error ? reject(error) : resolve(list.map((e) => e.filename)))),
+    )
     expect(listed).toEqual(expect.arrayContaining(["README", "made.txt"]))
 
     const gone = closed(ssh)

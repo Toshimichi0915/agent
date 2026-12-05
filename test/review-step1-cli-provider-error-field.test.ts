@@ -1,10 +1,15 @@
 import { expect, test } from "vitest"
+
 import { createCliApp } from "../src/daemon/cli-server.ts"
 import { testContext } from "./helpers.ts"
 
 async function provider(body: object): Promise<{ status: number; error: string }> {
   const app = createCliApp(testContext())
-  const res = await app.request("/provider", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "anthropic", ...body }) })
+  const res = await app.request("/provider", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "anthropic", ...body }),
+  })
   return { status: res.status, error: ((await res.json()) as { error: string }).error }
 }
 

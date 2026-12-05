@@ -1,4 +1,5 @@
 import { createSign } from "node:crypto"
+
 import type { Platform } from "../shared/model.ts"
 import type { Ctx } from "./context.ts"
 import { dispatcherFor } from "./core/egress.ts"
@@ -30,7 +31,12 @@ async function request<T>(ctx: Ctx, integration: IntegrationRow, authorization: 
     const response = await safeFetch(url, {
       dispatcher: dispatcherFor(ctx, { allow: "global" }),
       method: call.method ?? (call.body === undefined ? "GET" : "POST"),
-      headers: { authorization, accept: "application/json", "user-agent": "hortus", ...(call.body === undefined ? {} : { "content-type": "application/json; charset=utf-8" }) },
+      headers: {
+        authorization,
+        accept: "application/json",
+        "user-agent": "hortus",
+        ...(call.body === undefined ? {} : { "content-type": "application/json; charset=utf-8" }),
+      },
       body: call.body === undefined ? undefined : JSON.stringify(call.body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
       redirects: { max: 0 },
@@ -85,7 +91,9 @@ async function installationToken(ctx: Ctx, integration: IntegrationRow, repo: st
   const cached = ctx.runtime.platformTokens.get(key)
   if (cached && cached.expires > Date.now() + 60_000) return cached.token
   const installation = await githubApp<{ id: number }>(ctx, integration, `/repos/${repo}/installation`)
-  const granted = await githubApp<{ token: string; expires_at: string }>(ctx, integration, `/app/installations/${installation.id}/access_tokens`, { method: "POST" })
+  const granted = await githubApp<{ token: string; expires_at: string }>(ctx, integration, `/app/installations/${installation.id}/access_tokens`, {
+    method: "POST",
+  })
   ctx.runtime.platformTokens.set(key, { token: granted.token, expires: Date.parse(granted.expires_at) })
   return granted.token
 }
@@ -103,9 +111,12 @@ export async function cached(ctx: Ctx, integration: IntegrationRow, name: string
   return value
 }
 
-export const slackBotId = (ctx: Ctx, integration: IntegrationRow) => cached(ctx, integration, "bot", async () => (await slack<{ user_id: string }>(ctx, integration, "auth.test")).user_id)
-export const discordBotId = (ctx: Ctx, integration: IntegrationRow) => cached(ctx, integration, "bot", async () => (await discord<{ id: string }>(ctx, integration, "/users/@me")).id)
-export const githubAppSlug = (ctx: Ctx, integration: IntegrationRow) => cached(ctx, integration, "bot", async () => (await githubApp<{ slug: string }>(ctx, integration, "/app")).slug)
+export const slackBotId = (ctx: Ctx, integration: IntegrationRow) =>
+  cached(ctx, integration, "bot", async () => (await slack<{ user_id: string }>(ctx, integration, "auth.test")).user_id)
+export const discordBotId = (ctx: Ctx, integration: IntegrationRow) =>
+  cached(ctx, integration, "bot", async () => (await discord<{ id: string }>(ctx, integration, "/users/@me")).id)
+export const githubAppSlug = (ctx: Ctx, integration: IntegrationRow) =>
+  cached(ctx, integration, "bot", async () => (await githubApp<{ slug: string }>(ctx, integration, "/app")).slug)
 
 export async function directMessage(ctx: Ctx, integration: IntegrationRow, externalUserId: string, text: string): Promise<void> {
   if (integration.platform === "slack") {

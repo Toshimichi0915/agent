@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 import { fetch } from "undici"
 import type { z } from "zod"
+
 import type { modelRoleBody } from "../../shared/api.ts"
 import {
   DEFAULT_BASE_URL,
@@ -99,7 +100,9 @@ export function setProvider(
   if (opts.actor) requireSysAdmin(ctx, opts.actor)
   const name = rawName.trim()
   if (!isValidProviderName(name)) {
-    throw invalid(`Invalid provider name "${name}". Use 1–64 lowercase letters, digits, - or _, or a web search service such as "search:brave" (see "hortus provider set --help").`)
+    throw invalid(
+      `Invalid provider name "${name}". Use 1–64 lowercase letters, digits, - or _, or a web search service such as "search:brave" (see "hortus provider set --help").`,
+    )
   }
   const search = isSearchProvider(name)
   const service = search ? WEB_SERVICES[webServiceOf(name)!] : null
@@ -108,7 +111,10 @@ export function setProvider(
   if (service && input.readPages && !service.canReadPages) throw invalid(`${service.label} can't read pages for hortus. Turn off page reading for it.`)
   for (const [id, value] of Object.entries(input.options ?? {})) {
     const option = service?.options?.find((known) => known.id === id)
-    if (!option) throw invalid(`${service?.label ?? "This provider"} has no setting named "${id}".${service?.options ? ` Its settings are ${service.options.map((known) => known.id).join(", ")}.` : ""}`)
+    if (!option)
+      throw invalid(
+        `${service?.label ?? "This provider"} has no setting named "${id}".${service?.options ? ` Its settings are ${service.options.map((known) => known.id).join(", ")}.` : ""}`,
+      )
     if (value && !PRINTABLE_ASCII.test(value)) throw invalid(`${option.label} contains unsupported characters. Use only plain letters, digits and punctuation.`)
     if (value && option.choices && !option.choices.includes(value)) throw invalid(`${option.label} must be one of ${option.choices.join(", ")}.`)
   }
@@ -143,7 +149,8 @@ export function setProvider(
       ? (baseUrl ?? "") !== (existing?.baseUrl ?? "")
       : effectiveBaseUrl(api!, baseUrl) !== effectiveBaseUrl(existingApi!, existing?.baseUrl)
     const keyOptional = !!service && keyIsOptional(service, baseUrl)
-    if (input.clearKey && !keyOptional) throw invalid(`${service?.label ?? "This provider"} needs an API key, so the stored one can't be removed. Enter a new key instead.`)
+    if (input.clearKey && !keyOptional)
+      throw invalid(`${service?.label ?? "This provider"} needs an API key, so the stored one can't be removed. Enter a new key instead.`)
     const kept = endpointMoved || input.clearKey ? "" : (existing?.apiKey ?? "")
     if (!entered) {
       if (existing?.apiKey && endpointMoved && !keyOptional) throw invalid("Re-enter the API key: the endpoint now points at a different server.")
@@ -336,7 +343,11 @@ export function createLlm(ctx: Ctx): Llm {
     const price = priceFor(settings)
     const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", settings.provider)
     if (isSearchProvider(settings.provider) || !row) {
-      throw new ApiError(503, "provider_missing", `No API key is configured for "${settings.provider}". Run "hortus provider set ${settings.provider}" or add it under Settings → Admin → AI & models.`)
+      throw new ApiError(
+        503,
+        "provider_missing",
+        `No API key is configured for "${settings.provider}". Run "hortus provider set ${settings.provider}" or add it under Settings → Admin → AI & models.`,
+      )
     }
     const provider = openJson<ProviderConfig>(ctx.key, row.encrypted_config)
     const api = provider.api ?? defaultApiForProvider(settings.provider) ?? "anthropic"

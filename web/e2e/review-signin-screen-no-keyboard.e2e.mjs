@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run(
   "r25-vnckey",
@@ -20,7 +20,10 @@ await run(
         await A.keyboard.press(key)
         const where = await A.evaluate(() => {
           const e = document.activeElement
-          return { inside: !!e?.closest("[data-vnc-screen]"), name: `${e?.tagName} ${e?.getAttribute("aria-label") || e?.id || (e?.textContent ?? "").trim().slice(0, 30)}` }
+          return {
+            inside: !!e?.closest("[data-vnc-screen]"),
+            name: `${e?.tagName} ${e?.getAttribute("aria-label") || e?.id || (e?.textContent ?? "").trim().slice(0, 30)}`,
+          }
         })
         visited.push(where.name)
         reached = where.inside

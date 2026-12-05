@@ -2,8 +2,9 @@ import { connect } from "node:net"
 import { duplexPair } from "node:stream"
 import { setTimeout as sleep } from "node:timers/promises"
 import { expect, test } from "vitest"
-import { connectVnc } from "../src/daemon/vm/vnc.ts"
+
 import type { Vm } from "../src/daemon/vm/vm.ts"
+import { connectVnc } from "../src/daemon/vm/vnc.ts"
 import { bridgeVnc } from "../src/exec/login.ts"
 import { BANNER, fakeScreen, portOf } from "./login-helpers.ts"
 

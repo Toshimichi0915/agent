@@ -1,19 +1,20 @@
-import type { UserRow } from "../src/daemon/db/rows.ts"
-import { createAdaptorServer } from "@hono/node-server"
 import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { setTimeout as sleep } from "node:timers/promises"
+import { createAdaptorServer } from "@hono/node-server"
 import { expect, test, vi } from "vitest"
 import { WebSocket } from "ws"
+
 import { TICKET_TTL_MS } from "../src/daemon/core/loginvm.ts"
-import { check } from "../src/daemon/net/firewall.ts"
 import { createCredential } from "../src/daemon/core/resources.ts"
 import { setUserDisabled } from "../src/daemon/core/users.ts"
 import { updateWorkspace } from "../src/daemon/core/workspaces.ts"
 import { openJson } from "../src/daemon/crypto.ts"
+import type { UserRow } from "../src/daemon/db/rows.ts"
 import { ApiError } from "../src/daemon/errors.ts"
 import { createApp } from "../src/daemon/http/app.ts"
 import { serveVnc } from "../src/daemon/http/vnc.ts"
+import { check } from "../src/daemon/net/firewall.ts"
 import type { Snapshot } from "../src/shared/model.ts"
 import { client, ORIGIN, status } from "./client.ts"
 import { world } from "./helpers.ts"
@@ -48,7 +49,8 @@ async function setup(storageState: () => unknown = () => STATE) {
   })
   const port = (server.address() as AddressInfo).port
   const api = client(ctx, alice)
-  const startAs = (user: UserRow, target: object = {}) => client(ctx, user).json<{ id: string; expiresAt: string }>("POST", "/api/login-vms", { targetScope: `user:${user.id}`, ...target })
+  const startAs = (user: UserRow, target: object = {}) =>
+    client(ctx, user).json<{ id: string; expiresAt: string }>("POST", "/api/login-vms", { targetScope: `user:${user.id}`, ...target })
   const start = (target: object = {}) => startAs(alice, target)
   return { ...w, booted, port, api, start, startAs }
 }
@@ -140,7 +142,10 @@ test("a VM that fails to boot, cannot start its browser or exits leaves nothing 
     return vm
   }
   const error = vi.spyOn(console, "error").mockImplementation(() => {})
-  await expect(s.start()).rejects.toMatchObject({ status: 503, body: { error: { code: "vm_boot_failed", message: "The sign-in browser could not start. Try again." } } })
+  await expect(s.start()).rejects.toMatchObject({
+    status: 503,
+    body: { error: { code: "vm_boot_failed", message: "The sign-in browser could not start. Try again." } },
+  })
   expect(error).toHaveBeenCalledOnce()
   error.mockRestore()
   expect(ctx.runtime.loginVms.size).toBe(0)
@@ -279,8 +284,17 @@ test("save stores only the target domains' cookies and origins, encrypted, and c
   expect(await status(s.api.json("POST", `/api/login-vms/${id}/save`, { targetDomains: ["example.com"] }))).toBe(400)
   expect(ctx.runtime.loginVms.has(id)).toBe(true)
 
-  const { credentialId } = await s.api.json<{ credentialId: string }>("POST", `/api/login-vms/${id}/save`, { name: "example-login", description: "Example", targetDomains: ["example.com"], confidentiality: "PRIVATE", acl: [] })
-  const row = ctx.db.get<{ scope: string; kind: string; name: string; target_domains: string; encrypted_blob: Buffer }>("SELECT * FROM credentials WHERE id = ?", credentialId)!
+  const { credentialId } = await s.api.json<{ credentialId: string }>("POST", `/api/login-vms/${id}/save`, {
+    name: "example-login",
+    description: "Example",
+    targetDomains: ["example.com"],
+    confidentiality: "PRIVATE",
+    acl: [],
+  })
+  const row = ctx.db.get<{ scope: string; kind: string; name: string; target_domains: string; encrypted_blob: Buffer }>(
+    "SELECT * FROM credentials WHERE id = ?",
+    credentialId,
+  )!
   expect(row).toMatchObject({ scope: `user:${alice.id}`, kind: "storage_state", name: "example-login", target_domains: '["example.com"]' })
   expect(row.encrypted_blob.includes("cookie-value-1234567890")).toBe(false)
   expect(openJson(ctx.key, row.encrypted_blob)).toEqual({
@@ -296,12 +310,24 @@ test("save stores only the target domains' cookies and origins, encrypted, and c
 test("an in-place refresh replaces the credential's contents and bumps its updated stamp", async () => {
   const s = await setup()
   const { ctx, alice } = s
-  const credentialId = createCredential(ctx, alice, { scope: `user:${alice.id}`, kind: "storage_state", name: "existing", description: "", confidentiality: "PRIVATE", acl: [], targetDomains: ["old.test"], storageState: { cookies: [], origins: [] } })
+  const credentialId = createCredential(ctx, alice, {
+    scope: `user:${alice.id}`,
+    kind: "storage_state",
+    name: "existing",
+    description: "",
+    confidentiality: "PRIVATE",
+    acl: [],
+    targetDomains: ["old.test"],
+    storageState: { cookies: [], origins: [] },
+  })
   const before = ctx.db.get<{ updated: string }>("SELECT updated FROM credentials WHERE id = ?", credentialId)!.updated
   await sleep(5)
   const { id } = await s.start({ targetCredentialId: credentialId })
   expect(await s.api.json("POST", `/api/login-vms/${id}/save`, { targetDomains: ["app.example.com"] })).toEqual({ credentialId })
-  const row = ctx.db.get<{ name: string; updated: string; target_domains: string; encrypted_blob: Buffer }>("SELECT * FROM credentials WHERE id = ?", credentialId)!
+  const row = ctx.db.get<{ name: string; updated: string; target_domains: string; encrypted_blob: Buffer }>(
+    "SELECT * FROM credentials WHERE id = ?",
+    credentialId,
+  )!
   expect(row).toMatchObject({ name: "existing", target_domains: '["app.example.com"]' })
   expect(row.updated > before).toBe(true)
   expect(openJson<typeof STATE>(ctx.key, row.encrypted_blob).cookies.map((cookie) => cookie.name)).toEqual(["pref"])
@@ -312,13 +338,18 @@ test("save fails closed on a permission problem and reports a guest that does no
   const s = await setup(() => answer())
   const { ctx, team } = s
   const { id } = await s.start({ targetScope: `group:${team}` })
-  await expect(s.api.json("POST", `/api/login-vms/${id}/save`, { name: "public-login", targetDomains: ["example.com"], confidentiality: "PUBLIC" })).rejects.toMatchObject({ status: 403 })
+  await expect(
+    s.api.json("POST", `/api/login-vms/${id}/save`, { name: "public-login", targetDomains: ["example.com"], confidentiality: "PUBLIC" }),
+  ).rejects.toMatchObject({ status: 403 })
   expect(ctx.runtime.loginVms.size).toBe(0)
   expect(ctx.db.all("SELECT * FROM credentials")).toEqual([])
 
   const second = await s.start()
   answer = () => ({ cookies: "not a list" })
-  await expect(s.api.json("POST", `/api/login-vms/${second.id}/preview`, { targetDomains: ["example.com"] })).rejects.toMatchObject({ status: 502, body: { error: { code: "login_vm_unavailable" } } })
+  await expect(s.api.json("POST", `/api/login-vms/${second.id}/preview`, { targetDomains: ["example.com"] })).rejects.toMatchObject({
+    status: 502,
+    body: { error: { code: "login_vm_unavailable" } },
+  })
   answer = () => ({ cookies: [{ name: "big", value: "x".repeat(5 * 1024 * 1024), domain: "example.com", path: "/" }], origins: [] })
   expect(await status(s.api.json("POST", `/api/login-vms/${second.id}/save`, { name: "big", targetDomains: ["example.com"] }))).toBe(400)
   expect(ctx.runtime.loginVms.has(second.id)).toBe(true)

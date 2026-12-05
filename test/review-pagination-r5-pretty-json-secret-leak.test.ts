@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
 import { createCredential } from "../src/daemon/core/resources.ts"
 import { getSession } from "../src/daemon/core/sessions.ts"
@@ -89,10 +90,7 @@ test("dof_read and dof_read_attachment scrub compact JSON secrets before prettyJ
 
   const attRow = w.ctx.db.get<{ id: string }>("SELECT id FROM dof_attachments WHERE dof_id = ? AND doc_id = 'inc-1'", dofId)!
   w.llm.script.push(
-    use(
-      ["dof_read", { dof_id: dofId, doc_id: "inc-1" }],
-      ["dof_read_attachment", { dof_id: dofId, doc_id: "inc-1", attachment_id: attRow.id }],
-    ),
+    use(["dof_read", { dof_id: dofId, doc_id: "inc-1" }], ["dof_read_attachment", { dof_id: dofId, doc_id: "inc-1", attachment_id: attRow.id }]),
     say("Done."),
   )
   await w.send(id, "read incident dump and attachment")

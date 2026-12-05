@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { expect, test } from "vitest"
+
 import { parsePublicKey } from "../src/daemon/ssh/keys.ts"
 
 test("an RFC 4716 public key pasted with spaces at the ends of its lines is accepted", () => {

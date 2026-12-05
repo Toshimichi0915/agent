@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run(
   "rv3-start",
@@ -19,7 +19,10 @@ await run(
     await start.click()
     const r = await res
     const body = await r.json().catch(() => ({}))
-    assert(r.ok(), `a System Admin who isn't a member is offered an enabled "Start" for a workspace with no app turned on, and the server refuses it with ${r.status()}: ${JSON.stringify(body)}`)
+    assert(
+      r.ok(),
+      `a System Admin who isn't a member is offered an enabled "Start" for a workspace with no app turned on, and the server refuses it with ${r.status()}: ${JSON.stringify(body)}`,
+    )
   },
   { model: false, vm: false, config: { web: { base_domain: "apps.test" } } },
 )

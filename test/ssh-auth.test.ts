@@ -4,12 +4,13 @@ import { connect, type Socket } from "node:net"
 import { join } from "node:path"
 import ssh2 from "ssh2"
 import { expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
+import { newId, nowIso } from "../src/daemon/crypto.ts"
 import { generateEd25519, parsePublicKey } from "../src/daemon/ssh/keys.ts"
 import { parseProxyHeader } from "../src/daemon/ssh/proxy.ts"
 import { reachableOnlyHere, sshEndpoint, startSsh } from "../src/daemon/ssh/server.ts"
 import { shellViews } from "../src/daemon/ssh/shells.ts"
-import { newId, nowIso } from "../src/daemon/crypto.ts"
 import { testContext } from "./helpers.ts"
 import { closed, openssh, run, sshConnect, sshWorld } from "./ssh-helpers.ts"
 import { cleanup } from "./vm-helpers.ts"
@@ -17,7 +18,10 @@ import { cleanup } from "./vm-helpers.ts"
 const attempt = (port: number, options: Partial<ssh2.ConnectConfig>) =>
   new Promise<string>((resolve) => {
     const client = new ssh2.Client()
-    client.on("ready", () => (client.end(), resolve("ready"))).on("error", (error) => resolve(error.message)).on("close", () => resolve("closed"))
+    client
+      .on("ready", () => (client.end(), resolve("ready")))
+      .on("error", (error) => resolve(error.message))
+      .on("close", () => resolve("closed"))
     client.connect({ host: "127.0.0.1", port, username: "w_x", readyTimeout: 5000, ...options })
   })
 
@@ -26,7 +30,14 @@ test("OpenSSH's own client signs in with an RSA key only when it signs with SHA-
   const file = join(w.ctx.paths.home, "id_rsa")
   spawnSync("ssh-keygen", ["-q", "-t", "rsa", "-b", "2048", "-N", "", "-f", file])
   const key = parsePublicKey(readFileSync(`${file}.pub`, "utf8"))
-  w.ctx.db.run("INSERT INTO user_ssh_keys (id, user_id, name, public_key, fingerprint, created) VALUES (?, ?, 'rsa', ?, ?, ?)", newId("sshk"), w.bob.id, key.line, key.fingerprint, nowIso())
+  w.ctx.db.run(
+    "INSERT INTO user_ssh_keys (id, user_id, name, public_key, fingerprint, created) VALUES (?, ?, 'rsa', ?, ?, ?)",
+    newId("sshk"),
+    w.bob.id,
+    key.line,
+    key.fingerprint,
+    nowIso(),
+  )
   const ssh = (algorithms: string) => openssh(w.ssh.port, file, `${w.teamWs}@127.0.0.1`, "echo signed-in", ["-o", `PubkeyAcceptedAlgorithms=${algorithms}`])
   expect((await ssh("rsa-sha2-256")).stdout).toBe("signed-in\n")
   expect((await ssh("ssh-rsa")).stdout).toBe("")
@@ -38,7 +49,8 @@ test("a connection offering more than 10 keys is closed", async () => {
   let offered = 0
   const outcome = await attempt(w.ssh.port, {
     username: w.teamWs,
-    authHandler: (_methods, _partial, next) => (offered < keys.length ? next({ type: "publickey", username: w.teamWs, key: keys[offered++]! } as never) : next(false as never)),
+    authHandler: (_methods, _partial, next) =>
+      offered < keys.length ? next({ type: "publickey", username: w.teamWs, key: keys[offered++]! } as never) : next(false as never),
   })
   expect(outcome).not.toBe("ready")
   expect(offered).toBeLessThan(keys.length)

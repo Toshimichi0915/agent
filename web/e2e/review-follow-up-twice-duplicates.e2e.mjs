@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSchedule, seedSession } from "./seed.mjs"
 
 await run("r25-fu2", async (t) => {
@@ -36,7 +36,9 @@ await run("r25-fu2", async (t) => {
   await A.waitForURL((url) => !url.pathname.endsWith("s_run"))
   await main.getByRole("heading", { level: 1, name: "Follow-up: Dependency report" }).waitFor()
   const followUps = (await t.api(A, "GET", "/api/snapshot")).body.sessions.filter((s) => s.title === "Follow-up: Dependency report")
-  const sidebar = await A.getByRole("navigation", { name: /Sessions in/ }).getByRole("link", { name: /Follow-up: Dependency report/ }).count()
+  const sidebar = await A.getByRole("navigation", { name: /Sessions in/ })
+    .getByRole("link", { name: /Follow-up: Dependency report/ })
+    .count()
 
   assert(
     followUps.length === 1,

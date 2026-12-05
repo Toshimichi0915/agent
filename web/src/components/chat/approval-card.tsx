@@ -1,12 +1,30 @@
+import { cn } from "cn"
+import {
+  BanIcon,
+  CalendarClockIcon,
+  CheckIcon,
+  CircleCheckIcon,
+  CircleXIcon,
+  ClipboardCheckIcon,
+  FolderOpenIcon,
+  GlobeIcon,
+  InfoIcon,
+  KeyRoundIcon,
+  PlugIcon,
+  ShieldAlertIcon,
+  TriangleAlertIcon,
+  Undo2Icon,
+  XIcon,
+} from "lucide-react"
 import * as React from "react"
-import { BanIcon, CalendarClockIcon, CheckIcon, CircleCheckIcon, CircleXIcon, ClipboardCheckIcon, FolderOpenIcon, GlobeIcon, InfoIcon, KeyRoundIcon, PlugIcon, ShieldAlertIcon, TriangleAlertIcon, Undo2Icon, XIcon } from "lucide-react"
+
+import { Markdown } from "@/components/chat/markdown"
+import { BlockedNotice, confirmAbort, envClashes, ModeBadge, ResourceChecklist } from "@/components/sessions"
+import { Callout, ConfBadge, IntegrityBadge, KindBadge, PiBadge, Pill, RowButton, toastResult } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import { Markdown } from "@/components/chat/markdown"
-import { BlockedNotice, confirmAbort, envClashes, ModeBadge, ResourceChecklist } from "@/components/sessions"
-import { Callout, ConfBadge, IntegrityBadge, KindBadge, PiBadge, Pill, RowButton, toastResult } from "@/components/shared"
 import { confirmPublic, SiteFields } from "@/components/web"
 import { useBusy } from "@/hooks/use-busy"
 import { decideApproval } from "@/lib/actions"
@@ -17,7 +35,6 @@ import { actionText, approvalTitle, SOURCE_LABEL, startBlocked, triedText, wasRe
 import { setDraft, useDb, useDraft } from "@/lib/store"
 import type { Approval, ApprovalKind, ApprovalReview, DecideApprovalBody, Session, SessionAccess, WebSiteSpec } from "@/lib/types"
 import { hasProblems, hostingOn, specOf, specProblems } from "@/lib/web"
-import { cn } from "cn"
 
 const ICON: Record<ApprovalKind, typeof KeyRoundIcon> = {
   plan_to_execution: ClipboardCheckIcon,
@@ -81,7 +98,11 @@ function Review({ review, subject }: { review: ApprovalReview | undefined; subje
           </div>
         </div>
       ))}
-      {!review.warnings.length && !review.taintedOrigin && <p className="text-sm text-muted-foreground">A second AI model read this {subject} and found nothing to flag. It can miss things, so still read it yourself.</p>}
+      {!review.warnings.length && !review.taintedOrigin && (
+        <p className="text-sm text-muted-foreground">
+          A second AI model read this {subject} and found nothing to flag. It can miss things, so still read it yourself.
+        </p>
+      )}
     </div>
   )
 }
@@ -113,7 +134,8 @@ function outcome(a: Approval): string {
 
 function whoDecides(a: Approval, session: Session, actor: string, admins: string[]): string | null {
   const adminText = admins.length ? `a Workspace Admin (${admins.join(", ")})` : "a Workspace Admin"
-  if (!a.canDecide) return `You can view this request but not decide it. It is waiting for ${session.currentActorUserId || session.initiatorUserId ? `${actor}, who is driving this session, or ` : ""}${adminText}.`
+  if (!a.canDecide)
+    return `You can view this request but not decide it. It is waiting for ${session.currentActorUserId || session.initiatorUserId ? `${actor}, who is driving this session, or ` : ""}${adminText}.`
   if (!a.canApprove) return `Only ${adminText} can approve ${a.kind === "web_site_register" ? "a web app" : "a schedule"}. You can still reject it.`
   return null
 }
@@ -155,8 +177,20 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
   if (a.status !== "pending") {
     const approved = a.status === "approved"
     return (
-      <section ref={root} id={`${id}-card`} tabIndex={-1} aria-labelledby={`${id}-title`} className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        {approved ? <CircleCheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden /> : a.status === "voided" ? <BanIcon className="size-4 text-muted-foreground" aria-hidden /> : <CircleXIcon className="size-4 text-rose-600 dark:text-rose-400" aria-hidden />}
+      <section
+        ref={root}
+        id={`${id}-card`}
+        tabIndex={-1}
+        aria-labelledby={`${id}-title`}
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {approved ? (
+          <CircleCheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden />
+        ) : a.status === "voided" ? (
+          <BanIcon className="size-4 text-muted-foreground" aria-hidden />
+        ) : (
+          <CircleXIcon className="size-4 text-rose-600 dark:text-rose-400" aria-hidden />
+        )}
         {heading}
         <span className="text-muted-foreground">
           · {outcome(a)}
@@ -176,13 +210,16 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
   const connector = db.mcpServers.find((m) => m.id === a.payload.mcpServerId)
   const unseen = (a.payload.credentialIds?.length ?? 0) + (a.payload.mcpServerIds?.length ?? 0) - requestedCredentials.length - requestedConnectors.length
   const planBytes = new Blob([planMd]).size
-  const planProblem = plan && (planBytes > PLAN_LIMIT || !planMd.trim() || envClashes(requestedCredentials.filter((c) => credentialIds.includes(c.id))).length > 0)
+  const planProblem =
+    plan && (planBytes > PLAN_LIMIT || !planMd.trim() || envClashes(requestedCredentials.filter((c) => credentialIds.includes(c.id))).length > 0)
   const schedule = a.payload.schedule
   const promptBytes = new Blob([prompt]).size
   const promptProblem = !!schedule && (!prompt.trim() || promptBytes > PLAN_LIMIT)
   const changed = schedule?.scheduleId ? (db.schedules.find((x) => x.id === schedule.scheduleId) ?? null) : undefined
   const accessNames = (credentialIds: string[], mcpServerIds: string[]) => {
-    const names = [...db.credentials.filter((c) => credentialIds.includes(c.id)), ...db.mcpServers.filter((m) => mcpServerIds.includes(m.id))].map((r) => r.name)
+    const names = [...db.credentials.filter((c) => credentialIds.includes(c.id)), ...db.mcpServers.filter((m) => mcpServerIds.includes(m.id))].map(
+      (r) => r.name,
+    )
     const hidden = credentialIds.length + mcpServerIds.length - names.length
     return [...names, ...(hidden ? [`${hidden} more you can't see`] : [])].join(", ") || "No credentials or connectors"
   }
@@ -200,18 +237,34 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
     })
   const approve = async () => {
     if (site?.visibility === "public" && !(await confirmPublic())) return
-    await decide({ decision: "approve", ...(plan ? { planMd, credentialIds, mcpServerIds } : {}), ...(schedule ? { prompt } : {}), ...(site ? { site } : {}) }, override ? "Allowed once" : plan ? "Plan approved. The agent is starting." : site ? "Approved. The app is starting." : "Approved")
+    await decide(
+      { decision: "approve", ...(plan ? { planMd, credentialIds, mcpServerIds } : {}), ...(schedule ? { prompt } : {}), ...(site ? { site } : {}) },
+      override ? "Allowed once" : plan ? "Plan approved. The agent is starting." : site ? "Approved. The app is starting." : "Approved",
+    )
   }
 
   return (
-    <section ref={root} id={`${id}-card`} tabIndex={-1} data-pending-approval aria-labelledby={`${id}-title`} className="overflow-hidden rounded-2xl border bg-card shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <section
+      ref={root}
+      id={`${id}-card`}
+      tabIndex={-1}
+      data-pending-approval
+      aria-labelledby={`${id}-title`}
+      className="overflow-hidden rounded-2xl border bg-card shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
       <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-3">
-        <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg", override ? "bg-rose-500/12 text-rose-700 dark:text-rose-300" : "bg-amber-500/15 text-amber-800 dark:text-amber-300")}>
+        <span
+          className={cn(
+            "flex size-7 shrink-0 items-center justify-center rounded-lg",
+            override ? "bg-rose-500/12 text-rose-700 dark:text-rose-300" : "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+          )}
+        >
           <Icon className="size-4" aria-hidden />
         </span>
         {heading}
         <span className="text-xs text-muted-foreground">
-          {override ? "Needs a decision" : a.requestedBy ? `The agent asks on behalf of ${userName(db, a.requestedBy)}` : "The agent asks"} · {relTime(a.created)}
+          {override ? "Needs a decision" : a.requestedBy ? `The agent asks on behalf of ${userName(db, a.requestedBy)}` : "The agent asks"} ·{" "}
+          {relTime(a.created)}
         </span>
       </header>
 
@@ -230,28 +283,50 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
                 )}
               </div>
               <TabsContent value="preview">
-                <div className="max-h-96 overflow-y-auto rounded-lg border bg-background px-4 py-3">{planMd.trim() ? <Markdown headingBase={3}>{planMd}</Markdown> : <p className="text-sm text-muted-foreground">The plan is empty.</p>}</div>
+                <div className="max-h-96 overflow-y-auto rounded-lg border bg-background px-4 py-3">
+                  {planMd.trim() ? <Markdown headingBase={3}>{planMd}</Markdown> : <p className="text-sm text-muted-foreground">The plan is empty.</p>}
+                </div>
               </TabsContent>
               <TabsContent value="edit">
                 <Label htmlFor={`${id}-plan`} className="sr-only">
                   Plan (Markdown)
                 </Label>
-                <Textarea id={`${id}-plan`} value={planMd} onChange={(e) => setPlanMd(e.target.value)} rows={14} className="max-h-96 font-mono text-[0.8125rem]" aria-invalid={planBytes > PLAN_LIMIT} aria-describedby={`${id}-plan-note`} />
+                <Textarea
+                  id={`${id}-plan`}
+                  value={planMd}
+                  onChange={(e) => setPlanMd(e.target.value)}
+                  rows={14}
+                  className="max-h-96 font-mono text-[0.8125rem]"
+                  aria-invalid={planBytes > PLAN_LIMIT}
+                  aria-describedby={`${id}-plan-note`}
+                />
               </TabsContent>
             </Tabs>
             <p id={`${id}-plan-note`} className={cn("mt-1.5 text-xs text-muted-foreground", planBytes > PLAN_LIMIT && "text-destructive")}>
-              {planBytes < 1024 ? "Under 1" : (planBytes / 1024).toFixed(1)} KB of 32 KB{planMd !== (a.payload.planMd ?? "") ? " · edited by you" : ""}. The agent starts Execution with only this plan; it won't remember the conversation so far.
+              {planBytes < 1024 ? "Under 1" : (planBytes / 1024).toFixed(1)} KB of 32 KB{planMd !== (a.payload.planMd ?? "") ? " · edited by you" : ""}. The
+              agent starts Execution with only this plan; it won't remember the conversation so far.
             </p>
           </div>
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>Access this plan asks for</h3>
-            {unseen > 0 && <p className="mb-2 text-sm">{plural(unseen, "credential or connector", "credentials or connectors")} that you don't have access to see. Approving keeps them.</p>}
+            {unseen > 0 && (
+              <p className="mb-2 text-sm">
+                {plural(unseen, "credential or connector", "credentials or connectors")} that you don't have access to see. Approving keeps them.
+              </p>
+            )}
             {requestedCredentials.length + requestedConnectors.length === 0 ? (
               unseen === 0 && <p className="text-sm text-muted-foreground">Nothing. The agent will work without credentials or connectors.</p>
             ) : (
               <>
                 {a.canApprove && <p className="mb-2 text-xs text-muted-foreground">Untick anything you don't want this session to have.</p>}
-                <ResourceChecklist credentials={requestedCredentials} connectors={requestedConnectors} credentialIds={credentialIds} mcpServerIds={mcpServerIds} onChange={(c, m) => (setCredentialIds(c), setMcpServerIds(m))} disabled={!a.canApprove} />
+                <ResourceChecklist
+                  credentials={requestedCredentials}
+                  connectors={requestedConnectors}
+                  credentialIds={credentialIds}
+                  mcpServerIds={mcpServerIds}
+                  onChange={(c, m) => (setCredentialIds(c), setMcpServerIds(m))}
+                  disabled={!a.canApprove}
+                />
               </>
             )}
           </div>
@@ -272,10 +347,14 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
               {connector && <IntegrityBadge value={connector.integrity} />}
             </div>
             {(credential ?? connector)?.description && <p className="mt-1 text-sm text-muted-foreground">{(credential ?? connector)?.description}</p>}
-            <p className="mt-1 font-mono text-xs break-all text-muted-foreground">{credential ? (credential.kind === "env" ? credential.env.map((e) => e.key).join(", ") : credential.targetDomains.join(", ")) : connector?.url}</p>
+            <p className="mt-1 font-mono text-xs break-all text-muted-foreground">
+              {credential ? (credential.kind === "env" ? credential.env.map((e) => e.key).join(", ") : credential.targetDomains.join(", ")) : connector?.url}
+            </p>
           </div>
           <AgentReason text={a.payload.reason} />
-          <p className="text-xs text-muted-foreground">Approving lets this session use it for the rest of its work. From then on its risky actions get an automatic safety check before they run.</p>
+          <p className="text-xs text-muted-foreground">
+            Approving lets this session use it for the rest of its work. From then on its risky actions get an automatic safety check before they run.
+          </p>
         </div>
       )}
 
@@ -295,7 +374,11 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
         <>
           <Review review={a.payload.review} subject="schedule" />
           <div className="space-y-3 border-t px-4 py-3.5">
-            {schedule.fromMode === "execution" && <Callout tone="amber">The agent asked for this while already working in Execution mode, so no plan review came before it. Read the prompt carefully.</Callout>}
+            {schedule.fromMode === "execution" && (
+              <Callout tone="amber">
+                The agent asked for this while already working in Execution mode, so no plan review came before it. Read the prompt carefully.
+              </Callout>
+            )}
             <div id={`${id}-gone`} role="status" className="empty:hidden">
               {changed === null && (
                 <Callout tone="rose" title="The schedule this request would change has been deleted">
@@ -305,7 +388,8 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
             </div>
             {changed && (
               <Callout title={`This changes the existing schedule “${changed.name}”`}>
-                Approving replaces its settings with the ones below; “Currently” shows what it does today.{changed.enabled ? "" : " It is switched off and stays off."}
+                Approving replaces its settings with the ones below; “Currently” shows what it does today.
+                {changed.enabled ? "" : " It is switched off and stays off."}
               </Callout>
             )}
             <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
@@ -343,9 +427,22 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
             </dl>
             <div className="space-y-1.5">
               <Label htmlFor={`${id}-prompt`}>What each run is told to do</Label>
-              <Textarea id={`${id}-prompt`} value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={5} readOnly={!a.canApprove} aria-invalid={promptProblem} aria-describedby={`${id}-prompt-note`} />
+              <Textarea
+                id={`${id}-prompt`}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                rows={5}
+                readOnly={!a.canApprove}
+                aria-invalid={promptProblem}
+                aria-describedby={`${id}-prompt-note`}
+              />
               <p id={`${id}-prompt-note`} className={cn("text-xs text-muted-foreground", promptProblem && "text-destructive")}>
-                {promptBytes < 1024 ? "Under 1" : (promptBytes / 1024).toFixed(1)} KB of 32 KB. {!prompt.trim() ? "Write what each run should do." : promptBytes > PLAN_LIMIT ? "Shorten it." : `Runs happen on their own, with nobody watching.${a.canApprove ? " You can edit this text before approving." : ""}`}
+                {promptBytes < 1024 ? "Under 1" : (promptBytes / 1024).toFixed(1)} KB of 32 KB.{" "}
+                {!prompt.trim()
+                  ? "Write what each run should do."
+                  : promptBytes > PLAN_LIMIT
+                    ? "Shorten it."
+                    : `Runs happen on their own, with nobody watching.${a.canApprove ? " You can edit this text before approving." : ""}`}
               </p>
               {changed && changed.prompt !== prompt && (
                 <details className="text-sm">
@@ -371,7 +468,11 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
             </p>
             <AgentReason text={a.payload.reason} />
             {!hostingOn(db) && <Callout tone="amber">Web hosting is turned off on this hortus server, so this request can't be approved.</Callout>}
-            <p className="text-xs text-muted-foreground">Check what the app will run and who can open it.{a.canApprove ? " You can change the settings before approving, and remove credentials the agent asked for." : ""} Approving starts the app right away.</p>
+            <p className="text-xs text-muted-foreground">
+              Check what the app will run and who can open it.
+              {a.canApprove ? " You can change the settings before approving, and remove credentials the agent asked for." : ""} Approving starts the app right
+              away.
+            </p>
             <SiteFields w={w} value={site} onChange={setSite} idPrefix={`${id}-site`} disabled={!a.canApprove} offered={a.payload.site?.credentialIds ?? []} />
           </div>
           <div className="border-t px-4 py-3.5">
@@ -383,18 +484,28 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
 
       {override && (
         <div className="space-y-3 border-t px-4 py-3.5">
-          <p className="text-sm">The automatic safety check blocked several of the agent's actions in a row, so the session is paused until a person decides. This is what the agent last tried to do:</p>
+          <p className="text-sm">
+            The automatic safety check blocked several of the agent's actions in a row, so the session is paused until a person decides. This is what the agent
+            last tried to do:
+          </p>
           <div>
-            <p className="mb-1 text-xs font-medium break-all text-muted-foreground">{a.payload.toolName === "Bash" ? "Command" : triedText(a.payload.toolName ?? "", a.payload.args)}</p>
+            <p className="mb-1 text-xs font-medium break-all text-muted-foreground">
+              {a.payload.toolName === "Bash" ? "Command" : triedText(a.payload.toolName ?? "", a.payload.args)}
+            </p>
             <pre tabIndex={0} className="max-h-60 overflow-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap">
               {actionText(a.payload.toolName ?? "", a.payload.args)}
             </pre>
           </div>
           <div>
             <p className="mb-1 text-xs font-medium text-muted-foreground">Why it was blocked</p>
-            <p className="rounded-lg border border-rose-600/25 bg-rose-500/8 px-3 py-2 text-sm whitespace-pre-wrap">{a.payload.reason || "The safety check gave no reason."}</p>
+            <p className="rounded-lg border border-rose-600/25 bg-rose-500/8 px-3 py-2 text-sm whitespace-pre-wrap">
+              {a.payload.reason || "The safety check gave no reason."}
+            </p>
           </div>
-          <p className="text-xs text-muted-foreground">“Allow this once” runs only this one action without the check. “Keep it blocked and continue” tells the agent it was refused, and the agent carries on.</p>
+          <p className="text-xs text-muted-foreground">
+            “Allow this once” runs only this one action without the check. “Keep it blocked and continue” tells the agent it was refused, and the agent carries
+            on.
+          </p>
         </div>
       )}
 
@@ -415,7 +526,15 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
             }}
           >
             <Label htmlFor={`${id}-reason`}>{plan ? "What should change?" : "Reason (optional)"}</Label>
-            <Textarea ref={reasonInput} id={`${id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} required={plan} placeholder={plan ? "For example: don't touch the public API; add a migration step instead." : "The agent will see this."} />
+            <Textarea
+              ref={reasonInput}
+              id={`${id}-reason`}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              rows={2}
+              required={plan}
+              placeholder={plan ? "For example: don't touch the public API; add a migration step instead." : "The agent will see this."}
+            />
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="ghost" onClick={() => setRejecting(false)}>
                 Cancel
@@ -427,8 +546,24 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
           </form>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant={override ? "outline" : "default"} onClick={() => void approve()} disabled={busy || !a.canApprove || planProblem || promptProblem || siteProblem || changed === null || !!blocked} aria-describedby={blocked ? `${id}-blocked` : changed === null ? `${id}-gone` : undefined}>
-              <CheckIcon /> {override ? "Allow this once" : plan ? "Approve and start" : schedule ? (schedule.scheduleId ? "Approve change" : "Approve schedule") : site ? "Approve and start app" : "Approve"}
+            <Button
+              variant={override ? "outline" : "default"}
+              onClick={() => void approve()}
+              disabled={busy || !a.canApprove || planProblem || promptProblem || siteProblem || changed === null || !!blocked}
+              aria-describedby={blocked ? `${id}-blocked` : changed === null ? `${id}-gone` : undefined}
+            >
+              <CheckIcon />{" "}
+              {override
+                ? "Allow this once"
+                : plan
+                  ? "Approve and start"
+                  : schedule
+                    ? schedule.scheduleId
+                      ? "Approve change"
+                      : "Approve schedule"
+                    : site
+                      ? "Approve and start app"
+                      : "Approve"}
             </Button>
             {override ? (
               <Button onClick={() => void decide({ decision: "reject" }, "Kept blocked. The agent continues.")} disabled={busy || !a.canDecide}>
@@ -439,7 +574,12 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
                 <XIcon /> {plan ? "Request changes" : "Reject"}
               </Button>
             )}
-            <RowButton heir={`${id}-card`} variant="ghost" className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => void confirmAbort(session)}>
+            <RowButton
+              heir={`${id}-card`}
+              variant="ghost"
+              className="ml-auto text-muted-foreground hover:text-destructive"
+              onClick={() => void confirmAbort(session)}
+            >
               <BanIcon /> {session.isScheduled ? "Abort run" : "Abort session"}
             </RowButton>
           </div>

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+
 import { MAX_SESSION_TITLE } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { failureText } from "../llm/index.ts"
@@ -34,7 +35,12 @@ export async function nameSession(ctx: Ctx, sessionId: string, prompt: string): 
       minMaxTokens: MAX_OUTPUT_TOKENS,
       cacheKey: "hortus:session-title",
       signal: AbortSignal.timeout(TIMEOUT_MS),
-      messages: [{ role: "user", content: [{ type: "text", text: `${boundary}\n${text.slice(0, PROMPT_CHARS)}\n${boundary}\n\nWrite the title for the request above.` }] }],
+      messages: [
+        {
+          role: "user",
+          content: [{ type: "text", text: `${boundary}\n${text.slice(0, PROMPT_CHARS)}\n${boundary}\n\nWrite the title for the request above.` }],
+        },
+      ],
     })
     const title = reply.stopReason === "end_turn" ? cleanTitle(reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")) : ""
     ctx.db.tx(() => {

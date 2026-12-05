@@ -1,17 +1,29 @@
+import { cn } from "cn"
+import {
+  ArrowRightLeftIcon,
+  CalendarClockIcon,
+  ChevronRightIcon,
+  FileIcon,
+  InfoIcon,
+  MessageSquareIcon,
+  ScissorsIcon,
+  ShieldCheckIcon,
+  ShieldXIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
 import * as React from "react"
 import { Link } from "react-router"
-import { ArrowRightLeftIcon, CalendarClockIcon, ChevronRightIcon, FileIcon, InfoIcon, MessageSquareIcon, ScissorsIcon, ShieldCheckIcon, ShieldXIcon, TriangleAlertIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Spinner } from "@/components/ui/spinner"
+
 import { ApprovalCard } from "@/components/chat/approval-card"
 import { Markdown } from "@/components/chat/markdown"
 import { Callout, IntegrityBadge, PiBadge } from "@/components/shared"
+import { Button } from "@/components/ui/button"
+import { Spinner } from "@/components/ui/spinner"
 import { clockTime, dayLabel, fullTime, plural } from "@/lib/format"
-import { actionText, toolSummary } from "@/lib/sessions"
 import { userName } from "@/lib/perms"
+import { actionText, toolSummary } from "@/lib/sessions"
 import { useDb, useMe } from "@/lib/store"
 import type { Approval, EventPayload, Session, SessionAccess, SessionEvent } from "@/lib/types"
-import { cn } from "cn"
 
 type ToolRun = { call: SessionEvent; result?: EventPayload; check?: EventPayload; override?: EventPayload }
 type Item = { key: string } & ({ type: "event"; event: SessionEvent } | { type: "tools"; runs: ToolRun[] } | { type: "approval"; approval: Approval })
@@ -62,8 +74,12 @@ function buildItems(events: SessionEvent[], approvals: Approval[]): Item[] {
 function runState(run: ToolRun, live: boolean, queued: boolean): { label: string; tone: string; form?: "tried" | "next" } | null {
   if (run.override) return null
   if (run.check?.allowed === false) return { label: "Blocked by safety check", tone: "text-rose-700 dark:text-rose-300", form: "tried" }
-  if (!run.result) return !live ? { label: "Not finished", tone: "text-muted-foreground" } : queued ? { label: "Waiting", tone: "text-muted-foreground", form: "next" } : null
-  if (run.result.synthetic) return run.result.output === "interrupted" ? { label: "Stopped", tone: "text-muted-foreground" } : { label: "Not run", tone: "text-muted-foreground", form: "tried" }
+  if (!run.result)
+    return !live ? { label: "Not finished", tone: "text-muted-foreground" } : queued ? { label: "Waiting", tone: "text-muted-foreground", form: "next" } : null
+  if (run.result.synthetic)
+    return run.result.output === "interrupted"
+      ? { label: "Stopped", tone: "text-muted-foreground" }
+      : { label: "Not run", tone: "text-muted-foreground", form: "tried" }
   if (run.result.refused) return { label: run.result.invalid ? "Invalid request" : "Not allowed", tone: "text-rose-700 dark:text-rose-300", form: "tried" }
   if (run.result.isError) return { label: "Failed", tone: "text-rose-700 dark:text-rose-300" }
   return null
@@ -121,7 +137,11 @@ function ToolRow({ run, session, queued }: { run: ToolRun; session: Session; que
         onClick={() => setOpen(!open)}
         className="group/tool flex w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[0.8125rem] text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {pending ? <Spinner className="size-3.5" role="img" aria-label="In progress" /> : <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} aria-hidden />}
+        {pending ? (
+          <Spinner className="size-3.5" role="img" aria-label="In progress" />
+        ) : (
+          <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} aria-hidden />
+        )}
         <span className="shrink-0">{verb}</span>
         {target && <span className="min-w-0 truncate font-mono text-xs text-foreground/80">{target}</span>}
         {state && <span className={cn("ml-auto shrink-0 pl-2 text-xs font-medium", state.tone)}>{state.label}</span>}
@@ -134,8 +154,18 @@ function ToolRow({ run, session, queued }: { run: ToolRun; session: Session; que
         </p>
       )}
       {image && (
-        <a href={`/api/sessions/${session.id}/blobs/${image.blobId}`} target="_blank" rel="noreferrer" className="mt-1 mb-1.5 ml-6 block w-fit rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <img src={`/api/sessions/${session.id}/blobs/${image.blobId}`} alt={`Screenshot the agent took at ${clockTime(run.call.created)}`} loading="lazy" className="max-h-72 max-w-full rounded-lg border" />
+        <a
+          href={`/api/sessions/${session.id}/blobs/${image.blobId}`}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-1 mb-1.5 ml-6 block w-fit rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <img
+            src={`/api/sessions/${session.id}/blobs/${image.blobId}`}
+            alt={`Screenshot the agent took at ${clockTime(run.call.created)}`}
+            loading="lazy"
+            className="max-h-72 max-w-full rounded-lg border"
+          />
         </a>
       )}
       <div id={`${id}-body`} hidden={!open} className="mt-1 mb-2 ml-6 space-y-1.5">
@@ -149,7 +179,11 @@ function ToolRow({ run, session, queued }: { run: ToolRun; session: Session; que
             {run.result && (
               <>
                 <p className="text-xs font-medium text-muted-foreground">{run.result.synthetic ? "Outcome" : run.result.isError ? "Error" : "Result"}</p>
-                {run.result.synthetic ? <p className="text-[0.8125rem]">{SYNTHETIC[output] ?? "The agent stopped before running this."}</p> : <Output value={output || "(no output)"} />}
+                {run.result.synthetic ? (
+                  <p className="text-[0.8125rem]">{SYNTHETIC[output] ?? "The agent stopped before running this."}</p>
+                ) : (
+                  <Output value={output || "(no output)"} />
+                )}
               </>
             )}
           </>
@@ -184,7 +218,11 @@ function Compaction({ event }: { event: SessionEvent }) {
           </Button>
         )}
       </Divider>
-      {open && <div className="mt-2 rounded-xl border bg-muted/30 px-4 py-3"><Markdown headingBase={3}>{event.payload.summary ?? ""}</Markdown></div>}
+      {open && (
+        <div className="mt-2 rounded-xl border bg-muted/30 px-4 py-3">
+          <Markdown headingBase={3}>{event.payload.summary ?? ""}</Markdown>
+        </div>
+      )}
     </div>
   )
 }
@@ -213,7 +251,9 @@ function EventRow({ event, session }: { event: SessionEvent; session: Session })
           {p.userId !== me.id && <span aria-hidden>{userName(db, p.userId ?? null)} · </span>}
           <span title={fullTime(event.created)}>{clockTime(event.created)}</span>
         </span>
-        {p.text && <div className="max-w-[85%] rounded-3xl bg-bubble px-4 py-2.5 text-[0.9375rem] leading-relaxed break-words whitespace-pre-wrap">{p.text}</div>}
+        {p.text && (
+          <div className="max-w-[85%] rounded-3xl bg-bubble px-4 py-2.5 text-[0.9375rem] leading-relaxed break-words whitespace-pre-wrap">{p.text}</div>
+        )}
         {files.length > 0 && (
           <ul className="flex max-w-[85%] flex-wrap justify-end gap-1.5" aria-label="Attachments">
             {files.map((name, i) => (
@@ -248,7 +288,10 @@ function EventRow({ event, session }: { event: SessionEvent; session: Session })
       <Divider icon={<ArrowRightLeftIcon aria-hidden />}>
         {p.to === "execution" ? "Switched to Execution mode" : "Returned to Plan mode"}
         {p.userId && ` · by ${userName(db, p.userId)}`}
-        {p.phaseReset && (p.to === "execution" ? " · the agent starts fresh from the approved plan" : ` · the agent starts its work afresh, keeping the messages sent to it${p.reason ? " and the note below" : ""}`)}
+        {p.phaseReset &&
+          (p.to === "execution"
+            ? " · the agent starts fresh from the approved plan"
+            : ` · the agent starts its work afresh, keeping the messages sent to it${p.reason ? " and the note below" : ""}`)}
         {p.piFlagged && <PiBadge />}
         {p.reason && <q className="w-full text-foreground/80">{p.reason}</q>}
       </Divider>
@@ -291,7 +334,19 @@ function EventRow({ event, session }: { event: SessionEvent; session: Session })
   )
 }
 
-export function Transcript({ session, events, approvals, accesses, scrollerRef }: { session: Session; events: SessionEvent[]; approvals: Approval[]; accesses: SessionAccess[]; scrollerRef: React.RefObject<HTMLElement | null> }) {
+export function Transcript({
+  session,
+  events,
+  approvals,
+  accesses,
+  scrollerRef,
+}: {
+  session: Session
+  events: SessionEvent[]
+  approvals: Approval[]
+  accesses: SessionAccess[]
+  scrollerRef: React.RefObject<HTMLElement | null>
+}) {
   const items = React.useMemo(() => buildItems(events, approvals), [events, approvals])
   const [shown, setShown] = React.useState(PAGE)
   const fromBottom = React.useRef<number | null>(null)
@@ -304,7 +359,9 @@ export function Transcript({ session, events, approvals, accesses, scrollerRef }
     if (document.activeElement === document.body) el.focus({ preventScroll: true })
   }, [shown, scrollerRef])
   const checked = events.some((e) => e.kind === "classifier_decision" && e.payload.gate !== "B" && e.mode === session.mode)
-  const days = items.slice(hidden).map((item) => dayLabel(item.type === "event" ? item.event.created : item.type === "tools" ? item.runs[0].call.created : item.approval.created))
+  const days = items
+    .slice(hidden)
+    .map((item) => dayLabel(item.type === "event" ? item.event.created : item.type === "tools" ? item.runs[0].call.created : item.approval.created))
   return (
     <div className="space-y-5">
       {session.isScheduled && session.schedulePrompt && (
@@ -332,7 +389,11 @@ export function Transcript({ session, events, approvals, accesses, scrollerRef }
       )}
       {items.slice(hidden).map((item, i) => (
         <React.Fragment key={item.key}>
-          {days[i] !== (days[i - 1] ?? "Today") && <p className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">{days[i]}</p>}
+          {days[i] !== (days[i - 1] ?? "Today") && (
+            <p className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+              {days[i]}
+            </p>
+          )}
           {item.type === "approval" ? (
             <ApprovalCard approval={item.approval} session={session} accesses={accesses} />
           ) : item.type === "tools" ? (

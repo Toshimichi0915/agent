@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { parseBaseUrl } from "../src/shared/llm.ts"
 
 test("parseBaseUrl rejects bare trailing ? or # that would corrupt appended API paths", () => {

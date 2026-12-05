@@ -1,4 +1,5 @@
 import * as React from "react"
+
 import { request, type Failure, type Result } from "@/lib/api"
 import { useStore } from "@/lib/store"
 
@@ -14,7 +15,10 @@ async function load<T>(path: string, read: Read<T> | undefined): Promise<Result<
   }
 }
 
-export function useRemote<T>(path: string | null, options: { live?: boolean; read?: Read<T> } = {}): { data: T | undefined; failure: Failure | undefined; loading: boolean; reload: () => void } {
+export function useRemote<T>(
+  path: string | null,
+  options: { live?: boolean; read?: Read<T> } = {},
+): { data: T | undefined; failure: Failure | undefined; loading: boolean; reload: () => void } {
   const { live = true, read } = options
   const snapshot = useStore((s) => s.snapshot)
   const revision = live ? snapshot : null

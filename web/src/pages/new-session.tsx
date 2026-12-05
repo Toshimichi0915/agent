@@ -1,10 +1,11 @@
 import { Link, useNavigate, useParams } from "react-router"
-import { Button } from "@/components/ui/button"
+
 import { Composer, ComposerNote } from "@/components/chat/composer"
 import { EntrySelect, ResourcePicker, type Entry } from "@/components/chat/pickers"
 import { TopBar } from "@/components/layout/app-shell"
-import { NeedsSetup } from "@/components/shared"
 import { BlockedNotice, envClashes } from "@/components/sessions"
+import { NeedsSetup } from "@/components/shared"
+import { Button } from "@/components/ui/button"
 import { createSession } from "@/lib/actions"
 import { isMember, isWorkspaceAdmin, usableConnectors, usableCredentials } from "@/lib/perms"
 import { startBlocked } from "@/lib/sessions"
@@ -63,11 +64,21 @@ function NewSession() {
             autoFocus
             disabled={!!blocked}
             describedBy="entry-note"
-            placeholder={direct ? "Describe the task. The agent starts working right away…" : "Describe the task. The agent will research it and propose a plan…"}
+            placeholder={
+              direct ? "Describe the task. The agent starts working right away…" : "Describe the task. The agent will research it and propose a plan…"
+            }
             toolbar={
               <>
                 <EntrySelect value={entry} onChange={(entry) => setSetup({ ...setup, entry })} disabled={!!blocked} />
-                {direct && <ResourcePicker workspace={w} credentialIds={credentialIds} mcpServerIds={mcpServerIds} onChange={(credentialIds, mcpServerIds) => setSetup({ entry, credentialIds, mcpServerIds })} disabled={!!blocked} />}
+                {direct && (
+                  <ResourcePicker
+                    workspace={w}
+                    credentialIds={credentialIds}
+                    mcpServerIds={mcpServerIds}
+                    onChange={(credentialIds, mcpServerIds) => setSetup({ entry, credentialIds, mcpServerIds })}
+                    disabled={!!blocked}
+                  />
+                )}
               </>
             }
             onSubmit={async (text, attachmentIds) => {
@@ -75,7 +86,13 @@ function NewSession() {
                 toast.error("Two of the selected credentials set the same variable. Untick one of them.")
                 return false
               }
-              const r = await createSession(w.id, { text, attachmentIds, entryMode: entry, credentialIds: direct ? credentialIds : [], mcpServerIds: direct ? mcpServerIds : [] })
+              const r = await createSession(w.id, {
+                text,
+                attachmentIds,
+                entryMode: entry,
+                credentialIds: direct ? credentialIds : [],
+                mcpServerIds: direct ? mcpServerIds : [],
+              })
               if (!r.ok) toast.error(r.error)
               else {
                 setDraft(`${wid}:setup`)

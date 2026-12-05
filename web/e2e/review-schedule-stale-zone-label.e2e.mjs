@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSchedule } from "./seed.mjs"
 
 await run("r5-zone-label", async (t) => {
@@ -9,7 +9,17 @@ await run("r5-zone-label", async (t) => {
   const winter = new Date().getUTCMonth() < 2 || new Date().getUTCMonth() > 10
   const dtstart = winter ? "2026-07-06T09:00:00" : "2026-01-05T09:00:00"
   const stale = winter ? "EDT" : "EST"
-  t.db((db) => seedSchedule(db, { id: "sch_ny", workspaceId: wid, userId: me.id, name: "Standup notes", rrule: "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0", dtstart, tzid: "America/New_York" }))
+  t.db((db) =>
+    seedSchedule(db, {
+      id: "sch_ny",
+      workspaceId: wid,
+      userId: me.id,
+      name: "Standup notes",
+      rrule: "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0",
+      dtstart,
+      tzid: "America/New_York",
+    }),
+  )
   await A.goto(`${t.BASE}/w/${wid}/schedules`)
   const card = A.getByRole("listitem").filter({ hasText: "Standup notes" })
   await card.getByText(/every week on monday/i).waitFor()

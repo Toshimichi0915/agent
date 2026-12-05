@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { emptyTree, now, removeTree } from "../src/daemon/fs-safe.ts"
 
 const scratch = () => mkdtempSync(join(tmpdir(), "hortus-fs-"))

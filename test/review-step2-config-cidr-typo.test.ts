@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs"
 import { expect, test } from "vitest"
+
 import { loadConfig } from "../src/daemon/config.ts"
 import { buildPolicy } from "../src/daemon/net/firewall.ts"
 import { resolvePaths } from "../src/daemon/paths.ts"

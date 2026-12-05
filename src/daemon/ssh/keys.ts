@@ -1,9 +1,10 @@
 import { createHash, createPublicKey } from "node:crypto"
 import ssh2, { type ParsedKey } from "ssh2"
+
 import { MAX_SSH_KEYS } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
-import { signedInUser } from "../core/auth.ts"
 import { getUser, isSysAdmin, requireActive } from "../core/acl.ts"
+import { signedInUser } from "../core/auth.ts"
 import { newId, nowIso, open, seal } from "../crypto.ts"
 import type { SshKeyRow, UserRow } from "../db/rows.ts"
 import { conflict, invalid, notFound } from "../errors.ts"
@@ -39,7 +40,9 @@ export function parsePublicKey(text: string): PublicKey {
   if (!trimmed) throw invalid("Paste your public key.")
   if (/PRIVATE KEY/.test(trimmed)) throw invalid("That is a private key. Never share it. Paste the matching public key instead (the file ending in .pub).")
   if (/^PuTTY-User-Key-File-\d+:/m.test(trimmed)) {
-    throw invalid("That is a PuTTY private key file. Never share it. In PuTTYgen, copy the text under \"Public key for pasting into OpenSSH authorized_keys file\" instead.")
+    throw invalid(
+      'That is a PuTTY private key file. Never share it. In PuTTYgen, copy the text under "Public key for pasting into OpenSSH authorized_keys file" instead.',
+    )
   }
   if (/\n/.test(trimmed)) throw invalid("Paste one key at a time.")
   const words = trimmed.split(/\s+/)
@@ -50,7 +53,8 @@ export function parsePublicKey(text: string): PublicKey {
   if (type === "ssh-dss") throw invalid(`DSA keys are no longer considered safe. ${USE_ED25519}`)
   if (type.startsWith("sk-")) throw invalid(`hortus doesn't support security-key (sk-…) SSH keys yet. ${USE_ED25519}`)
   const parsed = ssh2.utils.parseKey(words.slice(0, 2).join(" "))
-  if (parsed instanceof Error || Array.isArray(parsed) || parsed.type !== type || parsed.isPrivateKey()) throw invalid("The key is incomplete or damaged. Copy all of it from your .pub file.")
+  if (parsed instanceof Error || Array.isArray(parsed) || parsed.type !== type || parsed.isPrivateKey())
+    throw invalid("The key is incomplete or damaged. Copy all of it from your .pub file.")
   if (type === "ssh-rsa" && (createPublicKey(parsed.getPublicPEM()).asymmetricKeyDetails?.modulusLength ?? 0) < MIN_RSA_BITS) {
     throw invalid(`RSA keys must be at least ${MIN_RSA_BITS} bits. Create an Ed25519 key instead with: ssh-keygen -t ed25519`)
   }
@@ -73,7 +77,15 @@ export function addSshKey(ctx: Ctx, actor: UserRow, sessionHash: string, input: 
     if (existing) {
       throw conflict("This key is already registered to a hortus account. Each key can belong to only one account, so create a new key for this one.")
     }
-    ctx.db.run("INSERT INTO user_ssh_keys (id, user_id, name, public_key, fingerprint, created) VALUES (?, ?, ?, ?, ?, ?)", id, live.id, name, key.line, key.fingerprint, nowIso())
+    ctx.db.run(
+      "INSERT INTO user_ssh_keys (id, user_id, name, public_key, fingerprint, created) VALUES (?, ?, ?, ?, ?, ?)",
+      id,
+      live.id,
+      name,
+      key.line,
+      key.fingerprint,
+      nowIso(),
+    )
   })
   return id
 }
@@ -125,4 +137,5 @@ export function hostKey(ctx: Ctx): { privateKey: string; fingerprint: string } {
   return { privateKey: open(ctx.key, row.encrypted_private_key).toString("utf8"), fingerprint: row.fingerprint }
 }
 
-export const hostKeyFingerprint = (ctx: Ctx) => ctx.db.get<{ fingerprint: string }>("SELECT fingerprint FROM ssh_host_keys WHERE algorithm = 'ssh-ed25519'")?.fingerprint ?? null
+export const hostKeyFingerprint = (ctx: Ctx) =>
+  ctx.db.get<{ fingerprint: string }>("SELECT fingerprint FROM ssh_host_keys WHERE algorithm = 'ssh-ed25519'")?.fingerprint ?? null

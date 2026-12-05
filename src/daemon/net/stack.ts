@@ -1,7 +1,8 @@
-import dnsPacket from "dns-packet"
 import { createSocket, type Socket as UdpSocket } from "node:dgram"
 import { connect } from "node:net"
 import { Duplex } from "node:stream"
+import dnsPacket from "dns-packet"
+
 import { guestDnsExchange } from "./dns.ts"
 import { permits } from "./firewall.ts"
 import type { Egress } from "./http.ts"
@@ -222,7 +223,15 @@ class TcpConnection {
   abort(): void {
     if (this.state === "closed") return
     this.stack.sendIp(
-      p.tcp(this.remoteIp, p.GUEST_IP, { srcPort: this.remotePort, dstPort: this.guestPort, seq: this.sendNext, ack: this.receiveNext, flags: p.RST | p.ACK, window: 0, data: Buffer.alloc(0) }),
+      p.tcp(this.remoteIp, p.GUEST_IP, {
+        srcPort: this.remotePort,
+        dstPort: this.guestPort,
+        seq: this.sendNext,
+        ack: this.receiveNext,
+        flags: p.RST | p.ACK,
+        window: 0,
+        data: Buffer.alloc(0),
+      }),
     )
     this.close()
   }
@@ -333,7 +342,8 @@ export class NetStack {
 
     const dns = ip === p.DNS_IP && segment.dstPort === 53
     const virtual = ip === p.GATEWAY_IP || ip === p.DNS_IP
-    if (this.tcp.size >= MAX_TCP_CONNECTIONS || (virtual && !dns) || (!virtual && !permits(this.egress.policy(), ip, segment.dstPort))) return this.refuse(ip, segment)
+    if (this.tcp.size >= MAX_TCP_CONNECTIONS || (virtual && !dns) || (!virtual && !permits(this.egress.policy(), ip, segment.dstPort)))
+      return this.refuse(ip, segment)
 
     if (dns) {
       const connection = new TcpConnection(this, this.dnsStream(), ip, segment, () => () => {})
@@ -343,7 +353,9 @@ export class NetStack {
     const target = this.egress.route?.(ip, segment.dstPort) ?? { host: ip, port: segment.dstPort }
     const socket = connect({ ...target, allowHalfOpen: true })
     socket.setNoDelay(true)
-    const connection = new TcpConnection(this, socket, ip, segment, (reset) => this.egress.connections.track({ ip, port: segment.dstPort, policy: this.egress.policy, reset }))
+    const connection = new TcpConnection(this, socket, ip, segment, (reset) =>
+      this.egress.connections.track({ ip, port: segment.dstPort, policy: this.egress.policy, reset }),
+    )
     this.tcp.set(key, connection)
     socket.once("connect", () => connection.ready())
   }
@@ -405,12 +417,23 @@ export class NetStack {
   private onUdp(ip: string, datagram: p.Udp): void {
     const reply = (data: Buffer) => this.sendIp(p.udp(ip, p.GUEST_IP, { srcPort: datagram.dstPort, dstPort: datagram.srcPort, data }))
     if (ip === p.DNS_IP && datagram.dstPort === 53) {
-      void this.resolve(datagram.data, false).then((answer) => {
-        if (!answer) return
-        if (answer.length <= MAX_UDP_PAYLOAD) return reply(answer)
-        const full = dnsPacket.decode(answer)
-        reply(dnsPacket.encode({ type: "response", id: full.id, flags: ((full.flags ?? 0) & 0x7fff) | dnsPacket.TRUNCATED_RESPONSE, questions: full.questions, answers: [] }))
-      }, () => {})
+      void this.resolve(datagram.data, false).then(
+        (answer) => {
+          if (!answer) return
+          if (answer.length <= MAX_UDP_PAYLOAD) return reply(answer)
+          const full = dnsPacket.decode(answer)
+          reply(
+            dnsPacket.encode({
+              type: "response",
+              id: full.id,
+              flags: ((full.flags ?? 0) & 0x7fff) | dnsPacket.TRUNCATED_RESPONSE,
+              questions: full.questions,
+              answers: [],
+            }),
+          )
+        },
+        () => {},
+      )
       return
     }
     if (ip === p.GATEWAY_IP || ip === p.DNS_IP || !permits(this.egress.policy(), ip, datagram.dstPort)) return

@@ -1,12 +1,19 @@
 import { z } from "zod"
+
 import { LLM_APIS, LLM_EFFORTS, parseBaseUrl } from "./llm.ts"
 import { MAX_SESSION_TITLE } from "./model.ts"
 
 const principal = z.object({ kind: z.enum(["user", "group"]), id: z.string().min(1) })
-const scope = z.custom<"global" | `group:${string}` | `user:${string}`>((v) => typeof v === "string" && /^(global|group:.+|user:.+)$/.test(v), "scope must be global, group:<id> or user:<id>.")
+const scope = z.custom<"global" | `group:${string}` | `user:${string}`>(
+  (v) => typeof v === "string" && /^(global|group:.+|user:.+)$/.test(v),
+  "scope must be global, group:<id> or user:<id>.",
+)
 const confidentiality = z.enum(["PUBLIC", "PRIVATE"])
 const role = z.enum(["system_admin", "member"])
-const passkeyResponse = z.custom<any>((v) => typeof v === "object" && v !== null && typeof (v as { id?: unknown }).id === "string", "The passkey response is missing or malformed.")
+const passkeyResponse = z.custom<any>(
+  (v) => typeof v === "object" && v !== null && typeof (v as { id?: unknown }).id === "string",
+  "The passkey response is missing or malformed.",
+)
 
 const password = z.string().max(1024)
 
@@ -168,8 +175,14 @@ export const pushDocumentBody = z.object({
   ts: z.iso.datetime({ offset: true }).optional(),
   integrity: z.enum(["CLEAN", "TAINTED"]).optional(),
   body: z.string(),
-  metadata: z.record(z.string(), z.unknown()).refine((value) => JSON.stringify(value).length <= 64 * 1024, "metadata can be up to 64 KB.").optional(),
-  attachments: z.array(z.object({ filename: z.string().min(1), mime_type: z.string().default("application/octet-stream"), content_base64: z.base64() })).max(32).optional(),
+  metadata: z
+    .record(z.string(), z.unknown())
+    .refine((value) => JSON.stringify(value).length <= 64 * 1024, "metadata can be up to 64 KB.")
+    .optional(),
+  attachments: z
+    .array(z.object({ filename: z.string().min(1), mime_type: z.string().default("application/octet-stream"), content_base64: z.base64() }))
+    .max(32)
+    .optional(),
 })
 
 export const triggerChannelBody = z.object({
@@ -197,7 +210,11 @@ export const createNotificationChannelBody = notificationChannelBody.extend({
 const idList = z.array(z.string().max(64)).max(64).default([])
 const messageText = z.string().max(200_000).default("")
 export const messageBody = z.object({ text: messageText, attachmentIds: idList })
-export const createSessionBody = messageBody.extend({ entryMode: z.enum(["plan", "direct_execution"]).default("plan"), credentialIds: idList, mcpServerIds: idList })
+export const createSessionBody = messageBody.extend({
+  entryMode: z.enum(["plan", "direct_execution"]).default("plan"),
+  credentialIds: idList,
+  mcpServerIds: idList,
+})
 export const enterExecutionBody = z.object({ text: messageText, credentialIds: idList, mcpServerIds: idList })
 export const sessionPatchBody = z.object({ title: z.string().trim().min(1).max(MAX_SESSION_TITLE) })
 export const addSessionCredentialBody = z.object({ credentialId: z.string().max(64) })
@@ -205,8 +222,14 @@ export const addSessionMcpServerBody = z.object({ mcpServerId: z.string().max(64
 export const decideApprovalBody = z.object({
   decision: z.enum(["approve", "reject"]),
   reason: z.string().max(4000).optional(),
-  planMd: z.string().max(64 * 1024).optional(),
-  prompt: z.string().max(64 * 1024).optional(),
+  planMd: z
+    .string()
+    .max(64 * 1024)
+    .optional(),
+  prompt: z
+    .string()
+    .max(64 * 1024)
+    .optional(),
   credentialIds: z.array(z.string().max(64)).max(64).optional(),
   mcpServerIds: z.array(z.string().max(64)).max(64).optional(),
   site: webSiteSpec.optional(),
@@ -214,7 +237,11 @@ export const decideApprovalBody = z.object({
 
 export const extendSessionBody = z.object({ budgetUsd: z.number().positive().max(10_000).optional(), turns: z.number().int().positive().max(1000).optional() })
 
-const maxRuntimeMin = z.number().int().positive().max(24 * 60)
+const maxRuntimeMin = z
+  .number()
+  .int()
+  .positive()
+  .max(24 * 60)
 export const scheduleUpdateBody = z.object({
   name: z.string().max(200),
   prompt: z.string().max(64 * 1024),

@@ -1,6 +1,8 @@
-import * as React from "react"
 import { cn } from "cn"
 import { CheckIcon, PlusIcon, Trash2Icon, UserIcon, UsersIcon, XIcon } from "lucide-react"
+import * as React from "react"
+
+import { Callout, IconBtn, SecretInput } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -9,7 +11,6 @@ import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Switch } from "@/components/ui/switch"
-import { Callout, IconBtn, SecretInput } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import type { Result } from "@/lib/api"
 import { ACTIONABLE_EVENTS, ALL_EVENTS, EVENT_LABEL, EVENT_TYPES, eventPreset } from "@/lib/events"
@@ -18,7 +19,8 @@ import { useDb } from "@/lib/store"
 import type { CidrRule, Confidentiality, Integrity, Principal } from "@/lib/types"
 
 const CHIP = "inline-flex h-7 items-center gap-1 rounded-md border bg-muted/60 pr-0.5 text-xs"
-const CHIP_REMOVE = "flex size-6 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+const CHIP_REMOVE =
+  "flex size-6 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
 
 export function AclEditor({ value, onChange }: { value: Principal[]; onChange: (v: Principal[]) => void }) {
   const db = useDb()
@@ -85,7 +87,11 @@ export function RadioCards<T extends string>({
   return (
     <RadioGroup value={value} onValueChange={(v) => onChange(v as T)} {...group}>
       {options.map(([v, label, description]) => (
-        <label key={v} htmlFor={`${idPrefix}-${v}`} className="flex cursor-pointer items-start gap-2.5 rounded-lg border bg-card p-3 text-sm has-disabled:cursor-not-allowed has-data-[state=checked]:border-foreground/40 has-data-[state=checked]:bg-muted/50">
+        <label
+          key={v}
+          htmlFor={`${idPrefix}-${v}`}
+          className="flex cursor-pointer items-start gap-2.5 rounded-lg border bg-card p-3 text-sm has-disabled:cursor-not-allowed has-data-[state=checked]:border-foreground/40 has-data-[state=checked]:bg-muted/50"
+        >
           <RadioGroupItem id={`${idPrefix}-${v}`} value={v} className="mt-0.5" />
           <span>
             <span className="font-medium">{label}</span>
@@ -137,7 +143,21 @@ export function AccessFields({
   )
 }
 
-export function IntegrityField({ idPrefix, label, value, onChange, untrusted, trusted }: { idPrefix: string; label: string; value: Integrity; onChange: (v: Integrity) => void; untrusted: string; trusted: string }) {
+export function IntegrityField({
+  idPrefix,
+  label,
+  value,
+  onChange,
+  untrusted,
+  trusted,
+}: {
+  idPrefix: string
+  label: string
+  value: Integrity
+  onChange: (v: Integrity) => void
+  untrusted: string
+  trusted: string
+}) {
   return (
     <FieldBlock label={label}>
       <RadioCards
@@ -160,7 +180,21 @@ export const STORED_PLACEHOLDER = "Stored — leave empty to keep"
 let rows = 0
 export const kv = (row: Partial<Omit<KV, "id">> = {}): KV => ({ key: "", value: "", secret: true, ...row, id: ++rows })
 
-export function KeyValueEditor({ value, onChange, keyLabel, keyPlaceholder, valuePlaceholder, addLabel }: { value: KV[]; onChange: (v: KV[]) => void; keyLabel: string; keyPlaceholder: string; valuePlaceholder: string; addLabel: string }) {
+export function KeyValueEditor({
+  value,
+  onChange,
+  keyLabel,
+  keyPlaceholder,
+  valuePlaceholder,
+  addLabel,
+}: {
+  value: KV[]
+  onChange: (v: KV[]) => void
+  keyLabel: string
+  keyPlaceholder: string
+  valuePlaceholder: string
+  addLabel: string
+}) {
   const set = (id: number, patch: Partial<KV>) => onChange(value.map((row) => (row.id === id ? { ...row, ...patch } : row)))
   const placeholder = (row: KV) => (!row.stored ? valuePlaceholder : row.secret ? STORED_PLACEHOLDER : "Type the value again")
   const retype = (row: KV) => !!row.stored && !row.secret && row.value === ""
@@ -175,15 +209,46 @@ export function KeyValueEditor({ value, onChange, keyLabel, keyPlaceholder, valu
         </div>
       )}
       {value.map((row, i) => (
-        <div key={row.id} className="grid grid-cols-1 gap-2 rounded-lg border p-2 sm:grid-cols-[minmax(0,5fr)_minmax(0,7fr)_4.5rem_2rem] sm:items-center sm:rounded-none sm:border-0 sm:p-0">
-          <Input aria-label={`${keyLabel} ${i + 1}`} value={row.key} placeholder={keyPlaceholder} onChange={(e) => set(row.id, { key: e.target.value, stored: false })} className="font-mono text-[0.8125rem]" autoComplete="off" spellCheck={false} />
+        <div
+          key={row.id}
+          className="grid grid-cols-1 gap-2 rounded-lg border p-2 sm:grid-cols-[minmax(0,5fr)_minmax(0,7fr)_4.5rem_2rem] sm:items-center sm:rounded-none sm:border-0 sm:p-0"
+        >
+          <Input
+            aria-label={`${keyLabel} ${i + 1}`}
+            value={row.key}
+            placeholder={keyPlaceholder}
+            onChange={(e) => set(row.id, { key: e.target.value, stored: false })}
+            className="font-mono text-[0.8125rem]"
+            autoComplete="off"
+            spellCheck={false}
+          />
           {row.secret ? (
-            <SecretInput aria-label={`Value for ${row.key || `entry ${i + 1}`}`} value={row.value} placeholder={placeholder(row)} onChange={(v) => set(row.id, { value: v })} />
+            <SecretInput
+              aria-label={`Value for ${row.key || `entry ${i + 1}`}`}
+              value={row.value}
+              placeholder={placeholder(row)}
+              onChange={(v) => set(row.id, { value: v })}
+            />
           ) : (
-            <Input aria-label={`Value for ${row.key || `entry ${i + 1}`}`} aria-describedby={retype(row) ? `kv-retype-${row.id}` : undefined} required={retype(row)} value={row.value} placeholder={placeholder(row)} onChange={(e) => set(row.id, { value: e.target.value })} className="font-mono text-[0.8125rem]" autoComplete="off" spellCheck={false} />
+            <Input
+              aria-label={`Value for ${row.key || `entry ${i + 1}`}`}
+              aria-describedby={retype(row) ? `kv-retype-${row.id}` : undefined}
+              required={retype(row)}
+              value={row.value}
+              placeholder={placeholder(row)}
+              onChange={(e) => set(row.id, { value: e.target.value })}
+              className="font-mono text-[0.8125rem]"
+              autoComplete="off"
+              spellCheck={false}
+            />
           )}
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Switch size="sm" checked={row.secret} onCheckedChange={(c) => set(row.id, { secret: c })} aria-label={`Treat ${row.key || `entry ${i + 1}`} as secret`} />
+            <Switch
+              size="sm"
+              checked={row.secret}
+              onCheckedChange={(c) => set(row.id, { secret: c })}
+              aria-label={`Treat ${row.key || `entry ${i + 1}`} as secret`}
+            />
             <span className="sm:hidden">Secret (hidden in output)</span>
           </label>
           <IconBtn label={`Remove ${row.key || `entry ${i + 1}`}`} size="icon-sm" onClick={() => onChange(value.filter((x) => x.id !== row.id))}>
@@ -220,7 +285,19 @@ function DraftError({ id, error }: { id: string; error: string | null }) {
   )
 }
 
-export function StringListEditor({ value, onChange, placeholder, label, ref }: { value: string[]; onChange: (v: string[]) => void; placeholder: string; label: string; ref?: React.Ref<Pending<string>> }) {
+export function StringListEditor({
+  value,
+  onChange,
+  placeholder,
+  label,
+  ref,
+}: {
+  value: string[]
+  onChange: (v: string[]) => void
+  placeholder: string
+  label: string
+  ref?: React.Ref<Pending<string>>
+}) {
   const [draft, setDraft] = React.useState("")
   const [error, setError] = React.useState<string | null>(null)
   const errorId = React.useId()
@@ -251,7 +328,16 @@ export function StringListEditor({ value, onChange, placeholder, label, ref }: {
         </ul>
       )}
       <div className="flex gap-2">
-        <Input aria-label={label} aria-invalid={!!error} aria-describedby={error ? errorId : undefined} value={draft} placeholder={placeholder} onChange={(e) => (setDraft(e.target.value), setError(null))} onKeyDown={onEnter(add)} className="max-w-xs font-mono text-[0.8125rem]" />
+        <Input
+          aria-label={label}
+          aria-invalid={!!error}
+          aria-describedby={error ? errorId : undefined}
+          value={draft}
+          placeholder={placeholder}
+          onChange={(e) => (setDraft(e.target.value), setError(null))}
+          onKeyDown={onEnter(add)}
+          className="max-w-xs font-mono text-[0.8125rem]"
+        />
         <Button type="button" variant="outline" onClick={add} disabled={!draft.trim()}>
           Add
         </Button>
@@ -273,7 +359,13 @@ export function CidrEditor({ value, onChange, ref }: { value: CidrRule[]; onChan
       .filter(Boolean)
       .map(Number)
     if (!c && !list.length) return value
-    const problem = !c ? "Enter the IP range these ports belong to." : value.some((r) => r.cidr === c) ? "Already in the list." : list.some((p) => !Number.isInteger(p) || p < 1 || p > 65535) ? "Ports must be numbers between 1 and 65535." : null
+    const problem = !c
+      ? "Enter the IP range these ports belong to."
+      : value.some((r) => r.cidr === c)
+        ? "Already in the list."
+        : list.some((p) => !Number.isInteger(p) || p < 1 || p > 65535)
+          ? "Ports must be numbers between 1 and 65535."
+          : null
     setError(problem)
     if (problem) return null
     const next = [...value, list.length ? { cidr: c, ports: list } : { cidr: c }]
@@ -300,8 +392,22 @@ export function CidrEditor({ value, onChange, ref }: { value: CidrRule[]; onChan
         </ul>
       )}
       <div className="flex flex-wrap gap-2">
-        <Input aria-label="IP range" value={cidr} placeholder="10.20.30.0/24" onChange={(e) => (setCidr(e.target.value), setError(null))} className="w-44 font-mono text-[0.8125rem]" {...field} />
-        <Input aria-label="Ports (optional, comma separated)" value={ports} placeholder="Ports, e.g. 443, 22 (optional)" onChange={(e) => (setPorts(e.target.value), setError(null))} className="w-60 font-mono text-[0.8125rem]" {...field} />
+        <Input
+          aria-label="IP range"
+          value={cidr}
+          placeholder="10.20.30.0/24"
+          onChange={(e) => (setCidr(e.target.value), setError(null))}
+          className="w-44 font-mono text-[0.8125rem]"
+          {...field}
+        />
+        <Input
+          aria-label="Ports (optional, comma separated)"
+          value={ports}
+          placeholder="Ports, e.g. 443, 22 (optional)"
+          onChange={(e) => (setPorts(e.target.value), setError(null))}
+          className="w-60 font-mono text-[0.8125rem]"
+          {...field}
+        />
         <Button type="button" variant="outline" onClick={add} disabled={!cidr.trim()}>
           Add
         </Button>
@@ -313,11 +419,29 @@ export function CidrEditor({ value, onChange, ref }: { value: CidrRule[]; onChan
 
 const FormError = React.createContext<string | undefined>(undefined)
 
-export function FieldBlock({ label, htmlFor, hint, error, children, className }: { label: string; htmlFor?: string; hint?: React.ReactNode; error?: string | null; children: React.ReactNode; className?: string }) {
+export function FieldBlock({
+  label,
+  htmlFor,
+  hint,
+  error,
+  children,
+  className,
+}: {
+  label: string
+  htmlFor?: string
+  hint?: React.ReactNode
+  error?: string | null
+  children: React.ReactNode
+  className?: string
+}) {
   const id = React.useId()
   const formError = React.useContext(FormError)
   const describedBy = [error ? `${id}-error` : hint ? `${id}-hint` : undefined, formError].filter(Boolean).join(" ")
-  const field = { ...(!htmlFor && { "aria-labelledby": `${id}-label` }), ...(describedBy && { "aria-describedby": describedBy }), ...(error && { "aria-invalid": true }) }
+  const field = {
+    ...(!htmlFor && { "aria-labelledby": `${id}-label` }),
+    ...(describedBy && { "aria-describedby": describedBy }),
+    ...(error && { "aria-invalid": true }),
+  }
   return (
     <div className={cn("min-w-0 space-y-1.5", className)}>
       <Label id={`${id}-label`} htmlFor={htmlFor}>
@@ -325,12 +449,12 @@ export function FieldBlock({ label, htmlFor, hint, error, children, className }:
       </Label>
       {React.isValidElement(children) ? React.cloneElement(children, field) : children}
       {hint && !error && (
-        <p id={`${id}-hint`} className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+        <p id={`${id}-hint`} className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
           {hint}
         </p>
       )}
       {error && (
-        <p id={`${id}-error`} role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]">
+        <p id={`${id}-error`} role="alert" className="text-xs [overflow-wrap:anywhere] text-destructive">
           {error}
         </p>
       )}
@@ -350,7 +474,14 @@ export function EventsPicker({ value, onChange }: { value: string[]; onChange: (
             ["all", "All events", ALL_EVENTS],
           ] as const
         ).map(([key, label, events]) => (
-          <Button key={key} type="button" size="sm" variant={preset === key ? "secondary" : "outline"} aria-pressed={preset === key} onClick={() => onChange(events)}>
+          <Button
+            key={key}
+            type="button"
+            size="sm"
+            variant={preset === key ? "secondary" : "outline"}
+            aria-pressed={preset === key}
+            onClick={() => onChange(events)}
+          >
             {preset === key && <CheckIcon />} {label}
           </Button>
         ))}
@@ -401,7 +532,10 @@ export function FormDialog({
   children,
   className,
   ...content
-}: { open: boolean; onOpenChange: (open: boolean) => void; children: React.ReactNode; className?: string } & Pick<React.ComponentProps<typeof DialogContent>, "onEscapeKeyDown" | "onInteractOutside">) {
+}: { open: boolean; onOpenChange: (open: boolean) => void; children: React.ReactNode; className?: string } & Pick<
+  React.ComponentProps<typeof DialogContent>,
+  "onEscapeKeyDown" | "onInteractOutside"
+>) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className={cn("flex max-h-[92svh] flex-col gap-0 p-0 sm:max-w-xl", className)} onInteractOutside={(e) => e.preventDefault()} {...content}>

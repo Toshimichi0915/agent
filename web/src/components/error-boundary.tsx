@@ -1,4 +1,5 @@
 import * as React from "react"
+
 import { Button } from "@/components/ui/button"
 
 export class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {

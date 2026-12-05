@@ -1,8 +1,9 @@
-import { createAdaptorServer } from "@hono/node-server"
 import { request, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { setTimeout as sleep } from "node:timers/promises"
+import { createAdaptorServer } from "@hono/node-server"
 import { afterEach, expect, test } from "vitest"
+
 import { createConsoleSession } from "../src/daemon/core/auth.ts"
 import { createApp } from "../src/daemon/http/app.ts"
 import { world } from "./helpers.ts"
@@ -24,10 +25,13 @@ test("a HEAD request to /api/events that has already been answered leaves no eve
   const port = (server.address() as AddressInfo).port
   for (let i = 0; i < 5; i++) {
     const status = await new Promise<number>((resolve) => {
-      const req = request({ host: "127.0.0.1", port, path: "/api/events", method: "HEAD", headers: { host: "localhost:7443", cookie: `hortus=${token}` } }, (res) => {
-        res.resume()
-        res.on("end", () => resolve(res.statusCode ?? 0))
-      })
+      const req = request(
+        { host: "127.0.0.1", port, path: "/api/events", method: "HEAD", headers: { host: "localhost:7443", cookie: `hortus=${token}` } },
+        (res) => {
+          res.resume()
+          res.on("end", () => resolve(res.statusCode ?? 0))
+        },
+      )
       req.end()
     })
     expect(status).toBe(200)

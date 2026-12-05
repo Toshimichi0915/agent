@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSchedule } from "./seed.mjs"
 
 await run("r23-spause", async (t) => {
@@ -10,7 +10,9 @@ await run("r23-spause", async (t) => {
   assert((await t.api(A, "PUT", "/api/admin/paused", { paused: true })).status === 200, "could not pause hortus")
 
   await A.goto(`${t.BASE}/w/${wid}/new`)
-  await A.getByText(/hortus is paused/).first().waitFor()
+  await A.getByText(/hortus is paused/)
+    .first()
+    .waitFor()
 
   await A.goto(`${t.BASE}/w/${wid}/schedules`)
   const card = A.locator("#main li", { has: A.getByRole("heading", { name: /Weekly report/ }) })

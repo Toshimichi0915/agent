@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSchedule, seedSession } from "./seed.mjs"
 
 await run("ss-focusnet", async (t) => {
@@ -24,18 +24,46 @@ await run("ss-focusnet", async (t) => {
     }
     seedSession(db, { id: "s_poke", workspaceId: wid, userId: me.id, events: [["plan", "user_msg", { text: "Hello", userId: me.id, attachmentIds: [] }]] })
     seedSession(db, { id: "s_gone", workspaceId: wid, userId: me.id, events: [["plan", "user_msg", { text: "Hello", userId: me.id, attachmentIds: [] }]] })
-    seedSession(db, { id: "s_typing", workspaceId: wid, userId: me.id, status: "running", events: [["plan", "user_msg", { text: "Clean up", userId: me.id, attachmentIds: [] }]] })
-    seedSession(db, { id: "s_exec", workspaceId: wid, userId: me.id, mode: "execution", entry_mode: "direct_execution", events: [["execution", "user_msg", { text: "Deploy", userId: me.id, attachmentIds: [] }]] })
+    seedSession(db, {
+      id: "s_typing",
+      workspaceId: wid,
+      userId: me.id,
+      status: "running",
+      events: [["plan", "user_msg", { text: "Clean up", userId: me.id, attachmentIds: [] }]],
+    })
+    seedSession(db, {
+      id: "s_exec",
+      workspaceId: wid,
+      userId: me.id,
+      mode: "execution",
+      entry_mode: "direct_execution",
+      events: [["execution", "user_msg", { text: "Deploy", userId: me.id, attachmentIds: [] }]],
+    })
     seedSchedule(db, { id: "sch_a", workspaceId: wid, userId: me.id })
     seedSchedule(db, { id: "sch_b", workspaceId: wid, userId: me.id })
-    seedSession(db, { id: "s_run", workspaceId: wid, userId: null, status: "done", is_scheduled: 1, schedule_id: "sch_a", schedule_prompt: "Summarize what changed.", events: [["plan", "user_msg", { text: "Summarize", userId: null, attachmentIds: [] }]] })
+    seedSession(db, {
+      id: "s_run",
+      workspaceId: wid,
+      userId: null,
+      status: "done",
+      is_scheduled: 1,
+      schedule_id: "sch_a",
+      schedule_prompt: "Summarize what changed.",
+      events: [["plan", "user_msg", { text: "Summarize", userId: null, attachmentIds: [] }]],
+    })
   })
   let pokes = 0
   const change = async (sql, ...args) => {
     t.db((db) => db.prepare(sql).run(...args))
     await t.api(A, "PATCH", "/api/sessions/s_poke", { title: `poke ${++pokes}` })
   }
-  const decide = (id) => change("UPDATE approvals SET status = 'rejected', decided_by_user_id = ?, reason = 'No.', decided_at = ? WHERE session_id = ?", me.id, new Date().toISOString(), id)
+  const decide = (id) =>
+    change(
+      "UPDATE approvals SET status = 'rejected', decided_by_user_id = ?, reason = 'No.', decided_at = ? WHERE session_id = ?",
+      me.id,
+      new Date().toISOString(),
+      id,
+    )
   const focus = () =>
     A.evaluate(() => {
       const el = document.activeElement
@@ -56,13 +84,17 @@ await run("ss-focusnet", async (t) => {
   }
 
   await A.goto(`${t.BASE}/w/${wid}`)
-  await A.locator("#main").getByRole("link", { name: /s_card/ }).focus()
+  await A.locator("#main")
+    .getByRole("link", { name: /s_card/ })
+    .focus()
   await A.keyboard.press("Enter")
   await A.getByRole("button", { name: "Approve" }).waitFor()
   assert(await landsOn("card"), `following a Recent sessions link should land on the waiting request, got ${await focus()}`)
 
   await A.goto(`${t.BASE}/inbox`)
-  await A.locator("#main").getByRole("link", { name: /s_inbox2/ }).focus()
+  await A.locator("#main")
+    .getByRole("link", { name: /s_inbox2/ })
+    .focus()
   await A.keyboard.press("Control+k")
   await A.getByRole("dialog").getByRole("combobox").fill("s_card")
   await A.keyboard.press("Enter")
@@ -70,14 +102,24 @@ await run("ss-focusnet", async (t) => {
   assert(await landsOn("card"), `opening a session from search should land on the waiting request, got ${await focus()}`)
 
   await A.goto(`${t.BASE}/inbox`)
-  await A.locator("#main").getByRole("link", { name: /s_inbox1/ }).focus()
+  await A.locator("#main")
+    .getByRole("link", { name: /s_inbox1/ })
+    .focus()
   await decide("s_inbox1")
-  await A.locator("#main").getByRole("link", { name: /s_inbox1/ }).waitFor({ state: "detached" })
+  await A.locator("#main")
+    .getByRole("link", { name: /s_inbox1/ })
+    .waitFor({ state: "detached" })
   await settle()
-  assert(/^section Waiting for a decision/.test(await focus()), `Inbox: a waiting request decided elsewhere under the focus should leave focus on its section, got ${await focus()}`)
+  assert(
+    /^section Waiting for a decision/.test(await focus()),
+    `Inbox: a waiting request decided elsewhere under the focus should leave focus on its section, got ${await focus()}`,
+  )
 
   await A.goto(`${t.BASE}/w/${wid}/schedules`)
-  await A.locator("#main").getByRole("link", { name: /ago|now/ }).first().focus()
+  await A.locator("#main")
+    .getByRole("link", { name: /ago|now/ })
+    .first()
+    .focus()
   await change("DELETE FROM schedules WHERE id = 'sch_a'")
   await A.getByText("sch_a").waitFor({ state: "detached" })
   await settle()
@@ -132,7 +174,9 @@ await run("ss-focusnet", async (t) => {
   await A.getByRole("button", { name: "Details" }).click()
   await A.getByRole("dialog").waitFor()
   await decide("s_sheet")
-  await A.locator("#main").getByText(/Rejected by admin/).waitFor()
+  await A.locator("#main")
+    .getByText(/Rejected by admin/)
+    .waitFor()
   await settle()
   assert((await focus()) === "dialog", `an open sheet should keep the focus while the page changes, got ${await focus()}`)
   await A.keyboard.press("Escape")
@@ -158,7 +202,11 @@ await run("ss-focusnet", async (t) => {
   await composer.focus()
   const typed = "typing while the agent works"
   for (const [index, letter] of [...typed].entries()) {
-    t.db((db) => db.prepare("INSERT INTO session_events (session_id, seq, mode, kind, payload, created) VALUES ('s_typing', ?, 'plan', 'assistant_msg', ?, ?)").run(index + 2, JSON.stringify({ text: `Step ${index}` }), new Date().toISOString()))
+    t.db((db) =>
+      db
+        .prepare("INSERT INTO session_events (session_id, seq, mode, kind, payload, created) VALUES ('s_typing', ?, 'plan', 'assistant_msg', ?, ?)")
+        .run(index + 2, JSON.stringify({ text: `Step ${index}` }), new Date().toISOString()),
+    )
     void t.api(A, "PATCH", "/api/sessions/s_poke", { title: `stream ${index}` })
     await A.keyboard.type(letter, { delay: 40 })
   }

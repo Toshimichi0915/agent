@@ -1,5 +1,6 @@
 import { duplexPair } from "node:stream"
 import { expect, test } from "vitest"
+
 import { ShellMux } from "../src/daemon/ssh/mux.ts"
 import { encodeFrame, FRAME } from "../src/shared/ssh-mux.ts"
 

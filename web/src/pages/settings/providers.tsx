@@ -1,5 +1,6 @@
-import * as React from "react"
 import { CpuIcon, KeyRoundIcon, PencilIcon, PlusIcon, RefreshCwIcon, SearchIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import * as React from "react"
+
 import {
   cannotDisableReasoning,
   DEFAULT_BASE_URL,
@@ -19,14 +20,14 @@ import {
   type LlmRole,
 } from "@shared/llm"
 import { keyIsOptional, SEARCH_PREFIX, SERVICE_GROUPS, serviceGroup, WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf, type WebServiceId } from "@shared/search"
+import { DialogForm, FieldBlock, FormDialog, STORED_PLACEHOLDER, useEdit } from "@/components/editors"
+import { BlockedDialog, Callout, EmptyState, NOT_BLOCKED, PageHeader, Pill, RowButton, RowMenu, SecretInput, Section, toastResult } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
-import { DialogForm, FieldBlock, FormDialog, STORED_PLACEHOLDER, useEdit } from "@/components/editors"
-import { BlockedDialog, Callout, EmptyState, NOT_BLOCKED, PageHeader, Pill, RowButton, RowMenu, SecretInput, Section, toastResult } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import { createProvider, deleteProvider, listProviderModels, saveProvider, updateModelRole } from "@/lib/actions"
 import { fullTime, relTime } from "@/lib/format"
@@ -70,7 +71,8 @@ const ROLE_INFO: Record<LlmRole, { description: string; defaultMaxTokens: number
     defaultMaxTokens: 16000,
   },
   pi_detector: {
-    description: "Scans untrusted files, web pages and messages for hidden instructions, summarizes web pages on request, and reads the first message of each new session to give it a short title.",
+    description:
+      "Scans untrusted files, web pages and messages for hidden instructions, summarizes web pages on request, and reads the first message of each new session to give it a short title.",
     defaultMaxTokens: 16,
     preferNoReasoning: true,
   },
@@ -199,7 +201,12 @@ function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | nu
             : "Stored encrypted and never sent back to the browser. For a local server without authentication, enter any placeholder value."
         }
       >
-        <SecretInput id="prov-key" value={apiKey} onChange={setApiKey} placeholder={item && !endpointChanged ? STORED_PLACEHOLDER : api === "anthropic" ? "sk-ant-…" : "sk-…"} />
+        <SecretInput
+          id="prov-key"
+          value={apiKey}
+          onChange={setApiKey}
+          placeholder={item && !endpointChanged ? STORED_PLACEHOLDER : api === "anthropic" ? "sk-ant-…" : "sk-…"}
+        />
       </FieldBlock>
       <FieldBlock label="Base URL (optional)" htmlFor="prov-url" hint={API_BASE_HINT[api]} error={baseUrlError}>
         <Input
@@ -214,7 +221,9 @@ function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | nu
         />
       </FieldBlock>
       {endpointChanged && !apiKey.trim() && (
-        <Callout tone="amber">The endpoint now points at a different server. Enter the API key again so hortus never sends a stored key to another server.</Callout>
+        <Callout tone="amber">
+          The endpoint now points at a different server. Enter the API key again so hortus never sends a stored key to another server.
+        </Callout>
       )}
     </DialogForm>
   )
@@ -252,7 +261,9 @@ function SearchServiceForm({ item, configured, onDone }: { item: ProviderInfo | 
   const missingOption = (service.options ?? []).some((option) => option.required && !options[option.id]?.trim())
   const name = `${SEARCH_PREFIX}${id}`
   const choices = item ? [id] : available
-  const groups = SERVICE_GROUPS.map((group) => ({ group, ids: choices.filter((value) => serviceGroup(WEB_SERVICES[value]) === group) })).filter((entry) => entry.ids.length)
+  const groups = SERVICE_GROUPS.map((group) => ({ group, ids: choices.filter((value) => serviceGroup(WEB_SERVICES[value]) === group) })).filter(
+    (entry) => entry.ids.length,
+  )
 
   return (
     <DialogForm
@@ -555,7 +566,11 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
       }}
       onCancel={onDone}
     >
-      <FieldBlock label="Provider" htmlFor="mr-provider" hint={!selectedProvider ? `Add an API key for “${provider}” on the AI & models page, or pick another configured provider.` : undefined}>
+      <FieldBlock
+        label="Provider"
+        htmlFor="mr-provider"
+        hint={!selectedProvider ? `Add an API key for “${provider}” on the AI & models page, or pick another configured provider.` : undefined}
+      >
         <NativeSelect
           id="mr-provider"
           className="w-full"
@@ -570,11 +585,7 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
             setFilter("")
           }}
         >
-          {!selectedProvider && (
-            <NativeSelectOption value={provider}>
-              {provider} (no API key yet)
-            </NativeSelectOption>
-          )}
+          {!selectedProvider && <NativeSelectOption value={provider}>{provider} (no API key yet)</NativeSelectOption>}
           {providers.map((p) => (
             <NativeSelectOption key={p.name} value={p.name}>
               {p.name} ({p.api ? API_SHORT[p.api] : "LLM"})
@@ -606,7 +617,7 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
             {loading ? "Loading…" : "Load models"}
           </Button>
           {loadError && (
-            <p role="alert" className="min-w-0 text-xs text-destructive [overflow-wrap:anywhere]">
+            <p role="alert" className="min-w-0 text-xs [overflow-wrap:anywhere] text-destructive">
               {loadError}
             </p>
           )}
@@ -616,7 +627,7 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
       {remote && remote.length > 0 ? (
         <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p role="status" className="min-w-0 text-xs font-medium text-muted-foreground [overflow-wrap:anywhere]">
+            <p role="status" className="min-w-0 text-xs font-medium [overflow-wrap:anywhere] text-muted-foreground">
               Loaded {remote.length} {remote.length === 1 ? "model" : "models"} from {provider}
             </p>
             {remote.length > 15 && (
@@ -632,7 +643,12 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
               />
             )}
           </div>
-          <NativeSelect aria-label="Choose a loaded model" className="w-full" value={filtered.some((m) => m.id === model) ? model : ""} onChange={(e) => pickRemote(e.target.value)}>
+          <NativeSelect
+            aria-label="Choose a loaded model"
+            className="w-full"
+            value={filtered.some((m) => m.id === model) ? model : ""}
+            onChange={(e) => pickRemote(e.target.value)}
+          >
             <NativeSelectOption value="">{filtered.length ? `Select a model (${filtered.length} shown)…` : "No models match that filter"}</NativeSelectOption>
             {filtered.map((m) => (
               <NativeSelectOption key={m.id} value={m.id}>
@@ -644,7 +660,12 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
         </div>
       ) : (
         <FieldBlock label="Common models" htmlFor="mr-common">
-          <NativeSelect id="mr-common" className="w-full" value={SUGGESTED_MODELS[api].includes(model) ? model : ""} onChange={(e) => pickSuggested(e.target.value)}>
+          <NativeSelect
+            id="mr-common"
+            className="w-full"
+            value={SUGGESTED_MODELS[api].includes(model) ? model : ""}
+            onChange={(e) => pickSuggested(e.target.value)}
+          >
             <NativeSelectOption value="">Choose a suggested model…</NativeSelectOption>
             {SUGGESTED_MODELS[api].map((id) => {
               const p = knownModelPrice(id)
@@ -735,7 +756,11 @@ function ModelRoleForm({ role, current, providers, onDone }: { role: LlmRole; cu
         <FieldBlock
           label="Max output tokens (optional)"
           htmlFor="mr-max-tok"
-          hint={role === "pi_detector" ? "Leave empty for the default (16 for checks; web summaries always allow at least 4,096 and session titles at least 4,096)." : `Leave empty for the default (${info.defaultMaxTokens.toLocaleString()}).`}
+          hint={
+            role === "pi_detector"
+              ? "Leave empty for the default (16 for checks; web summaries always allow at least 4,096 and session titles at least 4,096)."
+              : `Leave empty for the default (${info.defaultMaxTokens.toLocaleString()}).`
+          }
           error={maxTokensError}
         >
           <Input
@@ -815,7 +840,13 @@ export function AiModels() {
       if (!okd) return
       const r = await deleteProvider(p.name)
       const blockers = r.ok ? undefined : (r.details as { blockers?: string[] } | undefined)?.blockers
-      if (blockers?.length) setBlocked({ open: true, title: `“${p.name}” can't be deleted yet`, description: "These model roles still use it. Switch them to another provider first.", items: blockers })
+      if (blockers?.length)
+        setBlocked({
+          open: true,
+          title: `“${p.name}” can't be deleted yet`,
+          description: "These model roles still use it. Switch them to another provider first.",
+          items: blockers,
+        })
       else toastResult(r, `Provider “${p.name}” deleted`)
     })
   }
@@ -849,14 +880,19 @@ export function AiModels() {
       {missingRoles.length > 0 && (
         <div className="mb-6">
           <Callout tone="amber" title="Model provider API key missing">
-            {missingRoles.map((role) => LLM_ROLE_LABELS[role]).join(", ")} {missingRoles.length === 1 ? "points" : "point"} at a provider with no API key configured yet. Add a provider key below or switch those roles to a configured provider.
+            {missingRoles.map((role) => LLM_ROLE_LABELS[role]).join(", ")} {missingRoles.length === 1 ? "points" : "point"} at a provider with no API key
+            configured yet. Add a provider key below or switch those roles to a configured provider.
           </Callout>
         </div>
       )}
 
       <Section title="Model providers" description="API keys and endpoints for Anthropic, OpenAI Responses, or OpenAI Chat Completions compatible services.">
         {llmProviders.length === 0 ? (
-          <EmptyState icon={<KeyRoundIcon />} title="No model providers configured" description="Add an Anthropic, OpenAI, OpenRouter, or self-hosted endpoint API key so agents can run." />
+          <EmptyState
+            icon={<KeyRoundIcon />}
+            title="No model providers configured"
+            description="Add an Anthropic, OpenAI, OpenRouter, or self-hosted endpoint API key so agents can run."
+          />
         ) : (
           <ul className="divide-y rounded-xl border bg-card">
             {llmProviders.map((p) => {
@@ -896,7 +932,10 @@ export function AiModels() {
         )}
       </Section>
 
-      <Section title="Models" description="Choose which provider and model each role uses. Changes are saved to hortusd.json and apply to new requests immediately.">
+      <Section
+        title="Models"
+        description="Choose which provider and model each role uses. Changes are saved to hortusd.json and apply to new requests immediately."
+      >
         <ul className="divide-y rounded-xl border bg-card">
           {LLM_ROLES.map((role) => {
             const m = admin.models[role]
@@ -1009,7 +1048,9 @@ export function AiModels() {
         <ProviderForm key={editProvider.item?.name ?? "__new__"} item={editProvider.item} existingNames={providerNames} onDone={editProvider.close} />
       </FormDialog>
       <FormDialog {...editRole.dialog}>
-        {editRole.item && <ModelRoleForm key={editRole.item} role={editRole.item} current={admin.models[editRole.item]} providers={llmProviders} onDone={editRole.close} />}
+        {editRole.item && (
+          <ModelRoleForm key={editRole.item} role={editRole.item} current={admin.models[editRole.item]} providers={llmProviders} onDone={editRole.close} />
+        )}
       </FormDialog>
       <FormDialog className="sm:max-w-md" {...editSearch.dialog}>
         <SearchServiceForm

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { cleanTitle } from "../src/daemon/core/titles.ts"
 
 test("a title cut to the length limit never ends in half of an emoji", () => {

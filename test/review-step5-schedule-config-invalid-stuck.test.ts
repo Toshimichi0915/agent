@@ -1,10 +1,22 @@
 import { expect, test } from "vitest"
+
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
 import { createSchedule, deleteSchedule, updateSchedule, type ScheduleInput } from "../src/daemon/engine/schedules.ts"
 import { client } from "./client.ts"
 import { envCredential, workspaceOf, world } from "./helpers.ts"
 
-const NIGHTLY: ScheduleInput = { name: "nightly", prompt: "Deploy the docs.", mode: "execution", credentialIds: [], mcpServerIds: [], rrule: "FREQ=DAILY", dtstart: "2026-01-01T03:00:00", tzid: "UTC", maxRuntimeMin: 30, enabled: true }
+const NIGHTLY: ScheduleInput = {
+  name: "nightly",
+  prompt: "Deploy the docs.",
+  mode: "execution",
+  credentialIds: [],
+  mcpServerIds: [],
+  rrule: "FREQ=DAILY",
+  dtstart: "2026-01-01T03:00:00",
+  tzid: "UTC",
+  maxRuntimeMin: 30,
+  enabled: true,
+}
 
 function setup() {
   const w = world()

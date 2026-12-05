@@ -1,9 +1,10 @@
+import { createHmac, timingSafeEqual } from "node:crypto"
 import { isIP } from "node:net"
 import { hash, verify } from "@node-rs/argon2"
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server"
 import ipaddr from "ipaddr.js"
-import { createHmac, timingSafeEqual } from "node:crypto"
 import { RateLimiterMemory } from "rate-limiter-flexible"
+
 import { FRESH_SIGN_IN_MIN, type Role } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso, randomToken, sha256hex } from "../crypto.ts"
@@ -138,7 +139,11 @@ export async function login(ctx: Ctx, input: { username: string; password: strin
   const account = `${username}|${ctx.auth.passwordResets.get(username) ?? 0}`
   const guesses = `${account}|${ipKey(input.address)}`
   const familiar = ctx.db
-    .all<{ address: string | null }>("SELECT s.address FROM console_sessions s JOIN users u ON u.id = s.user_id WHERE u.username = ? AND s.last_seen > ?", username, new Date(Date.now() - IDLE_MS).toISOString())
+    .all<{ address: string | null }>(
+      "SELECT s.address FROM console_sessions s JOIN users u ON u.id = s.user_id WHERE u.username = ? AND s.last_seen > ?",
+      username,
+      new Date(Date.now() - IDLE_MS).toISOString(),
+    )
     .some((session) => session.address && ipKey(session.address) === ipKey(input.address))
   await consume(ctx.auth.byIp, ipKey(input.address))
   await consume(ctx.auth.byUsername, guesses)
@@ -179,7 +184,10 @@ export async function initAdmin(ctx: Ctx, input: { username: string; password: s
 export const normalizeInvite = (code: string) => code.toLowerCase().replace(/[^0-9a-f]/g, "")
 
 function liveInvite(ctx: Ctx, code: string): { code_hash: string; role: Role } {
-  const row = ctx.db.get<{ code_hash: string; role: Role; expires_at: string }>("SELECT * FROM enroll_codes WHERE code_hash = ?", sha256hex(normalizeInvite(code)))
+  const row = ctx.db.get<{ code_hash: string; role: Role; expires_at: string }>(
+    "SELECT * FROM enroll_codes WHERE code_hash = ?",
+    sha256hex(normalizeInvite(code)),
+  )
   if (!row) throw invalid("This invite code is not valid.")
   if (Date.parse(row.expires_at) <= Date.now()) throw invalid("This invite code has expired. Ask a System Admin for a new one.")
   return row
@@ -187,7 +195,10 @@ function liveInvite(ctx: Ctx, code: string): { code_hash: string; role: Role } {
 
 function webauthn(ctx: Ctx) {
   const url = new URL(ctx.config.console.base_url)
-  if (isIP(url.hostname.replace(/^\[|\]$/g, ""))) throw conflict("Passkeys need the Console's address (console.base_url) to be a host name, not an IP address. Sign in with a password, or ask a System Admin to change it.")
+  if (isIP(url.hostname.replace(/^\[|\]$/g, "")))
+    throw conflict(
+      "Passkeys need the Console's address (console.base_url) to be a host name, not an IP address. Sign in with a password, or ask a System Admin to change it.",
+    )
   return { rpID: url.hostname, origin: url.origin }
 }
 
@@ -215,7 +226,9 @@ function finishCeremony(ctx: Ctx, id: string, purpose: Ceremony["purpose"]): Cer
 
 async function registrationOptions(ctx: Ctx, purpose: "enroll" | "add", user: { id: string; username: string }) {
   const existing = ctx.db.all<{ id: string }>("SELECT id FROM passkeys WHERE user_id = ?", user.id)
-  const options = await (await import("@simplewebauthn/server")).generateRegistrationOptions({
+  const options = await (
+    await import("@simplewebauthn/server")
+  ).generateRegistrationOptions({
     rpName: "hortus",
     rpID: webauthn(ctx).rpID,
     userName: user.username,
@@ -230,16 +243,26 @@ async function registrationOptions(ctx: Ctx, purpose: "enroll" | "add", user: { 
 async function verifyRegistration(ctx: Ctx, purpose: "enroll" | "add", ceremonyId: string, response: RegistrationResponseJSON) {
   const ceremony = finishCeremony(ctx, ceremonyId, purpose)
   const { rpID, origin } = webauthn(ctx)
-  const result = await (await import("@simplewebauthn/server")).verifyRegistrationResponse({
-    response,
-    expectedChallenge: ceremony.challenge,
-    expectedOrigin: origin,
-    expectedRPID: rpID,
-    requireUserVerification: false,
-  }).catch(() => undefined)
+  const result = await (
+    await import("@simplewebauthn/server")
+  )
+    .verifyRegistrationResponse({
+      response,
+      expectedChallenge: ceremony.challenge,
+      expectedOrigin: origin,
+      expectedRPID: rpID,
+      requireUserVerification: false,
+    })
+    .catch(() => undefined)
   if (!result?.verified || !result.registrationInfo || !ceremony.userId) throw invalid("The passkey could not be verified.")
   const { credential } = result.registrationInfo
-  return { userId: ceremony.userId, username: ceremony.username, id: credential.id, publicKey: Buffer.from(credential.publicKey).toString("base64url"), counter: credential.counter }
+  return {
+    userId: ceremony.userId,
+    username: ceremony.username,
+    id: credential.id,
+    publicKey: Buffer.from(credential.publicKey).toString("base64url"),
+    counter: credential.counter,
+  }
 }
 
 function insertPasskey(ctx: Ctx, passkey: { userId: string; id: string; publicKey: string; counter: number }, device: string): void {
@@ -291,7 +314,13 @@ export function passkeyRegistrationOptions(ctx: Ctx, user: UserRow, sessionHash:
   return registrationOptions(ctx, "add", signedInUser(ctx, user, sessionHash, true))
 }
 
-export function signedInUser(ctx: Ctx, user: UserRow, sessionHash: string, fresh: boolean, staleMessage = "To change how you sign in, sign out and sign in again first."): UserRow {
+export function signedInUser(
+  ctx: Ctx,
+  user: UserRow,
+  sessionHash: string,
+  fresh: boolean,
+  staleMessage = "To change how you sign in, sign out and sign in again first.",
+): UserRow {
   const live = ctx.db.get<UserRow>("SELECT * FROM users WHERE id = ?", user.id)
   const session = ctx.db.get<{ created: string }>("SELECT created FROM console_sessions WHERE hash = ? AND user_id = ?", sessionHash, user.id)
   if (!live || live.disabled || !session) throw new ApiError(401, "unauthorized", "Your session ended. Sign in and try again.")
@@ -303,11 +332,16 @@ export function signedInUser(ctx: Ctx, user: UserRow, sessionHash: string, fresh
 
 async function provePassword(ctx: Ctx, user: UserRow, current: string | undefined): Promise<void> {
   await consume(ctx.auth.byUsername, user.username)
-  if (!current || !(await verify(user.password_hash!, current).catch(() => false))) throw new ApiError(403, "bad_credentials", "Your current password is incorrect.")
+  if (!current || !(await verify(user.password_hash!, current).catch(() => false)))
+    throw new ApiError(403, "bad_credentials", "Your current password is incorrect.")
   await ctx.auth.byUsername.delete(user.username)
 }
 
-export async function addPasskey(ctx: Ctx, user: UserRow, input: { ceremonyId: string; response: RegistrationResponseJSON; device: string; sessionHash: string }): Promise<void> {
+export async function addPasskey(
+  ctx: Ctx,
+  user: UserRow,
+  input: { ceremonyId: string; response: RegistrationResponseJSON; device: string; sessionHash: string },
+): Promise<void> {
   signedInUser(ctx, user, input.sessionHash, true)
   const passkey = await verifyRegistration(ctx, "add", input.ceremonyId, input.response)
   if (passkey.userId !== user.id) throw forbidden()
@@ -330,18 +364,28 @@ export async function passkeyLogin(ctx: Ctx, input: { ceremonyId: string; respon
   const failed = (message: string) => new ApiError(401, "bad_credentials", message)
   if (!passkey) throw failed("This passkey is not registered for any account.")
   const { rpID, origin } = webauthn(ctx)
-  const result = await (await import("@simplewebauthn/server")).verifyAuthenticationResponse({
-    response: input.response,
-    expectedChallenge: ceremony.challenge,
-    expectedOrigin: origin,
-    expectedRPID: rpID,
-    requireUserVerification: false,
-    credential: { id: passkey.id, publicKey: Buffer.from(passkey.public_key, "base64url"), counter: passkey.counter },
-  }).catch(() => undefined)
+  const result = await (
+    await import("@simplewebauthn/server")
+  )
+    .verifyAuthenticationResponse({
+      response: input.response,
+      expectedChallenge: ceremony.challenge,
+      expectedOrigin: origin,
+      expectedRPID: rpID,
+      requireUserVerification: false,
+      credential: { id: passkey.id, publicKey: Buffer.from(passkey.public_key, "base64url"), counter: passkey.counter },
+    })
+    .catch(() => undefined)
   if (!result?.verified) throw failed("This passkey could not be verified.")
   return ctx.db.tx(() => {
     const token = openSession(ctx, passkey.user_id, input)
-    const used = ctx.db.run("UPDATE passkeys SET counter = ?, last_use = ? WHERE id = ? AND counter = ?", result.authenticationInfo.newCounter, nowIso(), passkey.id, passkey.counter)
+    const used = ctx.db.run(
+      "UPDATE passkeys SET counter = ?, last_use = ? WHERE id = ? AND counter = ?",
+      result.authenticationInfo.newCounter,
+      nowIso(),
+      passkey.id,
+      passkey.counter,
+    )
     if (!used.changes) throw failed("This passkey could not be verified.")
     return token
   })
@@ -386,7 +430,8 @@ export async function removePassword(ctx: Ctx, user: UserRow, input: { current?:
   if (!user.password_hash) throw conflict("You don't have a password.")
   await provePassword(ctx, user, input.current)
   ctx.db.tx(() => {
-    if (signedInUser(ctx, user, input.sessionHash, false).password_hash !== user.password_hash) throw new ApiError(401, "unauthorized", "Your password changed in the meantime. Sign in and try again.")
+    if (signedInUser(ctx, user, input.sessionHash, false).password_hash !== user.password_hash)
+      throw new ApiError(401, "unauthorized", "Your password changed in the meantime. Sign in and try again.")
     if (!passkeyCount(ctx, user.id)) throw conflict("Add a passkey before removing your password.")
     ctx.db.run("UPDATE users SET password_hash = NULL WHERE id = ?", user.id)
     ctx.db.run("DELETE FROM console_sessions WHERE user_id = ? AND hash != ?", user.id, input.sessionHash)

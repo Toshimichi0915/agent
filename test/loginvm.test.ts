@@ -1,8 +1,15 @@
 import { expect, test, vi } from "vitest"
+
 import { setGroupMember } from "../src/daemon/core/groups.ts"
-import { confirmLoginVmSave, issueLoginVmTicket, LOGIN_VM_LIFETIME_MS, redeemLoginVmTicket, startLoginVm, type LoginVmTarget } from "../src/daemon/core/loginvm.ts"
-import { filterStorageState } from "../src/daemon/core/resources.ts"
-import { createCredential, deleteScoped, type StorageState } from "../src/daemon/core/resources.ts"
+import {
+  confirmLoginVmSave,
+  issueLoginVmTicket,
+  LOGIN_VM_LIFETIME_MS,
+  redeemLoginVmTicket,
+  startLoginVm,
+  type LoginVmTarget,
+} from "../src/daemon/core/loginvm.ts"
+import { createCredential, deleteScoped, filterStorageState, type StorageState } from "../src/daemon/core/resources.ts"
 import { setUserRole } from "../src/daemon/core/users.ts"
 import { deleteWorkspace } from "../src/daemon/core/workspaces.ts"
 import { openJson } from "../src/daemon/crypto.ts"
@@ -163,7 +170,9 @@ test("a browser lives for 15 minutes at most; saving or closing it earlier cance
     const expiring = launch(w, alice, { targetScope: `user:${alice.id}` })
     expect(expiring.vm.expiresAt - Date.now()).toBe(15 * 60_000)
     let destroyed = 0
-    const saved = startLoginVm(ctx, bob, { targetScope: `user:${bob.id}`, targetCredentialId: null, workspaceId: null }, () => ({ destroy: () => void destroyed++ }))
+    const saved = startLoginVm(ctx, bob, { targetScope: `user:${bob.id}`, targetCredentialId: null, workspaceId: null }, () => ({
+      destroy: () => void destroyed++,
+    }))
     confirmLoginVmSave(ctx, bob, saved.id, SAVE, STATE)
     vi.advanceTimersByTime(LOGIN_VM_LIFETIME_MS - 1)
     expect([expiring.state.destroyed, ctx.runtime.loginVms.size]).toEqual([false, 1])
@@ -179,7 +188,8 @@ test("nothing boots while the host is low on disk", () => {
   const { ctx, alice } = w
   ctx.config.workspaces.min_free_disk_mb = Number.MAX_SAFE_INTEGER
   let boots = 0
-  const start = () => startLoginVm(ctx, alice, { targetScope: `user:${alice.id}`, targetCredentialId: null, workspaceId: null }, () => ({ destroy: () => {}, boots: boots++ }))
+  const start = () =>
+    startLoginVm(ctx, alice, { targetScope: `user:${alice.id}`, targetCredentialId: null, workspaceId: null }, () => ({ destroy: () => {}, boots: boots++ }))
   expect(start).toThrow(expect.objectContaining({ status: 507, code: "host_disk_low" }))
   expect([boots, ctx.runtime.loginVms.size]).toEqual([0, 0])
 })
@@ -224,8 +234,26 @@ test("the storage filter keeps a domain and its subdomains and nothing that mere
   const cookie = (domain: string) => ({ name: "c", value: domain, domain, path: "/" })
   const origin = (url: string) => ({ origin: url, localStorage: [{ name: "k", value: url }] })
   const state: StorageState = {
-    cookies: ["example.com", ".example.com", "App.Example.com", "a.b.example.com", "notexample.com", "example.com.evil.test", "example.co", "xexample.com", "com"].map(cookie),
-    origins: ["https://example.com", "http://login.example.com:8443", "https://notexample.com", "https://example.com.evil.test", "https://evil.test/?example.com", "not a url", "https://example.com@evil.test"].map(origin),
+    cookies: [
+      "example.com",
+      ".example.com",
+      "App.Example.com",
+      "a.b.example.com",
+      "notexample.com",
+      "example.com.evil.test",
+      "example.co",
+      "xexample.com",
+      "com",
+    ].map(cookie),
+    origins: [
+      "https://example.com",
+      "http://login.example.com:8443",
+      "https://notexample.com",
+      "https://example.com.evil.test",
+      "https://evil.test/?example.com",
+      "not a url",
+      "https://example.com@evil.test",
+    ].map(origin),
   }
   const kept = filterStorageState(state, [" .Example.COM "])
   expect(kept.cookies.map((c) => c.domain)).toEqual(["example.com", ".example.com", "App.Example.com", "a.b.example.com"])

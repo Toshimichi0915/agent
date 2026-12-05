@@ -1,11 +1,12 @@
+import { ExternalLinkIcon, ShieldCheckIcon, SquareTerminalIcon } from "lucide-react"
 import * as React from "react"
 import { Link, useParams } from "react-router"
-import { ExternalLinkIcon, ShieldCheckIcon, SquareTerminalIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+
 import { TopBar } from "@/components/layout/app-shell"
 import { Callout, CopyButton, EmptyState, Mono, PageHeader, Section } from "@/components/shared"
 import { ShellsList } from "@/components/ssh"
+import { Button } from "@/components/ui/button"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { plural } from "@/lib/format"
 import { isMember, isSysAdmin, isWorkspaceAdmin } from "@/lib/perms"
 import { shellOf, sshSnippets } from "@/lib/ssh"
@@ -87,7 +88,10 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
             <TabsContent value="files" className="space-y-3">
               <Snippet label="Browse and transfer files" copyLabel="Copy sftp command" text={snippets.sftp} />
               <Snippet label="Copy a folder (uses the ~/.ssh/config entry from Code editor)" copyLabel="Copy rsync command" text={snippets.rsync} />
-              <p className="text-[0.8125rem] text-muted-foreground">scp, rsync and apps such as FileZilla or Cyberduck work too. Files you add this way skip the safety scan that uploads get, so only add files you trust.</p>
+              <p className="text-[0.8125rem] text-muted-foreground">
+                scp, rsync and apps such as FileZilla or Cyberduck work too. Files you add this way skip the safety scan that uploads get, so only add files you
+                trust.
+              </p>
             </TabsContent>
           </div>
         </Tabs>
@@ -95,10 +99,13 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
           <div className="mt-3">
             <Callout icon={<ShieldCheckIcon />} title="First time connecting?">
               <p>
-                Your SSH client asks whether to trust this server. Continue only if the fingerprint it shows is <Mono className="break-all">{server.hostKeyFingerprint}</Mono>.
+                Your SSH client asks whether to trust this server. Continue only if the fingerprint it shows is{" "}
+                <Mono className="break-all">{server.hostKeyFingerprint}</Mono>.
               </p>
               <p className="mt-2">
-                OpenSSH 10.1 and newer also warn that the connection is &ldquo;not using a post-quantum key exchange algorithm&rdquo;. hortus's SSH server doesn't offer one yet; the connection is still encrypted. To hide the warning, add <Mono>WarnWeakCrypto no-pq-kex</Mono> to the config entry (older versions don't know this option).
+                OpenSSH 10.1 and newer also warn that the connection is &ldquo;not using a post-quantum key exchange algorithm&rdquo;. hortus's SSH server
+                doesn't offer one yet; the connection is still encrypted. To hide the warning, add <Mono>WarnWeakCrypto no-pq-kex</Mono> to the config entry
+                (older versions don't know this option).
               </p>
             </Callout>
           </div>
@@ -114,16 +121,24 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
             <strong>/workspace</strong> is the same folder agent sessions and other members use. Their changes show up for you and yours for them.
           </li>
           <li>
-            <strong>Your home folder (~)</strong> is private to you on this workspace and is kept between connections: editor extensions, shell history and dotfiles stay put. It counts toward the workspace's disk quota.
+            <strong>Your home folder (~)</strong> is private to you on this workspace and is kept between connections: editor extensions, shell history and
+            dotfiles stay put. It counts toward the workspace's disk quota.
           </li>
           <li>
             No credentials, connectors or data sources from hortus are available here. To push to Git, forward your own key with <Mono>ssh -A</Mono>.
           </li>
-          <li>{w.sshAllowInternalEgress ? "Internet access includes the internal networks this workspace is allowed to reach." : "Internet access is public only; internal company networks are blocked."}</li>
+          <li>
+            {w.sshAllowInternalEgress
+              ? "Internet access includes the internal networks this workspace is allowed to reach."
+              : "Internet access is public only; internal company networks are blocked."}
+          </li>
           <li>
             Port forwarding works for ports inside your sandbox, for example <Mono>ssh -L 3000:localhost:3000</Mono> to preview a dev server.
           </li>
-          <li>After you disconnect, the sandbox stays ready for {plural(db.limits.sshIdleMin, "minute")} so reconnecting is quick. Programs still running stop when it shuts down.</li>
+          <li>
+            After you disconnect, the sandbox stays ready for {plural(db.limits.sshIdleMin, "minute")} so reconnecting is quick. Programs still running stop
+            when it shuts down.
+          </li>
         </ul>
       </Section>
 
@@ -163,7 +178,11 @@ export function SshPage() {
             <EmptyState
               icon={<SquareTerminalIcon />}
               title="SSH is turned off on this hortus server"
-              description={isSysAdmin(me) ? "To turn it on, set ssh.listen in hortusd.json and restart hortusd." : "Ask a System Admin if you need terminal or file-transfer access."}
+              description={
+                isSysAdmin(me)
+                  ? "To turn it on, set ssh.listen in hortusd.json and restart hortusd."
+                  : "Ask a System Admin if you need terminal or file-transfer access."
+              }
             />
           ) : !w.sshEnabled ? (
             <EmptyState

@@ -112,7 +112,17 @@ export function udp(src: string, dst: string, { srcPort, dstPort, data }: Udp): 
   return ipv4({ src, dst, protocol: PROTO_UDP, payload: Buffer.concat([header, data]) })
 }
 
-export type Tcp = { srcPort: number; dstPort: number; seq: number; ack: number; flags: number; window: number; mss?: number; windowScale?: number; data: Buffer }
+export type Tcp = {
+  srcPort: number
+  dstPort: number
+  seq: number
+  ack: number
+  flags: number
+  window: number
+  mss?: number
+  windowScale?: number
+  data: Buffer
+}
 
 export function parseTcp(segment: Buffer): Tcp | null {
   if (segment.length < 20) return null
@@ -127,7 +137,7 @@ export function parseTcp(segment: Buffer): Tcp | null {
     window: segment.readUInt16BE(14),
     data: segment.subarray(headerLength),
   }
-  for (let i = 20; i < headerLength; ) {
+  for (let i = 20; i < headerLength;) {
     const kind = segment[i]!
     if (kind === 0) break
     if (kind === 1) {

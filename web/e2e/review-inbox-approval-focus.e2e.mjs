@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("r8-inboxfocus", async (t) => {
@@ -34,9 +34,14 @@ await run("r8-inboxfocus", async (t) => {
   assert((await focus()) === "card", `control: opening the session directly focuses the waiting request, got ${await focus()}`)
 
   await A.goto(`${t.BASE}/inbox`)
-  await A.locator("#main").getByRole("link", { name: /Fix the login bug/ }).focus()
+  await A.locator("#main")
+    .getByRole("link", { name: /Fix the login bug/ })
+    .focus()
   await A.keyboard.press("Enter")
   await A.getByRole("button", { name: "Approve and start" }).waitFor()
   await A.waitForTimeout(400)
-  assert((await focus()) === "card", `following an Inbox "Waiting for a decision" link with the keyboard should land on the request, as opening the session directly does; the focus net moved focus to the page first, so the card never got it. Focus is on ${await focus()}`)
+  assert(
+    (await focus()) === "card",
+    `following an Inbox "Waiting for a decision" link with the keyboard should land on the request, as opening the session directly does; the focus net moved focus to the page first, so the card never got it. Focus is on ${await focus()}`,
+  )
 })

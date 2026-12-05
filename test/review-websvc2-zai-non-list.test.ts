@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { ADAPTERS, type ServiceTools } from "../src/daemon/engine/web-services.ts"
 
 test("a Z.ai answer that is not a result list counts as a failure instead of an empty result list", async () => {

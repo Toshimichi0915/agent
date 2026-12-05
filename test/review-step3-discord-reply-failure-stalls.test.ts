@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { createIntegration, type IntegrationRow } from "../src/daemon/core/integrations.ts"
 import { discordSnowflake } from "../src/daemon/core/sync.ts"
 import { createTrigger, pollDiscord } from "../src/daemon/core/triggers.ts"
@@ -10,7 +11,16 @@ test("a bot that may read but not post in a Discord channel still handles every 
   const { ctx, root, alice, bob, team, teamWs } = world()
   const id = createIntegration(ctx, root, { name: "discord", platform: "discord", config: { bot_token: "t", api_base: API_BASE } })
   const discord = ctx.db.get<IntegrationRow>("SELECT * FROM integrations WHERE id = ?", id)!
-  createTrigger(ctx, root, { name: "eng", integrationId: discord.id, externalChannelId: "555", confidentiality: "PRIVATE", integrity: "CLEAN", triggerMode: "all", acl: [{ kind: "group", id: team }], workspaceId: teamWs })
+  createTrigger(ctx, root, {
+    name: "eng",
+    integrationId: discord.id,
+    externalChannelId: "555",
+    confidentiality: "PRIVATE",
+    integrity: "CLEAN",
+    triggerMode: "all",
+    acl: [{ kind: "group", id: team }],
+    workspaceId: teamWs,
+  })
   setExternalId(ctx, root, alice.id, "discord", "9001")
   setExternalId(ctx, root, bob.id, "discord", "9002")
   let inbox: object[] = []
@@ -28,5 +38,9 @@ test("a bot that may read but not post in a Discord channel still handles every 
   ]
   await pollDiscord(ctx)
 
-  expect(ctx.db.all("SELECT title FROM sessions ORDER BY rowid").map((s) => (s as { title: string }).title)).toEqual(["first incident question", "an unrelated question", "a third question"])
+  expect(ctx.db.all("SELECT title FROM sessions ORDER BY rowid").map((s) => (s as { title: string }).title)).toEqual([
+    "first incident question",
+    "an unrelated question",
+    "a third question",
+  ])
 })

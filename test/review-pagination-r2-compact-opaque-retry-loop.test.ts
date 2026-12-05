@@ -1,6 +1,7 @@
 import { expect, test } from "vitest"
-import { getSession } from "../src/daemon/core/sessions.ts"
+
 import { getWorkspace } from "../src/daemon/core/acl.ts"
+import { getSession } from "../src/daemon/core/sessions.ts"
 import { compact } from "../src/daemon/engine/run.ts"
 import type { LlmMessage } from "../src/daemon/llm/index.ts"
 import { addSession, world } from "./helpers.ts"

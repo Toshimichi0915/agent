@@ -29,11 +29,18 @@ export function dayLabel(iso: string): string {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / DAY)
   if (days === 0) return "Today"
   if (days === 1) return "Yesterday"
-  return date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric" })
+  return date.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+  })
 }
 
 export function shortTime(iso: string): string {
-  return dayLabel(iso) === "Today" ? clockTime(iso) : new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+  return dayLabel(iso) === "Today"
+    ? clockTime(iso)
+    : new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
 }
 
 export function dayBucket(iso: string): string {

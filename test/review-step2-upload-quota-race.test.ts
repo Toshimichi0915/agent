@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import type { LlmReply } from "../src/daemon/llm/index.ts"
 import { client, ORIGIN } from "./client.ts"
 import { world } from "./helpers.ts"
@@ -14,7 +15,11 @@ test("uploads sent at the same time can't together push a workspace past its quo
   const send = async (name: string) => {
     const form = new FormData()
     form.set("file", new File(["a".repeat(600 * 1024)], name, { type: "text/plain" }))
-    const res = await client(w.ctx, w.bob).raw(`/api/workspaces/${w.teamWs}/uploads`, { method: "POST", body: form, headers: { origin: ORIGIN, host: "localhost:7443", "x-hortus": "1" } })
+    const res = await client(w.ctx, w.bob).raw(`/api/workspaces/${w.teamWs}/uploads`, {
+      method: "POST",
+      body: form,
+      headers: { origin: ORIGIN, host: "localhost:7443", "x-hortus": "1" },
+    })
     return res.status
   }
   const statuses = await Promise.all([send("one.txt"), send("two.txt"), send("three.txt")])

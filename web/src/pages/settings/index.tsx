@@ -1,17 +1,18 @@
+import { cn } from "cn"
+import { FolderKanbanIcon, TriangleAlertIcon } from "lucide-react"
 import * as React from "react"
 import { Link, Navigate, useNavigate, useParams } from "react-router"
-import { FolderKanbanIcon, TriangleAlertIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select"
+
 import { TopBar } from "@/components/layout/app-shell"
 import { EmptyState, PageHeader } from "@/components/shared"
+import { Button } from "@/components/ui/button"
+import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select"
 import { isMember, isSysAdmin, myWorkspaces } from "@/lib/perms"
 import { useDb, useMe } from "@/lib/store"
 import { lastWorkspaceId } from "@/lib/ui"
-import { cn } from "cn"
 import { AccountSection } from "./account"
-import { ACCOUNT, ADMIN, MINE, type NavItem, workspaceNav } from "./nav"
 import { AdminSection } from "./admin"
+import { ACCOUNT, ADMIN, MINE, workspaceNav, type NavItem } from "./nav"
 import { WorkspaceSection } from "./workspace"
 
 export function SettingsPage({ group }: { group: "account" | "workspace" | "admin" }) {
@@ -22,7 +23,8 @@ export function SettingsPage({ group }: { group: "account" | "workspace" | "admi
   const sys = isSysAdmin(me)
   const mine = myWorkspaces(db, me)
   const urlWs = db.workspaces.find((w) => w.id === wid)
-  const navWs = (group === "workspace" && urlWs && (isMember(db, me, urlWs) || sys) ? urlWs : undefined) ?? mine.find((w) => w.id === lastWorkspaceId()) ?? mine[0]
+  const navWs =
+    (group === "workspace" && urlWs && (isMember(db, me, urlWs) || sys) ? urlWs : undefined) ?? mine.find((w) => w.id === lastWorkspaceId()) ?? mine[0]
   const wsOptions = navWs && !mine.some((w) => w.id === navWs.id) ? [...mine, navWs] : mine
   const wsItems = navWs ? workspaceNav(navWs) : []
 
@@ -58,7 +60,15 @@ export function SettingsPage({ group }: { group: "account" | "workspace" | "admi
   } else body = group === "admin" ? <AdminSection section={section} /> : <AccountSection section={section} />
 
   const wsSelect = navWs && (
-    <NativeSelect size="sm" className="mb-1 w-full" aria-label="Workspace to configure" value={navWs.id} onChange={(e) => navigate(`/settings/workspace/${e.target.value}/${group === "workspace" && wsItems.some((i) => i.id === section) ? section : "general"}`)}>
+    <NativeSelect
+      size="sm"
+      className="mb-1 w-full"
+      aria-label="Workspace to configure"
+      value={navWs.id}
+      onChange={(e) =>
+        navigate(`/settings/workspace/${e.target.value}/${group === "workspace" && wsItems.some((i) => i.id === section) ? section : "general"}`)
+      }
+    >
       {wsOptions.map((w) => (
         <NativeSelectOption key={w.id} value={w.id}>
           {w.name}
@@ -98,7 +108,9 @@ export function SettingsPage({ group }: { group: "account" | "workspace" | "admi
                       >
                         <i.icon className="size-4 shrink-0" />
                         <span className="truncate">{i.label}</span>
-                        {g.key === "workspace" && i.id === "resources" && navWs?.configInvalid && <TriangleAlertIcon className="ml-auto size-3.5 text-amber-600" aria-label="Needs setup" />}
+                        {g.key === "workspace" && i.id === "resources" && navWs?.configInvalid && (
+                          <TriangleAlertIcon className="ml-auto size-3.5 text-amber-600" aria-label="Needs setup" />
+                        )}
                       </Link>
                     </li>
                   )

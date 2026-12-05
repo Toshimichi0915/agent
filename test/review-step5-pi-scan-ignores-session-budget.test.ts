@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
 test("a prompt-injection scan is not paid for once the session's budget is used up", async () => {

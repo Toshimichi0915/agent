@@ -1,5 +1,6 @@
 import { generateKeyPairSync } from "node:crypto"
 import { expect, test } from "vitest"
+
 import { createDof } from "../src/daemon/core/dofs.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
 import { syncDof } from "../src/daemon/core/sync.ts"
@@ -8,7 +9,11 @@ import { API_BASE, fakePlatform } from "./platform.ts"
 
 test("one GitHub issue whose comments add up to more than 4 MB does not stop the source from syncing", async () => {
   const { ctx, root } = world()
-  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } })
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  })
   const issue = (number: number, comments: number) => ({
     number,
     title: `Issue ${number}`,
@@ -25,9 +30,14 @@ test("one GitHub issue whose comments add up to more than 4 MB does not stop the
     "GET /repos/acme/app/installation": () => ({ id: 77 }),
     "POST /app/installations/77/access_tokens": () => ({ token: "ghs", expires_at: new Date(Date.now() + 3600_000).toISOString() }),
     "GET /repos/acme/app/issues": () => [issue(1, 100), issue(2, 0)],
-    "GET /repos/acme/app/issues/1/comments": () => Array.from({ length: 100 }, () => ({ body: "x".repeat(45_000), created_at: "2026-11-01T00:00:00Z", user: { login: "spammer" } })),
+    "GET /repos/acme/app/issues/1/comments": () =>
+      Array.from({ length: 100 }, () => ({ body: "x".repeat(45_000), created_at: "2026-11-01T00:00:00Z", user: { login: "spammer" } })),
   })
-  const integrationId = createIntegration(ctx, root, { name: "github", platform: "github", config: { app_id: "1", private_key: privateKey, api_base: API_BASE } })
+  const integrationId = createIntegration(ctx, root, {
+    name: "github",
+    platform: "github",
+    config: { app_id: "1", private_key: privateKey, api_base: API_BASE },
+  })
   const { id } = createDof(ctx, root, {
     kind: "github",
     name: "gh",

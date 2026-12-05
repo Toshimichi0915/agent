@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { onTestFinished } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
 import type { SessionRow, UserRow } from "../src/daemon/db/rows.ts"
@@ -77,7 +78,9 @@ export function scriptedLlm(ctx: Ctx, script: Script[]) {
   return state
 }
 
-export type GuestHandlers = { [M in keyof ExecMethods]?: (params: ExecMethods[M]["params"], signal?: AbortSignal) => ExecMethods[M]["result"] | Promise<ExecMethods[M]["result"]> }
+export type GuestHandlers = {
+  [M in keyof ExecMethods]?: (params: ExecMethods[M]["params"], signal?: AbortSignal) => ExecMethods[M]["result"] | Promise<ExecMethods[M]["result"]>
+}
 export type Booted = { spec: VmSpec; destroyed: boolean; calls: { method: string; params: unknown }[]; exit(): void }
 
 export function fakeVms(ctx: Ctx, handlers: GuestHandlers = {}) {
@@ -126,12 +129,14 @@ export function engineWorld(script: Script[] = [], handlers: GuestHandlers = {})
     await api.json("POST", `/api/sessions/${id}/messages`, { text })
     await settled(ctx)
   }
-  const pending = (id: string) => ctx.db.get<{ id: string; kind: string; payload: string }>("SELECT * FROM approvals WHERE session_id = ? AND status = 'pending'", id)
+  const pending = (id: string) =>
+    ctx.db.get<{ id: string; kind: string; payload: string }>("SELECT * FROM approvals WHERE session_id = ? AND status = 'pending'", id)
   const decide = async (id: string, body: object, as: UserRow = w.alice) => {
     await client(ctx, as).json("POST", `/api/approvals/${pending(id)!.id}/decide`, body)
     await settled(ctx)
   }
-  const enable = (kind: "credential" | "mcp_server" | "dof", resourceId: string, workspaceId = w.teamWs) => setResourceEnabled(ctx, w.alice, workspaceId, kind, resourceId, true)
+  const enable = (kind: "credential" | "mcp_server" | "dof", resourceId: string, workspaceId = w.teamWs) =>
+    setResourceEnabled(ctx, w.alice, workspaceId, kind, resourceId, true)
   return { ...w, llm, vms, stop, api, row, detail, events, start, send, pending, decide, enable, idle: () => settled(ctx) }
 }
 
@@ -148,6 +153,15 @@ export async function serve(ctx: Ctx, handler: (req: IncomingMessage, res: Serve
 
 export const toolNames = (call: LlmCall) => (call.tools ?? []).map((tool) => (tool as { name: string }).name)
 
-export const PLAN = ["## Summary", "Fix the bug.", "## Actions", "- edit a.ts", "## Declassified Facts", "none", "## Requested Credentials & MCP Servers", "none"].join("\n")
+export const PLAN = [
+  "## Summary",
+  "Fix the bug.",
+  "## Actions",
+  "- edit a.ts",
+  "## Declassified Facts",
+  "none",
+  "## Requested Credentials & MCP Servers",
+  "none",
+].join("\n")
 
 export const view = (sessions: Session[], id: string) => sessions.find((s) => s.id === id)!

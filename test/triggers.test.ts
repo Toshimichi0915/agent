@@ -1,13 +1,13 @@
 import { createHmac, generateKeyPairSync } from "node:crypto"
 import { expect, test } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { removeGroupMember } from "../src/daemon/core/groups.ts"
-import { createIntegration } from "../src/daemon/core/integrations.ts"
+import { createIntegration, type IntegrationRow } from "../src/daemon/core/integrations.ts"
 import { getSession } from "../src/daemon/core/sessions.ts"
 import { discordSnowflake } from "../src/daemon/core/sync.ts"
 import { createTrigger, deliver, getTrigger, pollDiscord, updateTrigger, type Inbound, type TriggerInput } from "../src/daemon/core/triggers.ts"
 import { setExternalId, setUserDisabled } from "../src/daemon/core/users.ts"
-import type { IntegrationRow } from "../src/daemon/core/integrations.ts"
 import type { Platform, Snapshot } from "../src/shared/model.ts"
 import { client, status } from "./client.ts"
 import { addGroup, addSession, workspaceOf, world, type World } from "./helpers.ts"
@@ -54,7 +54,10 @@ function slackSetup(extra: Partial<TriggerInput> = {}) {
   return { ...w, slack, triggerId, input, message }
 }
 
-const sessionsOf = (ctx: Ctx) => ctx.db.all<{ id: string; status: string; mode: string; current_actor_user_id: string | null; initiator_user_id: string | null; title: string }>("SELECT * FROM sessions ORDER BY rowid")
+const sessionsOf = (ctx: Ctx) =>
+  ctx.db.all<{ id: string; status: string; mode: string; current_actor_user_id: string | null; initiator_user_id: string | null; title: string }>(
+    "SELECT * FROM sessions ORDER BY rowid",
+  )
 const eventsOf = (ctx: Ctx, sessionId: string) =>
   ctx.db
     .all<{ kind: string; payload: string }>("SELECT kind, payload FROM session_events WHERE session_id = ? ORDER BY seq", sessionId)
@@ -65,14 +68,25 @@ test("only a System Admin binds a channel, and only to a workspace whose members
   const { ctx, root, alice, carol, team, teamWs } = w
   const slack = integration(w, "slack")
   const github = integration(w, "github", { app_id: "1", private_key: "k" })
-  const body = { name: "eng-chat", integrationId: slack.id, externalChannelId: CHANNEL, confidentiality: "PRIVATE", integrity: "CLEAN", triggerMode: "mention", acl: [{ kind: "group", id: team }], workspaceId: teamWs }
+  const body = {
+    name: "eng-chat",
+    integrationId: slack.id,
+    externalChannelId: CHANNEL,
+    confidentiality: "PRIVATE",
+    integrity: "CLEAN",
+    triggerMode: "mention",
+    acl: [{ kind: "group", id: team }],
+    workspaceId: teamWs,
+  }
   const admin = client(ctx, root)
 
   expect(await status(client(ctx, alice).json("POST", "/api/trigger-channels", body))).toBe(403)
   expect(await status(admin.json("POST", "/api/trigger-channels", { ...body, externalChannelId: "not a channel" }))).toBe(400)
   expect(await status(admin.json("POST", "/api/trigger-channels", { ...body, acl: [] }))).toBe(400)
   expect(await status(admin.json("POST", "/api/trigger-channels", { ...body, acl: [{ kind: "user", id: alice.id }] }))).toBe(409)
-  expect(await status(admin.json("POST", "/api/trigger-channels", { ...body, integrationId: github.id, externalChannelId: "acme/app", triggerMode: "dm" }))).toBe(400)
+  expect(
+    await status(admin.json("POST", "/api/trigger-channels", { ...body, integrationId: github.id, externalChannelId: "acme/app", triggerMode: "dm" })),
+  ).toBe(400)
   expect(ctx.db.all("SELECT 1 FROM trigger_channels")).toEqual([])
 
   const { id } = await admin.json("POST", "/api/trigger-channels", body)
@@ -100,10 +114,29 @@ test("a mention from a mapped member starts a Plan session and gets only the ses
   const outcome = await deliver(ctx, slack, message())
   const [session] = sessionsOf(ctx)
   expect(outcome).toMatchObject({ action: "started", sessionId: session!.id })
-  expect(session).toMatchObject({ status: "queued", mode: "plan", initiator_user_id: alice.id, current_actor_user_id: alice.id, title: "what changed in the deploy script?" })
-  expect(getSession(ctx, session!.id)).toMatchObject({ workspace_id: teamWs, trigger_channel_id: triggerId, trigger_thread_ref: `${CHANNEL}#1700000000.000100`, is_scheduled: 0 })
+  expect(session).toMatchObject({
+    status: "queued",
+    mode: "plan",
+    initiator_user_id: alice.id,
+    current_actor_user_id: alice.id,
+    title: "what changed in the deploy script?",
+  })
+  expect(getSession(ctx, session!.id)).toMatchObject({
+    workspace_id: teamWs,
+    trigger_channel_id: triggerId,
+    trigger_thread_ref: `${CHANNEL}#1700000000.000100`,
+    is_scheduled: 0,
+  })
   expect(eventsOf(ctx, session!.id)).toEqual([
-    { kind: "trigger_msg", text: "<@UBOT> what changed in the deploy script?", sourceChannelId: triggerId, confidentiality: "PRIVATE", integrity: "CLEAN", userId: alice.id, piFlagged: false },
+    {
+      kind: "trigger_msg",
+      text: "<@UBOT> what changed in the deploy script?",
+      sourceChannelId: triggerId,
+      confidentiality: "PRIVATE",
+      integrity: "CLEAN",
+      userId: alice.id,
+      piFlagged: false,
+    },
   ])
   expect(ctx.db.all("SELECT source_kind, source_ref, confidentiality, integrity, pi_flagged FROM session_accesses")).toEqual([
     { source_kind: "trigger_channel", source_ref: triggerId, confidentiality: "PRIVATE", integrity: "CLEAN", pi_flagged: 0 },
@@ -231,8 +264,14 @@ test("new sessions don't start on a workspace that needs attention", async () =>
 function slackRequest(ctx: Ctx, envelope: object, opts: { secret?: string; ageSeconds?: number } = {}) {
   const raw = JSON.stringify(envelope)
   const timestamp = String(Math.floor(Date.now() / 1000) - (opts.ageSeconds ?? 0))
-  const signature = `v0=${createHmac("sha256", opts.secret ?? SIGNING_SECRET).update(`v0:${timestamp}:${raw}`).digest("hex")}`
-  return client(ctx).raw("/api/hooks/slack", { method: "POST", headers: { "content-type": "application/json", "x-slack-request-timestamp": timestamp, "x-slack-signature": signature }, body: raw })
+  const signature = `v0=${createHmac("sha256", opts.secret ?? SIGNING_SECRET)
+    .update(`v0:${timestamp}:${raw}`)
+    .digest("hex")}`
+  return client(ctx).raw("/api/hooks/slack", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-slack-request-timestamp": timestamp, "x-slack-signature": signature },
+    body: raw,
+  })
 }
 
 async function settled(check: () => boolean) {
@@ -241,7 +280,16 @@ async function settled(check: () => boolean) {
 
 test("the Slack webhook accepts only correctly signed, fresh events and handles each message once", async () => {
   const { ctx, root, alice, teamWs, team, slack } = slackSetup()
-  createTrigger(ctx, root, { name: "dms", integrationId: slack.id, externalChannelId: "", confidentiality: "PRIVATE", integrity: "CLEAN", triggerMode: "dm", acl: [{ kind: "group", id: team }], workspaceId: teamWs })
+  createTrigger(ctx, root, {
+    name: "dms",
+    integrationId: slack.id,
+    externalChannelId: "",
+    confidentiality: "PRIVATE",
+    integrity: "CLEAN",
+    triggerMode: "dm",
+    acl: [{ kind: "group", id: team }],
+    workspaceId: teamWs,
+  })
   const platform = await fakePlatform(ctx, { "POST /chat.postMessage": () => ({ ok: true }) })
   const event = (over: object = {}) => ({
     type: "event_callback",
@@ -265,9 +313,20 @@ test("the Slack webhook accepts only correctly signed, fresh events and handles 
   expect(sessionsOf(ctx)).toMatchObject([{ current_actor_user_id: alice.id, title: "hello" }])
 
   expect((await slackRequest(ctx, event({ type: "app_mention", channel_type: undefined, ts: "1700000001.000200" }))).status).toBe(200)
-  expect((await slackRequest(ctx, event({ type: "app_mention", channel_type: undefined, text: "hello again", thread_ts: "1700000009.000100", ts: "1700000009.000200" }))).status).toBe(200)
+  expect(
+    (
+      await slackRequest(
+        ctx,
+        event({ type: "app_mention", channel_type: undefined, text: "hello again", thread_ts: "1700000009.000100", ts: "1700000009.000200" }),
+      )
+    ).status,
+  ).toBe(200)
   await settled(() => sessionsOf(ctx).length >= 2)
-  expect(sessionsOf(ctx).map((session) => session.title).sort()).toEqual(["hello", "hello again"])
+  expect(
+    sessionsOf(ctx)
+      .map((session) => session.title)
+      .sort(),
+  ).toEqual(["hello", "hello again"])
 
   await slackRequest(ctx, event({ channel: "D0ALICE", channel_type: "im", text: "a direct question", ts: "1700000005.000200" }))
   await settled(() => platform.requests.length >= 3)
@@ -280,15 +339,32 @@ test("the Slack webhook accepts only correctly signed, fresh events and handles 
 function githubRequest(ctx: Ctx, event: string, payload: object | string, secret = "hook-secret") {
   const raw = typeof payload === "string" ? payload : JSON.stringify(payload)
   const signature = `sha256=${createHmac("sha256", secret).update(raw).digest("hex")}`
-  return client(ctx).raw("/api/hooks/github", { method: "POST", headers: { "content-type": "application/json", "x-github-event": event, "x-hub-signature-256": signature }, body: raw })
+  return client(ctx).raw("/api/hooks/github", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-github-event": event, "x-hub-signature-256": signature },
+    body: raw,
+  })
 }
 
 function githubSetup() {
   const w = world()
   const { ctx, root, alice, team, teamWs } = w
-  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } })
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  })
   const github = integration(w, "github", { app_id: "4815", private_key: privateKey, webhook_secret: "hook-secret" })
-  createTrigger(ctx, root, { name: "app-repo", integrationId: github.id, externalChannelId: "Acme/App", confidentiality: "PRIVATE", integrity: "TAINTED", triggerMode: "mention", acl: [{ kind: "group", id: team }], workspaceId: teamWs })
+  createTrigger(ctx, root, {
+    name: "app-repo",
+    integrationId: github.id,
+    externalChannelId: "Acme/App",
+    confidentiality: "PRIVATE",
+    integrity: "TAINTED",
+    triggerMode: "mention",
+    acl: [{ kind: "group", id: team }],
+    workspaceId: teamWs,
+  })
   setExternalId(ctx, root, alice.id, "github", "1001")
   fakeLlm(ctx)
   return w
@@ -347,7 +423,11 @@ test("a GitHub issue that mentions the app only in its title starts a session wi
     "POST /repos/acme/app/issues/7/comments": () => ({ id: 1 }),
   })
   const user = { id: 1001, type: "User" }
-  const opened = (number: number, title: string, body: string | null) => ({ action: "opened", repository: { full_name: "acme/app" }, issue: { number, title, body, user, created_at: new Date().toISOString() } })
+  const opened = (number: number, title: string, body: string | null) => ({
+    action: "opened",
+    repository: { full_name: "acme/app" },
+    issue: { number, title, body, user, created_at: new Date().toISOString() },
+  })
 
   expect((await githubRequest(ctx, "issues", opened(6, "fix login", null))).status).toBe(200)
   expect((await githubRequest(ctx, "issues", { ...opened(8, "@hortus-bot no author", null), issue: { number: 8 } })).status).toBe(200)
@@ -370,7 +450,13 @@ test("a pull request opened with a mention starts a session just like an issue",
     "POST /app/installations/77/access_tokens": () => ({ token: "ghs_installation", expires_at: new Date(Date.now() + 3600_000).toISOString() }),
     "POST /repos/acme/app/issues/9/comments": () => ({ id: 1 }),
   })
-  const pull_request = { number: 9, title: "Add retries", body: "@hortus-bot please review", user: { id: 1001, type: "User" }, created_at: new Date().toISOString() }
+  const pull_request = {
+    number: 9,
+    title: "Add retries",
+    body: "@hortus-bot please review",
+    user: { id: 1001, type: "User" },
+    created_at: new Date().toISOString(),
+  }
   expect((await githubRequest(ctx, "pull_request", { action: "opened", repository: { full_name: "acme/app" }, pull_request })).status).toBe(200)
   expect((await githubRequest(ctx, "pull_request", { action: "synchronize", repository: { full_name: "acme/app" }, pull_request })).status).toBe(200)
   await settled(() => platform.calls("POST /repos/acme/app/issues/9/comments").length >= 1)
@@ -384,7 +470,16 @@ test("Discord channels are polled from the moment the daemon starts, and replies
   const w = world()
   const { ctx, root, alice, team, teamWs } = w
   const discord = integration(w, "discord")
-  createTrigger(ctx, root, { name: "discord-eng", integrationId: discord.id, externalChannelId: "555", confidentiality: "PRIVATE", integrity: "CLEAN", triggerMode: "mention", acl: [{ kind: "group", id: team }], workspaceId: teamWs })
+  createTrigger(ctx, root, {
+    name: "discord-eng",
+    integrationId: discord.id,
+    externalChannelId: "555",
+    confidentiality: "PRIVATE",
+    integrity: "CLEAN",
+    triggerMode: "mention",
+    acl: [{ kind: "group", id: team }],
+    workspaceId: teamWs,
+  })
   setExternalId(ctx, root, alice.id, "discord", "9001")
   let inbox: object[] = [{ id: "1", content: "old message from before the daemon started", author: { id: "9001" }, mentions: [{ id: "42" }] }]
   const platform = await fakePlatform(ctx, {
@@ -405,10 +500,21 @@ test("Discord channels are polled from the moment the daemon starts, and replies
   await pollDiscord(ctx)
   const [session] = sessionsOf(ctx)
   expect(sessionsOf(ctx)).toHaveLength(1)
-  expect(platform.calls("POST /channels/555/messages")[0]!.body).toMatchObject({ content: `http://localhost:7443/w/${teamWs}/s/${session!.id}`, message_reference: { message_id: first } })
+  expect(platform.calls("POST /channels/555/messages")[0]!.body).toMatchObject({
+    content: `http://localhost:7443/w/${teamWs}/s/${session!.id}`,
+    message_reference: { message_id: first },
+  })
 
   ctx.db.run("UPDATE sessions SET status = 'waiting' WHERE id = ?", session!.id)
-  inbox = [{ id: discordSnowflake(Date.now() + 3000), content: "and who was on call?", author: { id: "9001" }, mentions: [], message_reference: { message_id: "7000" } }]
+  inbox = [
+    {
+      id: discordSnowflake(Date.now() + 3000),
+      content: "and who was on call?",
+      author: { id: "9001" },
+      mentions: [],
+      message_reference: { message_id: "7000" },
+    },
+  ]
   await pollDiscord(ctx)
   expect(sessionsOf(ctx)).toHaveLength(1)
   expect(eventsOf(ctx, session!.id).map((e) => e.text)).toEqual(["<@42> summarize yesterday's incident", "and who was on call?"])

@@ -4,18 +4,19 @@ import { createServer, type AddressInfo } from "node:net"
 import { join } from "node:path"
 import { duplexPair } from "node:stream"
 import { setTimeout as sleep } from "node:timers/promises"
+
 import type { Ctx } from "../src/daemon/context.ts"
+import { getWorkspace } from "../src/daemon/core/acl.ts"
 import { ApiError } from "../src/daemon/errors.ts"
 import { ExecChannel } from "../src/daemon/vm/channel.ts"
 import type { Vm, VmSpec } from "../src/daemon/vm/vm.ts"
 import { webVmOf } from "../src/daemon/web/sandbox.ts"
 import { addSite } from "../src/daemon/web/sites.ts"
-import type { ExecEvent } from "../src/shared/exec.ts"
-import type { WebSiteInput } from "../src/shared/api.ts"
 import { serve } from "../src/exec/server.ts"
 import { serveShell } from "../src/exec/shell.ts"
 import { createWebHost } from "../src/exec/web.ts"
-import { getWorkspace } from "../src/daemon/core/acl.ts"
+import type { WebSiteInput } from "../src/shared/api.ts"
+import type { ExecEvent } from "../src/shared/exec.ts"
 import { portOf } from "./login-helpers.ts"
 import { cleanup } from "./vm-helpers.ts"
 
@@ -55,8 +56,18 @@ export function fakeWebVms(ctx: Ctx, options: { hold?: () => Promise<void> } = {
       probeMs: 30,
       backoffMs: [50, 100, 150, 200, 250, 300],
     })
-    emit = serve({ onData: (listener) => void execGuest.on("data", listener), write: (text) => void execGuest.write(text) }, { web_sites: host.web_sites, web_restart: host.web_restart, web_shutdown: host.web_shutdown }, "web").emit
-    const shell = serveShell(portOf(webGuest), { cwd: spec.share!, sftpServer: "", agentDir: join(ctx.paths.home, `agent-${n}`), env: {}, appPorts: host.ports })
+    emit = serve(
+      { onData: (listener) => void execGuest.on("data", listener), write: (text) => void execGuest.write(text) },
+      { web_sites: host.web_sites, web_restart: host.web_restart, web_shutdown: host.web_shutdown },
+      "web",
+    ).emit
+    const shell = serveShell(portOf(webGuest), {
+      cwd: spec.share!,
+      sftpServer: "",
+      agentDir: join(ctx.paths.home, `agent-${n}`),
+      env: {},
+      appPorts: host.ports,
+    })
     let exit = () => {}
     const exited = new Promise<void>((resolve) => (exit = resolve))
     const channel = new ExecChannel(execHost)
@@ -115,13 +126,16 @@ export type Reply = { status: number; headers: IncomingHttpHeaders; body: string
 
 export function send(port: number, options: { host: string; path?: string; method?: string; headers?: Record<string, string>; body?: string }): Promise<Reply> {
   return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, path: options.path ?? "/", method: options.method ?? "GET", headers: { host: options.host, ...options.headers } }, (res) => {
-      let body = ""
-      res.setEncoding("utf8")
-      res.on("data", (chunk) => (body += chunk))
-      res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body }))
-      res.on("error", reject)
-    })
+    const req = request(
+      { host: "127.0.0.1", port, path: options.path ?? "/", method: options.method ?? "GET", headers: { host: options.host, ...options.headers } },
+      (res) => {
+        let body = ""
+        res.setEncoding("utf8")
+        res.on("data", (chunk) => (body += chunk))
+        res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body }))
+        res.on("error", reject)
+      },
+    )
     req.on("error", reject)
     req.end(options.body)
   })

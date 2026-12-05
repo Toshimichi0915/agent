@@ -1,5 +1,5 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { say } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 const PLAN = "## Summary\nShip the fix.\n\n## Actions\n1. Edit `src/app.ts`.\n"
@@ -36,8 +36,15 @@ await run(
 
     await A.getByText(/Review plan\s*· Rejected by admin/).waitFor()
     await A.waitForTimeout(1000)
-    const focused = await A.evaluate(() => (document.activeElement === document.body || !document.activeElement ? "the page body" : `${document.activeElement.tagName} "${document.activeElement.textContent?.trim().slice(0, 40)}"`))
-    assert(!focused.startsWith("the page body"), `the keyboard focus was on the plan card's "Request changes" button when the plan was decided in another tab (or by another approver); the button disappeared and focus fell to ${focused}, so a keyboard or screen-reader user is thrown back to the top of the page`)
+    const focused = await A.evaluate(() =>
+      document.activeElement === document.body || !document.activeElement
+        ? "the page body"
+        : `${document.activeElement.tagName} "${document.activeElement.textContent?.trim().slice(0, 40)}"`,
+    )
+    assert(
+      !focused.startsWith("the page body"),
+      `the keyboard focus was on the plan card's "Request changes" button when the plan was decided in another tab (or by another approver); the button disappeared and focus fell to ${focused}, so a keyboard or screen-reader user is thrown back to the top of the page`,
+    )
   },
   { model: true, vm: true },
 )

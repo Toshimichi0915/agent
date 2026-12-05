@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process"
-import { rmSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { request } from "node:http"
 import { createServer } from "node:net"
 import { text } from "node:stream/consumers"
 import { fileURLToPath } from "node:url"
 import Database from "better-sqlite3"
+
 import { startFakeModel } from "./fake-model.mjs"
 
 export const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "")
@@ -49,7 +50,10 @@ export async function hortusd(HOME, config = {}) {
     const port = await freePort()
     const SSH_PORT = await freePort()
     const BASE = `http://localhost:${port}`
-    writeFileSync(`${HOME}/hortusd.json`, JSON.stringify({ ...config, console: { listen: `127.0.0.1:${port}`, base_url: BASE }, ssh: { listen: `127.0.0.1:${SSH_PORT}`, ...config.ssh } }))
+    writeFileSync(
+      `${HOME}/hortusd.json`,
+      JSON.stringify({ ...config, console: { listen: `127.0.0.1:${port}`, base_url: BASE }, ssh: { listen: `127.0.0.1:${SSH_PORT}`, ...config.ssh } }),
+    )
     try {
       await start()
       return { BASE, SSH_PORT, env, start, stop, log: () => log }
@@ -136,7 +140,11 @@ export async function setup(name, { model = false, vm = false, config = {} } = {
     async api(page, method, path, body) {
       return page.evaluate(
         async ([method, path, body]) => {
-          const r = await fetch(path, { method, headers: { "X-Hortus": "1", "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) })
+          const r = await fetch(path, {
+            method,
+            headers: { "X-Hortus": "1", "Content-Type": "application/json" },
+            body: body === undefined ? undefined : JSON.stringify(body),
+          })
           return { status: r.status, body: await r.json().catch(() => null) }
         },
         [method, path, body],
@@ -197,7 +205,7 @@ export function watchScreen(canvas) {
       await canvas.page().waitForTimeout(700)
       return diff(true)
     }
-    for (let last = -2, start = Date.now(); Date.now() - start < 3000; ) {
+    for (let last = -2, start = Date.now(); Date.now() - start < 3000;) {
       await canvas.page().waitForTimeout(100)
       const n = await diff(false)
       if (n >= want && n === last) break

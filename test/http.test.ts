@@ -1,9 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
-import { createApp } from "../src/daemon/http/app.ts"
+
+import { contentSecurityPolicy, createApp } from "../src/daemon/http/app.ts"
 import type { Snapshot } from "../src/shared/model.ts"
-import { contentSecurityPolicy } from "../src/daemon/http/app.ts"
 import { client, status } from "./client.ts"
 import { addGroup, envCredential, mcpServer, world } from "./helpers.ts"
 
@@ -89,7 +89,9 @@ test("non-secret values stay readable so they can be edited", async () => {
     { key: "AWS_REGION", value: "ap-northeast-1", secret: false },
     { key: "AWS_SECRET_ACCESS_KEY", value: null, secret: true },
   ])
-  expect(await status(api.json("PUT", `/api/credentials/${id}`, { name: "aws", confidentiality: "PRIVATE", env: [...env, { key: "NEW", value: null }] }))).toBe(400)
+  expect(await status(api.json("PUT", `/api/credentials/${id}`, { name: "aws", confidentiality: "PRIVATE", env: [...env, { key: "NEW", value: null }] }))).toBe(
+    400,
+  )
   await api.json("PUT", `/api/credentials/${id}`, { name: "aws2", confidentiality: "PRIVATE", env })
   expect((await api.json<Snapshot>("GET", "/api/snapshot")).credentials[0]).toMatchObject({ name: "aws2", env })
 })
@@ -138,7 +140,17 @@ test("each workspace lists the resources it can't use, without revealing ones th
   const { ctx, root, alice, bob, carol, team, teamWs, aliceWs } = world()
   const others = addGroup(ctx, "others", [{ user: carol }])
   const hidden = envCredential(ctx, root, "global", "others-only", ["TOKEN"], [{ kind: "group", id: others }])
-  const mixed = envCredential(ctx, root, "global", "alice-and-others", ["MIXED"], [{ kind: "user", id: alice.id }, { kind: "group", id: others }])
+  const mixed = envCredential(
+    ctx,
+    root,
+    "global",
+    "alice-and-others",
+    ["MIXED"],
+    [
+      { kind: "user", id: alice.id },
+      { kind: "group", id: others },
+    ],
+  )
   const shared = envCredential(ctx, root, "global", "team-wide", ["OTHER"], [{ kind: "group", id: team }])
   const snapshot = await client(ctx, alice).json<Snapshot>("GET", "/api/snapshot")
   const ineligible = (id: string) => snapshot.workspaces.find((w) => w.id === id)!.ineligibleIds

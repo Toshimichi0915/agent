@@ -12,14 +12,22 @@ import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalKind, ApprovalRow, SessionRow, UserRow } from "../db/rows.ts"
 import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
+import { siteUrl } from "../web/auth.ts"
+import { addSite, requireHosting } from "../web/sites.ts"
 import { DENIAL, safetyReasons } from "./classifier.ts"
 import { assertMountable, MAX_PLAN_BYTES } from "./mounts.ts"
 import { getSchedule, insertSchedule, rewriteSchedule } from "./schedules.ts"
 import { hideSecretsOf, scrubberOf } from "./scrub.ts"
-import { siteUrl } from "../web/auth.ts"
-import { addSite, requireHosting } from "../web/sites.ts"
 
-export type Decision = { decision: "approve" | "reject"; reason?: string; planMd?: string; prompt?: string; credentialIds?: string[]; mcpServerIds?: string[]; site?: WebSiteInput }
+export type Decision = {
+  decision: "approve" | "reject"
+  reason?: string
+  planMd?: string
+  prompt?: string
+  credentialIds?: string[]
+  mcpServerIds?: string[]
+  site?: WebSiteInput
+}
 
 const NEEDED: Record<ApprovalKind, EventType> = {
   plan_to_execution: "plan_approval_needed",
@@ -101,38 +109,70 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
     if (!approval || !session) throw notFound("Approval")
     const w = accessibleWorkspace(ctx, actor, session.workspace_id)
     if (approval.status !== "pending") throw conflict("This request was already decided.")
-    if (!eligibleApprovers(ctx, w, session).includes(actor.id)) throw forbidden("This request has to be decided by the person driving the session or a Workspace Admin.")
+    if (!eligibleApprovers(ctx, w, session).includes(actor.id))
+      throw forbidden("This request has to be decided by the person driving the session or a Workspace Admin.")
     return { approval, session, w, payload: json<ApprovalPayload>(approval.payload) }
   }
   const first = load()
   const kind = first.approval.kind
   const approve = input.decision === "approve"
   const reason = input.reason?.trim() ?? ""
-  if (kind === "schedule_register" && approve && !isWorkspaceAdmin(ctx, actor.id, first.w)) throw forbidden("Only a Workspace Admin can approve a schedule. You can still reject it.")
+  if (kind === "schedule_register" && approve && !isWorkspaceAdmin(ctx, actor.id, first.w))
+    throw forbidden("Only a Workspace Admin can approve a schedule. You can still reject it.")
   if (kind === "web_site_register" && approve) {
     if (!isWorkspaceAdmin(ctx, actor.id, first.w)) throw forbidden("Only a Workspace Admin can approve hosting a web app. You can still reject it.")
     requireHosting(ctx)
   }
   if (kind === "plan_to_execution" && !approve && !reason) throw invalid("Say what should change so the agent can revise the plan.")
   const block = kind === "plan_to_execution" && (approve || first.session.is_scheduled) ? spendBlocked(ctx, first.w.id) : null
-  if (block) throw new ApiError(409, "limit_reached", `The plan was not ${approve ? "approved" : "sent back"}, because the agent can't start right now. ${capMessage(block)}`)
+  if (block)
+    throw new ApiError(
+      409,
+      "limit_reached",
+      `The plan was not ${approve ? "approved" : "sent back"}, because the agent can't start right now. ${capMessage(block)}`,
+    )
   if (kind !== "web_site_register") await admitWorkspaceVm(ctx, first.w)
   const rollbackFlagged =
     approve && kind === "rollback_to_plan"
-      ? await piFlagged(ctx, { workspaceId: first.w.id, sessionId: first.session.id, source: "the agent's rollback reason", text: first.payload.reason ?? "", integrity: "TAINTED" })
+      ? await piFlagged(ctx, {
+          workspaceId: first.w.id,
+          sessionId: first.session.id,
+          source: "the agent's rollback reason",
+          text: first.payload.reason ?? "",
+          integrity: "TAINTED",
+        })
       : false
 
   const commit = (siteId?: string) => {
     const { approval, session, w, payload } = load()
-    if (kind === "web_site_register" && approve && !isWorkspaceAdmin(ctx, actor.id, w)) throw forbidden("Only a Workspace Admin can approve hosting a web app. You can still reject it.")
+    if (kind === "web_site_register" && approve && !isWorkspaceAdmin(ctx, actor.id, w))
+      throw forbidden("Only a Workspace Admin can approve hosting a web app. You can still reject it.")
     const now = nowIso()
-    const answer = (output: string, isError = false) => appendEvent(ctx, session, "tool_result", { callId: payload.callId, name: TOOL[kind] ?? payload.toolName, output, isError })
-    ctx.db.run("UPDATE approvals SET status = ?, decided_by_user_id = ?, reason = ?, decided_at = ? WHERE id = ?", approve ? "approved" : "rejected", actor.id, reason || null, now, approval.id)
+    const answer = (output: string, isError = false) =>
+      appendEvent(ctx, session, "tool_result", { callId: payload.callId, name: TOOL[kind] ?? payload.toolName, output, isError })
+    ctx.db.run(
+      "UPDATE approvals SET status = ?, decided_by_user_id = ?, reason = ?, decided_at = ? WHERE id = ?",
+      approve ? "approved" : "rejected",
+      actor.id,
+      reason || null,
+      now,
+      approval.id,
+    )
 
     if (kind === "classifier_override") {
       if (approve) {
-        appendEvent(ctx, session, "classifier_decision", { callId: payload.callId, name: payload.toolName, args: payload.args, override: "allow_once", userId: actor.id })
-        ctx.db.run("UPDATE sessions SET classifier_consecutive_denies = 0, classifier_deny_cap = classifier_deny_cap + ? WHERE id = ?", DENY_CAP_EXTENSION, session.id)
+        appendEvent(ctx, session, "classifier_decision", {
+          callId: payload.callId,
+          name: payload.toolName,
+          args: payload.args,
+          override: "allow_once",
+          userId: actor.id,
+        })
+        ctx.db.run(
+          "UPDATE sessions SET classifier_consecutive_denies = 0, classifier_deny_cap = classifier_deny_cap + ? WHERE id = ?",
+          DENY_CAP_EXTENSION,
+          session.id,
+        )
       } else {
         answer(DENIAL, true)
         ctx.db.run("UPDATE sessions SET classifier_consecutive_denies = 0 WHERE id = ?", session.id)
@@ -168,7 +208,11 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       answer(`Approved. Credential "${getLabeled(ctx, "credential", payload.credentialId!)!.name}" is now available.`)
     } else if (kind === "add_mcp_server") {
       assertMountable(ctx, w, [], [payload.mcpServerId!])
-      ctx.db.run("UPDATE sessions SET approved_mcp_server_ids = ? WHERE id = ?", JSON.stringify([...json<string[]>(session.approved_mcp_server_ids), payload.mcpServerId!]), session.id)
+      ctx.db.run(
+        "UPDATE sessions SET approved_mcp_server_ids = ? WHERE id = ?",
+        JSON.stringify([...json<string[]>(session.approved_mcp_server_ids), payload.mcpServerId!]),
+        session.id,
+      )
       const name = getLabeled(ctx, "mcp_server", payload.mcpServerId!)!.name
       answer(`Approved. Connector "${name}" is connected; its tools are named mcp__${name}__<tool>.`)
     } else if (kind === "web_site_register") {
@@ -176,13 +220,21 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       answer(JSON.stringify({ site_id: siteId, name: site.name, url: siteUrl(ctx, site), status: "starting" }))
     } else if (kind === "schedule_register") {
       const proposal = payload.schedule!
-      const settings = { ...proposal, prompt: input.prompt ?? proposal.prompt, credentialIds: payload.credentialIds ?? [], mcpServerIds: payload.mcpServerIds ?? [] }
+      const settings = {
+        ...proposal,
+        prompt: input.prompt ?? proposal.prompt,
+        credentialIds: payload.credentialIds ?? [],
+        mcpServerIds: payload.mcpServerIds ?? [],
+      }
       if (proposal.scheduleId) {
         const current = getSchedule(ctx, proposal.scheduleId)
-        if (current?.workspace_id !== w.id) throw conflict("The schedule this request would change has been deleted. Reject the request; the agent can then ask for a new schedule.")
+        if (current?.workspace_id !== w.id)
+          throw conflict("The schedule this request would change has been deleted. Reject the request; the agent can then ask for a new schedule.")
         rewriteSchedule(ctx, w, current.id, { ...settings, enabled: !!current.enabled })
         const changed = getSchedule(ctx, current.id)!
-        answer(`Approved. The schedule "${changed.name}" was changed; ${changed.enabled ? `its next run is at ${changed.next_fire_at}` : "it is switched off, so it won't run until a Workspace Admin switches it on in Schedules"}.`)
+        answer(
+          `Approved. The schedule "${changed.name}" was changed; ${changed.enabled ? `its next run is at ${changed.next_fire_at}` : "it is switched off, so it won't run until a Workspace Admin switches it on in Schedules"}.`,
+        )
       } else {
         const scheduleId = insertSchedule(ctx, w, actor.id, { ...settings, enabled: true })
         const created = getSchedule(ctx, scheduleId)!

@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync } from "node:fs"
+
 import { loadConfig, type Config } from "./config.ts"
 import { createAuthState, type AuthState } from "./core/auth.ts"
 import { loadOrCreateMasterKey } from "./crypto.ts"

@@ -78,7 +78,6 @@ export type McpServerRow = {
   updated: string
 }
 
-
 export type SessionRow = {
   id: string
   workspace_id: string
@@ -112,7 +111,6 @@ export type SessionRow = {
   updated: string
   closed: string | null
 }
-
 
 export type ApprovalRow = {
   id: string
@@ -148,6 +146,5 @@ export type ScheduleRow = {
   last_skip_at: string | null
   last_skip_reason: string | null
 }
-
 
 export type SshKeyRow = { id: string; user_id: string; name: string; public_key: string; fingerprint: string; created: string; last_use: string | null }

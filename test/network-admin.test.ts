@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { expect, test } from "vitest"
+
 import { createContext } from "../src/daemon/context.ts"
 import { dispatcherFor, egressFor, refreshHardBlocked } from "../src/daemon/core/egress.ts"
 import { check } from "../src/daemon/net/firewall.ts"
@@ -7,18 +8,35 @@ import type { Snapshot } from "../src/shared/model.ts"
 import { client, status } from "./client.ts"
 import { world } from "./helpers.ts"
 
-const NETWORK = { dnsResolvers: ["9.9.9.9"], internalDnsZones: [{ zone: "Corp.Example.", resolver: "10.0.0.53" }], egressDenyCidrs: ["10.9.0.0/16"], egressAllowCidrs: [{ cidr: "10.0.0.0/8", ports: [443] }] }
+const NETWORK = {
+  dnsResolvers: ["9.9.9.9"],
+  internalDnsZones: [{ zone: "Corp.Example.", resolver: "10.0.0.53" }],
+  egressDenyCidrs: ["10.9.0.0/16"],
+  egressAllowCidrs: [{ cidr: "10.0.0.0/8", ports: [443] }],
+}
 
 test("a System Admin edits network settings; they are validated, persisted and shown only to admins", async () => {
   const w = world()
   const admin = client(w.ctx, w.root)
   expect(await status(client(w.ctx, w.alice).json("PUT", "/api/admin/network", NETWORK))).toBe(403)
-  for (const bad of [{ dnsResolvers: [] }, { dnsResolvers: ["dns.google"] }, { internalDnsZones: [{ zone: "bad zone", resolver: "10.0.0.53" }] }, { internalDnsZones: [{ zone: "corp", resolver: "ns.corp" }] }, { egressDenyCidrs: ["10.0.0.0"] }, { egressAllowCidrs: [{ cidr: "nope" }] }]) {
+  for (const bad of [
+    { dnsResolvers: [] },
+    { dnsResolvers: ["dns.google"] },
+    { internalDnsZones: [{ zone: "bad zone", resolver: "10.0.0.53" }] },
+    { internalDnsZones: [{ zone: "corp", resolver: "ns.corp" }] },
+    { egressDenyCidrs: ["10.0.0.0"] },
+    { egressAllowCidrs: [{ cidr: "nope" }] },
+  ]) {
     expect(await status(admin.json("PUT", "/api/admin/network", { ...NETWORK, ...bad })), JSON.stringify(bad)).toBe(400)
   }
   await admin.json("PUT", "/api/admin/network", NETWORK)
 
-  const expected = { dnsResolvers: ["9.9.9.9"], internalDnsZones: [{ zone: "corp.example", resolver: "10.0.0.53" }], egressDenyCidrs: ["10.9.0.0/16"], egressAllowCidrs: [{ cidr: "10.0.0.0/8", ports: [443] }] }
+  const expected = {
+    dnsResolvers: ["9.9.9.9"],
+    internalDnsZones: [{ zone: "corp.example", resolver: "10.0.0.53" }],
+    egressDenyCidrs: ["10.9.0.0/16"],
+    egressAllowCidrs: [{ cidr: "10.0.0.0/8", ports: [443] }],
+  }
   expect((await admin.json<Snapshot>("GET", "/api/snapshot")).admin!.network).toEqual(expected)
   expect((await client(w.ctx, w.alice).json<Snapshot>("GET", "/api/snapshot")).admin).toBeNull()
   expect(JSON.parse(readFileSync(w.ctx.paths.config, "utf8")).network.dns_resolvers).toEqual(["9.9.9.9"])

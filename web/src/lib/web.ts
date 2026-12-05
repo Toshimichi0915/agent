@@ -1,4 +1,4 @@
-import { cwdProblem, commandProblem, portProblem, siteNameProblem, subdomainProblem } from "@shared/web"
+import { commandProblem, cwdProblem, portProblem, siteNameProblem, subdomainProblem } from "@shared/web"
 import { envClashes } from "@/components/sessions"
 import { usableCredentials } from "./perms"
 import type { Credential, ID, Snapshot, WebSandbox, WebSite, WebSiteSpec, Workspace } from "./types"
@@ -33,7 +33,15 @@ export const canRestartSite = (state: SiteState) => state === "starting" || stat
 
 export const emptySpec = (port = 3000): WebSiteSpec => ({ name: "", subdomain: "", command: "", port, cwd: ".", visibility: "private", credentialIds: [] })
 
-export const specOf = ({ name, subdomain, command, port, cwd, visibility, credentialIds }: WebSiteSpec): WebSiteSpec => ({ name, subdomain, command, port, cwd, visibility, credentialIds: [...credentialIds] })
+export const specOf = ({ name, subdomain, command, port, cwd, visibility, credentialIds }: WebSiteSpec): WebSiteSpec => ({
+  name,
+  subdomain,
+  command,
+  port,
+  cwd,
+  visibility,
+  credentialIds: [...credentialIds],
+})
 
 export function freePort(db: Snapshot, workspaceId: ID): number {
   const used = new Set(sitesOf(db, workspaceId).map((s) => s.port))
@@ -57,7 +65,9 @@ export function specProblems(db: Snapshot, w: Workspace, spec: WebSiteSpec, site
     command: commandProblem(spec.command) ?? undefined,
     cwd: cwdProblem(spec.cwd) ?? undefined,
     port: portProblem(spec.port) ?? (portOwner ? `${portOwner.name} already uses this port.` : undefined),
-    subdomain: subdomainProblem(subdomain) ?? (subdomain && db.webSites.some((s) => s.id !== siteId && s.subdomain === subdomain) ? "Another app already uses this address." : undefined),
+    subdomain:
+      subdomainProblem(subdomain) ??
+      (subdomain && db.webSites.some((s) => s.id !== siteId && s.subdomain === subdomain) ? "Another app already uses this address." : undefined),
     credentials: spec.credentialIds.some((id) => !usable.some((c) => c.id === id))
       ? "A credential is no longer available in this workspace. Untick it."
       : envClashes(usable.filter((c) => spec.credentialIds.includes(c.id))).length

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { VirtualAuthenticator } from "./authenticator.ts"
 import { client, ORIGIN } from "./client.ts"
 import { addUser, testContext } from "./helpers.ts"

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Browser } from "playwright-core"
 import { expect, test } from "vitest"
+
 import { renderSnapshot } from "../src/daemon/engine/tools.ts"
 import { createBrowser } from "../src/exec/browser.ts"
 import type { BrowserAction } from "../src/shared/exec.ts"
@@ -16,7 +17,11 @@ function timeout(): Error {
 
 function fake(options: { hardTimeoutMs?: number; screenshotBytes?: number } = {}) {
   const log = { launches: 0, closes: 0, contexts: [] as FakeContext[], screenshots: [] as unknown[], order: [] as string[] }
-  const page = { evaluate: async (script: string): Promise<unknown> => (script.includes("querySelectorAll") ? { title: "Shop", text: "Welcome", elements: [] } : script.includes("document.title") ? "Shop" : script), scrollHeight: 600 }
+  const page = {
+    evaluate: async (script: string): Promise<unknown> =>
+      script.includes("querySelectorAll") ? { title: "Shop", text: "Welcome", elements: [] } : script.includes("document.title") ? "Shop" : script,
+    scrollHeight: 600,
+  }
   const disconnect: (() => void)[] = []
   const launch = async () => {
     log.launches++
@@ -26,7 +31,8 @@ function fake(options: { hardTimeoutMs?: number; screenshotBytes?: number } = {}
       title: async () => "Shop",
       goto: async (target: string) => {
         log.order.push(target)
-        if (target.includes("down")) throw new Error(`page.goto: net::ERR_CONNECTION_REFUSED at ${target}\nCall log:\n  \u001b[2m- navigating to "${target}"\u001b[22m`)
+        if (target.includes("down"))
+          throw new Error(`page.goto: net::ERR_CONNECTION_REFUSED at ${target}\nCall log:\n  \u001b[2m- navigating to "${target}"\u001b[22m`)
         url = target
         return { status: () => 200 }
       },
@@ -53,7 +59,13 @@ function fake(options: { hardTimeoutMs?: number; screenshotBytes?: number } = {}
       newContext: async (settings: { storageState: unknown; userAgent: string }) => {
         const context: FakeContext = { storageState: settings.storageState, userAgent: settings.userAgent, closed: false }
         log.contexts.push(context)
-        return { pages: () => [pageObject], newPage: async () => pageObject, close: async () => void (context.closed = true), setDefaultTimeout() {}, setDefaultNavigationTimeout() {} }
+        return {
+          pages: () => [pageObject],
+          newPage: async () => pageObject,
+          close: async () => void (context.closed = true),
+          setDefaultTimeout() {},
+          setDefaultNavigationTimeout() {},
+        }
       },
     } as unknown as Browser
   }
@@ -74,7 +86,13 @@ test("the browser starts on first use, once, with the session's sign-ins and an 
   expect(await act({ action: "navigate", url: "http://shop.test/" })).toEqual({ text: 'Opened "Shop" (HTTP 200).', url: "http://shop.test/" })
   expect(await act({ action: "eval", expression: "1 + 1" })).toEqual({ text: '"1 + 1"', omittedBytes: 0, url: "http://shop.test/" })
   expect(log.launches).toBe(1)
-  expect(log.contexts).toEqual([{ storageState: JSON.parse(state("one")), userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36", closed: false }])
+  expect(log.contexts).toEqual([
+    {
+      storageState: JSON.parse(state("one")),
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      closed: false,
+    },
+  ])
 })
 
 test("without saved sign-ins the browser starts empty", async () => {
@@ -106,13 +124,25 @@ test("after a secrets sync the next action gets a new context only if the sign-i
 test("failures are one plain sentence without Playwright's call log", async () => {
   const { act } = fake()
   await expect(act({ action: "navigate", url: "http://down.test/" })).rejects.toThrow(/^net::ERR_CONNECTION_REFUSED at http:\/\/down\.test\/$/)
-  await expect(act({ action: "click", selector: "#gone" })).rejects.toThrow(/^Nothing usable on the page matched #gone within 15 seconds\. Take a snapshot to see what is there\.$/)
+  await expect(act({ action: "click", selector: "#gone" })).rejects.toThrow(
+    /^Nothing usable on the page matched #gone within 15 seconds\. Take a snapshot to see what is there\.$/,
+  )
 })
 
 test("a snapshot lists the page text and its interactive elements within a fixed size", async () => {
   const { act, page } = fake()
-  const elements = Array.from({ length: 300 }, (_, index) => ({ selector: `#item-${index}`, kind: "a", label: `Link number ${index} ${"x".repeat(60)}`, value: "" }))
-  page.evaluate = async () => ({ title: "Catalogue", text: "intro\n" + "word ".repeat(100_000) + "\noutro", omittedBytes: 0, elements: [{ selector: "#q", kind: "input:text", label: "Search", value: "shoes" }, ...elements] })
+  const elements = Array.from({ length: 300 }, (_, index) => ({
+    selector: `#item-${index}`,
+    kind: "a",
+    label: `Link number ${index} ${"x".repeat(60)}`,
+    value: "",
+  }))
+  page.evaluate = async () => ({
+    title: "Catalogue",
+    text: "intro\n" + "word ".repeat(100_000) + "\noutro",
+    omittedBytes: 0,
+    elements: [{ selector: "#q", kind: "input:text", label: "Search", value: "shoes" }, ...elements],
+  })
   const snapshot = await act({ action: "snapshot" })
   const text = renderSnapshot(snapshot.page!, snapshot.url)
   expect(text.startsWith("Catalogue\nabout:blank\n\nintro\n")).toBe(true)
@@ -187,6 +217,9 @@ test("a page's title is cut short and an oversized screenshot is replaced by a n
 
   const { act: big, log } = fake({ screenshotBytes: 4 * 1024 * 1024 })
   const shot = await big({ action: "screenshot", fullPage: true })
-  expect(shot).toEqual({ text: expect.stringMatching(/^The screenshot is too large to show \(4\.0 MB\)\. Take one of the visible part only\./), url: "about:blank" })
+  expect(shot).toEqual({
+    text: expect.stringMatching(/^The screenshot is too large to show \(4\.0 MB\)\. Take one of the visible part only\./),
+    url: "about:blank",
+  })
   expect(log.screenshots).toHaveLength(1)
 })

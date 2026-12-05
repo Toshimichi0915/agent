@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("u3-rawtool", async (t) => {
@@ -29,6 +29,11 @@ await run("u3-rawtool", async (t) => {
   const cardText = await card.innerText()
   await A.goto(`${t.BASE}/inbox`)
   const inbox = await A.locator("section", { hasText: "Waiting for a decision" }).innerText()
-  const raw = [/mcp__/.test(cardText) && `card: "${cardText.match(/.*mcp__.*/)[0]}"`, /mcp__/.test(inbox) && `inbox: "${inbox.match(/.*mcp__.*/)[0]}"`].filter(Boolean)
-  assert(!raw.length, `the safety-check card and the Inbox show the internal tool name instead of the wording the transcript uses ("Tried to use github: create_issue"):\n  ${raw.join("\n  ")}`)
+  const raw = [/mcp__/.test(cardText) && `card: "${cardText.match(/.*mcp__.*/)[0]}"`, /mcp__/.test(inbox) && `inbox: "${inbox.match(/.*mcp__.*/)[0]}"`].filter(
+    Boolean,
+  )
+  assert(
+    !raw.length,
+    `the safety-check card and the Inbox show the internal tool name instead of the wording the transcript uses ("Tried to use github: create_issue"):\n  ${raw.join("\n  ")}`,
+  )
 })

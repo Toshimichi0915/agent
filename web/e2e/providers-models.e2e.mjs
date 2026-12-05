@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 let slowDelayMs = 0
 const fakeProvider = createServer((req, res) => {
@@ -84,7 +85,10 @@ try {
     await rowMenu("openrouter", "Edit")
     await form.getByLabel("Base URL (optional)").fill(`${fakeUrl}/v2`)
     await form.getByText("The endpoint now points at a different server").waitFor()
-    assert(await form.getByRole("button", { name: "Save changes", exact: true }).isDisabled(), "save must be disabled when base URL changes without re-entering API key")
+    assert(
+      await form.getByRole("button", { name: "Save changes", exact: true }).isDisabled(),
+      "save must be disabled when base URL changes without re-entering API key",
+    )
     await form.getByRole("button", { name: "Cancel", exact: true }).click()
     await form.waitFor({ state: "hidden" })
 
@@ -106,7 +110,10 @@ try {
     assert((await modelInput.inputValue()) === "custom/demo-model", "picking a loaded model should fill Model ID")
     assert((await form.getByLabel("Input $/1M tokens").inputValue()) === "0.5", "picking a loaded model with pricing should auto-fill input price")
     assert((await form.getByLabel("Output $/1M tokens").inputValue()) === "2", "picking a loaded model with pricing should auto-fill output price")
-    assert((await form.getByLabel("Context window (optional)").inputValue()) === "64000", "picking a loaded model with context_length should auto-fill context window")
+    assert(
+      (await form.getByLabel("Context window (optional)").inputValue()) === "64000",
+      "picking a loaded model with context_length should auto-fill context window",
+    )
 
     // Clearing only output price triggers field-level aria-invalid on output price input
     await form.getByLabel("Output $/1M tokens").fill("")
@@ -150,7 +157,10 @@ try {
     await form.getByLabel("Provider").selectOption("anthropic")
     assert(!(await form.getByRole("button", { name: "Load models" }).isDisabled()), "Load models must re-enable immediately after switching providers")
     await new Promise((r) => setTimeout(r, 550))
-    assert((await form.getByText(/Loaded \d+ models from anthropic/).count()) === 0, "stale load response must not populate models under the newly selected provider")
+    assert(
+      (await form.getByText(/Loaded \d+ models from anthropic/).count()) === 0,
+      "stale load response must not populate models under the newly selected provider",
+    )
     slowDelayMs = 0
 
     // Picking a Common model clears stale custom prices & context window automatically
@@ -208,7 +218,8 @@ try {
     await toast("Cloudflare Web Search added")
     await form.waitFor({ state: "hidden" })
     assert(
-      JSON.stringify((await snapshot()).admin.providers.find((p) => p.name === "search:cloudflare")?.options) === JSON.stringify({ account: "acct-e2e", backend: "exa" }),
+      JSON.stringify((await snapshot()).admin.providers.find((p) => p.name === "search:cloudflare")?.options) ===
+        JSON.stringify({ account: "acct-e2e", backend: "exa" }),
       "Cloudflare's settings should be stored",
     )
     await A.getByText("acct-e2e", { exact: true }).waitFor()

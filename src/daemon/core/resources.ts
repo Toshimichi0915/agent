@@ -4,7 +4,17 @@ import { newId, nowIso, openJson, sealJson } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalRow, CredentialRow, McpServerRow, UserRow } from "../db/rows.ts"
 import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
-import { aclPrincipals, administeredWorkspace, getLabeled, ineligibility, principalsExist, RESOURCE_TABLES, scopedWriteRefusal, scopeTargetExists, type ScopedState } from "./acl.ts"
+import {
+  aclPrincipals,
+  administeredWorkspace,
+  getLabeled,
+  ineligibility,
+  principalsExist,
+  RESOURCE_TABLES,
+  scopedWriteRefusal,
+  scopeTargetExists,
+  type ScopedState,
+} from "./acl.ts"
 import { revalidate } from "./revalidate.ts"
 import { NON_TERMINAL_SQL } from "./sessions.ts"
 
@@ -39,7 +49,8 @@ function assertScopedWrite(ctx: Ctx, actor: UserRow, state: ScopedState): void {
 }
 
 function assertWritable(ctx: Ctx, actor: UserRow, state: ScopedState): void {
-  if (!scopeTargetExists(ctx, state.scope) || !principalsExist(ctx, state.acl)) throw new ApiError(400, "stale_target", "That owner, or a group or person in the access list, does not exist.")
+  if (!scopeTargetExists(ctx, state.scope) || !principalsExist(ctx, state.acl))
+    throw new ApiError(400, "stale_target", "That owner, or a group or person in the access list, does not exist.")
   assertScopedWrite(ctx, actor, state)
 }
 
@@ -108,7 +119,11 @@ export function credentialEnv(ctx: Ctx, row: Pick<CredentialRow, "kind" | "encry
   return row.kind === "env" ? openJson<StoredEnv[]>(ctx.key, row.encrypted_blob) : []
 }
 
-export function envCollision(ctx: Ctx, credentialIds: string[], override?: { id: string; keys: string[] }): { key: string; names: [string, string] } | undefined {
+export function envCollision(
+  ctx: Ctx,
+  credentialIds: string[],
+  override?: { id: string; keys: string[] },
+): { key: string; names: [string, string] } | undefined {
   const owner = new Map<string, string>()
   for (const id of [...new Set(credentialIds)].sort()) {
     const row = ctx.db.get<CredentialRow>("SELECT * FROM credentials WHERE id = ?", id)
@@ -128,14 +143,20 @@ function mountedSets(ctx: Ctx, credentialId: string): string[][] {
   const sets = [
     ...ctx.db.all<{ ids: string }>(`SELECT credential_ids AS ids FROM schedules WHERE enabled = 1 AND ${includes("credential_ids")}`, credentialId),
     ...ctx.db.all<{ ids: string }>(`SELECT credential_ids AS ids FROM workspace_web_sites WHERE enabled = 1 AND ${includes("credential_ids")}`, credentialId),
-    ...ctx.db.all<{ ids: string }>(`SELECT approved_credential_ids AS ids FROM sessions WHERE ${NON_TERMINAL_SQL} AND ${includes("approved_credential_ids")}`, credentialId),
+    ...ctx.db.all<{ ids: string }>(
+      `SELECT approved_credential_ids AS ids FROM sessions WHERE ${NON_TERMINAL_SQL} AND ${includes("approved_credential_ids")}`,
+      credentialId,
+    ),
   ].map((r) => json<string[]>(r.ids))
   const pending = ctx.db.all<ApprovalRow & { approved: string }>(
     "SELECT a.*, s.approved_credential_ids AS approved FROM approvals a JOIN sessions s ON s.id = a.session_id WHERE a.status = 'pending'",
   )
   for (const approval of pending) {
-    const p = json<{ credentialIds?: string[]; credentialId?: string; schedule?: { credentialIds?: string[] }; site?: { credentialIds?: string[] } }>(approval.payload)
-    const set = p.credentialIds ?? p.schedule?.credentialIds ?? p.site?.credentialIds ?? (p.credentialId ? [...json<string[]>(approval.approved), p.credentialId] : [])
+    const p = json<{ credentialIds?: string[]; credentialId?: string; schedule?: { credentialIds?: string[] }; site?: { credentialIds?: string[] } }>(
+      approval.payload,
+    )
+    const set =
+      p.credentialIds ?? p.schedule?.credentialIds ?? p.site?.credentialIds ?? (p.credentialId ? [...json<string[]>(approval.approved), p.credentialId] : [])
     if (set.includes(credentialId)) sets.push(set)
   }
   return sets
@@ -167,7 +188,8 @@ export function filterStorageState(state: StorageState, targetDomains: string[])
 export function minimalState(captured: StorageState, targetDomains: string[]): StorageState {
   if (!targetDomains.length) throw invalid("List at least one site the sign-in is for.")
   const state = filterStorageState(captured, targetDomains)
-  if (!state.cookies.length && !state.origins.length) throw invalid("There is no sign-in data for those domains. Check the domains and that the sign-in was completed.")
+  if (!state.cookies.length && !state.origins.length)
+    throw invalid("There is no sign-in data for those domains. Check the domains and that the sign-in was completed.")
   if (Buffer.byteLength(JSON.stringify(state)) > MAX_STATE_BYTES) throw invalid("That sign-in is too large to save. List only the domains you need.")
   return state
 }
@@ -209,16 +231,23 @@ export function updateCredential(ctx: Ctx, actor: UserRow, id: string, input: Cr
       assertName(ctx, "credential", state.scope, input.name, id)
       assertNameFreeWhereEnabled(ctx, "credential", input.name, { resourceId: id })
     }
-    if (row.kind === "env" ? input.storageState : input.env) throw invalid(row.kind === "env" ? "This credential holds variables, not a browser sign-in." : "This credential holds a browser sign-in, not variables.")
+    if (row.kind === "env" ? input.storageState : input.env)
+      throw invalid(row.kind === "env" ? "This credential holds variables, not a browser sign-in." : "This credential holds a browser sign-in, not variables.")
     const keepBlob = row.kind === "storage_state" && !input.storageState
     const targetDomains = row.kind === "storage_state" && !input.targetDomains.length ? json<string[]>(row.target_domains) : input.targetDomains
     const domains = JSON.stringify(normalizeDomains(targetDomains))
-    const narrowed = keepBlob && domains !== row.target_domains ? sealJson(ctx.key, minimalState(openJson<StorageState>(ctx.key, row.encrypted_blob), targetDomains)) : undefined
+    const narrowed =
+      keepBlob && domains !== row.target_domains
+        ? sealJson(ctx.key, minimalState(openJson<StorageState>(ctx.key, row.encrypted_blob), targetDomains))
+        : undefined
     const kept = keepBlob ? { blob: narrowed ?? row.encrypted_blob, keys: [] } : undefined
     const sealed = kept ?? sealCredential(ctx, row.kind, input, credentialEnv(ctx, row))
     for (const set of mountedSets(ctx, id)) {
       const clash = envCollision(ctx, set, { id, keys: sealed.keys })
-      if (clash) throw conflict(`${clash.key} is also set by "${clash.names.find((n) => n !== row.name) ?? clash.names[0]}", which is in use together with this credential.`)
+      if (clash)
+        throw conflict(
+          `${clash.key} is also set by "${clash.names.find((n) => n !== row.name) ?? clash.names[0]}", which is in use together with this credential.`,
+        )
     }
     ctx.db.run(
       "UPDATE credentials SET name = ?, description = ?, confidentiality = ?, target_domains = ?, encrypted_blob = ?, updated = ? WHERE id = ?",
@@ -262,7 +291,8 @@ function mergeHeaders(headers: HeaderEntry[], previous: StoredHeader[], sameOrig
     const name = header.name.trim()
     if (seen.has(name.toLowerCase())) throw invalid(`The ${name} header is listed twice.`)
     seen.add(name.toLowerCase())
-    if (!/^[!#$%&'*+.^_`|~\w-]+$/.test(name)) throw invalid(`"${name}" can't be used as a header name. Use letters, digits and hyphens, without a colon or spaces.`)
+    if (!/^[!#$%&'*+.^_`|~\w-]+$/.test(name))
+      throw invalid(`"${name}" can't be used as a header name. Use letters, digits and hyphens, without a colon or spaces.`)
     if (!/^[\t\x20-\x7e\x80-\xff]*$/.test(value)) {
       throw invalid(`The value of the ${name} header has characters that can't be sent in a header, such as line breaks or curly quotes.`)
     }
@@ -274,7 +304,8 @@ function normalizeUrl(raw: string): string {
   const match = /^(https?):\/\/(.+)$/i.exec(raw.trim())
   const url = match && URL.canParse(raw.trim()) ? new URL(raw.trim()) : undefined
   if (!match || !url?.hostname) throw invalid("Connector URLs must start with http:// or https:// and include a host.")
-  if (url.username || url.password) throw invalid("Connector URLs can't contain a user name or password. Put the token in an Authorization header marked as secret instead.")
+  if (url.username || url.password)
+    throw invalid("Connector URLs can't contain a user name or password. Put the token in an Authorization header marked as secret instead.")
   return `${match[1]!.toLowerCase()}://${match[2]}`
 }
 

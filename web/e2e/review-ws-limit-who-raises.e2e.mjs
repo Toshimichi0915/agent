@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run, USER_PW } from "./lib.mjs"
 
 await run("r24-wslimit", async (t) => {
   const A = await t.page()

@@ -2,13 +2,14 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach } from "vitest"
-import type { Mode, Principal, Role, Scope } from "../src/shared/model.ts"
+
 import { createContext, type Ctx } from "../src/daemon/context.ts"
 import { getUser } from "../src/daemon/core/acl.ts"
 import { createCredential, createMcpServer } from "../src/daemon/core/resources.ts"
 import { createWorkspace } from "../src/daemon/core/workspaces.ts"
 import { newId, nowIso } from "../src/daemon/crypto.ts"
 import type { ApprovalKind, SessionStatus, UserRow } from "../src/daemon/db/rows.ts"
+import type { Mode, Principal, Role, Scope } from "../src/shared/model.ts"
 
 const homes: string[] = []
 const contexts: Ctx[] = []
@@ -121,8 +122,10 @@ export function addApproval(ctx: Ctx, sessionId: string, kind: ApprovalKind, pay
   return id
 }
 
-export const sessionOf = (ctx: Ctx, id: string) => ctx.db.get<{ status: string; error: string | null; classifier_consecutive_denies: number }>("SELECT * FROM sessions WHERE id = ?", id)!
+export const sessionOf = (ctx: Ctx, id: string) =>
+  ctx.db.get<{ status: string; error: string | null; classifier_consecutive_denies: number }>("SELECT * FROM sessions WHERE id = ?", id)!
 export const approvalOf = (ctx: Ctx, id: string) => ctx.db.get<{ status: string }>("SELECT status FROM approvals WHERE id = ?", id)!
-export const workspaceOf = (ctx: Ctx, id: string) => ctx.db.get<{ config_invalid: number; config_invalid_reason: string | null }>("SELECT * FROM workspaces WHERE id = ?", id)!
+export const workspaceOf = (ctx: Ctx, id: string) =>
+  ctx.db.get<{ config_invalid: number; config_invalid_reason: string | null }>("SELECT * FROM workspaces WHERE id = ?", id)!
 export const notificationsOf = (ctx: Ctx, userId: string) =>
   ctx.db.all<{ event_type: string; workspace_id: string }>("SELECT event_type, workspace_id FROM notifications WHERE user_id = ?", userId)

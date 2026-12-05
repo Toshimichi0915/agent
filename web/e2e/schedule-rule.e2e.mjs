@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSchedule, seedSession } from "./seed.mjs"
 
 await run("ss-rule", async (t) => {
@@ -74,17 +74,36 @@ await run("ss-rule", async (t) => {
   const card = A.locator("li", { hasText: "Weekly" }).first()
   const listed = (await card.locator("dt", { hasText: "Next runs" }).locator("xpath=following-sibling::dd[1]").innerText()).split(" · ").length
   assert(listed === 5, `the schedule card should list the next 5 runs, got ${listed}`)
-  t.db((db) => seedSchedule(db, { id: "sch_half", workspaceId: wid, userId: me.id, name: "Half past", rrule: "FREQ=DAILY;BYHOUR=9", dtstart: "2026-01-01T09:30:00" }))
-  await t.api(A, "POST", `/api/workspaces/${wid}/schedules`, { name: "Poke", prompt: "Poke.", mode: "plan", credentialIds: [], mcpServerIds: [], rrule: "FREQ=DAILY;BYHOUR=1;BYMINUTE=0", dtstart: "2026-01-01T01:00:00", tzid: "UTC", maxRuntimeMin: 30, enabled: false })
+  t.db((db) =>
+    seedSchedule(db, { id: "sch_half", workspaceId: wid, userId: me.id, name: "Half past", rrule: "FREQ=DAILY;BYHOUR=9", dtstart: "2026-01-01T09:30:00" }),
+  )
+  await t.api(A, "POST", `/api/workspaces/${wid}/schedules`, {
+    name: "Poke",
+    prompt: "Poke.",
+    mode: "plan",
+    credentialIds: [],
+    mcpServerIds: [],
+    rrule: "FREQ=DAILY;BYHOUR=1;BYMINUTE=0",
+    dtstart: "2026-01-01T01:00:00",
+    tzid: "UTC",
+    maxRuntimeMin: 30,
+    enabled: false,
+  })
   await A.getByRole("button", { name: "Actions for Half past" }).click()
   await A.getByRole("menuitem", { name: "Edit" }).click()
   await dialog.getByRole("heading", { name: "Edit schedule" }).waitFor()
-  assert((await dialog.getByLabel("At", { exact: true }).inputValue()) === "09:30", `a rule without a minute should take it from the start time, got ${await dialog.getByLabel("At", { exact: true }).inputValue()}`)
+  assert(
+    (await dialog.getByLabel("At", { exact: true }).inputValue()) === "09:30",
+    `a rule without a minute should take it from the start time, got ${await dialog.getByLabel("At", { exact: true }).inputValue()}`,
+  )
   await dialog.getByLabel("Name").fill("Half past nine")
   await dialog.getByRole("button", { name: "Save changes" }).click()
   await dialog.waitFor({ state: "hidden" })
   const half = (await t.api(A, "GET", "/api/snapshot")).body.schedules.find((x) => x.id === "sch_half")
-  assert(half.upcoming.length > 0 && half.upcoming.every((iso) => new Date(iso).getUTCMinutes() === 30 && new Date(iso).getUTCHours() === 9), `saving should keep the runs at 09:30, got ${JSON.stringify(half.upcoming)} for ${half.rrule}`)
+  assert(
+    half.upcoming.length > 0 && half.upcoming.every((iso) => new Date(iso).getUTCMinutes() === 30 && new Date(iso).getUTCHours() === 9),
+    `saving should keep the runs at 09:30, got ${JSON.stringify(half.upcoming)} for ${half.rrule}`,
+  )
 
   let body = null
   A.on("request", (request) => {
@@ -92,13 +111,35 @@ await run("ss-rule", async (t) => {
   })
   await card.getByRole("switch").click()
   await A.getByText("Schedule turned off").first().waitFor()
-  assert(Object.keys(body).sort().join() === "credentialIds,dtstart,enabled,maxRuntimeMin,mcpServerIds,mode,name,prompt,rrule,tzid" && body.enabled === false, `the toggle should send only the schedule's own fields, got ${JSON.stringify(body)}`)
+  assert(
+    Object.keys(body).sort().join() === "credentialIds,dtstart,enabled,maxRuntimeMin,mcpServerIds,mode,name,prompt,rrule,tzid" && body.enabled === false,
+    `the toggle should send only the schedule's own fields, got ${JSON.stringify(body)}`,
+  )
   await card.getByRole("switch").click()
   await A.getByText("Schedule turned on").first().waitFor()
 
   t.db((db) => {
-    seedSession(db, { id: "s_run", workspaceId: wid, userId: null, status: "done", is_scheduled: 1, schedule_id: saved.id, schedule_prompt: "Write the report.", events: [["plan", "user_msg", { text: "Write the report.", userId: null, attachmentIds: [] }]] })
-    const schedule = { name: "Nightly", prompt: "Write the nightly report.", mode: "plan", rrule: "FREQ=DAILY;BYHOUR=2;BYMINUTE=0", dtstart: "2026-12-04T02:00:00", tzid: "UTC", maxRuntimeMin: 20, fromMode: "plan", upcoming: [] }
+    seedSession(db, {
+      id: "s_run",
+      workspaceId: wid,
+      userId: null,
+      status: "done",
+      is_scheduled: 1,
+      schedule_id: saved.id,
+      schedule_prompt: "Write the report.",
+      events: [["plan", "user_msg", { text: "Write the report.", userId: null, attachmentIds: [] }]],
+    })
+    const schedule = {
+      name: "Nightly",
+      prompt: "Write the nightly report.",
+      mode: "plan",
+      rrule: "FREQ=DAILY;BYHOUR=2;BYMINUTE=0",
+      dtstart: "2026-12-04T02:00:00",
+      tzid: "UTC",
+      maxRuntimeMin: 20,
+      fromMode: "plan",
+      upcoming: [],
+    }
     seedSession(db, {
       id: "s_ask",
       workspaceId: wid,
@@ -136,10 +177,29 @@ await run("ss-rule", async (t) => {
   await card.waitFor()
   t.db((db) => {
     seedSchedule(db, { id: "sch_act", workspaceId: wid, userId: me.id, name: "Active one", last_fire_at: new Date(Date.now() - 3600_000).toISOString() })
-    seedSession(db, { id: "s_act", workspaceId: wid, userId: null, status: "queued", is_scheduled: 1, schedule_id: "sch_act", schedule_prompt: "Summarize.", minutesAgo: 60, events: [["plan", "user_msg", { text: "Summarize.", userId: null, attachmentIds: [] }]] })
+    seedSession(db, {
+      id: "s_act",
+      workspaceId: wid,
+      userId: null,
+      status: "queued",
+      is_scheduled: 1,
+      schedule_id: "sch_act",
+      schedule_prompt: "Summarize.",
+      minutesAgo: 60,
+      events: [["plan", "user_msg", { text: "Summarize.", userId: null, attachmentIds: [] }]],
+    })
     db.prepare("UPDATE schedules SET active_session_id = 's_act' WHERE id = 'sch_act'").run()
     seedSchedule(db, { id: "sch_doom", workspaceId: wid, userId: me.id, name: "Doomed" })
-    seedSession(db, { id: "s_doom", workspaceId: wid, userId: null, status: "running", is_scheduled: 1, schedule_id: "sch_doom", schedule_prompt: "Summarize.", events: [["plan", "user_msg", { text: "Summarize.", userId: null, attachmentIds: [] }]] })
+    seedSession(db, {
+      id: "s_doom",
+      workspaceId: wid,
+      userId: null,
+      status: "running",
+      is_scheduled: 1,
+      schedule_id: "sch_doom",
+      schedule_prompt: "Summarize.",
+      events: [["plan", "user_msg", { text: "Summarize.", userId: null, attachmentIds: [] }]],
+    })
     db.prepare("UPDATE schedules SET active_session_id = 's_doom' WHERE id = 'sch_doom'").run()
   })
   const active = A.locator("#main li", { has: A.getByRole("heading", { name: "Active one" }) })
@@ -149,25 +209,55 @@ await run("ss-rule", async (t) => {
     await A.waitForTimeout(600)
     return (await active.locator("dl").innerText()).replace(/\s+/g, " ")
   }
-  for (const [status, badge] of [["queued", "Queued"], ["running", "Working"]]) {
+  for (const [status, badge] of [
+    ["queued", "Queued"],
+    ["running", "Working"],
+  ]) {
     const text = await row(status)
-    assert(new RegExp(`Running now Open the run in progress ${badge}`).test(text) && !/decision/.test(text) && /Last run Not yet/.test(text), `${status}: got: ${text}`)
+    assert(
+      new RegExp(`Running now Open the run in progress ${badge}`).test(text) && !/decision/.test(text) && /Last run Not yet/.test(text),
+      `${status}: got: ${text}`,
+    )
   }
-  t.db((db) => db.prepare("INSERT INTO approvals (id, session_id, status, created, kind, payload) VALUES ('a_s_act', 's_act', 'pending', ?, 'plan_to_execution', ?)").run(new Date().toISOString(), JSON.stringify({ callId: "p1", planMd: "## Plan\n1. Do it.", credentialIds: [], mcpServerIds: [] })))
+  t.db((db) =>
+    db
+      .prepare("INSERT INTO approvals (id, session_id, status, created, kind, payload) VALUES ('a_s_act', 's_act', 'pending', ?, 'plan_to_execution', ?)")
+      .run(new Date().toISOString(), JSON.stringify({ callId: "p1", planMd: "## Plan\n1. Do it.", credentialIds: [], mcpServerIds: [] })),
+  )
   const waiting = await row("awaiting_approval")
-  assert(waiting.includes("Waiting Open the run to decide Needs approval Waiting for a decision. No later run starts until someone decides.") && !/Running now/.test(waiting) && /Last run Not yet/.test(waiting), `awaiting approval: got: ${waiting}`)
-  assert((await active.getByRole("link", { name: "Open the run to decide" }).getAttribute("href")).endsWith("/s/s_act"), "the waiting line should link to the run")
+  assert(
+    waiting.includes("Waiting Open the run to decide Needs approval Waiting for a decision. No later run starts until someone decides.") &&
+      !/Running now/.test(waiting) &&
+      /Last run Not yet/.test(waiting),
+    `awaiting approval: got: ${waiting}`,
+  )
+  assert(
+    (await active.getByRole("link", { name: "Open the run to decide" }).getAttribute("href")).endsWith("/s/s_act"),
+    "the waiting line should link to the run",
+  )
   const foot = async (status) => {
     t.db((db) => db.prepare("UPDATE sessions SET status = ? WHERE id = 's_act'").run(status))
     await A.goto(`${t.BASE}/w/${wid}/s/s_act`)
     await A.locator("#conversation").waitFor()
     await A.waitForTimeout(400)
-    return { text: (await A.locator("#main > div").last().innerText()).replace(/\s+/g, " ").trim(), aborts: await A.locator("#main").getByRole("button", { name: "Abort run" }).count() }
+    return {
+      text: (await A.locator("#main > div").last().innerText()).replace(/\s+/g, " ").trim(),
+      aborts: await A.locator("#main").getByRole("button", { name: "Abort run" }).count(),
+    }
   }
-  assert(JSON.stringify(await foot("awaiting_approval")) === JSON.stringify({ text: "The agent is waiting for a decision on the request above.", aborts: 1 }), `a scheduled run waiting for approval: ${JSON.stringify(await foot("awaiting_approval"))}`)
-  assert((await A.locator("section[data-pending-approval]").getByRole("button", { name: "Abort run" }).count()) === 1, "the card should keep its Abort run button")
+  assert(
+    JSON.stringify(await foot("awaiting_approval")) === JSON.stringify({ text: "The agent is waiting for a decision on the request above.", aborts: 1 }),
+    `a scheduled run waiting for approval: ${JSON.stringify(await foot("awaiting_approval"))}`,
+  )
+  assert(
+    (await A.locator("section[data-pending-approval]").getByRole("button", { name: "Abort run" }).count()) === 1,
+    "the card should keep its Abort run button",
+  )
   const going = await foot("running")
-  assert(going.text.startsWith("Scheduled runs work on their own, so you can't reply here.") && going.aborts >= 1, `a scheduled run in progress: ${JSON.stringify(going)}`)
+  assert(
+    going.text.startsWith("Scheduled runs work on their own, so you can't reply here.") && going.aborts >= 1,
+    `a scheduled run in progress: ${JSON.stringify(going)}`,
+  )
   t.db((db) => db.prepare("UPDATE sessions SET status = 'awaiting_approval' WHERE id = 's_act'").run())
   await A.goto(`${t.BASE}/w/${wid}/schedules`)
   await active.waitFor()
@@ -186,24 +276,49 @@ await run("ss-rule", async (t) => {
   await A.waitForTimeout(500)
   assert((await A.getByRole("alertdialog").count()) === 0, "deleting a schedule with a run in progress should ask only once")
   const after = (await t.api(A, "GET", "/api/snapshot")).body
-  assert(!after.schedules.some((x) => x.id === "sch_doom") && after.sessions.find((x) => x.id === "s_doom").status === "aborted", `the schedule should be gone and its run aborted, got ${after.sessions.find((x) => x.id === "s_doom")?.status}`)
+  assert(
+    !after.schedules.some((x) => x.id === "sch_doom") && after.sessions.find((x) => x.id === "s_doom").status === "aborted",
+    `the schedule should be gone and its run aborted, got ${after.sessions.find((x) => x.id === "s_doom")?.status}`,
+  )
   await A.goto(`${t.BASE}/w/${wid}/s/s_run`)
-  await A.locator("#main").getByText("A follow-up starts a new Plan session that begins with a summary of this run. If you already have one open, the button takes you back to it.").waitFor()
+  await A.locator("#main")
+    .getByText("A follow-up starts a new Plan session that begins with a summary of this run. If you already have one open, the button takes you back to it.")
+    .waitFor()
   await A.getByRole("button", { name: "Details" }).click()
   await A.getByRole("dialog").getByText("A scheduled run ends as failed when either limit is reached. Its limits can't be raised.").waitFor()
   await A.goto(`${t.BASE}/w/${wid}/schedules`)
   await card.waitFor()
-  t.db((db) => seedSession(db, { id: "s_older", workspaceId: wid, userId: null, title: "A scheduled run with a rather long name that cannot fit", status: "done", is_scheduled: 1, schedule_id: saved.id, schedule_prompt: "Write the report.", minutesAgo: 3 * 1440, events: [["plan", "user_msg", { text: "Write the report.", userId: null, attachmentIds: [] }]] }))
+  t.db((db) =>
+    seedSession(db, {
+      id: "s_older",
+      workspaceId: wid,
+      userId: null,
+      title: "A scheduled run with a rather long name that cannot fit",
+      status: "done",
+      is_scheduled: 1,
+      schedule_id: saved.id,
+      schedule_prompt: "Write the report.",
+      minutesAgo: 3 * 1440,
+      events: [["plan", "user_msg", { text: "Write the report.", userId: null, attachmentIds: [] }]],
+    }),
+  )
   await t.api(A, "PATCH", "/api/sessions/s_ask", { title: "Asked by a person" })
   const nav = A.getByRole("navigation", { name: "Sessions in ws" })
   const times = await A.evaluate(() => {
     const at = (minutes) => new Date(Date.now() - minutes * 60_000)
-    return { today: /\d\d:\d\d/.exec(at(5).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }))[0].slice(0, 2), older: at(3 * 1440).toLocaleDateString(undefined, { month: "short", day: "numeric" }) }
+    return {
+      today: /\d\d:\d\d/.exec(at(5).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }))[0].slice(0, 2),
+      older: at(3 * 1440).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+    }
   })
   const older = nav.getByRole("link", { name: /rather long name/ })
   await older.waitFor()
   const label = async (link) => (await link.innerText()).replace(/\s+/g, " ").trim()
-  assert(/s_run · \d\d:\d\d/.test(await label(nav.getByRole("link", { name: /s_run/ }))) && !(await label(nav.getByRole("link", { name: /s_run/ }))).includes(times.older), `a run from today should show its clock time only, got ${await label(nav.getByRole("link", { name: /s_run/ }))}`)
+  assert(
+    /s_run · \d\d:\d\d/.test(await label(nav.getByRole("link", { name: /s_run/ }))) &&
+      !(await label(nav.getByRole("link", { name: /s_run/ }))).includes(times.older),
+    `a run from today should show its clock time only, got ${await label(nav.getByRole("link", { name: /s_run/ }))}`,
+  )
   assert((await label(older)).includes(`· ${times.older}`), `an older run should show its date and time, got ${await label(older)}`)
   assert(!(await label(nav.getByRole("link", { name: /Asked by a person/ }))).includes("·"), "a person's own session should stay as it is")
   await A.keyboard.press("Control+k")
@@ -217,46 +332,63 @@ await run("ss-rule", async (t) => {
       const time = el.lastElementChild.getBoundingClientRect()
       const box = el.getBoundingClientRect()
       const title = el.querySelector("span.truncate")
-      return { timeInside: time.right <= box.right + 1 && time.width > 0, truncated: title.scrollWidth > title.clientWidth, page: document.documentElement.scrollWidth <= innerWidth }
+      return {
+        timeInside: time.right <= box.right + 1 && time.width > 0,
+        truncated: title.scrollWidth > title.clientWidth,
+        page: document.documentElement.scrollWidth <= innerWidth,
+      }
     })
-  assert(JSON.stringify(await fits(older)) === JSON.stringify({ timeInside: true, truncated: true, page: true }), `desktop sidebar: the title should truncate and the time stay visible, got ${JSON.stringify(await fits(older))}`)
+  assert(
+    JSON.stringify(await fits(older)) === JSON.stringify({ timeInside: true, truncated: true, page: true }),
+    `desktop sidebar: the title should truncate and the time stay visible, got ${JSON.stringify(await fits(older))}`,
+  )
 
   await A.setViewportSize({ width: 380, height: 800 })
   await A.waitForTimeout(300)
   await A.getByRole("button", { name: "New schedule" }).click()
-  const at = await dialog.getByLabel("At", { exact: true }).evaluate((el) => ({ width: Math.round(el.getBoundingClientRect().width), clipped: el.scrollWidth > el.clientWidth }))
+  const at = await dialog
+    .getByLabel("At", { exact: true })
+    .evaluate((el) => ({ width: Math.round(el.getBoundingClientRect().width), clipped: el.scrollWidth > el.clientWidth }))
   console.log(`"At" field at 380 px: ${JSON.stringify(at)}`)
   assert(!at.clipped, "the time field should show its whole value at 380 px")
   await dialog.getByLabel("Repeats").selectOption("weekly")
   const days = () =>
-    dialog.getByRole("group", { name: "On" }).locator("label").evaluateAll((labels) => {
-      const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
-      const luminance = (color, under = [255, 255, 255]) => {
-        ctx.clearRect(0, 0, 1, 1)
-        ctx.fillStyle = color
-        ctx.fillRect(0, 0, 1, 1)
-        const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
-        const [R, G, B] = [r, g, b].map((v, i) => (v * a + under[i] * (255 - a)) / 255 / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
-        return 0.2126 * R + 0.7152 * G + 0.0722 * B
-      }
-      const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-      const page = luminance(getComputedStyle(labels[0].closest("[role=dialog]")).backgroundColor)
-      const chip = (label) => {
-        const style = getComputedStyle(label)
-        const fill = style.backgroundColor === "rgba(0, 0, 0, 0)" ? page : luminance(style.backgroundColor)
-        return { on: label.querySelector("input").checked, fill, text: ratio(fill, luminance(style.color)) }
-      }
-      const chips = labels.map(chip)
-      const on = chips.find((c) => c.on)
-      const off = chips.find((c) => !c.on)
-      return { text: Math.min(...chips.map((c) => c.text)), apart: ratio(on.fill, off.fill) }
-    })
+    dialog
+      .getByRole("group", { name: "On" })
+      .locator("label")
+      .evaluateAll((labels) => {
+        const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+        const luminance = (color, under = [255, 255, 255]) => {
+          ctx.clearRect(0, 0, 1, 1)
+          ctx.fillStyle = color
+          ctx.fillRect(0, 0, 1, 1)
+          const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+          const [R, G, B] = [r, g, b]
+            .map((v, i) => (v * a + under[i] * (255 - a)) / 255 / 255)
+            .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+          return 0.2126 * R + 0.7152 * G + 0.0722 * B
+        }
+        const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+        const page = luminance(getComputedStyle(labels[0].closest("[role=dialog]")).backgroundColor)
+        const chip = (label) => {
+          const style = getComputedStyle(label)
+          const fill = style.backgroundColor === "rgba(0, 0, 0, 0)" ? page : luminance(style.backgroundColor)
+          return { on: label.querySelector("input").checked, fill, text: ratio(fill, luminance(style.color)) }
+        }
+        const chips = labels.map(chip)
+        const on = chips.find((c) => c.on)
+        const off = chips.find((c) => !c.on)
+        return { text: Math.min(...chips.map((c) => c.text)), apart: ratio(on.fill, off.fill) }
+      })
   for (const scheme of ["light", "dark"]) {
     await A.emulateMedia({ colorScheme: scheme })
     await A.waitForTimeout(200)
     const seen = await days()
     console.log(`weekdays, ${scheme}: ${JSON.stringify(seen)}`)
-    assert(seen.text >= 4.5 && seen.apart >= 3, `${scheme}: a selected weekday should stand apart from an unselected one and stay readable, got ${JSON.stringify(seen)}`)
+    assert(
+      seen.text >= 4.5 && seen.apart >= 3,
+      `${scheme}: a selected weekday should stand apart from an unselected one and stay readable, got ${JSON.stringify(seen)}`,
+    )
   }
   await A.emulateMedia({ colorScheme: "light" })
   await dialog.getByRole("button", { name: "Cancel" }).click()
@@ -264,8 +396,15 @@ await run("ss-rule", async (t) => {
   await A.getByRole("button", { name: "Toggle Sidebar" }).first().click()
   const sheet = A.getByRole("dialog").getByRole("link", { name: /rather long name/ })
   await sheet.waitFor()
-  assert(JSON.stringify(await fits(sheet)) === JSON.stringify({ timeInside: true, truncated: true, page: true }), `380 px sidebar: the title should truncate and the time stay visible, got ${JSON.stringify(await fits(sheet))}`)
-  const narrow = await card.evaluate((el) => ({ height: Math.round(el.getBoundingClientRect().height), overflow: document.documentElement.scrollWidth > innerWidth, runs: Math.round(el.querySelector("dd").getBoundingClientRect().height) }))
+  assert(
+    JSON.stringify(await fits(sheet)) === JSON.stringify({ timeInside: true, truncated: true, page: true }),
+    `380 px sidebar: the title should truncate and the time stay visible, got ${JSON.stringify(await fits(sheet))}`,
+  )
+  const narrow = await card.evaluate((el) => ({
+    height: Math.round(el.getBoundingClientRect().height),
+    overflow: document.documentElement.scrollWidth > innerWidth,
+    runs: Math.round(el.querySelector("dd").getBoundingClientRect().height),
+  }))
   console.log(`schedule card at 380 px: ${JSON.stringify(narrow)}`)
   assert(!narrow.overflow, "the schedule card should not overflow at 380 px")
 })

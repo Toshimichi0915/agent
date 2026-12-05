@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { dofRead, dofReadAttachment } from "../src/daemon/core/broker.ts"
 import { attachmentsOf, createDof, getDof, updateDof, upsertDocument } from "../src/daemon/core/dofs.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
@@ -28,7 +29,15 @@ test("a document whose source is made PRIVATE during its scan is not handed to t
 
 test("a text attachment of a PUBLIC data source counts as public like the document itself", async () => {
   const { ctx, root, alice, teamWs } = world()
-  const { id } = createDof(ctx, root, { kind: "push", name: "docs", integrationId: null, confidentiality: "PUBLIC", integrity: "CLEAN", sourceConfig: "{}", acl: [] })
+  const { id } = createDof(ctx, root, {
+    kind: "push",
+    name: "docs",
+    integrationId: null,
+    confidentiality: "PUBLIC",
+    integrity: "CLEAN",
+    sourceConfig: "{}",
+    acl: [],
+  })
   upsertDocument(ctx, getDof(ctx, id)!, {
     docId: "d1",
     body: "see the attached notes",

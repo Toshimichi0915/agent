@@ -1,13 +1,17 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("r22-dst", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
   const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
-  t.db((db) => db.prepare("INSERT INTO usage_daily (day, bucket, tokens, usd) VALUES (?, ?, 0, 1000)").run(new Date().toISOString().slice(0, 10), `workspace:${wid}`))
+  t.db((db) =>
+    db.prepare("INSERT INTO usage_daily (day, bucket, tokens, usd) VALUES (?, ?, 0, 1000)").run(new Date().toISOString().slice(0, 10), `workspace:${wid}`),
+  )
 
-  const context = await A.context().browser().newContext({ timezoneId: "Europe/Berlin", locale: "en-GB", viewport: { width: 1360, height: 900 } })
+  const context = await A.context()
+    .browser()
+    .newContext({ timezoneId: "Europe/Berlin", locale: "en-GB", viewport: { width: 1360, height: 900 } })
   const B = await context.newPage()
   B.on("pageerror", (e) => t.errors.push(`pageerror: ${e.message}`))
   await B.clock.install({ time: new Date("2026-07-15T10:00:00Z") })

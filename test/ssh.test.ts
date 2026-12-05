@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer, type AddressInfo } from "node:net"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { setUserDisabled } from "../src/daemon/core/users.ts"
 import { updateWorkspace } from "../src/daemon/core/workspaces.ts"
 import { removeSshKey } from "../src/daemon/ssh/keys.ts"
@@ -136,7 +137,9 @@ test("SFTP lists and reads files in the workspace", async () => {
   writeFileSync(join(fsPath, "workspace", "notes.md"), "# notes")
   const ssh = await w.connect(w.keys.bob, w.teamWs)
   const sftp = await new Promise<import("ssh2").SFTPWrapper>((resolve, reject) => ssh.sftp((error, s) => (error ? reject(error) : resolve(s))))
-  const names = await new Promise<string[]>((resolve, reject) => sftp.readdir(".", (error, list) => (error ? reject(error) : resolve(list.map((e) => e.filename)))))
+  const names = await new Promise<string[]>((resolve, reject) =>
+    sftp.readdir(".", (error, list) => (error ? reject(error) : resolve(list.map((e) => e.filename)))),
+  )
   expect(names).toContain("notes.md")
   await new Promise<void>((resolve, reject) => sftp.writeFile("from-sftp.txt", "uploaded", (error) => (error ? reject(error) : resolve())))
   expect(readFileSync(join(fsPath, "workspace", "from-sftp.txt"), "utf8")).toBe("uploaded")

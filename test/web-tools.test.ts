@@ -1,12 +1,13 @@
 import { expect, test } from "vitest"
-import type { ApprovalPayload, SessionDetail } from "../src/shared/model.ts"
+
 import { revalidate } from "../src/daemon/core/revalidate.ts"
 import { json } from "../src/daemon/db/index.ts"
 import { readLog, webVmOf } from "../src/daemon/web/sandbox.ts"
 import { getSite, voidWebApprovals } from "../src/daemon/web/sites.ts"
-import { envCredential } from "./helpers.ts"
-import { engineWorld, say, use } from "./engine-helpers.ts"
+import type { ApprovalPayload, SessionDetail } from "../src/shared/model.ts"
 import { client, ORIGIN } from "./client.ts"
+import { engineWorld, say, use } from "./engine-helpers.ts"
+import { envCredential } from "./helpers.ts"
 import { fakeWebVms, freePort, hostedSite, siteInput, until, webContext } from "./web-helpers.ts"
 
 function webWorld(script: Parameters<typeof engineWorld>[0]) {
@@ -20,7 +21,8 @@ function webWorld(script: Parameters<typeof engineWorld>[0]) {
 }
 
 const toolNames = (call: { tools?: { name: string }[] }) => (call.tools ?? []).map((tool) => tool.name)
-const resultOf = async (w: ReturnType<typeof webWorld>, id: string, name: string) => (await w.events(id)).find((e) => e.kind === "tool_result" && e.name === name) as { output: string; isError?: boolean }
+const resultOf = async (w: ReturnType<typeof webWorld>, id: string, name: string) =>
+  (await w.events(id)).find((e) => e.kind === "tool_result" && e.name === name) as { output: string; isError?: boolean }
 
 test("web app tools are offered only when web hosting is on, and web_restart only in Execution", async () => {
   const off = engineWorld([say("ok")])
@@ -69,7 +71,10 @@ test("a member may reject a request to host an app", async () => {
 })
 
 test("invalid requests to host an app are answered right away", async () => {
-  const w = webWorld([use(["request_web_site", { name: "dash", command: "npm start", port: 3000, cwd: "../outside", visibility: "public", reason: "demo" }]), say("Oops.")])
+  const w = webWorld([
+    use(["request_web_site", { name: "dash", command: "npm start", port: 3000, cwd: "../outside", visibility: "public", reason: "demo" }]),
+    say("Oops."),
+  ])
   const id = await w.start({ text: "host it" })
   expect(await resultOf(w, id, "request_web_site")).toMatchObject({ isError: true })
   expect(w.pending(id)).toBeUndefined()
@@ -86,7 +91,10 @@ test("pending requests to host an app are dropped when the server starts with we
 })
 
 test("revoking a credential drops a pending request to host an app that uses it", async () => {
-  const w = webWorld([use(["request_web_site", { name: "dash", command: "npm start", port: 3000, visibility: "public", credentials: ["api"], reason: "demo" }]), say("ok")])
+  const w = webWorld([
+    use(["request_web_site", { name: "dash", command: "npm start", port: 3000, visibility: "public", credentials: ["api"], reason: "demo" }]),
+    say("ok"),
+  ])
   const credential = envCredential(w.ctx, w.alice, `group:${w.team}`, "api")
   w.enable("credential", credential)
   const id = await w.start({ text: "host it" })
@@ -98,19 +106,16 @@ test("revoking a credential drops a pending request to host an app that uses it"
 
 test("web_list, web_logs and web_restart report on the workspace's apps", async () => {
   const port = await freePort()
-  const w = webWorld([
-    use(["web_list", {}]),
-    use(["web_logs", { site: "demo", lines: 5 }]),
-    use(["web_restart", { site: "demo" }]),
-    say("Restarted."),
-  ])
+  const w = webWorld([use(["web_list", {}]), use(["web_logs", { site: "demo", lines: 5 }]), use(["web_restart", { site: "demo" }]), say("Restarted.")])
   const siteId = await hostedSite(w.ctx, w.teamWs, w.alice.id, siteInput(port, { command: `echo booted; ${siteInput(0).command}` }))
   await until(() => readLog(w.ctx, siteId).lines.some((line) => line.text === "booted"), "the app's output")
   const id = await w.start({ text: "restart the app", entryMode: "direct_execution" })
   expect((await resultOf(w, id, "web_list")).output).toContain(`- demo (id ${siteId}): running`)
   const logs = await resultOf(w, id, "web_logs")
   expect(logs.output).toContain("booted")
-  expect((await w.detail(id)).accesses).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "web_logs", label: "demo", integrity: "TAINTED", confidentiality: "PUBLIC" })]))
+  expect((await w.detail(id)).accesses).toEqual(
+    expect.arrayContaining([expect.objectContaining({ kind: "web_logs", label: "demo", integrity: "TAINTED", confidentiality: "PUBLIC" })]),
+  )
   expect((await resultOf(w, id, "web_restart")).output).toBe("Restarted demo. It is running at http://demo.apps.test:7443/")
   expect(readLog(w.ctx, siteId).lines.filter((line) => line.text === "booted")).toHaveLength(2)
 })

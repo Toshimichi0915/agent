@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs"
+
 import type {
   ConsoleSession,
   Credential,
@@ -16,29 +18,28 @@ import type {
   User,
   Workspace,
 } from "../../shared/model.ts"
-import { existsSync } from "node:fs"
 import type { Ctx } from "../context.ts"
-import { safetyReasons } from "../engine/classifier.ts"
+import { aclPrincipals, canWriteScoped, eligible, isMember, isSysAdmin, isWorkspaceAdmin, RESOURCE_TABLES, type Labeled } from "../core/acl.ts"
+import { IDLE_MS } from "../core/auth.ts"
+import { channelView, type ChannelRow } from "../core/channels.ts"
+import type { DofRow } from "../core/dofs.ts"
+import { integrationView, type IntegrationRow } from "../core/integrations.ts"
+import { credentialEnv, mcpHeaders, storageSummary, type StorageState } from "../core/resources.ts"
+import type { TriggerRow } from "../core/triggers.ts"
 import type { UploadRow } from "../core/uploads.ts"
 import { spendBlocked, spentToday } from "../core/usage.ts"
+import { inviteId } from "../core/users.ts"
 import { openJson } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalRow, CredentialRow, McpServerRow, ScheduleRow, SessionRow, SshKeyRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import { safetyReasons } from "../engine/classifier.ts"
+import { scheduleView } from "../engine/schedules.ts"
+import { approvalView, sessionView } from "../engine/views.ts"
+import { listProviders, modelsView } from "../llm/index.ts"
 import { sshServerView } from "../ssh/server.ts"
 import { shellViews } from "../ssh/shells.ts"
 import { webSandboxViews } from "../web/sandbox.ts"
 import { siteViews, webHosting } from "../web/sites.ts"
-import { listProviders, modelsView } from "../llm/index.ts"
-import { scheduleView } from "../engine/schedules.ts"
-import { approvalView, sessionView } from "../engine/views.ts"
-import { aclPrincipals, canWriteScoped, eligible, isMember, isSysAdmin, isWorkspaceAdmin, RESOURCE_TABLES, type Labeled } from "../core/acl.ts"
-import { credentialEnv, mcpHeaders, storageSummary, type StorageState } from "../core/resources.ts"
-import { IDLE_MS } from "../core/auth.ts"
-import { channelView, type ChannelRow } from "../core/channels.ts"
-import type { DofRow } from "../core/dofs.ts"
-import type { TriggerRow } from "../core/triggers.ts"
-import { integrationView, type IntegrationRow } from "../core/integrations.ts"
-import { inviteId } from "../core/users.ts"
 
 const maskSecret = <T extends { value: string; secret: boolean }>(entry: T) => ({ ...entry, value: entry.secret ? null : entry.value })
 
@@ -56,13 +57,25 @@ function users(ctx: Ctx, me: UserRow): User[] {
   return rows.map((row) => {
     const externalIds: Partial<Record<Platform, string>> = {}
     if (admin || row.id === me.id) {
-      for (const e of ctx.db.all<{ platform: Platform; external_id: string }>("SELECT platform, external_id FROM user_external_ids WHERE user_id = ?", row.id)) {
+      for (const e of ctx.db.all<{ platform: Platform; external_id: string }>(
+        "SELECT platform, external_id FROM user_external_ids WHERE user_id = ?",
+        row.id,
+      )) {
         externalIds[e.platform] = e.external_id
       }
     }
     const detailed = admin || row.id === me.id
     const passkeyCount = detailed ? ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?", row.id)!.n : null
-    return { id: row.id, username: row.username, role: row.role, disabled: !!row.disabled, hasPassword: detailed ? !!row.password_hash : null, passkeyCount, externalIds, created: row.created }
+    return {
+      id: row.id,
+      username: row.username,
+      role: row.role,
+      disabled: !!row.disabled,
+      hasPassword: detailed ? !!row.password_hash : null,
+      passkeyCount,
+      externalIds,
+      created: row.created,
+    }
   })
 }
 
@@ -139,13 +152,24 @@ function visibleScoped<T extends { id: string; scope: string; confidentiality: "
   return rows.flatMap((row) => {
     const acl = aclPrincipals(ctx, kind, row.id)
     const readable =
-      isSysAdmin(me) || canWriteScoped(ctx, me, { scope: row.scope as Scope, confidentiality: row.confidentiality, acl }) || mine.some((w) => eligible(ctx, w, kind, row))
+      isSysAdmin(me) ||
+      canWriteScoped(ctx, me, { scope: row.scope as Scope, confidentiality: row.confidentiality, acl }) ||
+      mine.some((w) => eligible(ctx, w, kind, row))
     return readable || mine.some((w) => linked(ctx, w, kind, row.id)) ? [{ row, readable }] : []
   })
 }
 
 function credentialView(ctx: Ctx, row: CredentialRow, readable: boolean): Credential {
-  const about = { id: row.id, scope: row.scope as Scope, name: row.name, createdBy: row.created_by_user_id, kind: row.kind, confidentiality: row.confidentiality, created: row.created, updated: row.updated }
+  const about = {
+    id: row.id,
+    scope: row.scope as Scope,
+    name: row.name,
+    createdBy: row.created_by_user_id,
+    kind: row.kind,
+    confidentiality: row.confidentiality,
+    created: row.created,
+    updated: row.updated,
+  }
   if (!readable) return { ...about, description: "", targetDomains: [], env: [], storage: [], acl: [] }
   return {
     ...about,
@@ -160,7 +184,20 @@ function credentialView(ctx: Ctx, row: CredentialRow, readable: boolean): Creden
 function mcpServerView(ctx: Ctx, row: McpServerRow, readable: boolean): McpServer {
   if (!readable) {
     const { id, name, confidentiality, integrity, created, updated } = row
-    return { id, scope: row.scope as Scope, name, createdBy: row.created_by_user_id, url: "", headers: [], confidentiality, integrity, description: "", acl: [], created, updated }
+    return {
+      id,
+      scope: row.scope as Scope,
+      name,
+      createdBy: row.created_by_user_id,
+      url: "",
+      headers: [],
+      confidentiality,
+      integrity,
+      description: "",
+      acl: [],
+      created,
+      updated,
+    }
   }
   return {
     id: row.id,
@@ -226,24 +263,26 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
         me.id,
         new Date(Date.now() - IDLE_MS).toISOString(),
       )
-      .map(
-        (s): ConsoleSession => ({
-          id: s.hash.slice(0, 16),
-          userId: s.user_id,
-          device: s.device ?? "",
-          address: s.address ?? "",
-          created: s.created,
-          lastSeen: s.last_seen,
-          current: s.hash === sessionHash,
-        }),
-      ),
+      .map((s): ConsoleSession => ({
+        id: s.hash.slice(0, 16),
+        userId: s.user_id,
+        device: s.device ?? "",
+        address: s.address ?? "",
+        created: s.created,
+        lastSeen: s.last_seen,
+        current: s.hash === sessionHash,
+      })),
     enrollCodes: isSysAdmin(me)
       ? ctx.db
-          .all<{ code_hash: string; role: "system_admin" | "member"; created_by: string | null; expires_at: string }>("SELECT * FROM enroll_codes ORDER BY expires_at")
+          .all<{ code_hash: string; role: "system_admin" | "member"; created_by: string | null; expires_at: string }>(
+            "SELECT * FROM enroll_codes ORDER BY expires_at",
+          )
           .map((c): EnrollCode => ({ id: inviteId(c.code_hash), role: c.role, createdBy: c.created_by, expiresAt: c.expires_at }))
       : [],
     groups: groups(ctx, me),
-    workspaces: (isSysAdmin(me) ? allWorkspaces : mine).map((w) => workspaceView(ctx, w)).map((w) => ({ ...w, ineligibleIds: w.ineligibleIds.filter((id) => visibleIds.has(id)) })),
+    workspaces: (isSysAdmin(me) ? allWorkspaces : mine)
+      .map((w) => workspaceView(ctx, w))
+      .map((w) => ({ ...w, ineligibleIds: w.ineligibleIds.filter((id) => visibleIds.has(id)) })),
     credentials: credentials.map(({ row, readable }) => credentialView(ctx, row, readable)),
     mcpServers: mcpServers.map(({ row, readable }) => mcpServerView(ctx, row, readable)),
     dofs: dofViews,
@@ -269,30 +308,52 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
       .filter((row) => (row.owner_kind === "user" ? row.owner_id === me.id : mine.some((w) => w.id === row.owner_id && isWorkspaceAdmin(ctx, me.id, w))))
       .map((row) => channelView(ctx, row)),
     notifications: ctx.db
-      .all<{ id: number; workspace_id: string | null; user_id: string; session_id: string | null; event_type: string; title: string; console_url: string; read: number; created: string }>(
-        "SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 200",
-        me.id,
-      )
+      .all<{
+        id: number
+        workspace_id: string | null
+        user_id: string
+        session_id: string | null
+        event_type: string
+        title: string
+        console_url: string
+        read: number
+        created: string
+      }>("SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 200", me.id)
       .filter((n) => n.workspace_id === null || mineIds.has(n.workspace_id))
-      .map(
-        (n): Notification => ({
-          id: n.id,
-          workspaceId: n.workspace_id,
-          userId: n.user_id,
-          sessionId: n.session_id,
-          eventType: n.event_type as EventType,
-          title: n.title,
-          consoleUrl: n.console_url,
-          read: !!n.read,
-          created: n.created,
-        }),
-      ),
+      .map((n): Notification => ({
+        id: n.id,
+        workspaceId: n.workspace_id,
+        userId: n.user_id,
+        sessionId: n.session_id,
+        eventType: n.event_type as EventType,
+        title: n.title,
+        consoleUrl: n.console_url,
+        read: !!n.read,
+        created: n.created,
+      })),
     loginVms: [...ctx.runtime.loginVms.values()]
       .filter((vm) => vm.startedByUserId === me.id)
-      .map((vm) => ({ id: vm.id, targetScope: vm.targetScope, targetCredentialId: vm.targetCredentialId, workspaceId: vm.workspaceId, expiresAt: new Date(vm.expiresAt).toISOString() })),
+      .map((vm) => ({
+        id: vm.id,
+        targetScope: vm.targetScope,
+        targetCredentialId: vm.targetCredentialId,
+        workspaceId: vm.workspaceId,
+        expiresAt: new Date(vm.expiresAt).toISOString(),
+      })),
     sshKeys: ctx.db
-      .all<SshKeyRow>(isSysAdmin(me) ? "SELECT * FROM user_ssh_keys ORDER BY created" : "SELECT * FROM user_ssh_keys WHERE user_id = ? ORDER BY created", ...(isSysAdmin(me) ? [] : [me.id]))
-      .map((k): SshKey => ({ id: k.id, userId: k.user_id, name: k.name, type: k.public_key.split(" ")[0]!, fingerprint: k.fingerprint, created: k.created, lastUse: k.last_use })),
+      .all<SshKeyRow>(
+        isSysAdmin(me) ? "SELECT * FROM user_ssh_keys ORDER BY created" : "SELECT * FROM user_ssh_keys WHERE user_id = ? ORDER BY created",
+        ...(isSysAdmin(me) ? [] : [me.id]),
+      )
+      .map((k): SshKey => ({
+        id: k.id,
+        userId: k.user_id,
+        name: k.name,
+        type: k.public_key.split(" ")[0]!,
+        fingerprint: k.fingerprint,
+        created: k.created,
+        lastUse: k.last_use,
+      })),
     ssh: sshServerView(ctx),
     shells: shellViews(ctx, me),
     webHosting: webHosting(ctx),
@@ -310,20 +371,21 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
     uploads: ctx.db
       .all<UploadRow>("SELECT * FROM workspace_uploads ORDER BY created DESC")
       .filter((u) => mineIds.has(u.workspace_id))
-      .map(
-        (u): Upload => ({
-          id: u.id,
-          workspaceId: u.workspace_id,
-          uploadedBy: u.uploaded_by_user_id,
-          filename: u.filename,
-          mimeType: u.mime_type,
-          sizeBytes: u.size_bytes,
-          piFlagged: !!u.pi_flagged,
-          created: u.created,
-        }),
-      ),
+      .map((u): Upload => ({
+        id: u.id,
+        workspaceId: u.workspace_id,
+        uploadedBy: u.uploaded_by_user_id,
+        filename: u.filename,
+        mimeType: u.mime_type,
+        sizeBytes: u.size_bytes,
+        piFlagged: !!u.pi_flagged,
+        created: u.created,
+      })),
     sessions: ctx.db
-      .all<SessionRow>("SELECT * FROM sessions WHERE workspace_id IN (SELECT value FROM json_each(?)) ORDER BY updated DESC LIMIT 1000", JSON.stringify([...mineIds]))
+      .all<SessionRow>(
+        "SELECT * FROM sessions WHERE workspace_id IN (SELECT value FROM json_each(?)) ORDER BY updated DESC LIMIT 1000",
+        JSON.stringify([...mineIds]),
+      )
       .map((s) => sessionView(ctx, s)),
     approvals: ctx.db
       .all<ApprovalRow>(
@@ -331,7 +393,9 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
         JSON.stringify([...mineIds]),
       )
       .flatMap((a) => approvalView(ctx, a, me) ?? []),
-    schedules: ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id IN (SELECT value FROM json_each(?)) ORDER BY name", JSON.stringify([...mineIds])).map(scheduleView),
+    schedules: ctx.db
+      .all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id IN (SELECT value FROM json_each(?)) ORDER BY name", JSON.stringify([...mineIds]))
+      .map(scheduleView),
     serverBlock: spendBlocked(ctx, null) as Snapshot["serverBlock"],
     admin: isSysAdmin(me)
       ? {

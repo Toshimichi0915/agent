@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
 import { egressFor } from "../src/daemon/core/egress.ts"
 import type { Vm } from "../src/daemon/vm/vm.ts"
 import { IMAGE, reviewContext, vmsUsable } from "./review-step2-helpers.ts"

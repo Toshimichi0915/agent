@@ -1,6 +1,7 @@
 import { createServer, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test } from "vitest"
+
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
 import { engineWorld } from "./engine-helpers.ts"
 
@@ -34,7 +35,13 @@ test("a content-filtered OpenAI Chat reply that already streamed a tool call sto
     }
     res.writeHead(200, { "content-type": "text/event-stream" }).end(
       dataSse([
-        { id: "c2", object: "chat.completion.chunk", created: 2, model: "gpt-4o-mini", choices: [{ index: 0, delta: { content: "done" }, finish_reason: "stop" }] },
+        {
+          id: "c2",
+          object: "chat.completion.chunk",
+          created: 2,
+          model: "gpt-4o-mini",
+          choices: [{ index: 0, delta: { content: "done" }, finish_reason: "stop" }],
+        },
         "[DONE]",
       ]),
     )

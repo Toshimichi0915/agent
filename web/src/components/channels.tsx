@@ -1,13 +1,14 @@
-import * as React from "react"
 import { BellIcon, CircleAlertIcon, CircleCheckIcon, PencilIcon, PlusIcon, SendIcon, Trash2Icon, WebhookIcon } from "lucide-react"
+import * as React from "react"
+
+import { DialogForm, EventsPicker, FieldBlock, FormDialog, STORED_PLACEHOLDER, useEdit } from "@/components/editors"
+import { Callout, EmptyState, Pill, PLATFORM_NAME, RowMenu, Section, toastResult } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import { DialogForm, EventsPicker, FieldBlock, FormDialog, STORED_PLACEHOLDER, useEdit } from "@/components/editors"
-import { Callout, EmptyState, Pill, PLATFORM_NAME, RowMenu, Section, toastResult } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import { createNotificationChannel, deleteNotificationChannel, testNotificationChannel, updateNotificationChannel } from "@/lib/actions"
 import { ACTIONABLE_EVENTS, ALL_EVENTS, summarizeEvents } from "@/lib/events"
@@ -31,7 +32,11 @@ function ChannelForm({ channel, ownerKind, ownerId, onDone }: Owner & { channel:
   const [events, setEvents] = React.useState(channel?.events ?? ALL_EVENTS)
   const platform = kind === "webhook" ? null : DM_PLATFORM[kind]
   const unavailable = (dm: (typeof DM_KINDS)[number]) =>
-    !db.integrations.some((i) => i.platform === DM_PLATFORM[dm]) ? "not connected by a System Admin yet" : db.notificationChannels.some((c) => c.ownerKind === "user" && c.kind === dm) ? "already added" : null
+    !db.integrations.some((i) => i.platform === DM_PLATFORM[dm])
+      ? "not connected by a System Admin yet"
+      : db.notificationChannels.some((c) => c.ownerKind === "user" && c.kind === dm)
+        ? "already added"
+        : null
   const noun = ownerKind === "workspace" ? "workspace webhook" : "notification channel"
 
   return (
@@ -42,7 +47,9 @@ function ChannelForm({ channel, ownerKind, ownerId, onDone }: Owner & { channel:
       canSubmit={events.length > 0}
       save={() => {
         const body = { label, url: url.trim() || null, events, enabled: channel?.enabled ?? true }
-        return channel ? updateNotificationChannel(channel.id, body) : createNotificationChannel({ ...body, ownerKind, workspaceId: ownerKind === "workspace" ? ownerId : null, kind })
+        return channel
+          ? updateNotificationChannel(channel.id, body)
+          : createNotificationChannel({ ...body, ownerKind, workspaceId: ownerKind === "workspace" ? ownerId : null, kind })
       }}
       onSaved={() => {
         toast.success(channel ? "Channel updated" : "Channel added")
@@ -79,7 +86,8 @@ function ChannelForm({ channel, ownerKind, ownerId, onDone }: Owner & { channel:
           </Callout>
         ) : (
           <Callout tone="amber" title={`Your ${PLATFORM_NAME[platform]} account isn't linked yet`}>
-            Messages can't be delivered until a System Admin links your {PLATFORM_NAME[platform]} account to your user. You can save the channel now and use “Send test” once it is linked.
+            Messages can't be delivered until a System Admin links your {PLATFORM_NAME[platform]} account to your user. You can save the channel now and use
+            “Send test” once it is linked.
           </Callout>
         )
       ) : (
@@ -96,7 +104,16 @@ function ChannelForm({ channel, ownerKind, ownerId, onDone }: Owner & { channel:
                 : "hortus sends a JSON POST and does not follow redirects. The URL is stored encrypted and never shown again; afterwards only its host is displayed."
             }
           >
-            <Input id="ch-url" type="url" value={url} required={!channel} onChange={(e) => setUrl(e.target.value)} placeholder={channel ? STORED_PLACEHOLDER : "https://hooks.example.com/hortus"} className="font-mono text-[0.8125rem]" autoComplete="off" />
+            <Input
+              id="ch-url"
+              type="url"
+              value={url}
+              required={!channel}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder={channel ? STORED_PLACEHOLDER : "https://hooks.example.com/hortus"}
+              className="font-mono text-[0.8125rem]"
+              autoComplete="off"
+            />
           </FieldBlock>
         </>
       )}
@@ -125,13 +142,23 @@ function ChannelRow({ channel: c, onEdit }: { channel: NotificationChannel; onEd
     })
   const remove = () =>
     run(async () => {
-      if (await confirm({ title: `Remove “${c.label}”?`, description: "Notifications will no longer be delivered to this channel. The Console inbox is not affected.", confirmText: "Remove channel", destructive: true })) toastResult(await deleteNotificationChannel(c.id), "Channel removed")
+      if (
+        await confirm({
+          title: `Remove “${c.label}”?`,
+          description: "Notifications will no longer be delivered to this channel. The Console inbox is not affected.",
+          confirmText: "Remove channel",
+          destructive: true,
+        })
+      )
+        toastResult(await deleteNotificationChannel(c.id), "Channel removed")
     })
 
   return (
     <li className="px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">{c.kind === "webhook" ? <WebhookIcon /> : <SendIcon />}</div>
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">
+          {c.kind === "webhook" ? <WebhookIcon /> : <SendIcon />}
+        </div>
         <div className="min-w-0 flex-1 basis-40">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-sm font-medium">{c.label}</span>
@@ -196,7 +223,11 @@ export function ChannelsManager({ ownerKind, ownerId, title, description }: Owne
       }
     >
       {channels.length === 0 ? (
-        <EmptyState icon={<BellIcon />} title={ownerKind === "workspace" ? "No workspace webhooks" : "No external channels"} description="Notifications still appear in the Console inbox." />
+        <EmptyState
+          icon={<BellIcon />}
+          title={ownerKind === "workspace" ? "No workspace webhooks" : "No external channels"}
+          description="Notifications still appear in the Console inbox."
+        />
       ) : (
         <ul className="divide-y rounded-xl border bg-card">
           {channels.map((c) => (

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
-import { rmSync, mkdirSync } from "node:fs"
-import { ADMIN_PW, ROOT, hortusd, launch } from "./lib.mjs"
+import { mkdirSync, rmSync } from "node:fs"
+
+import { ADMIN_PW, hortusd, launch, ROOT } from "./lib.mjs"
 
 const HOME = `${process.env.E2E_HOME_ROOT ?? `${ROOT}/.tmp`}/e2e-home`
 const SHOTS = `${ROOT}/.tmp/e2e-shots`
@@ -28,7 +29,9 @@ async function open(label, colorScheme, viewport = { width: 1360, height: 900 })
   page.label = label
   page.allow = []
   await page.addInitScript(() => {
-    document.addEventListener("securitypolicyviolation", (e) => console.error(`CSPVIOLATION ${e.violatedDirective} blocked=${e.blockedURI} at ${e.sourceFile}:${e.lineNumber} sample=${e.sample}`))
+    document.addEventListener("securitypolicyviolation", (e) =>
+      console.error(`CSPVIOLATION ${e.violatedDirective} blocked=${e.blockedURI} at ${e.sourceFile}:${e.lineNumber} sample=${e.sample}`),
+    )
   })
   page.on("console", (m) => {
     if (m.type() !== "error" && !/content security policy/i.test(m.text())) return
@@ -104,7 +107,11 @@ async function login(page, username, password) {
 }
 
 async function logoutViaMenu(page, username) {
-  await page.getByRole("button", { name: new RegExp(`^${username.slice(0, 2).toUpperCase()}`) }).or(page.locator("[data-sidebar=menu-button]", { hasText: username })).last().click()
+  await page
+    .getByRole("button", { name: new RegExp(`^${username.slice(0, 2).toUpperCase()}`) })
+    .or(page.locator("[data-sidebar=menu-button]", { hasText: username }))
+    .last()
+    .click()
   await page.getByRole("menuitem", { name: "Sign out" }).click()
   await page.waitForURL(`${BASE}/login`)
   await page.getByLabel("Username").waitFor()
@@ -114,7 +121,14 @@ async function virtualAuthenticator(page) {
   const cdp = await page.context().newCDPSession(page)
   await cdp.send("WebAuthn.enable")
   const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
   })
   return { cdp, authenticatorId }
 }
@@ -303,17 +317,25 @@ try {
   await step("group admin creates a team credential and connector", async () => {
     await go(B, `${ws}/shared`, "Group credentials & connectors")
     await B.getByRole("button", { name: "New credential" }).click()
-    if (await dialog(B).getByText(/browser login/i).count()) throw new Error("storage_state kind offered in the create form")
+    if (
+      await dialog(B)
+        .getByText(/browser login/i)
+        .count()
+    )
+      throw new Error("storage_state kind offered in the create form")
     await dialog(B).getByLabel("Name", { exact: true }).fill("github-push")
     await dialog(B).getByLabel("Description").fill("Push + PR on acme/api")
-    
+
     await dialog(B).getByLabel("Name 1").fill("GH_TOKEN")
     await dialog(B).getByLabel("Value for GH_TOKEN").fill("ghp_super_secret_value")
     await snap(B, "credential-dialog")
     await dialog(B).getByRole("button", { name: "Create credential" }).click()
     await toast(B, "Credential created")
     await B.getByText("github-push").first().waitFor()
-    await B.getByRole("button", { name: "Add connector" }).or(B.getByRole("button", { name: "New connector" })).first().click()
+    await B.getByRole("button", { name: "Add connector" })
+      .or(B.getByRole("button", { name: "New connector" }))
+      .first()
+      .click()
     await dialog(B).getByLabel("Name", { exact: true }).fill("linear")
     await dialog(B).getByLabel("Server URL").fill("https://mcp.example.com/mcp")
     await dialog(B).getByLabel("Description").fill("Issues and projects")
@@ -461,7 +483,9 @@ try {
     await dialog(B).getByRole("button", { name: "Create credential" }).click()
     await toast(B, "Credential created")
     await click(B, "/settings/mcp", "Connectors")
-    await B.getByRole("button", { name: /connector/i }).first().click()
+    await B.getByRole("button", { name: /connector/i })
+      .first()
+      .click()
     await dialog(B).getByLabel("Name", { exact: true }).fill("docs")
     await dialog(B).getByLabel("Server URL").fill("https://docs.example.com/mcp")
     await dialog(B).getByRole("button", { name: "Add connector" }).click()
@@ -530,7 +554,8 @@ try {
     await dialog(A).getByLabel("Current password").fill("a brand new password")
     await dialog(A).getByRole("button", { name: "Remove password" }).click()
     await toast(A, "Password removed")
-    if (JSON.parse(requests.findLast((r) => r.method === "DELETE" && r.url.endsWith("/api/me/password")).body).current !== "a brand new password") throw new Error("current password not sent")
+    if (JSON.parse(requests.findLast((r) => r.method === "DELETE" && r.url.endsWith("/api/me/password")).body).current !== "a brand new password")
+      throw new Error("current password not sent")
     await A.getByText("No password").waitFor()
     await A.getByRole("button", { name: "Set password" }).click()
     if (await dialog(A).getByLabel("Current password").count()) throw new Error("current password asked when none is set")
@@ -783,7 +808,12 @@ try {
           confidentiality: "PUBLIC",
           acl: [],
           targetDomains: ["grafana.acme.dev"],
-          storageState: { cookies: [{ name: "sid", value: "cookie-secret-value", domain: "grafana.acme.dev", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" }], origins: [] },
+          storageState: {
+            cookies: [
+              { name: "sid", value: "cookie-secret-value", domain: "grafana.acme.dev", path: "/", expires: -1, httpOnly: true, secure: true, sameSite: "Lax" },
+            ],
+            origins: [],
+          },
         }),
       })
       return { status: r.status, body: await r.text() }
@@ -791,7 +821,9 @@ try {
     if (made.status !== 200 && made.status !== 201) throw new Error(`could not seed storage_state credential: ${JSON.stringify(made)}`)
     await A.getByText("grafana-login").first().waitFor()
     await A.getByText("Browser login").first().waitFor()
-    await A.getByText(/grafana\.acme\.dev \(1 cookie\)/).first().waitFor()
+    await A.getByText(/grafana\.acme\.dev \(1 cookie\)/)
+      .first()
+      .waitFor()
     await A.getByRole("button", { name: "Actions for grafana-login" }).click()
     await A.getByRole("menuitem", { name: "Edit" }).click()
     await dialog(A).getByLabel("Description").fill("Grafana session (edited)")
@@ -803,7 +835,9 @@ try {
     if ("storageState" in put) throw new Error("edit sent a storageState blob")
     await A.getByRole("dialog").waitFor({ state: "hidden" })
     if ((await A.content()).includes("cookie-secret-value")) throw new Error("cookie value visible")
-    await A.getByText(/grafana\.acme\.dev \(1 cookie\)/).first().waitFor()
+    await A.getByText(/grafana\.acme\.dev \(1 cookie\)/)
+      .first()
+      .waitFor()
     await A.getByRole("button", { name: "Actions for grafana-login" }).click()
     await A.getByRole("menuitem", { name: "Delete" }).click()
     await confirm(A, "Delete credential “grafana-login”?", "Delete credential")
@@ -829,7 +863,8 @@ try {
     })
     await A.waitForTimeout(300)
     const seen = problems.splice(before)
-    if (!seen.some((p) => /style-src/.test(p)) || !seen.some((p) => /script-src/.test(p))) throw new Error(`detector missed violations: ${JSON.stringify(seen)}`)
+    if (!seen.some((p) => /style-src/.test(p)) || !seen.some((p) => /script-src/.test(p)))
+      throw new Error(`detector missed violations: ${JSON.stringify(seen)}`)
     if (await A.evaluate(() => window.__inline)) throw new Error("inline script executed: CSP not enforced")
     console.log(`\n    detector caught ${seen.length} deliberate violations`)
   })

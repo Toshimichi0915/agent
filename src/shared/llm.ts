@@ -107,7 +107,11 @@ const KNOWN_PRICES: [RegExp, ModelPrice][] = [
 ]
 
 export function knownModelPrice(model: string): ModelPrice | null {
-  const normalized = model.trim().toLowerCase().replace(/^(anthropic|openai)\//, "").replace(/:.*$/, "")
+  const normalized = model
+    .trim()
+    .toLowerCase()
+    .replace(/^(anthropic|openai)\//, "")
+    .replace(/:.*$/, "")
   return KNOWN_PRICES.find(([pattern]) => pattern.test(normalized))?.[1] ?? null
 }
 

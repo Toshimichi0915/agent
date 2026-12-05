@@ -4,9 +4,9 @@ import { emit } from "../core/notify.ts"
 import { abortSession, appendEvent, getSession } from "../core/sessions.ts"
 import { moneyCap, spend, type Cap } from "../core/usage.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
+import { restartNeedsCheck } from "../web/sites.ts"
 import { openApproval } from "./approvals.ts"
 import { classify, cleanIntent, CONSECUTIVE_DENY_LIMIT, DENIAL, gateFor, safetyReasons, urlGiven } from "./classifier.ts"
-import { restartNeedsCheck } from "../web/sites.ts"
 
 const NO_INTENT_FETCH =
   "Until a person has written in this session, a page can only be opened if its exact address appeared in a public message or in public content read earlier in this session. Use such an address, or end your turn and ask a person to reply here."
@@ -18,7 +18,14 @@ const refuse = (text: string): Gated => ({ text, isError: true, refused: true })
 
 export type GatedCall = { id: string; name: string; input: unknown }
 
-export async function gate(ctx: Ctx, session: SessionRow, w: WorkspaceRow, call: GatedCall, signal: AbortSignal, still: () => SessionRow | null): Promise<Gated> {
+export async function gate(
+  ctx: Ctx,
+  session: SessionRow,
+  w: WorkspaceRow,
+  call: GatedCall,
+  signal: AbortSignal,
+  still: () => SessionRow | null,
+): Promise<Gated> {
   const kind = gateFor(session, call.name)
   if (!kind) return "run"
   const needed = () => safetyReasons(ctx, session, getWorkspace(ctx, w.id) ?? w).length > 0
@@ -38,12 +45,21 @@ export async function gate(ctx: Ctx, session: SessionRow, w: WorkspaceRow, call:
   return ctx.db.tx((): Gated => {
     const live = still()
     if (!live) return "stopped"
-    appendEvent(ctx, live, "classifier_decision", { callId: call.id, name: call.name, gate: kind, stage: verdict.stage, allowed: verdict.allowed, reasoning: verdict.reasoning }, verdict.cost)
+    appendEvent(
+      ctx,
+      live,
+      "classifier_decision",
+      { callId: call.id, name: call.name, gate: kind, stage: verdict.stage, allowed: verdict.allowed, reasoning: verdict.reasoning },
+      verdict.cost,
+    )
     if (verdict.allowed) {
       ctx.db.run("UPDATE sessions SET classifier_consecutive_denies = 0 WHERE id = ?", live.id)
       return "run"
     }
-    ctx.db.run("UPDATE sessions SET classifier_consecutive_denies = classifier_consecutive_denies + 1, classifier_total_denies = classifier_total_denies + 1 WHERE id = ?", live.id)
+    ctx.db.run(
+      "UPDATE sessions SET classifier_consecutive_denies = classifier_consecutive_denies + 1, classifier_total_denies = classifier_total_denies + 1 WHERE id = ?",
+      live.id,
+    )
     if (live.classifier_consecutive_denies + 1 < CONSECUTIVE_DENY_LIMIT && live.classifier_total_denies + 1 < live.classifier_deny_cap) return refuse(DENIAL)
     if (live.is_scheduled) {
       if (abortSession(ctx, live.id, "classifier_halted")) emit(ctx, "session_failed", { workspaceId: live.workspace_id, sessionId: live.id })

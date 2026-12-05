@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("u5-dlgfoc", async (t) => {
@@ -33,5 +33,8 @@ await run("u5-dlgfoc", async (t) => {
   await dialog.getByRole("button", { name: "Cancel" }).press("Enter")
   await check(`Credentials → "Capture sign-in" → Cancel (the same happens after "Discard" on an open sign-in browser)`)
 
-  assert(!lost.length, `closing these dialogs with the keyboard drops focus to the start of the page instead of returning it to the button that opened them (both have a first field with React autoFocus, which probably runs before the dialog records where focus came from; "New credential", which has none, returns focus correctly):\n  ${lost.join("\n  ")}`)
+  assert(
+    !lost.length,
+    `closing these dialogs with the keyboard drops focus to the start of the page instead of returning it to the button that opened them (both have a first field with React autoFocus, which probably runs before the dialog records where focus came from; "New credential", which has none, returns focus correctly):\n  ${lost.join("\n  ")}`,
+  )
 })

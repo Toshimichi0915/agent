@@ -1,7 +1,8 @@
-import { createAdaptorServer } from "@hono/node-server"
 import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
+import { createAdaptorServer } from "@hono/node-server"
 import { expect, test } from "vitest"
+
 import { getWorkspace } from "../src/daemon/core/acl.ts"
 import { createApp } from "../src/daemon/http/app.ts"
 import { routeByHost } from "../src/daemon/web/proxy.ts"

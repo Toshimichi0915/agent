@@ -1,25 +1,26 @@
-import { createAdaptorServer } from "@hono/node-server"
-import Database from "better-sqlite3"
-import { Hono } from "hono"
 import { chmodSync, existsSync, mkdirSync, unlinkSync } from "node:fs"
 import type { Server as HttpServer } from "node:http"
 import { dirname, join } from "node:path"
+import { createAdaptorServer } from "@hono/node-server"
+import Database from "better-sqlite3"
+import { Hono } from "hono"
 import { z } from "zod"
+
 import { createCredentialBody, inviteBody, pausedBody, providerBody } from "../shared/api.ts"
+import { WEB_SERVICES, webServiceOf } from "../shared/search.ts"
 import type { Ctx } from "./context.ts"
-import { newId } from "./crypto.ts"
 import { initAdmin, resetPassword } from "./core/auth.ts"
 import { setPaused } from "./core/egress.ts"
 import { createCredential, minimalState, refreshStorageState } from "./core/resources.ts"
 import { createInvite } from "./core/users.ts"
+import { newId } from "./crypto.ts"
 import type { CredentialRow, UserRow } from "./db/rows.ts"
 import { ApiError, conflict, notFound } from "./errors.ts"
-import type { Paths } from "./paths.ts"
 import { setProvider } from "./llm/index.ts"
+import type { Paths } from "./paths.ts"
 import { hostKeyFingerprint } from "./ssh/keys.ts"
 import { webVmOf } from "./web/sandbox.ts"
 import { rebootWebSandbox, startWebSandbox, stopWebSandbox } from "./web/sites.ts"
-import { WEB_SERVICES, webServiceOf } from "../shared/search.ts"
 
 const initBody = z.object({ username: z.string(), password: z.string() })
 const mayBeKeyless = (name: string) => {
@@ -40,7 +41,21 @@ const importBody = z.object({
   storageState: createCredentialBody.shape.storageState.unwrap(),
 })
 
-const FIELD_NAMES: Record<string, string> = { days: "--days", role: "--role", api: "--api", baseUrl: "--base-url", apiKey: "API key", username: "Username", password: "Password", name: "Name", paused: "State", storageState: "The file", targetDomains: "--domains", credentialId: "--credential", description: "--description" }
+const FIELD_NAMES: Record<string, string> = {
+  days: "--days",
+  role: "--role",
+  api: "--api",
+  baseUrl: "--base-url",
+  apiKey: "API key",
+  username: "Username",
+  password: "Password",
+  name: "Name",
+  paused: "State",
+  storageState: "The file",
+  targetDomains: "--domains",
+  credentialId: "--credential",
+  description: "--description",
+}
 
 export function createCliApp(ctx: Ctx) {
   const app = new Hono()
@@ -84,7 +99,14 @@ export function createCliApp(ctx: Ctx) {
       refreshStorageState(ctx, user, rest.credentialId, { targetDomains: rest.targetDomains, storageState })
       return c.json({ id: rest.credentialId })
     }
-    const input = createCredentialBody.parse({ ...rest, storageState, scope: `user:${user.id}`, kind: "storage_state", confidentiality: "PRIVATE", acl: [{ kind: "user", id: user.id }] })
+    const input = createCredentialBody.parse({
+      ...rest,
+      storageState,
+      scope: `user:${user.id}`,
+      kind: "storage_state",
+      confidentiality: "PRIVATE",
+      acl: [{ kind: "user", id: user.id }],
+    })
     return c.json({ id: createCredential(ctx, user, input) })
   })
   app.post("/web/status", (c) => {

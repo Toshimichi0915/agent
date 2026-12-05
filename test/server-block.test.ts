@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync } from "node:fs"
 import { expect, test } from "vitest"
+
 import { recordUsage } from "../src/daemon/core/usage.ts"
 import type { Snapshot } from "../src/shared/model.ts"
 import { client } from "./client.ts"

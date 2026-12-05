@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { addApproval, addSession, world } from "./helpers.ts"
 
 test("only one approval can be pending per session", () => {
@@ -31,5 +32,9 @@ test("names, scopes and budgets are constrained", () => {
   expect(() => cred("global", "bad name")).toThrow(/CHECK/)
   expect(() => cred("global", "")).toThrow(/CHECK/)
   expect(() => ctx.db.run("UPDATE workspaces SET daily_usd = max_daily_usd + 1 WHERE id = ?", teamWs)).toThrow(/CHECK/)
-  expect(() => ctx.db.run("INSERT INTO notification_channels (id, owner_kind, owner_id, kind, config_encrypted, events) VALUES ('c', 'user', 'u', 'webhook', x'00', '[]')")).toThrow(/CHECK/)
+  expect(() =>
+    ctx.db.run(
+      "INSERT INTO notification_channels (id, owner_kind, owner_id, kind, config_encrypted, events) VALUES ('c', 'user', 'u', 'webhook', x'00', '[]')",
+    ),
+  ).toThrow(/CHECK/)
 })

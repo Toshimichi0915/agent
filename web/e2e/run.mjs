@@ -34,11 +34,17 @@ const runOne = (f) =>
   })
 
 const queue = [...files]
-const failed = (await Promise.all(Array.from({ length: jobs }, async () => {
-  const mine = []
-  while (queue.length) mine.push(await runOne(queue.shift()))
-  return mine
-}))).flat().filter(Boolean)
+const failed = (
+  await Promise.all(
+    Array.from({ length: jobs }, async () => {
+      const mine = []
+      while (queue.length) mine.push(await runOne(queue.shift()))
+      return mine
+    }),
+  )
+)
+  .flat()
+  .filter(Boolean)
 mkdirSync(`${dir}/../../.tmp`, { recursive: true })
 writeFileSync(timesFile, JSON.stringify(times, null, 2))
 const took = `${Math.round((performance.now() - started) / 1000)}s with ${jobs} at a time`

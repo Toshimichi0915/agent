@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { getWorkspace } from "../src/daemon/core/acl.ts"
 import type { FileListing } from "../src/shared/model.ts"
 import { client, status } from "./client.ts"

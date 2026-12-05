@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { setGroupMember } from "../src/daemon/core/groups.ts"
 import { createCredential, setResourceEnabled } from "../src/daemon/core/resources.ts"
 import type { Snapshot } from "../src/shared/model.ts"
@@ -13,7 +14,10 @@ test("a member who is not on a credential's access list does not read its values
     name: "db",
     description: "",
     confidentiality: "PRIVATE",
-    acl: [{ kind: "user", id: alice.id }, { kind: "user", id: bob.id }],
+    acl: [
+      { kind: "user", id: alice.id },
+      { kind: "user", id: bob.id },
+    ],
     targetDomains: [],
     env: [{ key: "PGHOST", value: "billing-db.internal.example", secret: false }],
   })

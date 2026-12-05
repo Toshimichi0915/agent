@@ -1,10 +1,11 @@
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test, vi } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { getWorkspace } from "../src/daemon/core/acl.ts"
 import { gitInspect } from "../src/daemon/core/inspect.ts"
-import { deleteWorkspace, createWorkspace } from "../src/daemon/core/workspaces.ts"
+import { createWorkspace, deleteWorkspace } from "../src/daemon/core/workspaces.ts"
 import { ApiError } from "../src/daemon/errors.ts"
 import type { Vm, VmSpec } from "../src/daemon/vm/vm.ts"
 import { client } from "./client.ts"

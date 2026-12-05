@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs"
 import { RRuleTemporal } from "rrule-temporal"
 import { Temporal } from "temporal-polyfill"
+
 import type { Mode, Schedule } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { scheduleAuthorized } from "../core/access.ts"
@@ -14,7 +15,15 @@ import { ApiError, invalid, notFound } from "../errors.ts"
 import { assertMountable, MAX_PLAN_BYTES } from "./mounts.ts"
 
 export type ScheduleSpec = { rrule: string; dtstart: string; tzid: string }
-export type ScheduleInput = ScheduleSpec & { name: string; prompt: string; mode: Mode; credentialIds: string[]; mcpServerIds: string[]; maxRuntimeMin: number; enabled: boolean }
+export type ScheduleInput = ScheduleSpec & {
+  name: string
+  prompt: string
+  mode: Mode
+  credentialIds: string[]
+  mcpServerIds: string[]
+  maxRuntimeMin: number
+  enabled: boolean
+}
 
 const LOOKAHEAD = 2000
 const WORK_BUDGET_MS = 100
@@ -36,11 +45,17 @@ class OutOfTime extends ApiError {
 
 function recurrence(spec: ScheduleSpec): RRuleTemporal {
   if (/FREQ=SECONDLY/i.test(spec.rrule)) throw invalid("Schedules can't repeat every second.")
-  if (/[\r\n:]/.test(spec.rrule)) throw invalid("Write the repeat rule as a single rule such as FREQ=DAILY;BYHOUR=9. The start time and time zone have their own fields.")
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(spec.dtstart)) throw invalid("Write the start as a local date and time, for example 2026-01-05T09:00:00, and put the time zone in its own field.")
+  if (/[\r\n:]/.test(spec.rrule))
+    throw invalid("Write the repeat rule as a single rule such as FREQ=DAILY;BYHOUR=9. The start time and time zone have their own fields.")
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(spec.dtstart))
+    throw invalid("Write the start as a local date and time, for example 2026-01-05T09:00:00, and put the time zone in its own field.")
   let rule: RRuleTemporal
   try {
-    rule = new RRuleTemporal({ rruleString: spec.rrule, dtstart: Temporal.PlainDateTime.from(spec.dtstart).toZonedDateTime(spec.tzid), maxCandidateEvaluations: MAX_CANDIDATES })
+    rule = new RRuleTemporal({
+      rruleString: spec.rrule,
+      dtstart: Temporal.PlainDateTime.from(spec.dtstart).toZonedDateTime(spec.tzid),
+      maxCandidateEvaluations: MAX_CANDIDATES,
+    })
   } catch (error) {
     throw invalid(`That repeat rule, start time or time zone can't be used: ${error instanceof Error ? error.message : String(error)}`)
   }
@@ -61,7 +76,7 @@ export function firingsAfter(spec: ScheduleSpec, after: Date, count: number): Da
         return more()
       })
     } else {
-      for (let cursor = after; more(); ) {
+      for (let cursor = after; more();) {
         const next = rule.next(cursor)
         if (!next || next.epochMilliseconds > LAST_RUN_MS) break
         cursor = new Date(next.epochMilliseconds)
@@ -69,7 +84,9 @@ export function firingsAfter(spec: ScheduleSpec, after: Date, count: number): Da
       }
     }
   } catch (error) {
-    throw invalid(/Maximum (iterations|candidate evaluations)/.test(String(error)) ? TOO_SLOW : "That repeat rule never matches a date. Check its days and months.")
+    throw invalid(
+      /Maximum (iterations|candidate evaluations)/.test(String(error)) ? TOO_SLOW : "That repeat rule never matches a date. Check its days and months.",
+    )
   }
   if (!firings.length && cpuMs() >= deadline) throw new OutOfTime()
   return firings
@@ -164,11 +181,15 @@ export function deleteSchedule(ctx: Ctx, actor: UserRow, workspaceId: string, id
     const { row } = managed(ctx, actor, workspaceId, id)
     const active = row.active_session_id ? getSession(ctx, row.active_session_id) : undefined
     if (active && !isTerminal(active.status)) {
-      if (!abortActive) throw new ApiError(409, "schedule_running", "A run of this schedule is in progress. Deleting the schedule will abort it.", { sessionId: active.id })
+      if (!abortActive)
+        throw new ApiError(409, "schedule_running", "A run of this schedule is in progress. Deleting the schedule will abort it.", { sessionId: active.id })
       abortSession(ctx, active.id, "schedule_deleted")
     }
     ctx.db.run("DELETE FROM schedules WHERE id = ?", id)
-    const changes = ctx.db.all<{ id: string }>("SELECT id FROM approvals WHERE kind = 'schedule_register' AND status = 'pending' AND payload ->> '$.schedule.scheduleId' = ?", id)
+    const changes = ctx.db.all<{ id: string }>(
+      "SELECT id FROM approvals WHERE kind = 'schedule_register' AND status = 'pending' AND payload ->> '$.schedule.scheduleId' = ?",
+      id,
+    )
     for (const approval of changes) voidApproval(ctx, approval.id, "schedule_deleted")
     revalidate(ctx)
   })
@@ -189,7 +210,8 @@ function skipReason(ctx: Ctx, row: ScheduleRow, w: WorkspaceRow | undefined): st
   const minimum = ctx.config.limits.min_schedule_interval_min
   if (sinceRunBefore(row) < minimum * 60_000) return `the repeat rule puts it less than ${minimum} minutes after the run before it`
   const active = row.active_session_id ? getSession(ctx, row.active_session_id) : undefined
-  if (active && !isTerminal(active.status)) return active.status === "awaiting_approval" ? "the previous run is waiting for a decision" : "the previous run is still going"
+  if (active && !isTerminal(active.status))
+    return active.status === "awaiting_approval" ? "the previous run is waiting for a decision" : "the previous run is still going"
   if (w.config_invalid) return "the workspace needs attention from an admin"
   if (!scheduleAuthorized(ctx, w)) return "the workspace has no active admin"
   try {
@@ -211,7 +233,13 @@ function fire(ctx: Ctx, id: string, now: Date): void {
       ;[next] = firingsAfter(row, now, 1)
     } catch (error) {
       if (!(error instanceof ApiError)) throw error
-      if (error instanceof OutOfTime) return void ctx.db.run("UPDATE schedules SET last_skip_at = ?, last_skip_reason = ? WHERE id = ?", now.toISOString(), "its next run time could not be worked out in time; it will be tried again shortly", id)
+      if (error instanceof OutOfTime)
+        return void ctx.db.run(
+          "UPDATE schedules SET last_skip_at = ?, last_skip_reason = ? WHERE id = ?",
+          now.toISOString(),
+          "its next run time could not be worked out in time; it will be tried again shortly",
+          id,
+        )
       broken = true
     }
     ctx.db.run("UPDATE schedules SET next_fire_at = coalesce(?, next_fire_at), enabled = ? WHERE id = ?", next?.toISOString() ?? null, next ? 1 : 0, id)
@@ -246,7 +274,10 @@ function fire(ctx: Ctx, id: string, now: Date): void {
 
 export function tickSchedules(ctx: Ctx, now = new Date()): void {
   if (existsSync(ctx.paths.paused)) return
-  for (const { id } of ctx.db.all<{ id: string }>("SELECT id FROM schedules WHERE enabled = 1 AND next_fire_at <= ? ORDER BY next_fire_at", now.toISOString())) {
+  for (const { id } of ctx.db.all<{ id: string }>(
+    "SELECT id FROM schedules WHERE enabled = 1 AND next_fire_at <= ? ORDER BY next_fire_at",
+    now.toISOString(),
+  )) {
     try {
       fire(ctx, id, now)
     } catch (error) {

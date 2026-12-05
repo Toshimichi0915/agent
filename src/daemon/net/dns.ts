@@ -1,7 +1,8 @@
-import { ApiError } from "../errors.ts"
-import dnsPacket, { type Answer, type Packet } from "dns-packet"
 import { createSocket } from "node:dgram"
 import { connect } from "node:net"
+import dnsPacket, { type Answer, type Packet } from "dns-packet"
+
+import { ApiError } from "../errors.ts"
 import { canonical, inBlockedDomain, permits, zoneFor, type Policy } from "./firewall.ts"
 
 export type DnsServer = { ip: string; port: number }
@@ -50,7 +51,14 @@ export const networkTransport: DnsTransport = (server, query, tcp) =>
   })
 
 function reply(query: Packet, rcode: number): Buffer {
-  return dnsPacket.encode({ type: "response", id: query.id, flags: (query.flags ?? 0) & dnsPacket.RECURSION_DESIRED, questions: query.questions, answers: [], ...{ rcode } } as Packet)
+  return dnsPacket.encode({
+    type: "response",
+    id: query.id,
+    flags: (query.flags ?? 0) & dnsPacket.RECURSION_DESIRED,
+    questions: query.questions,
+    answers: [],
+    ...{ rcode },
+  } as Packet)
 }
 
 function withRcode(buffer: Buffer, rcode: number): Buffer {
@@ -62,7 +70,13 @@ function addressOf(record: Answer): string | null {
   return record.type === "A" || record.type === "AAAA" ? record.data : null
 }
 
-export async function dnsExchange(policy: Policy, query: Buffer, tcp = false, transport: DnsTransport = networkTransport, stripped: string[] = []): Promise<Buffer | null> {
+export async function dnsExchange(
+  policy: Policy,
+  query: Buffer,
+  tcp = false,
+  transport: DnsTransport = networkTransport,
+  stripped: string[] = [],
+): Promise<Buffer | null> {
   let request: Packet
   try {
     request = dnsPacket.decode(query)
@@ -118,17 +132,30 @@ export async function guestDnsExchange(policy: Policy, query: Buffer, tcp: boole
   return answer && answer.length > MAX_TCP_MESSAGE ? withRcode(reply(request, 0), SERVFAIL) : answer
 }
 
-export async function resolveHost(policy: Policy, hostname: string, transport: DnsTransport = networkTransport): Promise<{ ips: string[]; stripped: string[] }> {
+export async function resolveHost(
+  policy: Policy,
+  hostname: string,
+  transport: DnsTransport = networkTransport,
+): Promise<{ ips: string[]; stripped: string[] }> {
   const literal = canonical(hostname.replace(/^\[|\]$/g, ""))
   const stripped: string[] = []
   if (literal) return { ips: [literal.toString()], stripped }
   const lookup = async (type: "A" | "AAAA", tcp: boolean): Promise<string[]> => {
-    const query = dnsPacket.encode({ type: "query", id: Math.floor(Math.random() * 65536), flags: dnsPacket.RECURSION_DESIRED, questions: [{ type, name: hostname }] })
+    const query = dnsPacket.encode({
+      type: "query",
+      id: Math.floor(Math.random() * 65536),
+      flags: dnsPacket.RECURSION_DESIRED,
+      questions: [{ type, name: hostname }],
+    })
     const raw = await dnsExchange(policy, query, tcp, transport, stripped)
     if (!raw) return []
     const response = dnsPacket.decode(raw)
     if ((response as { rcode?: string }).rcode === "SERVFAIL") {
-      throw new ApiError(502, "dns_failed", `${hostname} could not be looked up: the DNS servers did not give an answer. A System Admin can check the DNS settings.`)
+      throw new ApiError(
+        502,
+        "dns_failed",
+        `${hostname} could not be looked up: the DNS servers did not give an answer. A System Admin can check the DNS settings.`,
+      )
     }
     if ((response as { flag_tc?: boolean }).flag_tc && !tcp) return lookup(type, true)
     return (response.answers ?? []).flatMap((record) => addressOf(record) ?? [])

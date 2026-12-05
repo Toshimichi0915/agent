@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 function overloadedModel() {
   const server = createServer(async (req, res) => {

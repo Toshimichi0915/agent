@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { createDof } from "../src/daemon/core/dofs.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
 import { discordSnowflake, syncDof } from "../src/daemon/core/sync.ts"
@@ -9,7 +10,13 @@ test("a channel the bot can't read does not throw away the progress made on the 
   const w = world()
   const { ctx } = w
   const ids = Array.from({ length: 3 }, (_, i) => discordSnowflake(Date.now() - 60_000 + i * 1000))
-  const message = (id: string) => ({ id, content: `message ${id}`, timestamp: new Date().toISOString(), author: { id: "9", username: "mika" }, attachments: [] })
+  const message = (id: string) => ({
+    id,
+    content: `message ${id}`,
+    timestamp: new Date().toISOString(),
+    author: { id: "9", username: "mika" },
+    attachments: [],
+  })
   const platform = await fakePlatform(ctx, {
     "GET /channels/111/messages": (request: PlatformRequest) => ids.filter((id) => BigInt(id) > BigInt(request.query.after!)).map(message),
     "GET /channels/222/messages": () => reply(403, { message: "Missing Access" }),

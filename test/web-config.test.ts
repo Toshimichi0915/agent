@@ -1,5 +1,6 @@
 import dnsPacket from "dns-packet"
 import { expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import { egressFor } from "../src/daemon/core/egress.ts"
 import { updateWorkspace } from "../src/daemon/core/workspaces.ts"
@@ -14,7 +15,9 @@ test("web.base_domain must be a domain name that does not contain the Console's 
   expect(() => configSchema.parse({ web: { base_domain: "10.0.0.1" } })).toThrow()
   expect(() => configSchema.parse({ web: { base_domain: "[::1]" } })).toThrow()
   expect(() => configSchema.parse({ web: { base_domain: "-bad.example" } })).toThrow()
-  expect(() => configSchema.parse({ console: { base_url: "https://hortus.apps.example.net" }, web: { base_domain: "apps.example.net" } })).toThrow("sibling domain")
+  expect(() => configSchema.parse({ console: { base_url: "https://hortus.apps.example.net" }, web: { base_domain: "apps.example.net" } })).toThrow(
+    "sibling domain",
+  )
   expect(configSchema.parse({}).web.base_domain).toBeNull()
 })
 
@@ -34,7 +37,8 @@ test("hosts are matched case-insensitively, with the default port ignored", () =
 test("return_to only ever leads back into the same app", () => {
   const origin = "https://demo.apps.test"
   expect(validReturnTo("/a/b?next=https://evil.example", origin)).toBe("/a/b?next=https://evil.example")
-  for (const bad of ["//evil.example", "/\\evil.example", "https://evil.example", "a", "/x\ty", "/x\u007f", `/${"a".repeat(2048)}`, null]) expect(validReturnTo(bad, origin)).toBe("/")
+  for (const bad of ["//evil.example", "/\\evil.example", "https://evil.example", "a", "/x\ty", "/x\u007f", `/${"a".repeat(2048)}`, null])
+    expect(validReturnTo(bad, origin)).toBe("/")
 })
 
 test("sandboxes can't look up names under the web app domain", async () => {
@@ -45,7 +49,12 @@ test("sandboxes can't look up names under the web app domain", async () => {
   const asked: string[] = []
   const transport = async (_server: unknown, raw: Buffer) => {
     asked.push(dnsPacket.decode(raw).questions![0]!.name)
-    return dnsPacket.encode({ type: "response", id: 9, questions: dnsPacket.decode(raw).questions, answers: [{ type: "A", name: "x", data: "93.184.216.34", ttl: 60 }] })
+    return dnsPacket.encode({
+      type: "response",
+      id: 9,
+      questions: dnsPacket.decode(raw).questions,
+      answers: [{ type: "A", name: "x", data: "93.184.216.34", ttl: 60 }],
+    })
   }
   expect(dnsPacket.decode((await dnsExchange(policy, query("demo.APPS.test"), false, transport))!)).toMatchObject({ rcode: "NXDOMAIN" })
   expect(dnsPacket.decode((await dnsExchange(policy, query("apps.test"), false, transport))!)).toMatchObject({ rcode: "NXDOMAIN" })

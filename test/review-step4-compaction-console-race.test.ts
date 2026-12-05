@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import type { LlmReply } from "../src/daemon/llm/index.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
 import { envCredential } from "./helpers.ts"
@@ -33,7 +34,9 @@ test("a Compact context that finishes after a Console Rollback + Enter Execution
 
 test("a Compact context that finishes after a Console Add credential does not hide the credential notice from the model", async () => {
   const summary = held()
-  const w = engineWorld([say("done"), () => summary.reply, say("ok")], { bash: () => ({ exitCode: 0, signal: null, timedOut: false, output: "", omittedBytes: 0 }) })
+  const w = engineWorld([say("done"), () => summary.reply, say("ok")], {
+    bash: () => ({ exitCode: 0, signal: null, timedOut: false, output: "", omittedBytes: 0 }),
+  })
   const credential = envCredential(w.ctx, w.alice, `group:${w.team}`, "deploy")
   w.enable("credential", credential)
   const id = await w.start({ text: "work", entryMode: "direct_execution" })

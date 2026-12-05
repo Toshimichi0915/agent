@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("secret-reveal-shifts", async (t) => {
   const A = await t.page()
@@ -16,5 +16,8 @@ await run("secret-reveal-shifts", async (t) => {
   assert(before === "password", "precondition: GH_TOKEN hidden")
   await d.getByRole("button", { name: "Remove PUBLIC_HINT" }).click()
   const after = await d.getByLabel("Value for GH_TOKEN").getAttribute("type")
-  assert(after === "password", `after removing the first row (whose value the user had revealed), the GH_TOKEN secret is now shown in clear text (input type=${after}): KeyValueEditor rows use key={index}, so SecretInput's "show" state moves to the next row`)
+  assert(
+    after === "password",
+    `after removing the first row (whose value the user had revealed), the GH_TOKEN secret is now shown in clear text (input type=${after}): KeyValueEditor rows use key={index}, so SecretInput's "show" state moves to the next row`,
+  )
 })

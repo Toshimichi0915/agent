@@ -1,13 +1,28 @@
+import { cn } from "cn"
+import {
+  ChevronRightIcon,
+  DownloadIcon,
+  FileIcon,
+  FileTextIcon,
+  FolderGit2Icon,
+  FolderIcon,
+  GitBranchIcon,
+  GitCompareIcon,
+  HardDriveIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+  UploadIcon,
+} from "lucide-react"
 import * as React from "react"
 import { Link, useNavigate, useParams, useSearchParams } from "react-router"
-import { ChevronRightIcon, DownloadIcon, FileIcon, FileTextIcon, FolderGit2Icon, FolderIcon, GitBranchIcon, GitCompareIcon, HardDriveIcon, RefreshCwIcon, Trash2Icon, UploadIcon } from "lucide-react"
+
+import { TopBar } from "@/components/layout/app-shell"
+import { Callout, CopyButton, EmptyState, IconBtn, PageHeader, PiBadge, Pill, RowMenu, toastResult, type Tone } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { TopBar } from "@/components/layout/app-shell"
-import { Callout, CopyButton, EmptyState, IconBtn, PageHeader, PiBadge, Pill, RowMenu, toastResult, type Tone } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import { useRemote } from "@/hooks/use-remote"
 import { clearCache, deletePath, deleteUpload, uploadFile } from "@/lib/actions"
@@ -18,7 +33,6 @@ import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { DiskUsage, FileEntry, FileListing, GitResult, Upload, Workspace } from "@/lib/types"
 import { WorkspaceUnavailable } from "@/pages/workspace"
-import { cn } from "cn"
 
 type Opened = { kind: "dir"; listing: FileListing } | { kind: "text"; text: string } | { kind: "image" | "binary" | "large" }
 
@@ -104,7 +118,16 @@ function DiskMeter({ workspace: w }: { workspace: Workspace }) {
             Disk usage
           </h2>
           {usage && (
-            <span className={cn("tabular-nums", level === "over" ? "font-medium text-rose-700 dark:text-rose-400" : level === "warn" ? "font-medium text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
+            <span
+              className={cn(
+                "tabular-nums",
+                level === "over"
+                  ? "font-medium text-rose-700 dark:text-rose-400"
+                  : level === "warn"
+                    ? "font-medium text-amber-700 dark:text-amber-400"
+                    : "text-muted-foreground",
+              )}
+            >
               {bytes(used)} of {bytes(usage.quotaBytes)} ({percent}%)
             </span>
           )}
@@ -127,7 +150,11 @@ function DiskMeter({ workspace: w }: { workspace: Workspace }) {
             aria-label={`Disk usage ${percent}% of quota: ${BUCKETS.map((b) => `${b.label} ${bytes(usage[b.key])}`).join(", ")}`}
           >
             {BUCKETS.map((b) => (
-              <span key={b.key} className={cn("h-full border-r border-background last:border-r-0", b.color)} style={{ width: `${Math.min(100, (usage[b.key] / usage.quotaBytes) * 100)}%` }} />
+              <span
+                key={b.key}
+                className={cn("h-full border-r border-background last:border-r-0", b.color)}
+                style={{ width: `${Math.min(100, (usage[b.key] / usage.quotaBytes) * 100)}%` }}
+              />
             ))}
           </div>
           <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-[0.8125rem] sm:grid-cols-2">
@@ -151,7 +178,10 @@ function DiskMeter({ workspace: w }: { workspace: Workspace }) {
       <div role="status">
         {level !== "ok" && (
           <p className="mt-3 text-[0.8125rem] text-amber-800 dark:text-amber-300">
-            {level === "over" ? "This workspace is over its quota. New turns and SSH connections are refused until you free up space." : "This workspace is at 85% or more of its quota. Sessions fail when it fills up."} Delete files or uploads, clear caches, or reset{" "}
+            {level === "over"
+              ? "This workspace is over its quota. New turns and SSH connections are refused until you free up space."
+              : "This workspace is at 85% or more of its quota. Sessions fail when it fills up."}{" "}
+            Delete files or uploads, clear caches, or reset{" "}
             <Link to={`/settings/workspace/${w.id}/ssh`} className="underline underline-offset-2">
               SSH home folders
             </Link>
@@ -176,7 +206,10 @@ function Crumbs({ w, path }: { w: Workspace; path: string }) {
               {c.label}
             </span>
           ) : (
-            <Link to={pageUrl(w, c.path)} className="rounded px-1 py-0.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            <Link
+              to={pageUrl(w, c.path)}
+              className="rounded px-1 py-0.5 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
               {c.label}
             </Link>
           )}
@@ -231,7 +264,8 @@ function Browse({ w, path }: { w: Workspace; path: string }) {
       description: (
         <>
           <p>
-            <span className="font-mono wrap-anywhere text-foreground">{target}</span> {type === "dir" && "and everything in it "}will be permanently deleted from the workspace. This cannot be undone.
+            <span className="font-mono wrap-anywhere text-foreground">{target}</span> {type === "dir" && "and everything in it "}will be permanently deleted
+            from the workspace. This cannot be undone.
           </p>
           {git && (
             <p className="rounded-lg border border-rose-600/30 bg-rose-500/10 px-3 py-2 text-rose-900 dark:text-rose-200">
@@ -272,7 +306,13 @@ function Browse({ w, path }: { w: Workspace; path: string }) {
                 <DownloadIcon /> Download
               </a>
             </Button>
-            <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" disabled={deleting.includes(path)} onClick={() => void remove(path, "file")}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-destructive hover:text-destructive"
+              disabled={deleting.includes(path)}
+              onClick={() => void remove(path, "file")}
+            >
               {deleting.includes(path) ? (
                 <Busy className="text-inherit">Deleting…</Busy>
               ) : (
@@ -284,14 +324,22 @@ function Browse({ w, path }: { w: Workspace; path: string }) {
           </div>
         </div>
         {opened.kind === "text" && opened.text ? (
-          <pre tabIndex={0} aria-label={`Contents of ${name}`} className="max-h-[65svh] overflow-auto p-3 font-mono text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+          <pre
+            tabIndex={0}
+            aria-label={`Contents of ${name}`}
+            className="max-h-[65svh] overflow-auto p-3 font-mono text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
             {opened.text}
           </pre>
         ) : opened.kind === "image" ? (
           <img src={apiUrl(w, "files", path)} alt={name} className="mx-auto max-h-[65svh] max-w-full p-3" />
         ) : (
           <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-            {opened.kind === "text" ? "This file is empty." : opened.kind === "large" ? "This file is too large to show here. Download it to view." : "This file isn't text, so it can't be shown here. Download it to view."}
+            {opened.kind === "text"
+              ? "This file is empty."
+              : opened.kind === "large"
+                ? "This file is too large to show here. Download it to view."
+                : "This file isn't text, so it can't be shown here. Download it to view."}
           </p>
         )}
       </div>
@@ -310,7 +358,11 @@ function Browse({ w, path }: { w: Workspace; path: string }) {
         </div>
       )}
       {listing.entries.length === 0 ? (
-        <EmptyState icon={<FolderIcon />} title="This folder is empty" description={path ? undefined : "Files the agent creates in this workspace will appear here."} />
+        <EmptyState
+          icon={<FolderIcon />}
+          title="This folder is empty"
+          description={path ? undefined : "Files the agent creates in this workspace will appear here."}
+        />
       ) : (
         <div className="overflow-hidden rounded-xl border bg-card">
           <Table aria-label={`Contents of ${name || "the workspace"}`}>
@@ -342,7 +394,10 @@ function Browse({ w, path }: { w: Workspace; path: string }) {
                         {blocked ? (
                           <span className="flex min-w-0 items-center gap-2">{label}</span>
                         ) : (
-                          <Link to={pageUrl(w, entryPath)} className="flex min-w-0 items-center gap-2 rounded outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+                          <Link
+                            to={pageUrl(w, entryPath)}
+                            className="flex min-w-0 items-center gap-2 rounded outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                          >
                             {label}
                           </Link>
                         )}
@@ -359,7 +414,9 @@ function Browse({ w, path }: { w: Workspace; path: string }) {
                         {relTime(e.modified)}
                       </p>
                     </TableCell>
-                    <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">{e.type === "file" ? bytes(e.size) : "—"}</TableCell>
+                    <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">
+                      {e.type === "file" ? bytes(e.size) : "—"}
+                    </TableCell>
                     <TableCell className="hidden text-muted-foreground sm:table-cell" title={fullTime(e.modified)}>
                       {relTime(e.modified)}
                     </TableCell>
@@ -394,8 +451,14 @@ function Browse({ w, path }: { w: Workspace; path: string }) {
           </Table>
         </div>
       )}
-      {listing.truncated && <p className="mt-2 text-[0.8125rem] font-medium text-amber-800 dark:text-amber-300">Showing the first {listing.entries.length.toLocaleString()} entries. This folder has more than can be listed here.</p>}
-      <p className="mt-2 text-xs text-muted-foreground">Git's own folder (.git) is hidden and can't be opened or deleted here. Files are downloaded one at a time.</p>
+      {listing.truncated && (
+        <p className="mt-2 text-[0.8125rem] font-medium text-amber-800 dark:text-amber-300">
+          Showing the first {listing.entries.length.toLocaleString()} entries. This folder has more than can be listed here.
+        </p>
+      )}
+      <p className="mt-2 text-xs text-muted-foreground">
+        Git's own folder (.git) is hidden and can't be opened or deleted here. Files are downloaded one at a time.
+      </p>
     </>
   )
 }
@@ -447,7 +510,11 @@ function diffLines(text: string): { line: string; className: string }[] {
 
 function Diff({ text }: { text: string }) {
   return (
-    <pre tabIndex={0} aria-label="Diff" className="max-h-[55svh] overflow-auto py-2 font-mono text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+    <pre
+      tabIndex={0}
+      aria-label="Diff"
+      className="max-h-[55svh] overflow-auto py-2 font-mono text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+    >
       {diffLines(text).map(({ line, className }, i) => (
         <div key={i} className={cn("px-3 whitespace-pre", className)}>
           {line || " "}
@@ -494,7 +561,14 @@ function Changes({ w, path }: { w: Workspace; path: string }) {
       <div className="mb-3 flex min-h-7 flex-wrap items-center gap-2">
         {parsed?.branch && <Pill icon={<GitBranchIcon />}>{parsed.branch}</Pill>}
         {parsed && (parsed.ahead > 0 || parsed.behind > 0) && (
-          <span className="text-xs text-muted-foreground">{[parsed.ahead > 0 && `${plural(parsed.ahead, "commit")} not pushed yet`, parsed.behind > 0 && `${plural(parsed.behind, "commit")} behind the remote`].filter(Boolean).join(" · ")}</span>
+          <span className="text-xs text-muted-foreground">
+            {[
+              parsed.ahead > 0 && `${plural(parsed.ahead, "commit")} not pushed yet`,
+              parsed.behind > 0 && `${plural(parsed.behind, "commit")} behind the remote`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
         )}
         <Button
           variant="ghost"
@@ -520,7 +594,11 @@ function Changes({ w, path }: { w: Workspace; path: string }) {
           <Busy>Checking for changes…</Busy>
         </Panel>
       ) : parsed.changes.length === 0 ? (
-        <EmptyState icon={<GitCompareIcon />} title="No uncommitted changes" description={parsed.branch ? `Everything on ${parsed.branch} has been committed.` : undefined} />
+        <EmptyState
+          icon={<GitCompareIcon />}
+          title="No uncommitted changes"
+          description={parsed.branch ? `Everything on ${parsed.branch} has been committed.` : undefined}
+        />
       ) : (
         <div className="grid gap-3 lg:grid-cols-[17rem_minmax(0,1fr)]">
           <ul className="h-fit divide-y overflow-hidden rounded-xl border bg-card" aria-label="Changed files">
@@ -537,12 +615,20 @@ function Changes({ w, path }: { w: Workspace; path: string }) {
               <h2 className="min-w-0 flex-1 text-[0.8125rem] font-medium">Diff</h2>
               <CopyButton text={diff.data!.output} label="Copy diff" />
             </div>
-            {diff.data!.output.trim() ? <Diff text={diff.data!.output} /> : <p className="px-4 py-10 text-center text-sm text-muted-foreground">No diff to show.</p>}
+            {diff.data!.output.trim() ? (
+              <Diff text={diff.data!.output} />
+            ) : (
+              <p className="px-4 py-10 text-center text-sm text-muted-foreground">No diff to show.</p>
+            )}
           </div>
         </div>
       )}
-      {(status.data?.truncated || diff.data?.truncated) && <p className="mt-2 text-[0.8125rem] font-medium text-amber-800 dark:text-amber-300">The output was too long, so part of it was left out.</p>}
-      <p className="mt-2 text-xs text-muted-foreground">Read-only view of uncommitted changes in this repository. New files that Git isn't tracking yet are listed without a diff.</p>
+      {(status.data?.truncated || diff.data?.truncated) && (
+        <p className="mt-2 text-[0.8125rem] font-medium text-amber-800 dark:text-amber-300">The output was too long, so part of it was left out.</p>
+      )}
+      <p className="mt-2 text-xs text-muted-foreground">
+        Read-only view of uncommitted changes in this repository. New files that Git isn't tracking yet are listed without a diff.
+      </p>
     </>
   )
 }
@@ -580,7 +666,10 @@ function Uploads({ w, uploads }: { w: Workspace; uploads: Upload[] }) {
   return (
     <>
       <div
-        className={cn("mb-4 flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-7 text-center transition-colors", dragging && "border-brand bg-brand/5")}
+        className={cn(
+          "mb-4 flex flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-7 text-center transition-colors",
+          dragging && "border-brand bg-brand/5",
+        )}
         aria-busy={busy}
         onDragOver={(e) => {
           e.preventDefault()
@@ -607,7 +696,9 @@ function Uploads({ w, uploads }: { w: Workspace; uploads: Upload[] }) {
             choose files
           </button>
         </p>
-        <p className="text-xs text-muted-foreground">Up to {db.limits.maxUploadMb} MB each. The agent can read uploads but not change them. Every upload is checked for suspicious instructions.</p>
+        <p className="text-xs text-muted-foreground">
+          Up to {db.limits.maxUploadMb} MB each. The agent can read uploads but not change them. Every upload is checked for suspicious instructions.
+        </p>
         {progress && <Busy className="text-sm text-foreground">{progress}</Busy>}
         {errors.length > 0 && (
           <ul role="alert" className="space-y-1 text-sm text-destructive">
@@ -685,7 +776,10 @@ function Uploads({ w, uploads }: { w: Workspace; uploads: Upload[] }) {
         </div>
       )}
       {uploads.some((u) => u.piFlagged) && (
-        <p className="mt-2 text-xs text-muted-foreground">“Suspicious content” marks files that look like they may be trying to give the agent instructions. The agent is warned and treats them as information only.</p>
+        <p className="mt-2 text-xs text-muted-foreground">
+          “Suspicious content” marks files that look like they may be trying to give the agent instructions. The agent is warned and treats them as information
+          only.
+        </p>
       )}
     </>
   )
@@ -719,7 +813,8 @@ export function FilesPage() {
               <TabsTrigger value="files">Browse</TabsTrigger>
               <TabsTrigger value="changes">Changes</TabsTrigger>
               <TabsTrigger value="uploads">
-                Uploads{uploads.length > 0 && <span className="ml-1 rounded-full bg-muted-foreground/15 px-1.5 text-[0.6875rem] tabular-nums">{uploads.length}</span>}
+                Uploads
+                {uploads.length > 0 && <span className="ml-1 rounded-full bg-muted-foreground/15 px-1.5 text-[0.6875rem] tabular-nums">{uploads.length}</span>}
               </TabsTrigger>
             </TabsList>
             <TabsContent value="files">

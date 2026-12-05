@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { engineWorld, say, use } from "./engine-helpers.ts"
 import { envCredential } from "./helpers.ts"
 
@@ -6,7 +7,12 @@ const SECRET = "deploy-TOKEN-secret-value"
 
 test("a browser snapshot shortens labels and values only after secrets are redacted", async () => {
   const label = `${"x".repeat(70)} ${SECRET} and more`
-  const page = { title: "Settings", text: "Your token", omittedBytes: 0, elements: [{ selector: "#token", kind: "input:text", label, value: `${"y".repeat(70)}${SECRET}` }] }
+  const page = {
+    title: "Settings",
+    text: "Your token",
+    omittedBytes: 0,
+    elements: [{ selector: "#token", kind: "input:text", label, value: `${"y".repeat(70)}${SECRET}` }],
+  }
   const w = engineWorld([], { browser: async () => ({ text: "", url: "https://app.example/settings", page }) })
   const credential = envCredential(w.ctx, w.alice, `group:${w.team}`, "deploy")
   w.enable("credential", credential)

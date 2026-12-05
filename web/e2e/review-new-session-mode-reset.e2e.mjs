@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("u2-nsmode", async (t) => {
   const A = await t.page()
@@ -14,7 +14,9 @@ await run("u2-nsmode", async (t) => {
   await composer.fill("Bump the lodash version and open a PR.")
   await A.getByRole("link", { name: "Files" }).click()
   await A.waitForURL(/files/)
-  await A.getByRole("link", { name: /New session/ }).first().click()
+  await A.getByRole("link", { name: /New session/ })
+    .first()
+    .click()
   await A.getByRole("heading", { name: "What should hortus work on?" }).waitFor()
   const text = await composer.inputValue()
   const how = await A.getByRole("button", { name: /How to start/ }).getAttribute("aria-label")

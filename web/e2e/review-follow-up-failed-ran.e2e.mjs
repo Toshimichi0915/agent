@@ -1,5 +1,5 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { bash, say } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSchedule } from "./seed.mjs"
 
 await run(
@@ -10,7 +10,17 @@ await run(
     const me = (await t.api(A, "GET", "/api/snapshot")).body.me
     const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
     t.model.push(bash("echo 'deploy: permission denied' >&2; exit 3"), say("Finished the nightly deploy."))
-    t.db((db) => seedSchedule(db, { id: "sc_dep", workspaceId: wid, userId: me.id, name: "Nightly deploy", mode: "execution", prompt: "Deploy the site.", next_fire_at: new Date(Date.now() - 1000).toISOString() }))
+    t.db((db) =>
+      seedSchedule(db, {
+        id: "sc_dep",
+        workspaceId: wid,
+        userId: me.id,
+        name: "Nightly deploy",
+        mode: "execution",
+        prompt: "Deploy the site.",
+        next_fire_at: new Date(Date.now() - 1000).toISOString(),
+      }),
+    )
     await A.goto(`${t.BASE}/w/${wid}/schedules`)
     const runLink = A.getByRole("link", { name: /Open the run in progress|Last run/ }).first()
     await runLink.waitFor({ timeout: 90000 })

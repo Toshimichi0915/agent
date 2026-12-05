@@ -1,7 +1,8 @@
-import { run, assert, ADMIN_PW, USER_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run, USER_PW } from "./lib.mjs"
 import { seedBlob, seedNotification, seedSchedule, seedSession } from "./seed.mjs"
 
-const PLAN = "## Summary\nShip the fix.\n\n## Actions\n1. Edit `src/app.ts`.\n2. Run the tests.\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n"
+const PLAN =
+  "## Summary\nShip the fix.\n\n## Actions\n1. Edit `src/app.ts`.\n2. Run the tests.\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n"
 
 await run("ss-states", async (t) => {
   const A = await t.page()
@@ -27,7 +28,11 @@ await run("ss-states", async (t) => {
   }
   long.push(["plan", "context_compaction", { summary: "Earlier answers were summarized.", trigger: "auto" }])
   long.push(["plan", "tool_call", { callId: "shot", name: "browser_screenshot", args: {} }])
-  long.push(["plan", "tool_result", { callId: "shot", name: "browser_screenshot", output: "Screenshot taken.", isError: false, image: { blobId: "blob1", mimeType: "image/png" } }])
+  long.push([
+    "plan",
+    "tool_result",
+    { callId: "shot", name: "browser_screenshot", output: "Screenshot taken.", isError: false, image: { blobId: "blob1", mimeType: "image/png" } },
+  ])
   long.push(["plan", "tool_call", { callId: "gone", name: "Grep", args: { pattern: "TODO" } }])
   long.push(["plan", "tool_result", { callId: "gone", name: "Grep", output: "interrupted", isError: true, synthetic: true }])
   long.push(["plan", "tool_call", { callId: "bad", name: "web_fetch", args: { url: "https://example.com/missing" } }])
@@ -61,13 +66,54 @@ await run("ss-states", async (t) => {
         ["plan", "assistant_msg", { text: "" }],
         ["plan", "tool_call", { callId: "p1", name: "submit_plan", args: { markdown: PLAN, credentials: [], mcp_servers: [] } }],
       ],
-      approval: { kind: "plan_to_execution", payload: { callId: "p1", planMd: PLAN, credentialIds: [], mcpServerIds: [], review: { warnings: [{ issue: "The plan edits files the request did not mention.", quote: "Edit `src/app.ts`." }], taintedOrigin: false } } },
+      approval: {
+        kind: "plan_to_execution",
+        payload: {
+          callId: "p1",
+          planMd: PLAN,
+          credentialIds: [],
+          mcpServerIds: [],
+          review: { warnings: [{ issue: "The plan edits files the request did not mention.", quote: "Edit `src/app.ts`." }], taintedOrigin: false },
+        },
+      },
     })
-    seedSession(db, { id: "s_failed", workspaceId: wid, userId: bob, title: "Failed session", status: "failed", error: "vm_boot_failed", closed: new Date().toISOString(), events: [["plan", "user_msg", { text: "Hello", userId: bob, attachmentIds: [] }]] })
-    seedSession(db, { id: "s_aborted", workspaceId: wid, userId: bob, title: "Stopped session", status: "aborted", mode: "execution", error: "credential_revoked", closed: new Date().toISOString() })
-    seedSession(db, { id: "s_queued", workspaceId: wid, userId: bob, title: "Queued session", status: "queued", events: [["plan", "user_msg", { text: "Waiting to start", userId: bob, attachmentIds: [] }]] })
+    seedSession(db, {
+      id: "s_failed",
+      workspaceId: wid,
+      userId: bob,
+      title: "Failed session",
+      status: "failed",
+      error: "vm_boot_failed",
+      closed: new Date().toISOString(),
+      events: [["plan", "user_msg", { text: "Hello", userId: bob, attachmentIds: [] }]],
+    })
+    seedSession(db, {
+      id: "s_aborted",
+      workspaceId: wid,
+      userId: bob,
+      title: "Stopped session",
+      status: "aborted",
+      mode: "execution",
+      error: "credential_revoked",
+      closed: new Date().toISOString(),
+    })
+    seedSession(db, {
+      id: "s_queued",
+      workspaceId: wid,
+      userId: bob,
+      title: "Queued session",
+      status: "queued",
+      events: [["plan", "user_msg", { text: "Waiting to start", userId: bob, attachmentIds: [] }]],
+    })
     seedSchedule(db, { id: "sc_daily", workspaceId: wid, userId: admin.id, name: "Daily digest" })
-    seedNotification(db, { workspace_id: wid, user_id: bob, session_id: "s_plan", event_type: "plan_approval_needed", title: "A plan needs approval", console_url: `/w/${wid}/s/s_plan` })
+    seedNotification(db, {
+      workspace_id: wid,
+      user_id: bob,
+      session_id: "s_plan",
+      event_type: "plan_approval_needed",
+      title: "A plan needs approval",
+      console_url: `/w/${wid}/s/s_plan`,
+    })
   })
   seedBlob(t.HOME, "s_long", "blob1")
 
@@ -81,8 +127,14 @@ await run("ss-states", async (t) => {
   const shot = main.getByRole("img", { name: /Screenshot the agent took/ })
   await shot.waitFor()
   assert(await shot.evaluate((img) => img.complete && img.naturalWidth === 10), "the screenshot did not load")
-  await main.getByRole("button", { name: /Looked for files|Searched for TODO/ }).getByText("Stopped").waitFor()
-  await main.getByRole("button", { name: /Fetched https:\/\/example.com\/missing/ }).getByText("Failed").waitFor()
+  await main
+    .getByRole("button", { name: /Looked for files|Searched for TODO/ })
+    .getByText("Stopped")
+    .waitFor()
+  await main
+    .getByRole("button", { name: /Fetched https:\/\/example.com\/missing/ })
+    .getByText("Failed")
+    .waitFor()
   const rendered = () => main.locator(".md").count()
   const before = await rendered()
   assert(before < 320, `a long transcript should not render every entry at once (rendered ${before} replies)`)
@@ -106,9 +158,12 @@ await run("ss-states", async (t) => {
   await B.getByRole("link", { name: /A plan needs approval/ }).click()
   await B.waitForURL(/\/s\/s_plan$/)
   const card = B.locator("section", { has: B.getByRole("heading", { name: "Review plan" }) })
-  await card.getByText("You can view this request but not decide it. It is waiting for admin, who is driving this session, or a Workspace Admin (admin).").waitFor()
+  await card
+    .getByText("You can view this request but not decide it. It is waiting for admin, who is driving this session, or a Workspace Admin (admin).")
+    .waitFor()
   await card.getByText("The plan edits files the request did not mention.").waitFor()
-  for (const name of ["Approve and start", "Request changes"]) assert(await card.getByRole("button", { name }).isDisabled(), `${name} should be disabled for a viewer who may not decide`)
+  for (const name of ["Approve and start", "Request changes"])
+    assert(await card.getByRole("button", { name }).isDisabled(), `${name} should be disabled for a viewer who may not decide`)
   assert((await card.getByRole("tab", { name: "Edit" }).count()) === 0, "a viewer who may not approve should not get the plan editor")
   assert(await B.getByLabel("Message to hortus").isDisabled(), "the composer should be disabled while a request waits")
   const fits = () => B.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
@@ -130,7 +185,10 @@ await run("ss-states", async (t) => {
   await digest.getByText(/Every day at 9 AM/).waitFor()
   await B.getByText("Only a Workspace Admin (admin) can create or change schedules.").waitFor()
   assert(await digest.getByRole("switch").isDisabled(), "a member should not be able to toggle a schedule")
-  assert((await B.getByRole("button", { name: "New schedule" }).count()) === 0 && (await B.getByRole("button", { name: /Actions for/ }).count()) === 0, "a member should not get schedule actions")
+  assert(
+    (await B.getByRole("button", { name: "New schedule" }).count()) === 0 && (await B.getByRole("button", { name: /Actions for/ }).count()) === 0,
+    "a member should not get schedule actions",
+  )
   assert(await fits(), "the schedules page overflows at 380px")
   await B.goto(`${t.BASE}/w/${wid}/s/s_nope`)
   await B.getByText("Session not found").waitFor()
@@ -139,6 +197,9 @@ await run("ss-states", async (t) => {
   assert(await fits(), "the new session page overflows at 380px")
   await B.goto(`${t.BASE}/w/${wid}`)
   const recent = B.locator("section", { hasText: "Recent sessions" })
-  await recent.getByRole("link", { name: /Failed session/ }).getByText("Failed", { exact: true }).waitFor()
+  await recent
+    .getByRole("link", { name: /Failed session/ })
+    .getByText("Failed", { exact: true })
+    .waitFor()
   assert(await fits(), "the overview overflows at 380px")
 })

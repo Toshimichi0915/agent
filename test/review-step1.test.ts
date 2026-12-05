@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { claimHome } from "../src/daemon/cli-server.ts"
 import { createContext } from "../src/daemon/context.ts"
 import { aclPrincipals } from "../src/daemon/core/acl.ts"
@@ -42,7 +43,9 @@ test("a System Admin disabled while their reset-password request is in flight ca
 test("Confirm Save with an access list naming a group that no longer exists is a 403 and tears the browser down", () => {
   const { ctx, alice, team } = world()
   let destroyed = false
-  const vm = startLoginVm(ctx, alice, { targetScope: `group:${team}`, targetCredentialId: null, workspaceId: null }, () => ({ destroy: () => (destroyed = true) }))
+  const vm = startLoginVm(ctx, alice, { targetScope: `group:${team}`, targetCredentialId: null, workspaceId: null }, () => ({
+    destroy: () => (destroyed = true),
+  }))
   expect(() => confirmLoginVmSave(ctx, alice, vm.id, { ...SAVE, acl: [{ kind: "group", id: "g_deleted" }] }, EMPTY_STATE)).toThrow(
     expect.objectContaining({ status: 403 }),
   )
@@ -52,7 +55,13 @@ test("Confirm Save with an access list naming a group that no longer exists is a
 test("an in-place Login VM refresh preserves the credential's access list", () => {
   const { ctx, root, team } = world()
   const reviewers = createGroup(ctx, root, "reviewers")
-  const cred = createCredential(ctx, root, { ...SAVE, scope: `group:${team}`, kind: "storage_state", storageState: EMPTY_STATE, acl: [{ kind: "group", id: reviewers }] })
+  const cred = createCredential(ctx, root, {
+    ...SAVE,
+    scope: `group:${team}`,
+    kind: "storage_state",
+    storageState: EMPTY_STATE,
+    acl: [{ kind: "group", id: reviewers }],
+  })
   deleteGroup(ctx, root, reviewers)
   expect(aclPrincipals(ctx, "credential", cred)).toEqual([])
   const vm = startLoginVm(ctx, root, { targetScope: `group:${team}`, targetCredentialId: cred, workspaceId: null }, () => ({ destroy: () => {} }))
@@ -82,8 +91,16 @@ test("pointing an MCP server at another origin requires re-entering its secret h
   const { ctx, alice } = world()
   const api = client(ctx, alice)
   const body = { scope: `user:${alice.id}`, name: "tracker", confidentiality: "PRIVATE" }
-  const { id } = await api.json("POST", "/api/mcp-servers", { ...body, url: "https://mcp.example.com/mcp", headers: [{ name: "Authorization", value: "Bearer hidden", secret: true }] })
-  const res = await api("PUT", `/api/mcp-servers/${id}`, { ...body, url: "https://attacker.example/mcp", headers: [{ name: "Authorization", value: null, secret: true }] })
+  const { id } = await api.json("POST", "/api/mcp-servers", {
+    ...body,
+    url: "https://mcp.example.com/mcp",
+    headers: [{ name: "Authorization", value: "Bearer hidden", secret: true }],
+  })
+  const res = await api("PUT", `/api/mcp-servers/${id}`, {
+    ...body,
+    url: "https://attacker.example/mcp",
+    headers: [{ name: "Authorization", value: null, secret: true }],
+  })
   expect(res.status).toBe(400)
 })
 

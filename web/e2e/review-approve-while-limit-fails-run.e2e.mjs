@@ -1,7 +1,8 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSchedule, seedSession } from "./seed.mjs"
 
-const PLAN = "## Summary\nRefresh the report.\n\n## Actions\n1. Rewrite `reports/weekly.md`.\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n"
+const PLAN =
+  "## Summary\nRefresh the report.\n\n## Actions\n1. Rewrite `reports/weekly.md`.\n\n## Declassified Facts\nNone.\n\n## Requested Credentials & MCP Servers\nNone.\n"
 
 await run("r23-aplim", async (t) => {
   const A = await t.page()
@@ -20,7 +21,10 @@ await run("r23-aplim", async (t) => {
       schedule_id: "sc_rep",
       schedule_prompt: "Refresh the weekly report.",
       events: [["plan", "tool_call", { callId: "p1", name: "submit_plan", args: { markdown: PLAN, credentials: [], mcp_servers: [] } }]],
-      approval: { kind: "plan_to_execution", payload: { callId: "p1", planMd: PLAN, credentialIds: [], mcpServerIds: [], review: { warnings: [], taintedOrigin: false } } },
+      approval: {
+        kind: "plan_to_execution",
+        payload: { callId: "p1", planMd: PLAN, credentialIds: [], mcpServerIds: [], review: { warnings: [], taintedOrigin: false } },
+      },
     })
     db.prepare("UPDATE schedules SET active_session_id = 's_run' WHERE id = 'sc_rep'").run()
     db.prepare("INSERT INTO usage_daily (day, bucket, tokens, usd) VALUES (?, ?, 0, 1000)").run(new Date().toISOString().slice(0, 10), `workspace:${wid}`)
@@ -36,7 +40,10 @@ await run("r23-aplim", async (t) => {
   const warned = /spending limit|can't start|cannot start/i.test(before)
   if (warned || !(await approve.isEnabled())) return
   await approve.click()
-  const toast = await A.getByText(/Plan approved/).first().innerText().catch(() => "(no toast)")
+  const toast = await A.getByText(/Plan approved/)
+    .first()
+    .innerText()
+    .catch(() => "(no toast)")
   const ended = A.getByText(/This scheduled run failed/)
   await ended.waitFor({ timeout: 15000 }).catch(() => {})
   const after = (await ended.count()) ? await ended.innerText() : "(the run did not fail)"

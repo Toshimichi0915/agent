@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import { appendFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, test } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { IMAGE, reviewContext, tempDir, vmsUsable } from "./review-step2-helpers.ts"
 
@@ -16,7 +17,10 @@ function vmContext(): Ctx {
 
 function hostRepo(dir: string) {
   const git = (...args: string[]) =>
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } })
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], {
+      cwd: dir,
+      env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+    })
   git("init", "-q")
   writeFileSync(join(dir, "a.txt"), "one\n")
   git("add", "a.txt")

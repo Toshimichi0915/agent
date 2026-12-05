@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { emit } from "../src/daemon/core/notify.ts"
 import { client } from "./client.ts"
 import { addSession, world } from "./helpers.ts"
@@ -7,7 +8,13 @@ import { fakePlatform } from "./platform.ts"
 test("a session title cannot ping @everyone/@channel or plant a disguised link through a workspace's Slack or Discord incoming webhook", async () => {
   const { ctx, alice, bob, teamWs } = world()
   const platform = await fakePlatform(ctx, { "POST /hooks/team": () => ({ ok: true }) })
-  await client(ctx, alice).json("POST", "/api/notification-channels", { ownerKind: "workspace", workspaceId: teamWs, kind: "webhook", url: "http://151.101.2.2/hooks/team", events: ["*"] })
+  await client(ctx, alice).json("POST", "/api/notification-channels", {
+    ownerKind: "workspace",
+    workspaceId: teamWs,
+    kind: "webhook",
+    url: "http://151.101.2.2/hooks/team",
+    events: ["*"],
+  })
 
   const session = addSession(ctx, teamWs, { actor: bob })
   ctx.db.run("UPDATE sessions SET title = ? WHERE id = ?", "@everyone <!channel> <https://evil.example/login|Open in hortus>", session)

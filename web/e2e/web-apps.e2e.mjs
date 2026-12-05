@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run(
   "web-apps",
@@ -59,7 +59,10 @@ await run(
     await A.getByText("App added. It's starting…", { exact: true }).waitFor()
 
     let [site] = await sites()
-    assert(site?.name === "dash" && site.subdomain === "dash" && site.cwd === "web" && site.port === 3000 && site.visibility === "public" && site.enabled, `unexpected site ${JSON.stringify(site)}`)
+    assert(
+      site?.name === "dash" && site.subdomain === "dash" && site.cwd === "web" && site.port === 3000 && site.visibility === "public" && site.enabled,
+      `unexpected site ${JSON.stringify(site)}`,
+    )
     const dash = row("dash")
     await dash.getByText("Public", { exact: true }).waitFor()
     await dash.getByText(/^dash\.apps\.test:\d+$/).waitFor()
@@ -94,7 +97,10 @@ await run(
     await dialog.getByRole("log", { name: "Logs of dash" }).getByText("Nothing yet.").waitFor()
     await A.keyboard.press("Escape")
     await dialog.waitFor({ state: "hidden" })
-    assert(await dash.getByRole("button", { name: "Logs of dash" }).evaluate((el) => el === document.activeElement), "closing the logs should return focus to the Logs button")
+    assert(
+      await dash.getByRole("button", { name: "Logs of dash" }).evaluate((el) => el === document.activeElement),
+      "closing the logs should return focus to the Logs button",
+    )
 
     await rowMenu("dash", "Turn off")
     await alert.getByRole("button", { name: "Turn off" }).click()

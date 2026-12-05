@@ -1,6 +1,7 @@
 import { createServer, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test } from "vitest"
+
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
 import { cannotDisableReasoning } from "../src/shared/llm.ts"
 import { world } from "./helpers.ts"
@@ -15,12 +16,14 @@ test("OpenAI adapters send low effort rather than none when reasoning=false on m
     req.on("data", (chunk) => (raw += chunk))
     req.on("end", () => {
       bodies.push(JSON.parse(raw) as Record<string, unknown>)
-      res.writeHead(200, { "content-type": "text/event-stream" }).end(
-        dataSse([
-          { id: "c1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: "no" }, finish_reason: "stop" }] },
-          "[DONE]",
-        ]),
-      )
+      res
+        .writeHead(200, { "content-type": "text/event-stream" })
+        .end(
+          dataSse([
+            { id: "c1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: "no" }, finish_reason: "stop" }] },
+            "[DONE]",
+          ]),
+        )
     })
   })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))

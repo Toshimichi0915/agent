@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("rv-selfreset", async (t) => {
   const A = await t.page()
@@ -12,10 +12,12 @@ await run("rv-selfreset", async (t) => {
   if (offered) {
     await item.click()
     await A.getByRole("alertdialog").getByRole("button", { name: "Reset password" }).click()
-    shown = await A.getByRole("dialog", { name: "Temporary password" }).waitFor({ timeout: 4000 }).then(
-      () => true,
-      () => false,
-    )
+    shown = await A.getByRole("dialog", { name: "Temporary password" })
+      .waitFor({ timeout: 4000 })
+      .then(
+        () => true,
+        () => false,
+      )
   }
   const where = new URL(A.url()).pathname
   const old = await t.api(A, "POST", "/api/auth/login", { username: "admin", password: ADMIN_PW })
@@ -25,7 +27,10 @@ await run("rv-selfreset", async (t) => {
   )
   if (offered) return
   assert(old.status === 200, `the admin's own password stopped working (login answers ${old.status})`)
-  assert(/Security → Change password/.test(await item.innerText()), "the unavailable “Reset password” item on your own row doesn't say where to change your own password")
+  assert(
+    /Security → Change password/.test(await item.innerText()),
+    "the unavailable “Reset password” item on your own row doesn't say where to change your own password",
+  )
   let reached = false
   for (let i = 0; i < 6 && !reached; i++) {
     await A.keyboard.press("ArrowDown")
@@ -35,5 +40,8 @@ await run("rv-selfreset", async (t) => {
   assert(reached, "the unavailable “Reset password” item on your own row can't be reached with the arrow keys")
   await A.keyboard.press("Enter")
   await A.waitForTimeout(500)
-  assert((await A.getByRole("alertdialog").count()) === 0 && where === "/settings/admin/users", "pressing Enter on the unavailable “Reset password” item still started a reset")
+  assert(
+    (await A.getByRole("alertdialog").count()) === 0 && where === "/settings/admin/users",
+    "pressing Enter on the unavailable “Reset password” item still started a reset",
+  )
 })

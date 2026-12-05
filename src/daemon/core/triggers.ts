@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { z } from "zod"
+
 import type { Confidentiality, Integrity, Platform, Principal } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso } from "../crypto.ts"
@@ -14,8 +15,8 @@ import { sessionUrl } from "./notify.ts"
 import { deterministicPi, piScan } from "./pi.ts"
 import { revalidate } from "./revalidate.ts"
 import { appendEvent, createSession, isTerminal, queueTurn } from "./sessions.ts"
-import { nameSession } from "./titles.ts"
 import { discordSnowflake } from "./sync.ts"
+import { nameSession } from "./titles.ts"
 import { capReached, spendBlocked } from "./usage.ts"
 
 export type TriggerMode = "mention" | "dm" | "all"
@@ -60,7 +61,8 @@ function save(ctx: Ctx, actor: UserRow, id: string | null, input: TriggerInput):
     if (id && !getTrigger(ctx, id)) throw notFound("Chat trigger")
     const name = input.name.trim()
     if (!NAME.test(name)) throw invalid("Names use letters, digits, ., - and _ (up to 64 characters).")
-    if (ctx.db.get("SELECT 1 FROM trigger_channels WHERE name = ? AND id != ?", name, id ?? "")) throw conflict(`A chat trigger named "${name}" already exists.`)
+    if (ctx.db.get("SELECT 1 FROM trigger_channels WHERE name = ? AND id != ?", name, id ?? ""))
+      throw conflict(`A chat trigger named "${name}" already exists.`)
     const integration = getIntegration(ctx, input.integrationId)
     if (!integration) throw invalid("Choose an integration.")
     const { platform } = integration
@@ -92,11 +94,13 @@ function save(ctx: Ctx, actor: UserRow, id: string | null, input: TriggerInput):
       nowIso(),
     )
     ctx.db.run("DELETE FROM resource_acls WHERE resource_kind = 'trigger_channel' AND resource_id = ?", row)
-    for (const p of acl) ctx.db.run("INSERT INTO resource_acls (resource_kind, resource_id, principal_kind, principal_id) VALUES ('trigger_channel', ?, ?, ?)", row, p.kind, p.id)
+    for (const p of acl)
+      ctx.db.run("INSERT INTO resource_acls (resource_kind, resource_id, principal_kind, principal_id) VALUES ('trigger_channel', ?, ?, ?)", row, p.kind, p.id)
     if (input.workspaceId) {
       const w = getWorkspace(ctx, input.workspaceId)
       if (!w) throw invalid("That workspace no longer exists.")
-      if (!eligible(ctx, w, "trigger_channel", getTrigger(ctx, row)!)) throw conflict(`Not every member of "${w.name}" is allowed to read this channel, so it can't start sessions there.`)
+      if (!eligible(ctx, w, "trigger_channel", getTrigger(ctx, row)!))
+        throw conflict(`Not every member of "${w.name}" is allowed to read this channel, so it can't start sessions there.`)
     }
     revalidate(ctx)
     return row
@@ -135,10 +139,18 @@ const threadRef = (inbound: Inbound) => (inbound.dm ? inbound.thread : `${inboun
 function route(ctx: Ctx, inbound: Inbound): Route | null {
   const trigger = inbound.dm
     ? ctx.db.get<TriggerRow>("SELECT * FROM trigger_channels WHERE platform = ? AND trigger_mode = 'dm'", inbound.platform)
-    : ctx.db.get<TriggerRow>("SELECT * FROM trigger_channels WHERE platform = ? AND external_channel_id = ? COLLATE NOCASE AND trigger_mode != 'dm'", inbound.platform, inbound.channel)
+    : ctx.db.get<TriggerRow>(
+        "SELECT * FROM trigger_channels WHERE platform = ? AND external_channel_id = ? COLLATE NOCASE AND trigger_mode != 'dm'",
+        inbound.platform,
+        inbound.channel,
+      )
   const w = trigger?.workspace_id ? getWorkspace(ctx, trigger.workspace_id) : undefined
   if (!trigger || !w || ctx.runtime.deletingWorkspaces.has(w.id) || !eligible(ctx, w, "trigger_channel", trigger)) return null
-  const mapped = ctx.db.get<{ user_id: string }>("SELECT user_id FROM user_external_ids WHERE platform = ? AND external_id = ?", inbound.platform, inbound.externalUserId)
+  const mapped = ctx.db.get<{ user_id: string }>(
+    "SELECT user_id FROM user_external_ids WHERE platform = ? AND external_id = ?",
+    inbound.platform,
+    inbound.externalUserId,
+  )
   const user = getUser(ctx, mapped?.user_id)
   if (!user || !activeMemberIds(ctx, w).includes(user.id)) return null
   const session = ctx.db.get<SessionRow>(
@@ -161,7 +173,8 @@ function firstSight(ctx: Ctx, inbound: Inbound): boolean {
   return true
 }
 
-const steerable = (ctx: Ctx, session: SessionRow, trigger: TriggerRow) => session.status === "waiting" && (session.mode === "plan" || trigger.integrity === "CLEAN") && !capReached(ctx, session)
+const steerable = (ctx: Ctx, session: SessionRow, trigger: TriggerRow) =>
+  session.status === "waiting" && (session.mode === "plan" || trigger.integrity === "CLEAN") && !capReached(ctx, session)
 
 export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome | null> {
   const first = inbound.text.trim() ? route(ctx, inbound) : null
@@ -176,7 +189,10 @@ export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome
     return { trigger: first.trigger, sessionId: first.session.id, action: "busy", url: sessionUrl(ctx, first.w.id, first.session.id) }
   }
   const source = `chat trigger ${first.trigger.name}`
-  const scan = first.trigger.integrity === "CLEAN" ? { flagged: deterministicPi(inbound.text), usd: 0 } : await piScan(ctx, { workspaceId: first.w.id, sessionId: first.session?.id, source, text: inbound.text })
+  const scan =
+    first.trigger.integrity === "CLEAN"
+      ? { flagged: deterministicPi(inbound.text), usd: 0 }
+      : await piScan(ctx, { workspaceId: first.w.id, sessionId: first.session?.id, source, text: inbound.text })
 
   return ctx.db.tx(() => {
     const routed = route(ctx, inbound)
@@ -188,7 +204,13 @@ export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome
     if (!session) {
       if (w.config_invalid || spendBlocked(ctx, w.id)) return null
       const request = inbound.text.replace(/<[@!][^>\s]*>\s*/g, "").trim() || inbound.text
-      session = createSession(ctx, { workspace: w, actor: user, entryMode: "plan", title: inbound.title ?? request, trigger: { channelId: trigger.id, threadRef: threadRef(inbound) } })
+      session = createSession(ctx, {
+        workspace: w,
+        actor: user,
+        entryMode: "plan",
+        title: inbound.title ?? request,
+        trigger: { channelId: trigger.id, threadRef: threadRef(inbound) },
+      })
       const started = session.id
       if (!flagged && !inbound.title) ctx.db.after(() => void nameSession(ctx, started, request))
       if (scan.usd && !first.session) ctx.db.run("UPDATE sessions SET usage_usd = usage_usd + ? WHERE id = ?", scan.usd, session.id)
@@ -198,7 +220,13 @@ export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome
       action = "appended"
     }
     if (action !== "busy") {
-      recordAccess(ctx, session.id, { kind: "trigger_channel", ref: trigger.id, confidentiality: trigger.confidentiality, integrity: trigger.integrity, piFlagged: flagged })
+      recordAccess(ctx, session.id, {
+        kind: "trigger_channel",
+        ref: trigger.id,
+        confidentiality: trigger.confidentiality,
+        integrity: trigger.integrity,
+        piFlagged: flagged,
+      })
       appendEvent(ctx, session, "trigger_msg", {
         text: inbound.text,
         sourceChannelId: trigger.id,
@@ -220,7 +248,9 @@ function aliasThread(ctx: Ctx, messageId: string, thread: string): void {
 
 async function reply(ctx: Ctx, integration: IntegrationRow, inbound: Inbound, url: string): Promise<void> {
   if (inbound.platform === "slack") {
-    await slack(ctx, integration, "chat.postMessage", { body: { channel: inbound.channel, text: url, unfurl_links: false, ...(inbound.dm ? {} : { thread_ts: inbound.thread }) } })
+    await slack(ctx, integration, "chat.postMessage", {
+      body: { channel: inbound.channel, text: url, unfurl_links: false, ...(inbound.dm ? {} : { thread_ts: inbound.thread }) },
+    })
   } else if (inbound.platform === "discord") {
     const posted = await discord<{ id: string }>(ctx, integration, `/channels/${inbound.channel}/messages`, {
       body: { content: url, message_reference: { message_id: inbound.messageId, fail_if_not_exists: false }, allowed_mentions: { parse: [] } },
@@ -233,7 +263,10 @@ async function reply(ctx: Ctx, integration: IntegrationRow, inbound: Inbound, ur
 
 export async function deliver(ctx: Ctx, integration: IntegrationRow, inbound: Inbound): Promise<Outcome | null> {
   const outcome = await handleInbound(ctx, inbound)
-  if (outcome) await reply(ctx, integration, inbound, outcome.url).catch((error: Error) => console.error(`hortusd: could not post the session link for chat trigger ${outcome.trigger.name}: ${error.message}`))
+  if (outcome)
+    await reply(ctx, integration, inbound, outcome.url).catch((error: Error) =>
+      console.error(`hortusd: could not post the session link for chat trigger ${outcome.trigger.name}: ${error.message}`),
+    )
   return outcome
 }
 
@@ -273,16 +306,26 @@ const slackEnvelope = z.object({
   authorizations: z.array(z.object({ user_id: z.string() })).nullish(),
 })
 
-export function slackWebhook(ctx: Ctx, raw: string, headers: { timestamp?: string; signature?: string }): { status: 200 | 401; body: object; work?: Promise<unknown> } {
+export function slackWebhook(
+  ctx: Ctx,
+  raw: string,
+  headers: { timestamp?: string; signature?: string },
+): { status: 200 | 401; body: object; work?: Promise<unknown> } {
   const integration = integrationFor(ctx, "slack")
   const config = integration && integrationConfig(ctx, integration)
   const fresh = Math.abs(Date.now() / 1000 - Number(headers.timestamp)) <= 300
-  if (!integration || !fresh || !signed(config!.signing_secret, `v0:${headers.timestamp}:${raw}`, headers.signature, "v0=")) return { status: 401, body: { error: "invalid_signature" } }
+  if (!integration || !fresh || !signed(config!.signing_secret, `v0:${headers.timestamp}:${raw}`, headers.signature, "v0="))
+    return { status: 401, body: { error: "invalid_signature" } }
   const envelope = parse(slackEnvelope, raw)
   if (!envelope) return IGNORED
   if (envelope.type === "url_verification") return { status: 200, body: { challenge: envelope.challenge } }
   const event = envelope.event
-  const usable = envelope.type === "event_callback" && (event?.type === "message" || event?.type === "app_mention") && !event.bot_id && event.user && (!event.subtype || event.subtype === "file_share" || event.subtype === "thread_broadcast")
+  const usable =
+    envelope.type === "event_callback" &&
+    (event?.type === "message" || event?.type === "app_mention") &&
+    !event.bot_id &&
+    event.user &&
+    (!event.subtype || event.subtype === "file_share" || event.subtype === "thread_broadcast")
   if (!event || !usable || (config!.team_id && envelope.team_id !== config!.team_id)) return IGNORED
   const dm = event.channel_type === "im"
   const bot = envelope.authorizations?.[0]?.user_id
@@ -320,9 +363,14 @@ function firstDelivery(ctx: Ctx, signature: string, created: number): boolean {
   })
 }
 
-export function githubWebhook(ctx: Ctx, raw: string, headers: { event?: string; signature?: string }): { status: 200 | 401; body: object; work?: Promise<unknown> } {
+export function githubWebhook(
+  ctx: Ctx,
+  raw: string,
+  headers: { event?: string; signature?: string },
+): { status: 200 | 401; body: object; work?: Promise<unknown> } {
   const integration = integrationFor(ctx, "github")
-  if (!integration || !signed(integrationConfig(ctx, integration).webhook_secret, raw, headers.signature, "sha256=")) return { status: 401, body: { error: "invalid_signature" } }
+  if (!integration || !signed(integrationConfig(ctx, integration).webhook_secret, raw, headers.signature, "sha256="))
+    return { status: 401, body: { error: "invalid_signature" } }
   const payload = parse(githubPayload, raw)
   const issue = payload?.issue ?? payload?.pull_request
   const opened = payload?.action === "opened" && (headers.event === "issues" || headers.event === "pull_request")
@@ -353,7 +401,13 @@ export function githubWebhook(ctx: Ctx, raw: string, headers: { event?: string; 
   return { status: 200, body: { ok: true }, work }
 }
 
-type DiscordMessage = { id: string; content: string; author: { id: string; bot?: boolean }; mentions?: { id: string }[]; message_reference?: { message_id?: string } }
+type DiscordMessage = {
+  id: string
+  content: string
+  author: { id: string; bot?: boolean }
+  mentions?: { id: string }[]
+  message_reference?: { message_id?: string }
+}
 
 async function pollDiscordChannel(ctx: Ctx, integration: IntegrationRow, channel: string, dm: boolean): Promise<void> {
   const cursors = ctx.runtime.triggerCursors
@@ -395,17 +449,25 @@ export async function pollDiscord(ctx: Ctx): Promise<void> {
     const channels: string[] = []
     if (trigger.trigger_mode === "dm") {
       const members = activeMemberIds(ctx, w)
-      for (const { user_id, external_id } of ctx.db.all<{ user_id: string; external_id: string }>("SELECT user_id, external_id FROM user_external_ids WHERE platform = 'discord'")) {
+      for (const { user_id, external_id } of ctx.db.all<{ user_id: string; external_id: string }>(
+        "SELECT user_id, external_id FROM user_external_ids WHERE platform = 'discord'",
+      )) {
         if (!members.includes(user_id)) continue
-        const open = () => discord<{ id: string }>(ctx, integration, "/users/@me/channels", { body: { recipient_id: external_id } }).then((channel) => channel.id)
-        await cached(ctx, integration, `dm:${external_id}`, open).then((id) => channels.push(id), (error: Error) => console.error(`hortusd: ${error.message}`))
+        const open = () =>
+          discord<{ id: string }>(ctx, integration, "/users/@me/channels", { body: { recipient_id: external_id } }).then((channel) => channel.id)
+        await cached(ctx, integration, `dm:${external_id}`, open).then(
+          (id) => channels.push(id),
+          (error: Error) => console.error(`hortusd: ${error.message}`),
+        )
       }
     } else {
       channels.push(trigger.external_channel_id)
     }
     for (const channel of channels) {
       polled.add(channel)
-      await pollDiscordChannel(ctx, integration, channel, trigger.trigger_mode === "dm").catch((error: Error) => console.error(`hortusd: polling chat trigger ${trigger.name} failed: ${error.message}`))
+      await pollDiscordChannel(ctx, integration, channel, trigger.trigger_mode === "dm").catch((error: Error) =>
+        console.error(`hortusd: polling chat trigger ${trigger.name} failed: ${error.message}`),
+      )
     }
   }
   for (const channel of [...cursors.keys()]) if (!polled.has(channel)) cursors.delete(channel)

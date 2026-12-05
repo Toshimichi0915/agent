@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { dofReadAttachment } from "../src/daemon/core/broker.ts"
 import { attachmentsOf, createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
@@ -7,7 +8,15 @@ import { fakeLlm } from "./platform.ts"
 
 test("an image attachment pushed with an upper-case MIME type is handed over as an image, like a lower-case one", async () => {
   const { ctx, root, alice, team, teamWs } = world()
-  const { id } = createDof(ctx, root, { kind: "push", name: "vendor", integrationId: null, confidentiality: "PRIVATE", integrity: "CLEAN", sourceConfig: "{}", acl: [{ kind: "group", id: team }] })
+  const { id } = createDof(ctx, root, {
+    kind: "push",
+    name: "vendor",
+    integrationId: null,
+    confidentiality: "PRIVATE",
+    integrity: "CLEAN",
+    sourceConfig: "{}",
+    acl: [{ kind: "group", id: team }],
+  })
   const png = Buffer.from("89504e470d0a1a0a", "hex")
   upsertDocument(ctx, getDof(ctx, id)!, { docId: "d1", body: "report", attachments: [{ filename: "chart.png", mimeType: "IMAGE/PNG", data: png }] })
   setResourceEnabled(ctx, alice, teamWs, "dof", id, true)

@@ -1,19 +1,20 @@
-import * as React from "react"
 import { CookieIcon, RefreshCwIcon } from "lucide-react"
+import * as React from "react"
+
+import { AccessFields, DialogForm, FieldBlock, FormDialog, StringListEditor, type Pending } from "@/components/editors"
+import { Callout } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
-import { AccessFields, DialogForm, FieldBlock, FormDialog, StringListEditor, type Pending } from "@/components/editors"
-import { Callout } from "@/components/shared"
 import { useLeave } from "@/hooks/use-leave"
 import { coarsePointer } from "@/hooks/use-mobile"
 import { closeLoginVm, previewLoginVm, saveLoginVm, startLoginVm } from "@/lib/actions"
+import type { Result } from "@/lib/api"
+import { focusSibling } from "@/lib/focus"
 import { plural } from "@/lib/format"
 import { scopeLabel } from "@/lib/perms"
 import { confirm, useDb } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import { focusSibling } from "@/lib/focus"
-import type { Result } from "@/lib/api"
 import type { Confidentiality, Credential, ID, LoginVmBody, LoginVmPreview, Principal, Scope, StorageDomain } from "@/lib/types"
 
 const VncScreen = React.lazy(() => import("@/components/vnc-screen"))
@@ -22,8 +23,10 @@ const insideScreen = (target: EventTarget | null) => target instanceof Element &
 type LoginTarget = { scope: Scope; credential: Credential | null; workspaceId: ID | null }
 type Vm = { id: ID; expiresAt: string }
 
-const INTRO = "A private, temporary browser opens on the hortus server. Sign in there yourself: your password and any codes go straight to the site and are never shown to the agent. Only the resulting sign-in data for the sites you choose is saved."
-const saved = (d: StorageDomain) => `${plural(d.cookies, "cookie")}${d.origins ? ` and stored data for ${plural(d.origins, "page address", "page addresses")}` : ""}`
+const INTRO =
+  "A private, temporary browser opens on the hortus server. Sign in there yourself: your password and any codes go straight to the site and are never shown to the agent. Only the resulting sign-in data for the sites you choose is saved."
+const saved = (d: StorageDomain) =>
+  `${plural(d.cookies, "cookie")}${d.origins ? ` and stored data for ${plural(d.origins, "page address", "page addresses")}` : ""}`
 
 const RETRY_FOR_MS = 30_000
 const released = new Set<ID>()
@@ -76,7 +79,10 @@ function Start({ target, onStarted, onCancel }: { target: LoginTarget; onStarted
       errorTitle="Could not open the browser"
       save={async () => {
         setStarting(true)
-        const attempt = open({ targetScope: target.scope, targetCredentialId: target.credential?.id ?? null, workspaceId: target.workspaceId, startUrl: url.trim() || undefined }, () => mounted.current)
+        const attempt = open(
+          { targetScope: target.scope, targetCredentialId: target.credential?.id ?? null, workspaceId: target.workspaceId, startUrl: url.trim() || undefined },
+          () => mounted.current,
+        )
         earlier = attempt
         const r = await attempt
         setStarting(false)
@@ -85,7 +91,11 @@ function Start({ target, onStarted, onCancel }: { target: LoginTarget; onStarted
       onSaved={onStarted}
       onCancel={onCancel}
     >
-      <FieldBlock label="Page to open first (optional)" htmlFor="login-url" hint="The full address of the sign-in page, starting with https://. You can also type it in the browser afterwards.">
+      <FieldBlock
+        label="Page to open first (optional)"
+        htmlFor="login-url"
+        hint="The full address of the sign-in page, starting with https://. You can also type it in the browser afterwards."
+      >
         <Input id="login-url" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://grafana.acme.dev/login" autoFocus />
       </FieldBlock>
       {opening === 0 && db.loginVms.some((vm) => !released.has(vm.id)) && (
@@ -102,7 +112,19 @@ function Start({ target, onStarted, onCancel }: { target: LoginTarget; onStarted
   )
 }
 
-function Capture({ target, vm, onLive, onDone, onCancel }: { target: LoginTarget; vm: Vm; onLive: (live: boolean) => void; onDone: () => void; onCancel: () => void }) {
+function Capture({
+  target,
+  vm,
+  onLive,
+  onDone,
+  onCancel,
+}: {
+  target: LoginTarget
+  vm: Vm
+  onLive: (live: boolean) => void
+  onDone: () => void
+  onCancel: () => void
+}) {
   const db = useDb()
   const c = target.credential
   const [domains, setDomains] = React.useState(c?.targetDomains ?? [])
@@ -130,20 +152,27 @@ function Capture({ target, vm, onLive, onDone, onCancel }: { target: LoginTarget
     return () => onLive(false)
   }, [gone, onLive])
 
-  const check = React.useCallback(async (list: string[]) => {
-    setChecking(true)
-    const r = await previewLoginVm(vm.id, list)
-    setChecking(false)
-    setPreview(r.ok ? r.value : null)
-    setPreviewError(r.ok ? null : r.error)
-  }, [vm.id])
+  const check = React.useCallback(
+    async (list: string[]) => {
+      setChecking(true)
+      const r = await previewLoginVm(vm.id, list)
+      setChecking(false)
+      setPreview(r.ok ? r.value : null)
+      setPreviewError(r.ok ? null : r.error)
+    },
+    [vm.id],
+  )
   React.useEffect(() => void check(domains), [check, domains])
 
   const unlisted = preview?.captured.filter((d) => !domains.some((domain) => d.domain === domain || d.domain.endsWith(`.${domain}`))) ?? []
   return (
     <DialogForm
       title={c ? `Sign in again for ${c.name}` : "Capture a browser sign-in"}
-      description={gone ? "This sign-in browser has closed, so there is nothing to save." : `Sign in below, list the sites to keep, then save. The browser closes by itself in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}, and closing this window discards it.`}
+      description={
+        gone
+          ? "This sign-in browser has closed, so there is nothing to save."
+          : `Sign in below, list the sites to keep, then save. The browser closes by itself in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}, and closing this window discards it.`
+      }
       submitLabel={c ? "Save new sign-in" : "Save sign-in"}
       canSubmit={!gone && (!!c || !!name.trim())}
       save={() => {
@@ -159,7 +188,10 @@ function Capture({ target, vm, onLive, onDone, onCancel }: { target: LoginTarget
     >
       {gone ? (
         <Callout tone="amber" title="The sign-in browser has closed">
-          {replaced ? "You opened another sign-in browser, so this one was closed. You can have one at a time." : "Sign-in browsers close after 15 minutes or when access changes."} Nothing was saved. Close this window and start again.
+          {replaced
+            ? "You opened another sign-in browser, so this one was closed. You can have one at a time."
+            : "Sign-in browsers close after 15 minutes or when access changes."}{" "}
+          Nothing was saved. Close this window and start again.
         </Callout>
       ) : (
         <React.Suspense
@@ -173,8 +205,15 @@ function Capture({ target, vm, onLive, onDone, onCancel }: { target: LoginTarget
         </React.Suspense>
       )}
       <div ref={afterScreen} tabIndex={-1} className="space-y-5 outline-none">
-        <p className="-mt-2 text-xs text-muted-foreground">{coarsePointer() ? "Tap “Show keyboard” to type in the screen." : "Click the screen or Tab to it to type in it. Press Shift+Esc to move the keyboard back out."}</p>
-        <FieldBlock label="Sites to keep the sign-in for" hint="Only sign-in data for these sites and their subdomains is saved. Everything else in the browser is thrown away.">
+        <p className="-mt-2 text-xs text-muted-foreground">
+          {coarsePointer()
+            ? "Tap “Show keyboard” to type in the screen."
+            : "Click the screen or Tab to it to type in it. Press Shift+Esc to move the keyboard back out."}
+        </p>
+        <FieldBlock
+          label="Sites to keep the sign-in for"
+          hint="Only sign-in data for these sites and their subdomains is saved. Everything else in the browser is thrown away."
+        >
           <StringListEditor ref={sites} label="Site to keep" value={domains} onChange={setDomains} placeholder="grafana.acme.dev" />
         </FieldBlock>
         <div className="rounded-lg border">
@@ -233,17 +272,36 @@ function Capture({ target, vm, onLive, onDone, onCancel }: { target: LoginTarget
           <>
             <div className="grid gap-4 sm:grid-cols-2">
               <FieldBlock label="Credential name" htmlFor="login-name" hint="Letters, digits, - and _. Shown to the agent.">
-                <Input id="login-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="grafana-login" className="font-mono text-[0.8125rem]" autoComplete="off" />
+                <Input
+                  id="login-name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="grafana-login"
+                  className="font-mono text-[0.8125rem]"
+                  autoComplete="off"
+                />
               </FieldBlock>
               <FieldBlock label="Owner" htmlFor="login-owner">
                 <Input id="login-owner" value={scopeLabel(db, target.scope)} readOnly disabled />
               </FieldBlock>
             </div>
             <FieldBlock label="Description" htmlFor="login-desc" hint="Shown to the agent so it knows when to request this credential.">
-              <Input id="login-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Read-only Grafana account for dashboards" />
+              <Input
+                id="login-desc"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Read-only Grafana account for dashboards"
+              />
             </FieldBlock>
             {target.scope === "global" && (
-              <AccessFields idPrefix="login" aclHint="Who may use this. It can be enabled on a workspace only if every member of that workspace is listed." confidentiality={confidentiality} onConfidentiality={setConfidentiality} acl={acl} onAcl={setAcl} />
+              <AccessFields
+                idPrefix="login"
+                aclHint="Who may use this. It can be enabled on a workspace only if every member of that workspace is listed."
+                confidentiality={confidentiality}
+                onConfidentiality={setConfidentiality}
+                acl={acl}
+                onAcl={setAcl}
+              />
             )}
           </>
         )}
@@ -254,7 +312,11 @@ function Capture({ target, vm, onLive, onDone, onCancel }: { target: LoginTarget
 
 function LoginVmForm({ target, onLive, onDone, onCancel }: { target: LoginTarget; onLive: (live: boolean) => void; onDone: () => void; onCancel: () => void }) {
   const [vm, setVm] = React.useState<Vm | null>(null)
-  return vm ? <Capture target={target} vm={vm} onLive={onLive} onDone={onDone} onCancel={onCancel} /> : <Start target={target} onStarted={setVm} onCancel={onDone} />
+  return vm ? (
+    <Capture target={target} vm={vm} onLive={onLive} onDone={onDone} onCancel={onCancel} />
+  ) : (
+    <Start target={target} onStarted={setVm} onCancel={onDone} />
+  )
 }
 
 export function LoginVmDialog({ target, open, onOpenChange }: { target: LoginTarget; open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -264,10 +326,24 @@ export function LoginVmDialog({ target, open, onOpenChange }: { target: LoginTar
   }, [])
   const close = () => onOpenChange(false)
   const cancel = async () => {
-    if (!live.current || (await confirm({ title: "Discard this sign-in browser?", description: "The browser closes and the sign-in you did in it is not saved.", confirmText: "Discard", destructive: true }))) close()
+    if (
+      !live.current ||
+      (await confirm({
+        title: "Discard this sign-in browser?",
+        description: "The browser closes and the sign-in you did in it is not saved.",
+        confirmText: "Discard",
+        destructive: true,
+      }))
+    )
+      close()
   }
   return (
-    <FormDialog className="sm:max-w-3xl" open={open} onOpenChange={(next) => (next ? onOpenChange(true) : void cancel())} onEscapeKeyDown={(e) => insideScreen(e.target) && e.preventDefault()}>
+    <FormDialog
+      className="sm:max-w-3xl"
+      open={open}
+      onOpenChange={(next) => (next ? onOpenChange(true) : void cancel())}
+      onEscapeKeyDown={(e) => insideScreen(e.target) && e.preventDefault()}
+    >
       <LoginVmForm target={target} onLive={setLive} onDone={close} onCancel={() => void cancel()} />
     </FormDialog>
   )

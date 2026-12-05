@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import { buildPolicy } from "../src/daemon/net/firewall.ts"
 import { Connections } from "../src/daemon/net/http.ts"

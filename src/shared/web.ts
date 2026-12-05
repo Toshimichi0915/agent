@@ -53,7 +53,15 @@ export function siteOrigin(consoleBaseUrl: string, baseDomain: string, subdomain
 const MAX_RETURN_TO = 2048
 
 export function validReturnTo(raw: string | null | undefined, origin: string): string {
-  if (!raw || new TextEncoder().encode(raw).length > MAX_RETURN_TO || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\") || [...raw].some((c) => c < " " || c === "\x7f")) return "/"
+  if (
+    !raw ||
+    new TextEncoder().encode(raw).length > MAX_RETURN_TO ||
+    !raw.startsWith("/") ||
+    raw.startsWith("//") ||
+    raw.includes("\\") ||
+    [...raw].some((c) => c < " " || c === "\x7f")
+  )
+    return "/"
   try {
     const resolved = new URL(raw, origin)
     return resolved.origin === new URL(origin).origin ? raw : "/"

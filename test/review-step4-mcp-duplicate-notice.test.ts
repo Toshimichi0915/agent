@@ -1,9 +1,10 @@
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
-import { createServer } from "node:http"
-import type { AddressInfo } from "node:net"
 import { afterEach, expect, test } from "vitest"
+
 import { createMcpServer } from "../src/daemon/core/resources.ts"
 import type { LlmCall } from "../src/daemon/llm/index.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
@@ -15,7 +16,9 @@ afterEach(() => {
 })
 
 const notices = (call: LlmCall) =>
-  call.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).flatMap((b) => (b.type === "text" && b.text.startsWith("<system-notice>") ? [b.text] : []))
+  call.messages
+    .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+    .flatMap((b) => (b.type === "text" && b.text.startsWith("<system-notice>") ? [b.text] : []))
 
 // DECISIONS: "Text from a connector's server never appears inside a <system-notice>." The duplicate-tool notice
 // quotes the remote tool name, which is arbitrary server text (it is only checked against [A-Za-z0-9_-] later).

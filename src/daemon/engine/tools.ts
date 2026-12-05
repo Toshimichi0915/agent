@@ -1,6 +1,21 @@
 import { basename } from "node:path"
 import { z } from "zod"
-import { BASH_INLINE_HEAD, BASH_INLINE_TAIL, capSplit, capText, excerptLine, PAGE_BYTES, pageLines, prettyJson, truncateLine, type ExecMethods, type PageSnapshot } from "../../shared/exec.ts"
+
+import {
+  BASH_INLINE_HEAD,
+  BASH_INLINE_TAIL,
+  capSplit,
+  capText,
+  excerptLine,
+  PAGE_BYTES,
+  pageLines,
+  prettyJson,
+  truncateLine,
+  type ExecMethods,
+  type PageSnapshot,
+} from "../../shared/exec.ts"
+import type { ApprovalReview } from "../../shared/model.ts"
+import { webErrorText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess, type Access } from "../core/access.ts"
 import { getLabeled, getWorkspace, isWorkspaceAdmin, usable } from "../core/acl.ts"
@@ -9,26 +24,31 @@ import { deterministicPi, piFlagged, piWarning } from "../core/pi.ts"
 import { envCollision } from "../core/resources.ts"
 import { appendEvent, getSession } from "../core/sessions.ts"
 import type { UploadRow } from "../core/uploads.ts"
-import { json } from "../db/index.ts"
-import type { CredentialRow, McpServerRow, ScheduleRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
-import type { ApprovalReview } from "../../shared/model.ts"
-import { webErrorText } from "../../shared/wording.ts"
 import { spend } from "../core/usage.ts"
+import { json } from "../db/index.ts"
+import type { CredentialRow, McpServerRow, ScheduleRow, SessionRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
+import { ApiError } from "../errors.ts"
 import type { CachedWebPage } from "../runtime.ts"
+import { siteUrl } from "../web/auth.ts"
+import { readLog, restartSiteProcess, webVmOf } from "../web/sandbox.ts"
+import { checkSite, credentialNames, findSite, logsArePrivate, siteView } from "../web/sites.ts"
 import { openApproval } from "./approvals.ts"
 import { cleanIntent, prescan, type Subject } from "./classifier.ts"
 import { MAX_PLAN_BYTES } from "./mounts.ts"
 import { checkSchedule, getSchedule, nextRuns, scheduleView } from "./schedules.ts"
-import { SecretSyncFailed } from "./vms.ts"
 import { scrubberOf } from "./scrub.ts"
+import { SecretSyncFailed } from "./vms.ts"
 import { extractFromPage, searchPage, webFetchCached, webSearch } from "./web.ts"
-import { ApiError } from "../errors.ts"
-import type { WebSiteRow } from "../db/rows.ts"
-import { webVmOf, readLog, restartSiteProcess } from "../web/sandbox.ts"
-import { siteUrl } from "../web/auth.ts"
-import { checkSite, credentialNames, findSite, logsArePrivate, siteView } from "../web/sites.ts"
 
-export type ToolResult = { text: string; isError?: boolean; refused?: boolean; invalid?: boolean; image?: { mimeType: string; data: Buffer }; paused?: boolean; public?: boolean }
+export type ToolResult = {
+  text: string
+  isError?: boolean
+  refused?: boolean
+  invalid?: boolean
+  image?: { mimeType: string; data: Buffer }
+  paused?: boolean
+  public?: boolean
+}
 export type Call = {
   ctx: Ctx
   sessionId: string
@@ -36,7 +56,13 @@ export type Call = {
   signal: AbortSignal
   guest<M extends keyof ExecMethods>(method: M, params: ExecMethods[M]["params"]): Promise<ExecMethods[M]["result"]>
 }
-export type Tool = { name: string; description: string; inputSchema: Record<string, unknown>; invalid?(args: unknown): string | null; run(args: unknown, call: Call): Promise<ToolResult> }
+export type Tool = {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+  invalid?(args: unknown): string | null
+  run(args: unknown, call: Call): Promise<ToolResult>
+}
 
 const PAGE_TEXT_CAP = 40 * 1024
 const PAGE_ELEMENTS_CAP = 16 * 1024
@@ -47,7 +73,12 @@ export const PLAN_SECTIONS = ["Summary", "Actions", "Declassified Facts", "Reque
 const fail = (text: string): ToolResult => ({ text, isError: true })
 const live = (call: Call) => getSession(call.ctx, call.sessionId)!
 
-function tool<S extends z.ZodType>(name: string, description: string, schema: S, run: (args: z.infer<S>, call: Call) => Promise<ToolResult> | ToolResult): Tool {
+function tool<S extends z.ZodType>(
+  name: string,
+  description: string,
+  schema: S,
+  run: (args: z.infer<S>, call: Call) => Promise<ToolResult> | ToolResult,
+): Tool {
   return {
     name,
     description,
@@ -62,10 +93,26 @@ function tool<S extends z.ZodType>(name: string, description: string, schema: S,
   }
 }
 
-export async function untrusted(call: Call, access: Omit<Access, "piFlagged">, source: string, text: string, omittedBytes = 0, preflagged = false): Promise<string> {
+export async function untrusted(
+  call: Call,
+  access: Omit<Access, "piFlagged">,
+  source: string,
+  text: string,
+  omittedBytes = 0,
+  preflagged = false,
+): Promise<string> {
   const session = live(call)
   const shown = capText(scrubberOf(call.ctx, session.id).scrub(text), omittedBytes)
-  const flagged = preflagged || (await piFlagged(call.ctx, { workspaceId: session.workspace_id, sessionId: session.id, source, text: shown, integrity: access.integrity, signal: call.signal }))
+  const flagged =
+    preflagged ||
+    (await piFlagged(call.ctx, {
+      workspaceId: session.workspace_id,
+      sessionId: session.id,
+      source,
+      text: shown,
+      integrity: access.integrity,
+      signal: call.signal,
+    }))
   recordAccess(call.ctx, session.id, { ...access, piFlagged: flagged })
   return flagged ? `${piWarning(source)}\n${shown}` : shown
 }
@@ -94,7 +141,13 @@ function workspaceText(call: Call, text: string, uploads: string[]): string {
   for (const path of new Set(uploads)) {
     const stored = basename(path)
     const row = call.ctx.db.get<UploadRow>("SELECT * FROM workspace_uploads WHERE workspace_id = ? AND stored_name = ?", session.workspace_id, stored)
-    recordAccess(call.ctx, session.id, { kind: "upload", ref: row?.id ?? stored, confidentiality: "PUBLIC", integrity: "TAINTED", piFlagged: !!row?.pi_flagged })
+    recordAccess(call.ctx, session.id, {
+      kind: "upload",
+      ref: row?.id ?? stored,
+      confidentiality: "PUBLIC",
+      integrity: "TAINTED",
+      piFlagged: !!row?.pi_flagged,
+    })
     if (row?.pi_flagged) warnings.push(piWarning(`/uploads/${stored}`))
   }
   return [...warnings, text].join("\n")
@@ -102,7 +155,8 @@ function workspaceText(call: Call, text: string, uploads: string[]): string {
 
 async function guest<M extends keyof ExecMethods>(call: Call, method: M, params: ExecMethods[M]["params"]): Promise<ExecMethods[M]["result"]> {
   const session = live(call)
-  if (session.mode === "plan" && !session.workspace_read) call.ctx.db.tx(() => call.ctx.db.run("UPDATE sessions SET workspace_read = 1 WHERE id = ?", session.id))
+  if (session.mode === "plan" && !session.workspace_read)
+    call.ctx.db.tx(() => call.ctx.db.run("UPDATE sessions SET workspace_read = 1 WHERE id = ?", session.id))
   return call.guest(method, params)
 }
 
@@ -121,11 +175,15 @@ const READ_TOOLS: Tool[] = [
       const result = await guest(call, "read", args)
       const start = args.offset ?? 1
       if (!result.content) {
-        const empty = result.totalLines > 0 && start > result.totalLines ? `(offset ${start} is past the end of the file, which has ${result.totalLines} line${result.totalLines === 1 ? "" : "s"})` : "(empty file)"
+        const empty =
+          result.totalLines > 0 && start > result.totalLines
+            ? `(offset ${start} is past the end of the file, which has ${result.totalLines} line${result.totalLines === 1 ? "" : "s"})`
+            : "(empty file)"
         return { text: workspaceText(call, empty, result.uploads) }
       }
       const scrubbed = scrubberOf(call.ctx, call.sessionId).scrub(result.content)
-      const cut = !scrubbed.includes("\n") && Buffer.byteLength(scrubbed) > PAGE_BYTES ? truncateLine(scrubbed, PAGE_BYTES) : { line: scrubbed, truncated: false }
+      const cut =
+        !scrubbed.includes("\n") && Buffer.byteLength(scrubbed) > PAGE_BYTES ? truncateLine(scrubbed, PAGE_BYTES) : { line: scrubbed, truncated: false }
       const shownLines = cut.line.split("\n").length
       const end = result.shownEnd ?? start + shownLines - 1
       const more = end < result.totalLines
@@ -139,7 +197,9 @@ const READ_TOOLS: Tool[] = [
   ),
   tool("LS", "List a directory.", z.object({ path: path.optional() }), async (args, call) => {
     const result = await guest(call, "ls", args)
-    const lines = result.entries.map((entry) => (entry.type === "dir" ? `${entry.name}/` : entry.type === "file" ? `${entry.name} (${entry.size} bytes)` : `${entry.name} (${entry.type})`))
+    const lines = result.entries.map((entry) =>
+      entry.type === "dir" ? `${entry.name}/` : entry.type === "file" ? `${entry.name} (${entry.size} bytes)` : `${entry.name} (${entry.type})`,
+    )
     if (result.truncated) lines.push("[more entries not shown]")
     return { text: workspaceText(call, lines.join("\n") || "(empty directory)", result.uploads) }
   }),
@@ -149,7 +209,13 @@ const READ_TOOLS: Tool[] = [
     z.object({ pattern: z.string(), path: path.optional().describe("Directory to search in (default /workspace).") }),
     async (args, call) => {
       const result = await guest(call, "glob", args)
-      return { text: workspaceText(call, [...result.paths, ...(result.truncated ? ["[more matches not shown; narrow the path or the pattern]"] : [])].join("\n") || "No files matched.", result.uploads) }
+      return {
+        text: workspaceText(
+          call,
+          [...result.paths, ...(result.truncated ? ["[more matches not shown; narrow the path or the pattern]"] : [])].join("\n") || "No files matched.",
+          result.uploads,
+        ),
+      }
     },
   ),
   tool(
@@ -163,7 +229,13 @@ const READ_TOOLS: Tool[] = [
       max_results: z.number().int().min(1).max(2000).optional().describe("Maximum number of matches (default 100; output is also capped at ~20 KB)."),
     }),
     async (args, call) => {
-      const result = await guest(call, "grep", { pattern: args.pattern, path: args.path, glob: args.glob, ignoreCase: args.ignore_case, maxResults: args.max_results })
+      const result = await guest(call, "grep", {
+        pattern: args.pattern,
+        path: args.path,
+        glob: args.glob,
+        ignoreCase: args.ignore_case,
+        maxResults: args.max_results,
+      })
       const scrubber = scrubberOf(call.ctx, call.sessionId)
       const lines: string[] = []
       let used = 0
@@ -179,10 +251,15 @@ const READ_TOOLS: Tool[] = [
         used += add
       }
       if (!lines.length) {
-        const empty = result.truncated ? "No matches found before reaching the search limit; narrow the path, glob or pattern to search the rest." : "No matches."
+        const empty = result.truncated
+          ? "No matches found before reaching the search limit; narrow the path, glob or pattern to search the rest."
+          : "No matches."
         return { text: workspaceText(call, empty, result.uploads) }
       }
-      if (result.truncated || byteCapped) lines.push(`[Showing ${lines.length} match${lines.length === 1 ? "" : "es"} (more matches not shown); narrow the path, glob or pattern to see the rest]`)
+      if (result.truncated || byteCapped)
+        lines.push(
+          `[Showing ${lines.length} match${lines.length === 1 ? "" : "es"} (more matches not shown); narrow the path, glob or pattern to see the rest]`,
+        )
       return { text: workspaceText(call, lines.join("\n"), result.uploads) }
     },
   ),
@@ -249,7 +326,8 @@ const DOF_TOOLS: Tool[] = [
         limit: z.number().int().min(1).optional().describe("Maximum number of lines (default 400; capped at ~20 KB)."),
       })
       .refine((a) => a.end_line === undefined || a.start_line === undefined || a.end_line >= a.start_line, "end_line must be at least start_line."),
-    (args, call) => dofRead(call.ctx, call.sessionId, { dofId: args.dof_id, docId: args.doc_id, startLine: args.start_line, endLine: args.end_line, limit: args.limit }),
+    (args, call) =>
+      dofRead(call.ctx, call.sessionId, { dofId: args.dof_id, docId: args.doc_id, startLine: args.start_line, endLine: args.end_line, limit: args.limit }),
   ),
   tool(
     "dof_read_attachment",
@@ -285,8 +363,20 @@ const webFetchArgs = z
     url: webAddress,
     start_line: z.number().int().min(1).optional().describe("First line to return (1-based)."),
     limit: z.number().int().min(1).max(2000).optional().describe("Maximum number of lines to return (default 400; output is also capped at ~20 KB)."),
-    pattern: z.string().min(1).max(500).refine((s) => s.trim().length > 0, "Pattern must not be blank.").optional().describe("Search within the fetched page (case-insensitive regular expression) and return matching lines with context."),
-    prompt: z.string().min(1).max(2000).refine((s) => s.trim().length > 0, "Prompt must not be blank.").optional().describe("Question for a fast model to extract only the relevant facts, code or links from the page."),
+    pattern: z
+      .string()
+      .min(1)
+      .max(500)
+      .refine((s) => s.trim().length > 0, "Pattern must not be blank.")
+      .optional()
+      .describe("Search within the fetched page (case-insensitive regular expression) and return matching lines with context."),
+    prompt: z
+      .string()
+      .min(1)
+      .max(2000)
+      .refine((s) => s.trim().length > 0, "Prompt must not be blank.")
+      .optional()
+      .describe("Question for a fast model to extract only the relevant facts, code or links from the page."),
   })
   .refine((a) => !(a.pattern && a.prompt), "Use either pattern or prompt, not both.")
   .refine((a) => !(a.prompt && (a.start_line !== undefined || a.limit !== undefined)), "Don't combine prompt with start_line or limit.")
@@ -303,12 +393,16 @@ const webFetchArgs = z
 function formatWebPage(page: CachedWebPage, args: { start_line?: number; limit?: number }): string {
   const view = pageLines(page.text, { start: args.start_line, limit: args.limit, maxBytes: PAGE_BYTES })
   if (!view.content) {
-    return view.totalLines > 0 && view.shownStart > view.totalLines ? `(start_line ${view.shownStart} is past the end of the page, which has ${view.totalLines} line${view.totalLines === 1 ? "" : "s"})` : "(empty page)"
+    return view.totalLines > 0 && view.shownStart > view.totalLines
+      ? `(start_line ${view.shownStart} is past the end of the page, which has ${view.totalLines} line${view.totalLines === 1 ? "" : "s"})`
+      : "(empty page)"
   }
   const more = view.shownEnd < view.totalLines
   if (!more && !view.lineTruncated) return view.content
   const kb = Math.max(1, Math.ceil(page.bytes / 1024))
-  const actions = more ? `pass start_line=${view.shownEnd + 1}, pattern="..." to search, or prompt="..." to summarize` : `pass pattern="..." to search or prompt="..." to summarize`
+  const actions = more
+    ? `pass start_line=${view.shownEnd + 1}, pattern="..." to search, or prompt="..." to summarize`
+    : `pass pattern="..." to search or prompt="..." to summarize`
   return `${view.content}\n[Showing lines ${view.shownStart}-${view.shownEnd} of ${view.totalLines} (${kb} KB total)${view.lineTruncated ? "; a long line was shortened" : ""}; ${actions}.]`
 }
 
@@ -338,12 +432,21 @@ const WEB_TOOLS: Tool[] = [
         if (extracted.text !== null) {
           const notes = [
             ...(extracted.truncatedInput ? ["[Only the first portion of this long page was summarized; use pattern or start_line to inspect the rest.]"] : []),
-            ...(extracted.truncatedOutput ? ['[The summary reached the output limit and was cut off; pass start_line=1 or pattern="..." to read the page directly.]'] : []),
+            ...(extracted.truncatedOutput
+              ? ['[The summary reached the output limit and was cut off; pass start_line=1 or pattern="..." to read the page directly.]']
+              : []),
           ]
           return { text: await untrusted(call, access, page.host, [extracted.text, ...notes].join("\n"), 0, extracted.sourceFlagged) }
         }
         const fallback = formatWebPage(scrubbedPage, {})
-        return { text: await untrusted(call, access, page.host, `[Could not summarize automatically (${extracted.reason}); showing the start of the page instead.]\n\n${fallback}`) }
+        return {
+          text: await untrusted(
+            call,
+            access,
+            page.host,
+            `[Could not summarize automatically (${extracted.reason}); showing the start of the page instead.]\n\n${fallback}`,
+          ),
+        }
       }
       if (args.pattern) {
         const found = await searchPage(scrubbedPage.text, args.pattern, call.signal)
@@ -364,12 +467,21 @@ const selector = z.string().describe("A CSS selector, or text=… to match visib
 function browserTool<S extends z.ZodType>(name: string, description: string, schema: S, action: (args: z.infer<S>) => ExecMethods["browser"]["params"]): Tool {
   return tool(name, description, schema, async (args, call) => {
     const page = (host: string, text: string, omittedBytes?: number) =>
-      untrusted(call, { kind: "browser", ref: host, confidentiality: "PUBLIC", integrity: "TAINTED" }, host === "browser" ? "the browser" : `the web page at ${host}`, text, omittedBytes)
+      untrusted(
+        call,
+        { kind: "browser", ref: host, confidentiality: "PUBLIC", integrity: "TAINTED" },
+        host === "browser" ? "the browser" : `the web page at ${host}`,
+        text,
+        omittedBytes,
+      )
     try {
       const result = await call.guest("browser", action(args))
       const host = URL.canParse(result.url) ? new URL(result.url).hostname || "browser" : "browser"
       const text = result.page ? renderSnapshot(scrubberOf(call.ctx, call.sessionId).scrub(result.page), result.url) : result.text
-      return { text: await page(host, text, result.omittedBytes), image: result.png ? { mimeType: "image/png", data: Buffer.from(result.png, "base64") } : undefined }
+      return {
+        text: await page(host, text, result.omittedBytes),
+        image: result.png ? { mimeType: "image/png", data: Buffer.from(result.png, "base64") } : undefined,
+      }
     } catch (error) {
       if (call.signal.aborted || error instanceof SecretSyncFailed) throw error
       return { text: await page("browser", (error as Error).message || "The browser action failed."), isError: true }
@@ -380,13 +492,26 @@ function browserTool<S extends z.ZodType>(name: string, description: string, sch
 const BROWSER_TOOLS: Tool[] = [
   browserTool("browser_navigate", "Open a URL in the browser.", z.object({ url: z.url() }), (args) => ({ action: "navigate", url: args.url })),
   browserTool("browser_click", "Click an element on the current page.", z.object({ selector }), (args) => ({ action: "click", selector: args.selector })),
-  browserTool("browser_type", "Type text into an input on the current page.", z.object({ selector, text: z.string(), submit: z.boolean().optional().describe("Press Enter afterwards.") }), (args) => ({
-    action: "type",
-    ...args,
-  })),
-  browserTool("browser_eval", "Evaluate a JavaScript expression in the current page and return its JSON result.", z.object({ expression: z.string() }), (args) => ({ action: "eval", expression: args.expression })),
+  browserTool(
+    "browser_type",
+    "Type text into an input on the current page.",
+    z.object({ selector, text: z.string(), submit: z.boolean().optional().describe("Press Enter afterwards.") }),
+    (args) => ({
+      action: "type",
+      ...args,
+    }),
+  ),
+  browserTool(
+    "browser_eval",
+    "Evaluate a JavaScript expression in the current page and return its JSON result.",
+    z.object({ expression: z.string() }),
+    (args) => ({ action: "eval", expression: args.expression }),
+  ),
   browserTool("browser_snapshot", "Return the readable text and interactive elements of the current page.", z.object({}), () => ({ action: "snapshot" })),
-  browserTool("browser_screenshot", "Take a screenshot of the current page.", z.object({ full_page: z.boolean().optional() }), (args) => ({ action: "screenshot", fullPage: args.full_page })),
+  browserTool("browser_screenshot", "Take a screenshot of the current page.", z.object({ full_page: z.boolean().optional() }), (args) => ({
+    action: "screenshot",
+    fullPage: args.full_page,
+  })),
 ]
 
 export type Catalog = { credentials: CredentialRow[]; mcpServers: McpServerRow[] }
@@ -394,7 +519,11 @@ export type Catalog = { credentials: CredentialRow[]; mcpServers: McpServerRow[]
 export function catalog(ctx: Ctx, w: WorkspaceRow): Catalog {
   const enabled = <T extends { id: string }>(kind: "credential" | "mcp_server", table: string) =>
     ctx.db
-      .all<T>(`SELECT r.* FROM workspace_resources wr JOIN ${table} r ON r.id = wr.resource_id WHERE wr.workspace_id = ? AND wr.resource_kind = ? ORDER BY r.name`, w.id, kind)
+      .all<T>(
+        `SELECT r.* FROM workspace_resources wr JOIN ${table} r ON r.id = wr.resource_id WHERE wr.workspace_id = ? AND wr.resource_kind = ? ORDER BY r.name`,
+        w.id,
+        kind,
+      )
       .filter((row) => usable(ctx, w, kind, row.id))
   return { credentials: enabled<CredentialRow>("credential", "credentials"), mcpServers: enabled<McpServerRow>("mcp_server", "mcp_servers") }
 }
@@ -447,7 +576,8 @@ const SUBMIT_PLAN = tool(
   },
 )
 
-const maySchedule = (ctx: Ctx, session: SessionRow, w: WorkspaceRow) => !session.is_scheduled && !!session.current_actor_user_id && isWorkspaceAdmin(ctx, session.current_actor_user_id, w)
+const maySchedule = (ctx: Ctx, session: SessionRow, w: WorkspaceRow) =>
+  !session.is_scheduled && !!session.current_actor_user_id && isWorkspaceAdmin(ctx, session.current_actor_user_id, w)
 
 const resourceNames = (ctx: Ctx, w: WorkspaceRow, kind: "credential" | "mcp_server", ids: string[]): string[] =>
   ids.map((id) => {
@@ -455,32 +585,37 @@ const resourceNames = (ctx: Ctx, w: WorkspaceRow, kind: "credential" | "mcp_serv
     return !name ? "(deleted)" : usable(ctx, w, kind, id) ? name : `${name} (no longer available in this workspace)`
   })
 
-const LIST_SCHEDULES = tool("list_schedules", "List this workspace's schedules with all their settings, to check what exists before asking for a new one or a change.", z.object({}), (_args, call) => {
-  const { ctx } = call
-  const session = live(call)
-  const w = getWorkspace(ctx, session.workspace_id)!
-  if (!maySchedule(ctx, session, w)) return fail("Only a Workspace Admin can see the schedules.")
-  const rows = ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? ORDER BY name, id", w.id)
-  if (!rows.length) return { text: "This workspace has no schedules yet." }
-  const views = rows.map((row) => {
-    const view = scheduleView(row)
-    return {
-      id: row.id,
-      name: row.name,
-      enabled: view.enabled,
-      mode: row.mode,
-      rrule: row.rrule,
-      dtstart: row.dtstart,
-      tzid: row.tzid,
-      max_runtime_min: row.max_runtime_min,
-      credentials: resourceNames(ctx, w, "credential", view.credentialIds),
-      mcp_servers: resourceNames(ctx, w, "mcp_server", view.mcpServerIds),
-      next_runs: view.upcoming.slice(0, 3),
-      prompt: row.prompt,
-    }
-  })
-  return { text: JSON.stringify(views, null, 2) }
-})
+const LIST_SCHEDULES = tool(
+  "list_schedules",
+  "List this workspace's schedules with all their settings, to check what exists before asking for a new one or a change.",
+  z.object({}),
+  (_args, call) => {
+    const { ctx } = call
+    const session = live(call)
+    const w = getWorkspace(ctx, session.workspace_id)!
+    if (!maySchedule(ctx, session, w)) return fail("Only a Workspace Admin can see the schedules.")
+    const rows = ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? ORDER BY name, id", w.id)
+    if (!rows.length) return { text: "This workspace has no schedules yet." }
+    const views = rows.map((row) => {
+      const view = scheduleView(row)
+      return {
+        id: row.id,
+        name: row.name,
+        enabled: view.enabled,
+        mode: row.mode,
+        rrule: row.rrule,
+        dtstart: row.dtstart,
+        tzid: row.tzid,
+        max_runtime_min: row.max_runtime_min,
+        credentials: resourceNames(ctx, w, "credential", view.credentialIds),
+        mcp_servers: resourceNames(ctx, w, "mcp_server", view.mcpServerIds),
+        next_runs: view.upcoming.slice(0, 3),
+        prompt: row.prompt,
+      }
+    })
+    return { text: JSON.stringify(views, null, 2) }
+  },
+)
 
 const SCHEDULE_FIELDS = ["name", "prompt", "mode", "rrule", "dtstart", "tzid"] as const
 
@@ -488,16 +623,25 @@ const REQUEST_SCHEDULE = tool(
   "request_schedule",
   "Ask a Workspace Admin to approve a recurring task, or a change to an existing one. Every run starts a fresh session that knows only the prompt, so the prompt must be self-contained.",
   z.object({
-    schedule_id: z.string().optional().describe("To change an existing schedule instead of adding one: its id from list_schedules. Settings you leave out keep their current values."),
+    schedule_id: z
+      .string()
+      .optional()
+      .describe("To change an existing schedule instead of adding one: its id from list_schedules. Settings you leave out keep their current values."),
     name: z.string().min(1).max(64).optional().describe("Required for a new schedule."),
     prompt: z.string().min(1).optional().describe("What each run should do. Required for a new schedule."),
     mode: z
       .enum(["plan", "execution"])
       .optional()
-      .describe("plan: each run plans, then waits for a person to approve before acting. execution: each run acts right away with the credentials and connectors listed here. Required for a new schedule."),
+      .describe(
+        "plan: each run plans, then waits for a person to approve before acting. execution: each run acts right away with the credentials and connectors listed here. Required for a new schedule.",
+      ),
     credentials: z.array(z.string()).optional().describe("Names of credentials each run needs (execution mode only). A new schedule has none unless listed."),
     mcp_servers: z.array(z.string()).optional().describe("Names of connectors each run needs (execution mode only). A new schedule has none unless listed."),
-    rrule: z.string().max(1000).optional().describe("RFC 5545 recurrence rule, for example FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0. At most once every 5 minutes. Required for a new schedule."),
+    rrule: z
+      .string()
+      .max(1000)
+      .optional()
+      .describe("RFC 5545 recurrence rule, for example FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0. At most once every 5 minutes. Required for a new schedule."),
     dtstart: z.string().optional().describe("First occurrence as a local date and time, for example 2026-01-05T09:00:00. Required for a new schedule."),
     tzid: z.string().optional().describe("IANA time zone of dtstart, for example Europe/Berlin. Required for a new schedule."),
     max_runtime_min: z.number().int().min(1).max(1440).optional().describe("Time limit of one run in minutes (30 for a new schedule unless given)."),
@@ -508,9 +652,11 @@ const REQUEST_SCHEDULE = tool(
     const w = getWorkspace(ctx, session.workspace_id)!
     if (!maySchedule(ctx, session, w)) return fail("Only a Workspace Admin can ask for a schedule.")
     const existing = args.schedule_id ? getSchedule(ctx, args.schedule_id) : undefined
-    if (args.schedule_id && existing?.workspace_id !== w.id) return fail(`This workspace has no schedule with the id "${args.schedule_id}". Use list_schedules to find it.`)
+    if (args.schedule_id && existing?.workspace_id !== w.id)
+      return fail(`This workspace has no schedule with the id "${args.schedule_id}". Use list_schedules to find it.`)
     const missing = existing ? [] : SCHEDULE_FIELDS.filter((field) => args[field] === undefined)
-    if (missing.length) return fail(`A new schedule needs ${missing.join(", ")}. To change an existing schedule instead, give its schedule_id from list_schedules.`)
+    if (missing.length)
+      return fail(`A new schedule needs ${missing.join(", ")}. To change an existing schedule instead, give its schedule_id from list_schedules.`)
     const asked = {
       name: (args.name ?? existing!.name).trim(),
       prompt: args.prompt ?? existing!.prompt,
@@ -520,14 +666,25 @@ const REQUEST_SCHEDULE = tool(
       tzid: args.tzid ?? existing!.tzid,
       maxRuntimeMin: args.max_runtime_min ?? existing?.max_runtime_min ?? 30,
     }
-    const sameName = ctx.db.get<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? AND name = ? AND id IS NOT ?", w.id, asked.name, existing?.id ?? null)
+    const sameName = ctx.db.get<ScheduleRow>(
+      "SELECT * FROM schedules WHERE workspace_id = ? AND name = ? AND id IS NOT ?",
+      w.id,
+      asked.name,
+      existing?.id ?? null,
+    )
     if (sameName) {
-      return fail(`This workspace already has a schedule named "${sameName.name}" (id ${sameName.id}). To change that one, ask with its schedule_id; otherwise choose a different name.`)
+      return fail(
+        `This workspace already has a schedule named "${sameName.name}" (id ${sameName.id}). To change that one, ask with its schedule_id; otherwise choose a different name.`,
+      )
     }
     const available = catalog(ctx, w)
     const keep = (ids: string) => (existing && asked.mode === "execution" ? json<string[]>(ids) : [])
-    const credentialIds = args.credentials ? byName(available.credentials, args.credentials, "credential").map((row) => row.id) : keep(existing?.credential_ids ?? "[]")
-    const mcpServerIds = args.mcp_servers ? byName(available.mcpServers, args.mcp_servers, "connector").map((row) => row.id) : keep(existing?.mcp_server_ids ?? "[]")
+    const credentialIds = args.credentials
+      ? byName(available.credentials, args.credentials, "credential").map((row) => row.id)
+      : keep(existing?.credential_ids ?? "[]")
+    const mcpServerIds = args.mcp_servers
+      ? byName(available.mcpServers, args.mcp_servers, "connector").map((row) => row.id)
+      : keep(existing?.mcp_server_ids ?? "[]")
     const proposal = { ...asked, rrule: checkSchedule(ctx, w, { ...asked, credentialIds, mcpServerIds, enabled: existing ? !!existing.enabled : true }).rrule }
     const review = await reviewed(call, available, {
       kind: "schedule",
@@ -543,26 +700,36 @@ const REQUEST_SCHEDULE = tool(
 )
 
 const REQUEST_TOOLS: Tool[] = [
-  tool("request_credential", "Ask the user to make one more of the workspace's credentials available to this session.", z.object({ name: z.string(), reason }), (args, call) => {
-    const { ctx } = call
-    const session = live(call)
-    const w = getWorkspace(ctx, session.workspace_id)!
-    const [credential] = byName(catalog(ctx, w).credentials, [args.name], "credential")
-    const mounted = json<string[]>(session.approved_credential_ids)
-    if (mounted.includes(credential!.id)) return fail(`"${args.name}" is already available.`)
-    assertNoEnvCollision(ctx, [...mounted, credential!.id])
-    openApproval(ctx, session, "add_credential", { callId: call.callId, credentialId: credential!.id, reason: args.reason })
-    return { text: "", paused: true }
-  }),
-  tool("request_mcp_server", "Ask the user to connect one more of the workspace's connectors (MCP servers) to this session.", z.object({ name: z.string(), reason }), (args, call) => {
-    const { ctx } = call
-    const session = live(call)
-    const w = getWorkspace(ctx, session.workspace_id)!
-    const [server] = byName(catalog(ctx, w).mcpServers, [args.name], "connector")
-    if (json<string[]>(session.approved_mcp_server_ids).includes(server!.id)) return fail(`"${args.name}" is already connected.`)
-    openApproval(ctx, session, "add_mcp_server", { callId: call.callId, mcpServerId: server!.id, reason: args.reason })
-    return { text: "", paused: true }
-  }),
+  tool(
+    "request_credential",
+    "Ask the user to make one more of the workspace's credentials available to this session.",
+    z.object({ name: z.string(), reason }),
+    (args, call) => {
+      const { ctx } = call
+      const session = live(call)
+      const w = getWorkspace(ctx, session.workspace_id)!
+      const [credential] = byName(catalog(ctx, w).credentials, [args.name], "credential")
+      const mounted = json<string[]>(session.approved_credential_ids)
+      if (mounted.includes(credential!.id)) return fail(`"${args.name}" is already available.`)
+      assertNoEnvCollision(ctx, [...mounted, credential!.id])
+      openApproval(ctx, session, "add_credential", { callId: call.callId, credentialId: credential!.id, reason: args.reason })
+      return { text: "", paused: true }
+    },
+  ),
+  tool(
+    "request_mcp_server",
+    "Ask the user to connect one more of the workspace's connectors (MCP servers) to this session.",
+    z.object({ name: z.string(), reason }),
+    (args, call) => {
+      const { ctx } = call
+      const session = live(call)
+      const w = getWorkspace(ctx, session.workspace_id)!
+      const [server] = byName(catalog(ctx, w).mcpServers, [args.name], "connector")
+      if (json<string[]>(session.approved_mcp_server_ids).includes(server!.id)) return fail(`"${args.name}" is already connected.`)
+      openApproval(ctx, session, "add_mcp_server", { callId: call.callId, mcpServerId: server!.id, reason: args.reason })
+      return { text: "", paused: true }
+    },
+  ),
   tool(
     "request_plan_rollback",
     "Ask the user to return this session to Plan mode, for example when the approved plan turns out to be wrong. Execution context is discarded; files already changed stay.",
@@ -590,55 +757,78 @@ const STATE_TEXT: Record<string, string> = {
   crash_loop: "keeps crashing and was not restarted again",
 }
 
-const WEB_LIST = tool("web_list", "List the web apps hosted from this workspace, with their addresses and whether they are running.", z.object({}), (_args, call) => {
-  const { ctx } = call
-  const w = getWorkspace(ctx, live(call).workspace_id)!
-  const rows = ctx.db.all<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE workspace_id = ? ORDER BY created, id", w.id)
-  const sandbox = webVmOf(ctx, w.id)
-  const lines = rows.map((row) => {
-    const view = siteView(ctx, row)
-    const state = !row.enabled ? "turned off" : view.process ? STATE_TEXT[view.process.state] : sandbox?.status === "starting" ? "starting" : "not running"
-    const credentials = credentialNames(ctx, w, row)
-    return [
-      `- ${row.name} (id ${row.id}): ${state}${row.last_error ? `. ${webErrorText(row.last_error)}` : ""}`,
-      `  address: ${view.url} (${row.visibility === "public" ? "anyone on the internet can open it" : "only workspace members can open it"})`,
-      `  command: ${row.command}`,
-      `  folder: /workspace/${row.cwd === "." ? "" : row.cwd}, port ${row.port}`,
-      ...(credentials.length ? [`  credentials: ${credentials.join(", ")}`] : []),
-    ].join("\n")
-  })
-  const status = sandbox?.status ?? "stopped"
-  return { text: `${lines.join("\n") || "This workspace hosts no web apps yet."}\n\nWeb sandbox: ${status}${status === "stopped" && sandbox?.error ? `. ${webErrorText(sandbox.error)}` : ""}` }
-})
+const WEB_LIST = tool(
+  "web_list",
+  "List the web apps hosted from this workspace, with their addresses and whether they are running.",
+  z.object({}),
+  (_args, call) => {
+    const { ctx } = call
+    const w = getWorkspace(ctx, live(call).workspace_id)!
+    const rows = ctx.db.all<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE workspace_id = ? ORDER BY created, id", w.id)
+    const sandbox = webVmOf(ctx, w.id)
+    const lines = rows.map((row) => {
+      const view = siteView(ctx, row)
+      const state = !row.enabled ? "turned off" : view.process ? STATE_TEXT[view.process.state] : sandbox?.status === "starting" ? "starting" : "not running"
+      const credentials = credentialNames(ctx, w, row)
+      return [
+        `- ${row.name} (id ${row.id}): ${state}${row.last_error ? `. ${webErrorText(row.last_error)}` : ""}`,
+        `  address: ${view.url} (${row.visibility === "public" ? "anyone on the internet can open it" : "only workspace members can open it"})`,
+        `  command: ${row.command}`,
+        `  folder: /workspace/${row.cwd === "." ? "" : row.cwd}, port ${row.port}`,
+        ...(credentials.length ? [`  credentials: ${credentials.join(", ")}`] : []),
+      ].join("\n")
+    })
+    const status = sandbox?.status ?? "stopped"
+    return {
+      text: `${lines.join("\n") || "This workspace hosts no web apps yet."}\n\nWeb sandbox: ${status}${status === "stopped" && sandbox?.error ? `. ${webErrorText(sandbox.error)}` : ""}`,
+    }
+  },
+)
 
 const WEB_LOGS = tool(
   "web_logs",
   "Read the most recent output (stdout and stderr) of a web app.",
-  z.object({ site: siteRef, lines: z.number().int().min(1).max(500).default(100).describe("How many of the latest lines to return (default 100, at most 500).") }),
+  z.object({
+    site: siteRef,
+    lines: z.number().int().min(1).max(500).default(100).describe("How many of the latest lines to return (default 100, at most 500)."),
+  }),
   async (args, call) => {
     const site = siteOf(call, args.site)
     const lines = readLog(call.ctx, site.id).lines.slice(-args.lines)
     const text = lines.map((line) => `${line.at.slice(11, 19)} ${line.stream === "err" ? "!" : " "} ${line.text}`).join("\n") || "(no output yet)"
-    const access = { kind: "web_logs" as const, ref: site.id, confidentiality: logsArePrivate(call.ctx, site) ? ("PRIVATE" as const) : ("PUBLIC" as const), integrity: "TAINTED" as const }
+    const access = {
+      kind: "web_logs" as const,
+      ref: site.id,
+      confidentiality: logsArePrivate(call.ctx, site) ? ("PRIVATE" as const) : ("PUBLIC" as const),
+      integrity: "TAINTED" as const,
+    }
     return { text: await untrusted(call, access, `the output of web app ${site.name}`, text) }
   },
 )
 
-const WEB_RESTART = tool("web_restart", "Restart a web app so it picks up code changes. Waits up to 10 seconds for it to accept connections.", z.object({ site: siteRef }), async (args, call) => {
-  const site = siteOf(call, args.site)
-  if (!site.enabled) return fail(`${site.name} is turned off. A Workspace Admin can turn it on in the Console.`)
-  let status
-  try {
-    status = await restartSiteProcess(call.ctx, site.workspace_id, site.id, call.signal)
-  } catch (error) {
-    if (call.signal.aborted) throw error
-    return fail(error instanceof ApiError ? error.message : `${site.name} could not be restarted: ${(error as Error).message}`)
-  }
-  const url = siteUrl(call.ctx, site)
-  if (status.state === "running") return { text: `Restarted ${site.name}. It is running at ${url}` }
-  if (status.state === "starting") return { text: `Restarted ${site.name}. It has not started accepting connections on port ${site.port} yet; check web_logs.` }
-  return fail(`${site.name} stopped right after starting${status.exitCode !== null ? ` (exit code ${status.exitCode})` : status.signal ? ` (killed by ${status.signal})` : ""}. Read its output with web_logs.`)
-})
+const WEB_RESTART = tool(
+  "web_restart",
+  "Restart a web app so it picks up code changes. Waits up to 10 seconds for it to accept connections.",
+  z.object({ site: siteRef }),
+  async (args, call) => {
+    const site = siteOf(call, args.site)
+    if (!site.enabled) return fail(`${site.name} is turned off. A Workspace Admin can turn it on in the Console.`)
+    let status
+    try {
+      status = await restartSiteProcess(call.ctx, site.workspace_id, site.id, call.signal)
+    } catch (error) {
+      if (call.signal.aborted) throw error
+      return fail(error instanceof ApiError ? error.message : `${site.name} could not be restarted: ${(error as Error).message}`)
+    }
+    const url = siteUrl(call.ctx, site)
+    if (status.state === "running") return { text: `Restarted ${site.name}. It is running at ${url}` }
+    if (status.state === "starting")
+      return { text: `Restarted ${site.name}. It has not started accepting connections on port ${site.port} yet; check web_logs.` }
+    return fail(
+      `${site.name} stopped right after starting${status.exitCode !== null ? ` (exit code ${status.exitCode})` : status.signal ? ` (killed by ${status.signal})` : ""}. Read its output with web_logs.`,
+    )
+  },
+)
 
 const REQUEST_WEB_SITE = tool(
   "request_web_site",
@@ -659,7 +849,15 @@ const REQUEST_WEB_SITE = tool(
     const w = getWorkspace(ctx, session.workspace_id)!
     const available = catalog(ctx, w)
     const credentialIds = byName(available.credentials, args.credentials, "credential").map((row) => row.id)
-    const spec = { name: args.name, subdomain: (args.subdomain ?? "").trim().toLowerCase(), command: args.command, port: args.port, cwd: args.cwd, visibility: args.visibility, credentialIds }
+    const spec = {
+      name: args.name,
+      subdomain: (args.subdomain ?? "").trim().toLowerCase(),
+      command: args.command,
+      port: args.port,
+      cwd: args.cwd,
+      visibility: args.visibility,
+      credentialIds,
+    }
     try {
       checkSite(ctx, w, spec)
     } catch (error) {

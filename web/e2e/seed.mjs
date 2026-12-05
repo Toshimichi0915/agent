@@ -5,7 +5,9 @@ const at = (minutesAgo = 0) => new Date(Date.now() - minutesAgo * 60_000).toISOS
 
 function insert(db, table, row) {
   const keys = Object.keys(row)
-  db.prepare(`INSERT INTO ${table} (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`).run(...keys.map((key) => (typeof row[key] === "object" && row[key] !== null ? JSON.stringify(row[key]) : row[key])))
+  db.prepare(`INSERT INTO ${table} (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`).run(
+    ...keys.map((key) => (typeof row[key] === "object" && row[key] !== null ? JSON.stringify(row[key]) : row[key])),
+  )
 }
 
 export function seedSession(db, { id, workspaceId, userId = null, events = [], accesses = [], approval, minutesAgo = 5, ...columns }) {
@@ -22,9 +24,11 @@ export function seedSession(db, { id, workspaceId, userId = null, events = [], a
     updated: at(minutesAgo),
     ...columns,
   })
-  for (const [index, [mode, kind, payload]] of events.entries()) insert(db, "session_events", { session_id: id, seq: index + 1, mode, kind, payload, created: at(minutesAgo) })
+  for (const [index, [mode, kind, payload]] of events.entries())
+    insert(db, "session_events", { session_id: id, seq: index + 1, mode, kind, payload, created: at(minutesAgo) })
   for (const access of accesses) insert(db, "session_accesses", { session_id: id, pi_flagged: 0, first_seen: at(minutesAgo), ...access })
-  if (approval) insert(db, "approvals", { id: `a_${id}`, session_id: id, requested_by_user_id: userId, status: "pending", created: at(minutesAgo), ...approval })
+  if (approval)
+    insert(db, "approvals", { id: `a_${id}`, session_id: id, requested_by_user_id: userId, status: "pending", created: at(minutesAgo), ...approval })
 }
 
 export function seedBlob(home, sessionId, blobId, data = PNG) {

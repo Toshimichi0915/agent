@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { cleanTitle } from "../src/daemon/core/titles.ts"
 
 test("quotes that do not wrap the whole title are left as the model wrote them", () => {

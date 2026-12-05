@@ -55,7 +55,10 @@ export function bootLoginVm(ctx: Ctx, target: LoginVmTarget, startUrl?: string):
   let destroyed = false
   let vm: Awaited<ReturnType<Ctx["bootVm"]>> | undefined
   const boot = async () => {
-    vm = await ctx.bootVm({ kind: "login", egress: egressFor(ctx, target.workspaceId ? { allow: "workspace", workspaceId: target.workspaceId } : { allow: "global" }) })
+    vm = await ctx.bootVm({
+      kind: "login",
+      egress: egressFor(ctx, target.workspaceId ? { allow: "workspace", workspaceId: target.workspaceId } : { allow: "global" }),
+    })
     if (destroyed) {
       vm.destroy()
       throw new ApiError(409, "conflict", "The sign-in browser was closed while it was starting.")
@@ -83,7 +86,11 @@ export function startLoginVm(ctx: Ctx, actor: UserRow, target: LoginVmTarget, bo
   const others = [...loginVms.values()].filter((vm) => vm.startedByUserId !== actor.id).map((vm) => vm.id)
   if (new Set([...others, ...loginBoots.keys()]).size >= ctx.config.vm.max_login) {
     const own = [...loginBoots.values()].includes(actor.id)
-    throw conflict(own ? "Your previous sign-in browser is still starting or closing. Try again in a few seconds." : "All sign-in browsers are in use. Try again in a few minutes.")
+    throw conflict(
+      own
+        ? "Your previous sign-in browser is still starting or closing. Try again in a few seconds."
+        : "All sign-in browsers are in use. Try again in a few minutes.",
+    )
   }
   requireHostDisk(ctx)
   ctx.runtime.destroyLoginVms((vm) => vm.startedByUserId === actor.id)
@@ -112,7 +119,12 @@ export function startLoginVm(ctx: Ctx, actor: UserRow, target: LoginVmTarget, bo
     const settled = () => void loginBoots.delete(id)
     vm.guest.then(settled, settled)
   }
-  void vm.guest?.then((guest) => guest.exited, () => {}).then(destroy)
+  void vm.guest
+    ?.then(
+      (guest) => guest.exited,
+      () => {},
+    )
+    .then(destroy)
   ctx.runtime.broadcast("changed", {}, (stream) => stream.userId === actor.id)
   return vm
 }

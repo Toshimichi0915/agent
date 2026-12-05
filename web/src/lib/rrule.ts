@@ -3,7 +3,16 @@ import { toText } from "rrule-temporal/totext"
 import { Temporal } from "temporal-polyfill"
 
 export type RuleSpec = { rrule: string; dtstart: string; tzid: string }
-export type Repeat = { preset: "hourly" | "daily" | "weekly" | "monthly" | "custom"; interval: string; time: string; hour: string; minute: string; days: string[]; monthDay: string; raw: string }
+export type Repeat = {
+  preset: "hourly" | "daily" | "weekly" | "monthly" | "custom"
+  interval: string
+  time: string
+  hour: string
+  minute: string
+  days: string[]
+  monthDay: string
+  raw: string
+}
 
 export const WEEKDAYS = [
   ["MO", "Mon", "Monday"],
@@ -20,7 +29,10 @@ export const timeZones = (current: string) => [...new Set([current, "UTC", ...In
 
 function build(spec: RuleSpec): RRuleTemporal | null {
   try {
-    return new RRuleTemporal({ rruleString: spec.rrule.trim().replace(/^RRULE:/i, ""), dtstart: Temporal.PlainDateTime.from(spec.dtstart).toZonedDateTime(spec.tzid) })
+    return new RRuleTemporal({
+      rruleString: spec.rrule.trim().replace(/^RRULE:/i, ""),
+      dtstart: Temporal.PlainDateTime.from(spec.dtstart).toZonedDateTime(spec.tzid),
+    })
   } catch {
     return null
   }
@@ -41,7 +53,7 @@ export function nextRuns(spec: RuleSpec, count: number): string[] {
   const rule = build(spec)
   const runs: string[] = []
   try {
-    for (let cursor = new Date(); rule && runs.length < count; ) {
+    for (let cursor = new Date(); rule && runs.length < count;) {
       const next = rule.next(cursor)
       if (!next) break
       cursor = new Date(next.epochMilliseconds)
@@ -110,11 +122,28 @@ export function repeatFromRule(rrule: string, start = "09:00"): Repeat {
   const pad = (v: string | undefined) => String(Number(v ?? 0)).padStart(2, "0")
   const time = `${pad(parts.BYHOUR)}:${pad(parts.BYMINUTE ?? start.slice(3, 5))}`
   const interval = String(Number(parts.INTERVAL ?? 1))
-  if (parts.FREQ === "HOURLY" && parts.BYMINUTE && !parts.BYHOUR && !parts.BYDAY && !parts.BYMONTHDAY) return { ...base, preset: "hourly", interval, minute: String(Number(parts.BYMINUTE)) }
+  if (parts.FREQ === "HOURLY" && parts.BYMINUTE && !parts.BYHOUR && !parts.BYDAY && !parts.BYMONTHDAY)
+    return { ...base, preset: "hourly", interval, minute: String(Number(parts.BYMINUTE)) }
   if (parts.FREQ === "DAILY" && parts.BYHOUR && !parts.BYDAY && !parts.BYMONTHDAY) return { ...base, preset: "daily", interval, time }
-  if (parts.FREQ === "WEEKLY" && parts.BYHOUR && parts.BYDAY && !parts.BYMONTHDAY && interval === "1" && parts.BYDAY.split(",").every((d) => WEEKDAYS.some(([id]) => id === d))) {
+  if (
+    parts.FREQ === "WEEKLY" &&
+    parts.BYHOUR &&
+    parts.BYDAY &&
+    !parts.BYMONTHDAY &&
+    interval === "1" &&
+    parts.BYDAY.split(",").every((d) => WEEKDAYS.some(([id]) => id === d))
+  ) {
     return { ...base, preset: "weekly", days: parts.BYDAY.split(","), time }
   }
-  if (parts.FREQ === "MONTHLY" && parts.BYHOUR && parts.BYMONTHDAY && !parts.BYDAY && interval === "1" && Number(parts.BYMONTHDAY) >= 1 && Number(parts.BYMONTHDAY) <= 28) return { ...base, preset: "monthly", monthDay: String(Number(parts.BYMONTHDAY)), time }
+  if (
+    parts.FREQ === "MONTHLY" &&
+    parts.BYHOUR &&
+    parts.BYMONTHDAY &&
+    !parts.BYDAY &&
+    interval === "1" &&
+    Number(parts.BYMONTHDAY) >= 1 &&
+    Number(parts.BYMONTHDAY) <= 28
+  )
+    return { ...base, preset: "monthly", monthDay: String(Number(parts.BYMONTHDAY)), time }
   return base
 }

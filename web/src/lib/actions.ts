@@ -4,6 +4,7 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from "@simplewebauthn/browser"
+
 import { api, encodePath, type Result } from "./api"
 import { disconnect, refresh, signedOut } from "./store"
 import type {
@@ -62,7 +63,10 @@ async function field<K extends string>(pending: Promise<Result<Record<K, string>
 
 type Ceremony<O> = { ceremonyId: string; options: O }
 
-async function passkey<O, R>(options: Promise<Result<Ceremony<O>>>, prompt: (optionsJSON: O) => Promise<R>): Promise<Result<{ ceremonyId: string; response: R }>> {
+async function passkey<O, R>(
+  options: Promise<Result<Ceremony<O>>>,
+  prompt: (optionsJSON: O) => Promise<R>,
+): Promise<Result<{ ceremonyId: string; response: R }>> {
   const r = await options
   if (!r.ok) return r
   try {
@@ -81,7 +85,9 @@ export const authState = () => api<{ initialized: boolean }>("GET", "/api/auth/s
 export const login = (username: string, password: string) => call("POST", "/api/auth/login", { username, password } satisfies LoginBody)
 
 export async function loginWithPasskey(): Promise<Result> {
-  const p = await passkey(api<Ceremony<PublicKeyCredentialRequestOptionsJSON>>("POST", "/api/auth/passkey/options"), (optionsJSON) => startAuthentication({ optionsJSON }))
+  const p = await passkey(api<Ceremony<PublicKeyCredentialRequestOptionsJSON>>("POST", "/api/auth/passkey/options"), (optionsJSON) =>
+    startAuthentication({ optionsJSON }),
+  )
   return p.ok ? call("POST", "/api/auth/passkey/login", p.value) : p
 }
 
@@ -173,7 +179,9 @@ export function saveIntegration({ id, platform, ...body }: IntegrationBody & { i
 export const deleteIntegration = (id: ID) => call("DELETE", `/api/integrations/${id}`)
 
 export function saveDof({ id, kind, ...body }: DofBody & { id: ID | null; kind: CreateDofBody["kind"] }) {
-  return id ? call<{ id?: ID; token?: string | null }>("PUT", `/api/dofs/${id}`, body) : call<{ id?: ID; token?: string | null }>("POST", "/api/dofs", { ...body, kind } satisfies CreateDofBody)
+  return id
+    ? call<{ id?: ID; token?: string | null }>("PUT", `/api/dofs/${id}`, body)
+    : call<{ id?: ID; token?: string | null }>("POST", "/api/dofs", { ...body, kind } satisfies CreateDofBody)
 }
 export const deleteDof = (id: ID) => call("DELETE", `/api/dofs/${id}`)
 export const rotateDofToken = (id: ID) => field(call<{ token: string }>("POST", `/api/dofs/${id}/token`), "token")
@@ -183,7 +191,8 @@ export async function syncDof(id: ID): Promise<Result> {
   return r
 }
 
-export const saveTriggerChannel = ({ id, ...body }: TriggerChannelBody & { id: ID | null }) => (id ? call("PUT", `/api/trigger-channels/${id}`, body) : call("POST", "/api/trigger-channels", body))
+export const saveTriggerChannel = ({ id, ...body }: TriggerChannelBody & { id: ID | null }) =>
+  id ? call("PUT", `/api/trigger-channels/${id}`, body) : call("POST", "/api/trigger-channels", body)
 export const deleteTriggerChannel = (id: ID) => call("DELETE", `/api/trigger-channels/${id}`)
 
 export const createNotificationChannel = (body: CreateNotificationChannelBody) => call("POST", "/api/notification-channels", body)
@@ -193,7 +202,8 @@ export const testNotificationChannel = (id: ID) => api("POST", `/api/notificatio
 
 const session = (id: ID, verb: string, body?: unknown) => call("POST", `/api/sessions/${id}/${verb}`, body)
 
-export const createSession = (workspaceId: ID, body: CreateSessionBody) => field(call<{ id: ID }>("POST", `/api/workspaces/${workspaceId}/sessions`, body), "id")
+export const createSession = (workspaceId: ID, body: CreateSessionBody) =>
+  field(call<{ id: ID }>("POST", `/api/workspaces/${workspaceId}/sessions`, body), "id")
 export const renameSession = (id: ID, title: string) => call("PATCH", `/api/sessions/${id}`, { title })
 export const sendMessage = (id: ID, body: MessageBody) => session(id, "messages", body)
 export const interruptSession = (id: ID) => session(id, "interrupt")
@@ -210,7 +220,8 @@ export const decideApproval = (id: ID, body: DecideApprovalBody) => call("POST",
 
 export const saveSchedule = (workspaceId: ID, id: ID | null, body: ScheduleBody & { enabled: boolean; maxRuntimeMin: number }) =>
   id ? call("PUT", `/api/workspaces/${workspaceId}/schedules/${id}`, body) : call("POST", `/api/workspaces/${workspaceId}/schedules`, body)
-export const deleteSchedule = (workspaceId: ID, id: ID, abortActive = false) => call("DELETE", `/api/workspaces/${workspaceId}/schedules/${id}${abortActive ? "?abort_active=true" : ""}`)
+export const deleteSchedule = (workspaceId: ID, id: ID, abortActive = false) =>
+  call("DELETE", `/api/workspaces/${workspaceId}/schedules/${id}${abortActive ? "?abort_active=true" : ""}`)
 
 export const startLoginVm = (body: LoginVmBody) => call<{ id: ID; expiresAt: string }>("POST", "/api/login-vms", body)
 export const loginVmTicket = (id: ID) => field(api<{ ticket: string }>("POST", `/api/login-vms/${id}/ticket`), "ticket")
@@ -221,9 +232,11 @@ export const closeLoginVm = (id: ID) => call("DELETE", `/api/login-vms/${id}`)
 export const addSshKey = (body: SshKeyBody) => call("POST", "/api/me/ssh-keys", body)
 export const deleteSshKey = (id: ID) => call("DELETE", `/api/ssh-keys/${id}`)
 export const stopShell = (workspaceId: ID, userId: ID) => call("DELETE", `/api/workspaces/${workspaceId}/shells/${userId}`)
-export const resetShellHome = (workspaceId: ID, userId: ID, disconnect: boolean) => call("POST", `/api/workspaces/${workspaceId}/shell/home/reset${disconnect ? "?disconnect=true" : ""}`, { userId })
+export const resetShellHome = (workspaceId: ID, userId: ID, disconnect: boolean) =>
+  call("POST", `/api/workspaces/${workspaceId}/shell/home/reset${disconnect ? "?disconnect=true" : ""}`, { userId })
 
-export const saveSite = (workspaceId: ID, id: ID | null, body: WebSiteBody) => (id ? call("PUT", `/api/web-sites/${id}`, body) : call("POST", `/api/workspaces/${workspaceId}/web-sites`, body))
+export const saveSite = (workspaceId: ID, id: ID | null, body: WebSiteBody) =>
+  id ? call("PUT", `/api/web-sites/${id}`, body) : call("POST", `/api/workspaces/${workspaceId}/web-sites`, body)
 export const setSiteEnabled = (id: ID, enabled: boolean) => call("POST", `/api/web-sites/${id}/enabled`, { enabled })
 export const deleteSite = (id: ID) => call("DELETE", `/api/web-sites/${id}`)
 export const restartSite = (id: ID) => call<{ state: SiteProcess["state"] }>("POST", `/api/web-sites/${id}/restart`)

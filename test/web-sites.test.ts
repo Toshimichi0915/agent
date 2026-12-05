@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { setResourceEnabled, updateCredential } from "../src/daemon/core/resources.ts"
 import { setUserDisabled } from "../src/daemon/core/users.ts"
 import type { WebSiteRow } from "../src/daemon/db/rows.ts"
@@ -19,11 +20,18 @@ async function setup() {
 }
 
 const site = (ctx: ReturnType<typeof world>["ctx"], id: string) => getSite(ctx, id)!
-const running = (ctx: ReturnType<typeof world>["ctx"], workspaceId: string, siteId: string) => () => webVmOf(ctx, workspaceId)?.sites.get(siteId)?.state === "running"
+const running = (ctx: ReturnType<typeof world>["ctx"], workspaceId: string, siteId: string) => () =>
+  webVmOf(ctx, workspaceId)?.sites.get(siteId)?.state === "running"
 
 test("a Workspace Admin hosts an app and it starts in the workspace's web sandbox with PORT and its credentials", async () => {
   const { ctx, alice, teamWs, vms } = await setup()
-  const token = envCredential(ctx, alice, `group:${ctx.db.get<{ owner_id: string }>("SELECT owner_id FROM workspaces WHERE id = ?", teamWs)!.owner_id}`, "api", ["TOKEN"])
+  const token = envCredential(
+    ctx,
+    alice,
+    `group:${ctx.db.get<{ owner_id: string }>("SELECT owner_id FROM workspaces WHERE id = ?", teamWs)!.owner_id}`,
+    "api",
+    ["TOKEN"],
+  )
   setResourceEnabled(ctx, alice, teamWs, "credential", token, true)
   const id = await createSite(ctx, alice, teamWs, { ...siteInput(await freePort(), { subdomain: "" }), credentialIds: [token], enabled: true })
   await until(running(ctx, teamWs, id), "the app")
@@ -44,8 +52,12 @@ test("only a Workspace Admin can host apps, and app settings are checked", async
   await expect(createSite(ctx, alice, teamWs, { ...siteInput(80), enabled: false })).rejects.toThrow("1024")
   await expect(createSite(ctx, alice, teamWs, { ...siteInput(port, { subdomain: "-bad" }), enabled: false })).rejects.toThrow("lowercase")
   await createSite(ctx, alice, teamWs, { ...siteInput(port), enabled: false })
-  await expect(createSite(ctx, alice, teamWs, { ...siteInput(port + 1, { subdomain: "other" }), enabled: false })).rejects.toThrow("already has an app named demo")
-  await expect(createSite(ctx, alice, teamWs, { ...siteInput(port, { name: "two", subdomain: "two" }), enabled: false })).rejects.toThrow(`already uses port ${port}`)
+  await expect(createSite(ctx, alice, teamWs, { ...siteInput(port + 1, { subdomain: "other" }), enabled: false })).rejects.toThrow(
+    "already has an app named demo",
+  )
+  await expect(createSite(ctx, alice, teamWs, { ...siteInput(port, { name: "two", subdomain: "two" }), enabled: false })).rejects.toThrow(
+    `already uses port ${port}`,
+  )
   await expect(createSite(ctx, alice, teamWs, { ...siteInput(port + 1, { name: "two" }), enabled: false })).rejects.toThrow("address demo is already used")
 })
 
@@ -58,7 +70,10 @@ test("a workspace can host only a limited number of apps", async () => {
 
 test("turning off the last app stops the web sandbox, and deleting an app forgets its output", async () => {
   const { ctx, alice, teamWs, vms } = await setup()
-  const id = await createSite(ctx, alice, teamWs, { ...siteInput(await freePort(), { command: `echo hello-from-app; ${siteInput(0).command}` }), enabled: true })
+  const id = await createSite(ctx, alice, teamWs, {
+    ...siteInput(await freePort(), { command: `echo hello-from-app; ${siteInput(0).command}` }),
+    enabled: true,
+  })
   await until(running(ctx, teamWs, id), "the app")
   await until(() => readLog(ctx, id).lines.some((line) => line.text === "hello-from-app"), "the app's output")
   await setSiteEnabled(ctx, alice, id, false)
@@ -91,7 +106,11 @@ test("secrets in an app's output are hidden", async () => {
   const owner = ctx.db.get<{ owner_id: string }>("SELECT owner_id FROM workspaces WHERE id = ?", teamWs)!.owner_id
   const token = envCredential(ctx, alice, `group:${owner}`, "api", ["TOKEN"])
   setResourceEnabled(ctx, alice, teamWs, "credential", token, true)
-  const id = await createSite(ctx, alice, teamWs, { ...siteInput(await freePort(), { command: `echo "token is $TOKEN"; ${siteInput(0).command}` }), credentialIds: [token], enabled: true })
+  const id = await createSite(ctx, alice, teamWs, {
+    ...siteInput(await freePort(), { command: `echo "token is $TOKEN"; ${siteInput(0).command}` }),
+    credentialIds: [token],
+    enabled: true,
+  })
   await until(() => readLog(ctx, id).lines.some((line) => line.text.startsWith("token is")), "the app's output")
   expect(readLog(ctx, id).lines.find((line) => line.text.startsWith("token is"))!.text).toBe("token is [REDACTED:api]")
 })
@@ -132,7 +151,9 @@ test("with web hosting off, apps can't be created or turned on but can still be 
   const { ctx, alice, teamWs } = await setup()
   const id = await createSite(ctx, alice, teamWs, { ...siteInput(5003), enabled: false })
   ctx.config.web.base_domain = null
-  await expect(createSite(ctx, alice, teamWs, { ...siteInput(5004, { name: "b", subdomain: "b" }), enabled: false })).rejects.toThrow("Web hosting is turned off")
+  await expect(createSite(ctx, alice, teamWs, { ...siteInput(5004, { name: "b", subdomain: "b" }), enabled: false })).rejects.toThrow(
+    "Web hosting is turned off",
+  )
   await expect(setSiteEnabled(ctx, alice, id, true)).rejects.toThrow("Web hosting is turned off")
   await setSiteEnabled(ctx, alice, id, false)
   deleteSite(ctx, alice, id)
@@ -143,9 +164,20 @@ test("changing a credential an app uses restarts the app with the new value", as
   const { ctx, alice, teamWs, team } = await setup()
   const token = envCredential(ctx, alice, `group:${team}`, "api", ["TOKEN"])
   setResourceEnabled(ctx, alice, teamWs, "credential", token, true)
-  const id = await createSite(ctx, alice, teamWs, { ...siteInput(await freePort(), { command: `echo "len=\${#TOKEN}"; ${siteInput(0).command}` }), credentialIds: [token], enabled: true })
+  const id = await createSite(ctx, alice, teamWs, {
+    ...siteInput(await freePort(), { command: `echo "len=\${#TOKEN}"; ${siteInput(0).command}` }),
+    credentialIds: [token],
+    enabled: true,
+  })
   await until(() => readLog(ctx, id).lines.some((line) => line.text === "len=22"), "the first start")
-  updateCredential(ctx, alice, token, { name: "api", description: "", confidentiality: "PRIVATE", acl: [{ kind: "group", id: team }], targetDomains: [], env: [{ key: "TOKEN", value: "a-much-longer-secret-value-here", secret: true }] })
+  updateCredential(ctx, alice, token, {
+    name: "api",
+    description: "",
+    confidentiality: "PRIVATE",
+    acl: [{ kind: "group", id: team }],
+    targetDomains: [],
+    env: [{ key: "TOKEN", value: "a-much-longer-secret-value-here", secret: true }],
+  })
   await until(() => readLog(ctx, id).lines.some((line) => line.text === "len=31"), "the restart with the new value")
 })
 
@@ -155,7 +187,14 @@ test("a credential can't gain a variable that another credential of the same app
   const two = envCredential(ctx, alice, `group:${team}`, "two", ["B"])
   for (const id of [one, two]) setResourceEnabled(ctx, alice, teamWs, "credential", id, true)
   const id = await createSite(ctx, alice, teamWs, { ...siteInput(await freePort()), credentialIds: [one, two], enabled: true })
-  const edit = { name: "two", description: "", confidentiality: "PRIVATE" as const, acl: [{ kind: "group" as const, id: team }], targetDomains: [], env: [{ key: "A", value: "x-long-enough-value", secret: true }] }
+  const edit = {
+    name: "two",
+    description: "",
+    confidentiality: "PRIVATE" as const,
+    acl: [{ kind: "group" as const, id: team }],
+    targetDomains: [],
+    env: [{ key: "A", value: "x-long-enough-value", secret: true }],
+  }
   expect(() => updateCredential(ctx, alice, two, edit)).toThrow("A")
   await setSiteEnabled(ctx, alice, id, false)
   updateCredential(ctx, alice, two, edit)
@@ -201,7 +240,10 @@ test("restarting an app reports whether it came back up", async () => {
   const { ctx, alice, bob, teamWs } = await setup()
   const port = await freePort()
   const good = await createSite(ctx, alice, teamWs, { ...siteInput(port), enabled: true })
-  const bad = await createSite(ctx, alice, teamWs, { ...siteInput(await freePort(), { name: "broken", subdomain: "broken", command: "echo broken >&2; exit 1" }), enabled: true })
+  const bad = await createSite(ctx, alice, teamWs, {
+    ...siteInput(await freePort(), { name: "broken", subdomain: "broken", command: "echo broken >&2; exit 1" }),
+    enabled: true,
+  })
   await until(running(ctx, teamWs, good), "the good app")
   await expect(restartSite(ctx, bob, good)).resolves.toBe("running")
   await expect(restartSite(ctx, bob, bad)).resolves.not.toBe("running")

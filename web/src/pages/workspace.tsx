@@ -1,9 +1,10 @@
-import { Link, useParams } from "react-router"
 import { FolderKanbanIcon, KeyRoundIcon, MessagesSquareIcon, PlugIcon, SettingsIcon, SquarePenIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Link, useParams } from "react-router"
+
 import { TopBar, workspaceSessions } from "@/components/layout/app-shell"
 import { ModeBadge, ScheduledBadge, StatusBadge } from "@/components/sessions"
 import { EmptyState, IntegrityBadge, KindBadge, NeedsSetup, PageHeader, Pill, RolePill, ScopeBadge, Section } from "@/components/shared"
+import { Button } from "@/components/ui/button"
 import { relTime } from "@/lib/format"
 import { isMember, isSysAdmin, isWorkspaceAdmin, ownerLabel, workspaceMembers } from "@/lib/perms"
 import { useDb, useMe } from "@/lib/store"
@@ -20,7 +21,11 @@ export function WorkspaceUnavailable({ workspace: w }: { workspace: Workspace | 
         <EmptyState
           icon={<FolderKanbanIcon />}
           title="Workspace not available"
-          description={w ? "You aren't a member of this workspace. As a System Admin you can still open its settings." : "It may have been deleted, or you are not a member of it."}
+          description={
+            w
+              ? "You aren't a member of this workspace. As a System Admin you can still open its settings."
+              : "It may have been deleted, or you are not a member of it."
+          }
           action={
             w && isSysAdmin(me) ? (
               <Button asChild variant="outline" size="sm">
@@ -71,7 +76,14 @@ export function WorkspacePage() {
       </TopBar>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-8">
-          <PageHeader title={w.name} description={w.ownerKind === "group" ? `A group workspace owned by ${ownerLabel(db, w)}. Everyone in the group can use it.` : "A personal workspace. Only its owner can use it."} />
+          <PageHeader
+            title={w.name}
+            description={
+              w.ownerKind === "group"
+                ? `A group workspace owned by ${ownerLabel(db, w)}. Everyone in the group can use it.`
+                : "A personal workspace. Only its owner can use it."
+            }
+          />
           <NeedsSetup
             workspace={w}
             action={
@@ -80,14 +92,26 @@ export function WorkspacePage() {
               </Button>
             }
           />
-          <Section title="Recent sessions" description={sessions.length > RECENT ? `Showing the ${RECENT} newest of ${sessions.length}. All of them are in the sidebar and in search.` : undefined}>
+          <Section
+            title="Recent sessions"
+            description={
+              sessions.length > RECENT ? `Showing the ${RECENT} newest of ${sessions.length}. All of them are in the sidebar and in search.` : undefined
+            }
+          >
             {sessions.length === 0 ? (
-              <EmptyState icon={<MessagesSquareIcon />} title="No sessions yet" description="Start one to have the agent research or work on something in this workspace." />
+              <EmptyState
+                icon={<MessagesSquareIcon />}
+                title="No sessions yet"
+                description="Start one to have the agent research or work on something in this workspace."
+              />
             ) : (
               <ul className="divide-y rounded-xl border bg-card">
                 {sessions.slice(0, RECENT).map((s) => (
                   <li key={s.id}>
-                    <Link to={`/w/${w.id}/s/${s.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+                    <Link
+                      to={`/w/${w.id}/s/${s.id}`}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                    >
                       <span className="min-w-0 flex-1 basis-40 truncate text-sm font-medium">{s.title}</span>
                       <span className="flex flex-wrap items-center gap-1.5">
                         {s.isScheduled && <ScheduledBadge plain />}

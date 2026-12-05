@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, renameSync } from "node:fs"
 import { join } from "node:path"
+
 import type { ShellSandbox } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, getUser, getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, memberIds } from "../core/acl.ts"
@@ -19,11 +20,13 @@ const HOMES = ".shell_homes"
 const TRASH = ".deleted-"
 
 export const SAY = {
-  noAccess: "Workspace not found or you do not have access. Use the workspace ID as the SSH username (shown on the workspace's SSH & SFTP page in the Console).",
+  noAccess:
+    "Workspace not found or you do not have access. Use the workspace ID as the SSH username (shown on the workspace's SSH & SFTP page in the Console).",
   sshOff: "SSH is turned off for this workspace. A Workspace Admin can turn it on in the workspace settings.",
   overQuota: "This workspace is over its storage quota. In the Console, delete files, clear the cache or reset SSH home folders, then connect again.",
   hostDiskLow: "The hortus server is low on disk space. Ask a System Admin to free some up, then connect again.",
-  keyDeleted: "Your SSH sandbox was stopped because an SSH key used with it was deleted. Connect again with a key listed in the Console under Settings → SSH keys.",
+  keyDeleted:
+    "Your SSH sandbox was stopped because an SSH key used with it was deleted. Connect again with a key listed in the Console under Settings → SSH keys.",
   removed: "You were removed from this workspace, so your SSH sandbox was stopped. Ask a Workspace Admin if you still need access.",
   disabled: "Your hortus account was disabled. Ask a System Admin if you think this is a mistake.",
   homeReset: "Your SSH home folder for this workspace was reset. Connect again to start fresh.",
@@ -85,7 +88,19 @@ export async function connectShell(ctx: Ctx, conn: ShellConn): Promise<Shell> {
   const key = shellKey(conn.workspaceId, conn.userId)
   let shell = shells.get(key)
   if (!shell) {
-    shell = { workspaceId: conn.workspaceId, userId: conn.userId, vm: null, mux: null, starting: null, holdsSlot: false, gone: false, conns: new Map(), keyIds: new Set(), idleSince: null, idleTimer: null }
+    shell = {
+      workspaceId: conn.workspaceId,
+      userId: conn.userId,
+      vm: null,
+      mux: null,
+      starting: null,
+      holdsSlot: false,
+      gone: false,
+      conns: new Map(),
+      keyIds: new Set(),
+      idleSince: null,
+      idleTimer: null,
+    }
     shells.set(key, shell)
   }
   if (shell.conns.size >= MAX_CONNECTIONS) throw new ShellRefused(SAY.tooMany)
@@ -155,7 +170,9 @@ async function start(ctx: Ctx, shell: Shell, keyId: string): Promise<void> {
 function claimSlot(ctx: Ctx, shell: Shell): void {
   const { runtime } = ctx
   while (runtime.shellSlots >= ctx.config.vm.max_shell) {
-    const idle = [...runtime.shells.values()].filter((s) => s.vm && s.conns.size === 0 && !s.starting).sort((a, b) => (a.idleSince ?? 0) - (b.idleSince ?? 0))[0]
+    const idle = [...runtime.shells.values()]
+      .filter((s) => s.vm && s.conns.size === 0 && !s.starting)
+      .sort((a, b) => (a.idleSince ?? 0) - (b.idleSince ?? 0))[0]
     if (!idle) throw new ShellRefused(`All ${ctx.config.vm.max_shell} SSH sandboxes on this server are in use. Try again in a few minutes.`)
     stopShell(ctx, idle, SAY.stopped)
   }
@@ -244,7 +261,12 @@ export function shellViews(ctx: Ctx, viewer: UserRow): ShellSandbox[] {
       userId: shell.userId,
       state: shell.conns.size === 0 && shell.vm ? "idle" : shell.vm ? "connected" : "starting",
       keyIds: [...shell.keyIds],
-      connections: [...shell.conns.values()].map((conn) => ({ id: conn.id, keyName: conn.keyName, address: conn.address, since: new Date(conn.since).toISOString() })),
+      connections: [...shell.conns.values()].map((conn) => ({
+        id: conn.id,
+        keyName: conn.keyName,
+        address: conn.address,
+        since: new Date(conn.since).toISOString(),
+      })),
       stopsAt: shell.idleSince ? new Date(shell.idleSince + idleMs).toISOString() : null,
     }))
 }
@@ -253,7 +275,8 @@ export function stopShellFromConsole(ctx: Ctx, actor: UserRow, workspaceId: stri
   const live = getUser(ctx, actor.id)
   const w = getWorkspace(ctx, workspaceId)
   if (!live || live.disabled || !w || (!isMember(ctx, live.id, w) && !isSysAdmin(live))) throw notFound("Workspace")
-  if (userId !== live.id && !isSysAdmin(live) && !isWorkspaceAdmin(ctx, live.id, w)) throw forbidden("Only a Workspace Admin can stop another member's SSH sandbox.")
+  if (userId !== live.id && !isSysAdmin(live) && !isWorkspaceAdmin(ctx, live.id, w))
+    throw forbidden("Only a Workspace Admin can stop another member's SSH sandbox.")
   const shell = ctx.runtime.shells.get(shellKey(workspaceId, userId))
   if (shell) stopShell(ctx, shell, SAY.disconnected)
 }
@@ -274,7 +297,11 @@ export async function resetShellHome(ctx: Ctx, actor: UserRow, workspaceId: stri
   const shell = ctx.runtime.shells.get(shellKey(w.id, target))
   if (shell && isBusy(shell) && !input.disconnect) {
     const who = target === actor.id ? "You have" : "This member has"
-    throw new ApiError(409, "shell_connected", `${who} just connected to this workspace over SSH. Reset again to close the connection and reset the home folder.`)
+    throw new ApiError(
+      409,
+      "shell_connected",
+      `${who} just connected to this workspace over SSH. Reset again to close the connection and reset the home folder.`,
+    )
   }
   if (shell) stopShell(ctx, shell, SAY.homeReset)
   void trashEntry(workspaceHomes(ctx, w.id), target)

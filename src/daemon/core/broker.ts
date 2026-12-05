@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+
 import { capText, looksBinary, PAGE_BYTES, pageLines, prettyJson } from "../../shared/exec.ts"
 import type { Integrity } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
-import { ApiError, invalid } from "../errors.ts"
 import { scrubberOf } from "../engine/scrub.ts"
+import { ApiError, invalid } from "../errors.ts"
 import { recordAccess, sessionAuthorized } from "./access.ts"
 import { usable } from "./acl.ts"
 import { attachmentsOf, getDocument, getDof, searchDocuments, type DofRow, type SearchQuery } from "./dofs.ts"
@@ -44,7 +45,14 @@ const strictest = (dof: DofRow, integrity: Integrity): Integrity => (dof.integri
 
 async function scan(ctx: Ctx, session: SessionRow, dof: DofRow, content: Integrity, text: string): Promise<Scanned> {
   const integrity = strictest(dof, content)
-  const flagged = await piFlagged(ctx, { workspaceId: session.workspace_id, sessionId: session.id, source: `data source ${dof.name}`, text, integrity, signal: ctx.runtime.turns.get(session.id)?.abort.signal })
+  const flagged = await piFlagged(ctx, {
+    workspaceId: session.workspace_id,
+    sessionId: session.id,
+    source: `data source ${dof.name}`,
+    text,
+    integrity,
+    signal: ctx.runtime.turns.get(session.id)?.abort.signal,
+  })
   return { dofId: dof.id, integrity, text, flagged }
 }
 
@@ -61,7 +69,10 @@ async function guarded(ctx: Ctx, session: SessionRow, dof: DofRow, content: Inte
   const scanned = await scan(ctx, session, dof, content, capText(scrubberOf(ctx, session.id).scrub(text)))
   const current = open(ctx, session.id).dofs.find((d) => d.id === dof.id)
   if (!current) throw denied(`Data source "${dof.name}" is no longer available in this workspace.`)
-  return { text: release(ctx, session.id, current, scanned) ? `${warning(current)}\n${scanned.text}` : scanned.text, public: current.confidentiality === "PUBLIC" }
+  return {
+    text: release(ctx, session.id, current, scanned) ? `${warning(current)}\n${scanned.text}` : scanned.text,
+    public: current.confidentiality === "PUBLIC",
+  }
 }
 
 export function dofList(ctx: Ctx, sessionId: string): BrokerResult {
@@ -85,12 +96,18 @@ export async function dofSearch(ctx: Ctx, sessionId: string, args: SearchQuery &
   }
   const { session, dofs } = scope()
   const scrubber = scrubberOf(ctx, sessionId)
-  const hits = searchDocuments(ctx, dofs.map((dof) => dof.id), args)
+  const hits = searchDocuments(
+    ctx,
+    dofs.map((dof) => dof.id),
+    args,
+  )
   const found: Scanned[] = []
   for (const dof of dofs) {
     const mine = hits.filter((hit) => hit.dofId === dof.id)
     if (!mine.length) continue
-    const text = scrubber.scrub(mine.map((hit) => `- doc_id: ${hit.docId}\n  title: ${hit.title}\n  author: ${hit.author}\n  ts: ${hit.ts}\n  snippet: ${hit.snippet}`).join("\n"))
+    const text = scrubber.scrub(
+      mine.map((hit) => `- doc_id: ${hit.docId}\n  title: ${hit.title}\n  author: ${hit.author}\n  ts: ${hit.ts}\n  snippet: ${hit.snippet}`).join("\n"),
+    )
     found.push(await scan(ctx, session, dof, mine.some((hit) => hit.integrity === "TAINTED") ? "TAINTED" : "CLEAN", text))
   }
   const allowed = scope().dofs
@@ -113,7 +130,10 @@ function paged(body: string, args: PageArgs, tool: string, emptyLabel: string): 
   const page = pageLines(body, { start: args.startLine, end: args.endLine, limit: args.limit, maxBytes: PAGE_BYTES })
   if (page.totalLines === 0) return { range: "lines: 0 of 0", text: emptyLabel }
   if (!page.content && page.shownStart > page.totalLines) {
-    return { range: `lines: none (${page.totalLines} total)`, text: `(start_line ${page.shownStart} is past the end, which has ${page.totalLines} line${page.totalLines === 1 ? "" : "s"})` }
+    return {
+      range: `lines: none (${page.totalLines} total)`,
+      text: `(start_line ${page.shownStart} is past the end, which has ${page.totalLines} line${page.totalLines === 1 ? "" : "s"})`,
+    }
   }
   const range = `lines: ${page.shownStart}-${page.shownEnd} of ${page.totalLines}`
   const requestedEnd = args.endLine !== undefined ? Math.min(page.totalLines, Math.trunc(args.endLine)) : page.totalLines
@@ -144,7 +164,11 @@ export async function dofRead(ctx: Ctx, sessionId: string, args: { dofId: string
   return guarded(ctx, session, dof, doc.integrity, `${header.join("\n")}\n\n${view.text}`)
 }
 
-export async function dofReadAttachment(ctx: Ctx, sessionId: string, args: { dofId: string; docId: string; attachmentId: string } & PageArgs): Promise<BrokerResult> {
+export async function dofReadAttachment(
+  ctx: Ctx,
+  sessionId: string,
+  args: { dofId: string; docId: string; attachmentId: string } & PageArgs,
+): Promise<BrokerResult> {
   checkBounds(args)
   const { session, dofs } = open(ctx, sessionId)
   const dof = pick(dofs, args.dofId)
@@ -154,10 +178,16 @@ export async function dofReadAttachment(ctx: Ctx, sessionId: string, args: { dof
   const about = `filename: ${attachment.filename}\nmime_type: ${attachment.mime_type}\nsize_bytes: ${attachment.size_bytes}`
   const data = readFileSync(join(ctx.paths.dofBlobs, attachment.blob_path))
 
-  if (/^image\//i.test(attachment.mime_type)) return { ...(await guarded(ctx, session, dof, doc.integrity, about)), image: { mimeType: attachment.mime_type.toLowerCase(), data } }
+  if (/^image\//i.test(attachment.mime_type))
+    return { ...(await guarded(ctx, session, dof, doc.integrity, about)), image: { mimeType: attachment.mime_type.toLowerCase(), data } }
   const isText = TEXT_MIME.test(attachment.mime_type) && !looksBinary(data)
   if (!isText) return guarded(ctx, session, dof, doc.integrity, `${about}\n(Binary attachment: its content can't be shown.)`)
   const scrubber = scrubberOf(ctx, sessionId)
-  const view = paged(scrubber.scrub(prettyJson(scrubber.scrub(data.toString("utf8").replace(/^\uFEFF/, "")), attachment.mime_type)), args, "dof_read_attachment", "(empty attachment)")
+  const view = paged(
+    scrubber.scrub(prettyJson(scrubber.scrub(data.toString("utf8").replace(/^\uFEFF/, "")), attachment.mime_type)),
+    args,
+    "dof_read_attachment",
+    "(empty attachment)",
+  )
   return guarded(ctx, session, dof, doc.integrity, `${about}\n${view.range}\n\n${view.text}`)
 }

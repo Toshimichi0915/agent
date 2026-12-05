@@ -5,6 +5,7 @@ import type { RequestOptions } from "@modelcontextprotocol/sdk/shared/protocol.j
 import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/transport.js"
 import { CallToolResultSchema, ErrorCode, ListToolsResultSchema, McpError } from "@modelcontextprotocol/sdk/types.js"
 import type { Agent } from "undici"
+
 import { ApiError } from "../errors.ts"
 import { safeFetch } from "../net/http.ts"
 

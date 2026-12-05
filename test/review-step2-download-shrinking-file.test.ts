@@ -1,9 +1,10 @@
-import { createAdaptorServer } from "@hono/node-server"
 import { truncateSync, writeFileSync } from "node:fs"
 import { request, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { join } from "node:path"
+import { createAdaptorServer } from "@hono/node-server"
 import { afterEach, expect, test } from "vitest"
+
 import { getWorkspace } from "../src/daemon/core/acl.ts"
 import { createConsoleSession } from "../src/daemon/core/auth.ts"
 import { createApp } from "../src/daemon/http/app.ts"
@@ -28,14 +29,17 @@ test("a download whose file shrinks while it is being sent ends promptly as a fa
   const port = (server.address() as AddressInfo).port
   const started = Date.now()
   const outcome = await new Promise<string>((resolve) => {
-    const req = request({ host: "127.0.0.1", port, path: `/api/workspaces/${w.teamWs}/download/build.log`, headers: { host: "localhost:7443", cookie: `hortus=${token}` } }, (res) => {
-      res.pause()
-      truncateSync(file, 1024)
-      setTimeout(() => res.resume(), 100)
-      res.on("end", () => resolve("complete"))
-      res.on("error", () => resolve("failed"))
-      res.on("aborted", () => resolve("failed"))
-    })
+    const req = request(
+      { host: "127.0.0.1", port, path: `/api/workspaces/${w.teamWs}/download/build.log`, headers: { host: "localhost:7443", cookie: `hortus=${token}` } },
+      (res) => {
+        res.pause()
+        truncateSync(file, 1024)
+        setTimeout(() => res.resume(), 100)
+        res.on("end", () => resolve("complete"))
+        res.on("error", () => resolve("failed"))
+        res.on("aborted", () => resolve("failed"))
+      },
+    )
     req.on("error", () => resolve("failed"))
     req.end()
     setTimeout(() => resolve("stalled"), 3000)

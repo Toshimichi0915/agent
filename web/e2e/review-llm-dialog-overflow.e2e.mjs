@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 run("llm-dialog-overflow", async (t) => {
   const page = await t.page("light", { width: 380, height: 800 })
@@ -17,5 +17,8 @@ run("llm-dialog-overflow", async (t) => {
     const dialog = document.querySelector("[role=dialog]")
     return { scrollWidth: dialog.scrollWidth, clientWidth: dialog.clientWidth }
   })
-  assert(metrics.scrollWidth <= metrics.clientWidth + 1, `Edit provider dialog overflows horizontally at 380px: scrollWidth=${metrics.scrollWidth} > clientWidth=${metrics.clientWidth}`)
+  assert(
+    metrics.scrollWidth <= metrics.clientWidth + 1,
+    `Edit provider dialog overflows horizontally at 380px: scrollWidth=${metrics.scrollWidth} > clientWidth=${metrics.clientWidth}`,
+  )
 })

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { appendEvent } from "../src/daemon/core/sessions.ts"
 import { DENIAL } from "../src/daemon/engine/classifier.ts"
 import { engineWorld, say, serve, use } from "./engine-helpers.ts"
@@ -6,7 +7,10 @@ import { addSession } from "./helpers.ts"
 
 const results = async (w: ReturnType<typeof engineWorld>, id: string) => (await w.events(id)).filter((e) => e.kind === "tool_result")
 const privateRead = (w: ReturnType<typeof engineWorld>, id: string) =>
-  w.ctx.db.run("INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'dof', 'd1', 'PRIVATE', 'CLEAN', '')", id)
+  w.ctx.db.run(
+    "INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'dof', 'd1', 'PRIVATE', 'CLEAN', '')",
+    id,
+  )
 
 test("web_fetch pagination footer cannot launder an ungiven URL via a #fragment into urlGiven to bypass safety checks", async () => {
   const seenUrls: string[] = []

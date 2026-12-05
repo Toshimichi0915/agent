@@ -148,6 +148,7 @@ With the Vite dev server, set `console.base_url` to `http://localhost:5173` in t
 | `pnpm test`      | Vitest suite in `test/`. Tests that boot real VMs run only when `/dev/kvm` is usable and an image exists at `HORTUS_TEST_IMAGE` (default `.tmp/vmhome/images/current`). |
 | `pnpm typecheck` | `tsc` for the server and the Console                                                                 |
 | `pnpm lint`      | ESLint                                                                                               |
+| `pnpm format`    | Prettier over the server, tests and Console (`pnpm format:check` only checks)                        |
 | `pnpm --dir web e2e` | Console end-to-end scripts in `web/e2e/`, run in parallel. They need Playwright's headless Chromium (`pnpm --dir web exec playwright-core install --no-remove chromium-headless-shell`) or `CHROMIUM_PATH`. |
 
 ### Layout

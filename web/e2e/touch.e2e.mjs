@@ -1,5 +1,5 @@
-import { run, assert, ADMIN_PW, watchScreen } from "./lib.mjs"
 import { say } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run, watchScreen } from "./lib.mjs"
 
 await run(
   "ss-touch",
@@ -16,10 +16,20 @@ await run(
     }
 
     await A.goto(`${t.BASE}/w/${wid}/new`)
-    assert((await A.getByLabel("Message to hortus").getAttribute("enterkeyhint")) === "send", "with a mouse and keyboard the Return key should be labelled as sending")
-    assert(/Send message Enter New line in a message Shift Enter/.test(await shortcuts(A)), `with a keyboard the shortcuts should list Enter to send, got: ${await shortcuts(A)}`)
+    assert(
+      (await A.getByLabel("Message to hortus").getAttribute("enterkeyhint")) === "send",
+      "with a mouse and keyboard the Return key should be labelled as sending",
+    )
+    assert(
+      /Send message Enter New line in a message Shift Enter/.test(await shortcuts(A)),
+      `with a keyboard the shortcuts should list Enter to send, got: ${await shortcuts(A)}`,
+    )
 
-    const P = await (await A.context().browser().newContext({ isMobile: true, hasTouch: true, viewport: { width: 380, height: 760 }, storageState: await A.context().storageState() })).newPage()
+    const P = await (
+      await A.context()
+        .browser()
+        .newContext({ isMobile: true, hasTouch: true, viewport: { width: 380, height: 760 }, storageState: await A.context().storageState() })
+    ).newPage()
     P.on("pageerror", (e) => t.errors.push(`pageerror: ${e.message}`))
     await P.goto(`${t.BASE}/w/${wid}/new`)
     const box = P.getByLabel("Message to hortus")
@@ -28,9 +38,15 @@ await run(
     await P.keyboard.type("Line one")
     await P.keyboard.press("Enter")
     await P.keyboard.type("line two")
-    assert((await box.inputValue()) === "Line one\nline two" && !/\/s\//.test(P.url()), `on a phone Return should start a new line, got ${JSON.stringify(await box.inputValue())} at ${P.url()}`)
+    assert(
+      (await box.inputValue()) === "Line one\nline two" && !/\/s\//.test(P.url()),
+      `on a phone Return should start a new line, got ${JSON.stringify(await box.inputValue())} at ${P.url()}`,
+    )
     const listed = await shortcuts(P)
-    assert(/New line in a message Enter/.test(listed) && !/Send message|Shift Enter/.test(listed), `on a phone the shortcuts should not promise Enter to send, got: ${listed}`)
+    assert(
+      /New line in a message Enter/.test(listed) && !/Send message|Shift Enter/.test(listed),
+      `on a phone the shortcuts should not promise Enter to send, got: ${listed}`,
+    )
     t.model.push(say("Noted."))
     await P.getByRole("button", { name: "Send message" }).tap()
     await P.waitForURL(/\/s\//)

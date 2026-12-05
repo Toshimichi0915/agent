@@ -1,5 +1,6 @@
 import { createServer, request } from "node:http"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run(
@@ -27,7 +28,8 @@ await run(
       const me = (await t.api(A, "GET", "/api/snapshot")).body.me
       const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
       const events = []
-      for (let i = 1; i <= 6; i++) events.push(["plan", "user_msg", { text: `Question ${i}`, userId: me.id, attachmentIds: [] }], ["plan", "assistant_msg", { text: `Answer ${i}` }])
+      for (let i = 1; i <= 6; i++)
+        events.push(["plan", "user_msg", { text: `Question ${i}`, userId: me.id, attachmentIds: [] }], ["plan", "assistant_msg", { text: `Answer ${i}` }])
       t.db((db) => seedSession(db, { id: "s_long", workspaceId: wid, userId: me.id, title: "Long chat", events }))
 
       await A.goto(`${t.BASE}/w/${wid}/s/s_long`)

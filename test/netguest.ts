@@ -1,4 +1,5 @@
 import { duplexPair, type Duplex } from "node:stream"
+
 import * as p from "../src/daemon/net/packets.ts"
 
 const MAC = Buffer.from("525400123456", "hex")
@@ -28,7 +29,18 @@ export class GuestTcp {
   }
 
   private emit(flags: number, data: Buffer = Buffer.alloc(0), extra: Partial<p.Tcp> = {}) {
-    this.guest.sendIp(p.tcp(p.GUEST_IP, this.ip, { srcPort: this.localPort, dstPort: this.port, seq: this.seq, ack: this.ack, flags, window: this.guest.window, data, ...extra }))
+    this.guest.sendIp(
+      p.tcp(p.GUEST_IP, this.ip, {
+        srcPort: this.localPort,
+        dstPort: this.port,
+        seq: this.seq,
+        ack: this.ack,
+        flags,
+        window: this.guest.window,
+        data,
+        ...extra,
+      }),
+    )
   }
 
   syn() {
@@ -60,7 +72,7 @@ export class GuestTcp {
   }
 
   async write(data: Buffer) {
-    for (let offset = 0; offset < data.length; ) {
+    for (let offset = 0; offset < data.length;) {
       await this.guest.until(() => this.reset || this.peerWindow - ((this.seq - this.acked) | 0) > 0)
       if (this.reset) throw new Error("connection reset")
       const length = Math.min(1460, data.length - offset, this.peerWindow - ((this.seq - this.acked) | 0))
@@ -130,7 +142,11 @@ export class Guest {
     if (type !== p.ETH_IPV4) return
     const packet = p.parseIpv4(frame.subarray(14))!
     if (p.checksum(frame.subarray(14, 34)) !== 0) throw new Error("bad IPv4 header checksum")
-    const pseudo = Buffer.concat([p.ipToBytes(packet.src), p.ipToBytes(packet.dst), Buffer.from([0, packet.protocol, packet.payload.length >> 8, packet.payload.length & 0xff])])
+    const pseudo = Buffer.concat([
+      p.ipToBytes(packet.src),
+      p.ipToBytes(packet.dst),
+      Buffer.from([0, packet.protocol, packet.payload.length >> 8, packet.payload.length & 0xff]),
+    ])
     if (p.checksum(pseudo, packet.payload) !== 0) throw new Error("bad transport checksum")
     if (packet.protocol === p.PROTO_UDP) {
       const datagram = p.parseUdp(packet.payload)!

@@ -1,6 +1,7 @@
 import { setFlagsFromString } from "node:v8"
 import { runInNewContext } from "node:vm"
 import { expect, test } from "vitest"
+
 import { prettyJson } from "../src/shared/exec.ts"
 
 setFlagsFromString("--expose-gc")

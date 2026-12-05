@@ -1,5 +1,6 @@
 import { createServer } from "node:http"
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 const replies = [
   { text: "Here is the first half of a very long answer", stop: "max_tokens" },
@@ -12,11 +13,28 @@ function fakeModel() {
     let raw = ""
     for await (const chunk of req) raw += chunk
     const body = JSON.parse(raw)
-    const system = [body.system ?? ""].flat().map((b) => (typeof b === "string" ? b : b.text)).join("")
+    const system = [body.system ?? ""]
+      .flat()
+      .map((b) => (typeof b === "string" ? b : b.text))
+      .join("")
     const agent = !/^You (are the safety classifier|review a document|are a prompt-injection detector)/.test(system)
-    const reply = agent ? (replies.shift() ?? { text: "Done.", stop: "end_turn" }) : { text: system.startsWith("You review") ? '{"warnings":[]}' : system.startsWith("You are a prompt") ? "CLEAN" : "no", stop: "end_turn" }
+    const reply = agent
+      ? (replies.shift() ?? { text: "Done.", stop: "end_turn" })
+      : { text: system.startsWith("You review") ? '{"warnings":[]}' : system.startsWith("You are a prompt") ? "CLEAN" : "no", stop: "end_turn" }
     res.writeHead(200, { "Content-Type": "text/event-stream" })
-    sse(res, { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 0 } } })
+    sse(res, {
+      type: "message_start",
+      message: {
+        id: "m",
+        type: "message",
+        role: "assistant",
+        model: body.model,
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 100, output_tokens: 0 },
+      },
+    })
     sse(res, { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })
     sse(res, { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: reply.text } })
     sse(res, { type: "content_block_stop", index: 0 })

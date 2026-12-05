@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("u2-caret", async (t) => {
@@ -7,7 +7,8 @@ await run("u2-caret", async (t) => {
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
   const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
   t.db((db) => {
-    for (const id of ["s_a", "s_b"]) seedSession(db, { id, workspaceId: wid, userId: me.id, events: [["plan", "user_msg", { text: `Task ${id}`, userId: me.id, attachmentIds: [] }]] })
+    for (const id of ["s_a", "s_b"])
+      seedSession(db, { id, workspaceId: wid, userId: me.id, events: [["plan", "user_msg", { text: `Task ${id}`, userId: me.id, attachmentIds: [] }]] })
   })
   const composer = A.getByLabel("Message to hortus")
   const sidebar = A.getByRole("navigation", { name: /Sessions in/ })
@@ -25,15 +26,22 @@ await run("u2-caret", async (t) => {
   await A.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Message to hortus")
   await A.keyboard.type(" and the config.")
   const session = await composer.inputValue()
-  if (session !== "Please check the logs and the config.") problems.push(`session composer: back on a session with a draft, the composer is focused with the caret at the start, so typing on goes in front of the draft: "${session}"`)
+  if (session !== "Please check the logs and the config.")
+    problems.push(
+      `session composer: back on a session with a draft, the composer is focused with the caret at the start, so typing on goes in front of the draft: "${session}"`,
+    )
 
-  await A.getByRole("link", { name: /New session/ }).first().click()
+  await A.getByRole("link", { name: /New session/ })
+    .first()
+    .click()
   await A.getByRole("heading", { name: "What should hortus work on?" }).waitFor()
   await composer.click()
   await A.keyboard.type("Write a report")
   await A.getByRole("link", { name: "Schedules" }).click()
   await A.waitForURL(/schedules/)
-  await A.getByRole("link", { name: /New session/ }).first().click()
+  await A.getByRole("link", { name: /New session/ })
+    .first()
+    .click()
   await A.getByRole("heading", { name: "What should hortus work on?" }).waitFor()
   await A.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Message to hortus")
   await A.keyboard.type(" about sales.")

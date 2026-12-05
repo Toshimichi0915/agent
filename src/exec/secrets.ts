@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+
 import type { GuestSecrets } from "../shared/exec.ts"
 
 type Cookie = { name: string; domain: string; path: string }
@@ -52,7 +53,9 @@ export function createSecrets(dir: string, storageChanged: () => void = () => {}
     },
     env(): Record<string, string> {
       try {
-        return Object.fromEntries(inOrder<{ key: string; value: string }[]>(join(dir, "env")).flatMap((entries) => entries.map((entry) => [entry.key, entry.value])))
+        return Object.fromEntries(
+          inOrder<{ key: string; value: string }[]>(join(dir, "env")).flatMap((entries) => entries.map((entry) => [entry.key, entry.value])),
+        )
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
         throw error

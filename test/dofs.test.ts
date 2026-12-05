@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import type { Ctx } from "../src/daemon/context.ts"
 import { dofList, dofRead, dofReadAttachment, dofSearch } from "../src/daemon/core/broker.ts"
 import { createDof, deleteDof, getDof, searchDocuments, updateDof, upsertDocument, type DofInput } from "../src/daemon/core/dofs.ts"
@@ -17,7 +18,15 @@ const PNG = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000
 const SLACK = { bot_token: "xoxb-secret-token", signing_secret: "signing-secret", team_id: "T123" }
 
 function pushDof(w: World, name: string, extra: Partial<DofInput> = {}) {
-  const input = { name, integrationId: null, confidentiality: "PRIVATE" as const, integrity: "CLEAN" as const, sourceConfig: "{}", acl: [{ kind: "group" as const, id: w.team }], ...extra }
+  const input = {
+    name,
+    integrationId: null,
+    confidentiality: "PRIVATE" as const,
+    integrity: "CLEAN" as const,
+    sourceConfig: "{}",
+    acl: [{ kind: "group" as const, id: w.team }],
+    ...extra,
+  }
   const { id, token } = createDof(w.ctx, w.root, { ...input, kind: "push" })
   return { id, token: token!, input, dof: () => getDof(w.ctx, id)! }
 }
@@ -34,7 +43,11 @@ const accessesOf = (ctx: Ctx, sessionId: string) =>
     sessionId,
   )
 const push = (ctx: Ctx, dofId: string, token: string, doc: object) =>
-  client(ctx).raw(`/api/dofs/${dofId}/documents`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(doc) })
+  client(ctx).raw(`/api/dofs/${dofId}/documents`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify(doc),
+  })
 const ids = (hits: { docId: string }[]) => hits.map((hit) => hit.docId)
 
 test("only a System Admin connects a platform, once, and its secrets never leave the server", async () => {
@@ -48,7 +61,9 @@ test("only a System Admin connects a platform, once, and its secrets never leave
   const snapshot = await admin.json<Snapshot>("GET", "/api/snapshot")
   expect(snapshot.integrations).toMatchObject([{ id, name: "Slack", platform: "slack", config: { bot_token: null, signing_secret: null, team_id: "T123" } }])
   expect(JSON.stringify(snapshot)).not.toContain("xoxb-secret-token")
-  expect((await client(ctx, alice).json<Snapshot>("GET", "/api/snapshot")).integrations).toEqual([{ id, name: "Slack", platform: "slack", config: {}, created: expect.any(String), updated: expect.any(String) }])
+  expect((await client(ctx, alice).json<Snapshot>("GET", "/api/snapshot")).integrations).toEqual([
+    { id, name: "Slack", platform: "slack", config: {}, created: expect.any(String), updated: expect.any(String) },
+  ])
   expect(Buffer.from(integrationFor(ctx, "slack")!.encrypted_config).toString("latin1")).not.toContain("xoxb-secret-token")
 
   await admin.json("PUT", `/api/integrations/${id}`, { name: "Slack HQ", config: { bot_token: null, signing_secret: "", team_id: "T999" } })
@@ -67,7 +82,14 @@ test("an integration can't be removed while a data source still syncs through it
   const w = world()
   const { ctx, root, team } = w
   const integration = createIntegration(ctx, root, { name: "Slack", platform: "slack", config: SLACK })
-  const input = { name: "eng-chat", integrationId: integration, confidentiality: "PRIVATE" as const, integrity: "TAINTED" as const, sourceConfig: '{"channels":["C0123ABCD"]}', acl: [{ kind: "group" as const, id: team }] }
+  const input = {
+    name: "eng-chat",
+    integrationId: integration,
+    confidentiality: "PRIVATE" as const,
+    integrity: "TAINTED" as const,
+    sourceConfig: '{"channels":["C0123ABCD"]}',
+    acl: [{ kind: "group" as const, id: team }],
+  }
   const { id, token } = createDof(ctx, root, { ...input, kind: "slack" })
   expect(token).toBeNull()
   expect(() => deleteIntegration(ctx, root, integration)).toThrow(/still used by data source "eng-chat"/)
@@ -79,7 +101,14 @@ test("data sources are validated against their kind and managed by System Admins
   const w = world()
   const { ctx, root, alice, team } = w
   const slack = createIntegration(ctx, root, { name: "Slack", platform: "slack", config: SLACK })
-  const base = { name: "issues", integrationId: slack, confidentiality: "PRIVATE" as const, integrity: "TAINTED" as const, sourceConfig: '{"repo":"acme/app"}', acl: [{ kind: "group" as const, id: team }] }
+  const base = {
+    name: "issues",
+    integrationId: slack,
+    confidentiality: "PRIVATE" as const,
+    integrity: "TAINTED" as const,
+    sourceConfig: '{"repo":"acme/app"}',
+    acl: [{ kind: "group" as const, id: team }],
+  }
   expect(() => createDof(ctx, alice, { ...base, kind: "github" })).toThrow(expect.objectContaining({ status: 403 }))
   expect(() => createDof(ctx, root, { ...base, kind: "github" })).toThrow(/needs a github integration/)
   expect(() => createDof(ctx, root, { ...base, kind: "slack" })).toThrow(/channels/)
@@ -116,7 +145,8 @@ test("the push API authenticates with the data source's own token and nothing el
   expect((await push(ctx, first.id, first.token, doc)).status).toBe(401)
   expect((await push(ctx, first.id, rotated, doc)).status).toBe(200)
 
-  const remove = (docId: string, token: string) => client(ctx).raw(`/api/dofs/${first.id}/documents/${encodeURIComponent(docId)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } })
+  const remove = (docId: string, token: string) =>
+    client(ctx).raw(`/api/dofs/${first.id}/documents/${encodeURIComponent(docId)}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } })
   expect((await remove("welcome", first.token)).status).toBe(401)
   expect((await remove("welcome", rotated)).status).toBe(200)
   expect((await remove("welcome", rotated)).status).toBe(404)
@@ -143,7 +173,10 @@ test("re-pushing a document updates it in place, keeps its attachments and keeps
   expect(blobs()).toEqual([])
 
   await push(ctx, id, token, { doc_id: "deploy/guide", body: "Pictures again.", attachments: [attachment] })
-  const res = await client(ctx).raw(`/api/dofs/${id}/documents/${encodeURIComponent("deploy/guide")}`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } })
+  const res = await client(ctx).raw(`/api/dofs/${id}/documents/${encodeURIComponent("deploy/guide")}`, {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${token}` },
+  })
   expect(res.status).toBe(200)
   expect(ctx.db.all("SELECT 1 FROM dof_attachments WHERE dof_id = ?", id)).toEqual([])
   expect(blobs()).toEqual([])
@@ -155,9 +188,27 @@ test("search uses trigrams for long terms and a substring scan for short and CJK
   const { ctx } = w
   const a = pushDof(w, "notes")
   const b = pushDof(w, "other")
-  upsertDocument(ctx, a.dof(), { docId: "tokyo", title: "東京オフィス移転", author: "mika", ts: "2026-01-10T00:00:00Z", body: "来月、東京のオフィスを移転します。" })
-  upsertDocument(ctx, a.dof(), { docId: "db", title: "DB failover", author: "ops", ts: "2026-02-10T00:00:00Z", body: "The primary DB failed over at 02:00. 100% of writes recovered." })
-  upsertDocument(ctx, a.dof(), { docId: "quote", title: "Quotes", author: "ops", ts: "2026-03-10T00:00:00Z", body: 'She said "ship it" and we did. Usage was 100 percent.' })
+  upsertDocument(ctx, a.dof(), {
+    docId: "tokyo",
+    title: "東京オフィス移転",
+    author: "mika",
+    ts: "2026-01-10T00:00:00Z",
+    body: "来月、東京のオフィスを移転します。",
+  })
+  upsertDocument(ctx, a.dof(), {
+    docId: "db",
+    title: "DB failover",
+    author: "ops",
+    ts: "2026-02-10T00:00:00Z",
+    body: "The primary DB failed over at 02:00. 100% of writes recovered.",
+  })
+  upsertDocument(ctx, a.dof(), {
+    docId: "quote",
+    title: "Quotes",
+    author: "ops",
+    ts: "2026-03-10T00:00:00Z",
+    body: 'She said "ship it" and we did. Usage was 100 percent.',
+  })
   upsertDocument(ctx, b.dof(), { docId: "elsewhere", title: "Failover drill", author: "ops", ts: "2026-02-11T00:00:00Z", body: "failover drill notes" })
 
   expect(ids(searchDocuments(ctx, [a.id], { q: "failover" }))).toEqual(["db"])
@@ -189,7 +240,12 @@ test("listing data sources records nothing, and a search records only the source
   const session = addSession(ctx, teamWs, { actor: alice })
 
   const listed = JSON.parse(dofList(ctx, session).text) as { name: string; documents: number }[]
-  expect(listed.map((d) => [d.name, d.documents])).toEqual(expect.arrayContaining([["handbook", 1], ["runbooks", 1]]))
+  expect(listed.map((d) => [d.name, d.documents])).toEqual(
+    expect.arrayContaining([
+      ["handbook", 1],
+      ["runbooks", 1],
+    ]),
+  )
   expect(listed.map((d) => d.name)).not.toContain("not-enabled")
   expect(accessesOf(ctx, session)).toEqual([])
 
@@ -324,7 +380,7 @@ test("dof_read and dof_read_attachment paginate long text and pretty-print compa
 
   const attachmentId = (name: string) => new RegExp(`attachment_id: (\\S+) \\(${name}`).exec(page1.text)![1]!
   const jsonAtt = await dofReadAttachment(ctx, session, { dofId: id, docId: "long", attachmentId: attachmentId("payload.json"), limit: 10 })
-  expect(jsonAtt.text).toContain('     1\t{')
+  expect(jsonAtt.text).toContain("     1\t{")
   expect(jsonAtt.text).toContain('"items": [')
   expect(jsonAtt.text).toContain("call dof_read_attachment with start_line=11")
 

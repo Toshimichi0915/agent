@@ -1,11 +1,22 @@
 import { openSync } from "node:fs"
+
 import { capText } from "../../shared/exec.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
 import { accessibleWorkspace, getLabeled } from "../core/acl.ts"
 import { admitWorkspaceVm } from "../core/disk.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
-import { abortSession, appendEvent, closeUnanswered, completeSession, createSession, evictSession, getSession, isTerminal, queueTurn } from "../core/sessions.ts"
+import {
+  abortSession,
+  appendEvent,
+  closeUnanswered,
+  completeSession,
+  createSession,
+  evictSession,
+  getSession,
+  isTerminal,
+  queueTurn,
+} from "../core/sessions.ts"
 import { nameSession } from "../core/titles.ts"
 import type { UploadRow } from "../core/uploads.ts"
 import { capMessage, capReached, moneyCap, spentToday } from "../core/usage.ts"
@@ -13,12 +24,12 @@ import { nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, conflict, invalid, notFound } from "../errors.ts"
+import { failureText } from "../llm/index.ts"
 import type { Turn } from "../runtime.ts"
 import { rollbackToPlan } from "./approvals.ts"
 import { bindConnectors } from "./connectors.ts"
 import { assertMountable } from "./mounts.ts"
 import { systemPrompt } from "./prompt.ts"
-import { failureText } from "../llm/index.ts"
 import { compact, dispatch, toolSchema } from "./run.ts"
 import { builtinTools, catalog } from "./tools.ts"
 import { blobPath, type ToolResultPayload } from "./transcript.ts"
@@ -66,7 +77,12 @@ function addUserMessage(ctx: Ctx, session: SessionRow, actor: UserRow, message: 
 
 const isEmpty = (message: Message) => !message.text.trim() && !message.attachmentIds.length
 
-export async function startSession(ctx: Ctx, actor: UserRow, workspaceId: string, input: Message & Mounts & { entryMode: "plan" | "direct_execution" }): Promise<string> {
+export async function startSession(
+  ctx: Ctx,
+  actor: UserRow,
+  workspaceId: string,
+  input: Message & Mounts & { entryMode: "plan" | "direct_execution" },
+): Promise<string> {
   if (isEmpty(input)) throw invalid("Type a message to start a session.")
   await admitWorkspaceVm(ctx, accessibleWorkspace(ctx, actor, workspaceId))
   return ctx.db.tx(() => {
@@ -76,7 +92,12 @@ export async function startSession(ctx: Ctx, actor: UserRow, workspaceId: string
     assertMountable(ctx, w, input.credentialIds, input.mcpServerIds)
     const session = createSession(ctx, { workspace: w, actor, entryMode: input.entryMode, title: input.text.trim() || "New session" })
     assertSpendable(ctx, session)
-    ctx.db.run("UPDATE sessions SET approved_credential_ids = ?, approved_mcp_server_ids = ? WHERE id = ?", JSON.stringify(input.credentialIds), JSON.stringify(input.mcpServerIds), session.id)
+    ctx.db.run(
+      "UPDATE sessions SET approved_credential_ids = ?, approved_mcp_server_ids = ? WHERE id = ?",
+      JSON.stringify(input.credentialIds),
+      JSON.stringify(input.mcpServerIds),
+      session.id,
+    )
     addUserMessage(ctx, session, actor, input)
     ctx.db.after(() => void nameSession(ctx, session.id, input.text))
     return session.id
@@ -132,7 +153,8 @@ export function renameSession(ctx: Ctx, actor: UserRow, id: string, title: strin
   })
 }
 
-const actorActs = (ctx: Ctx, id: string, actor: UserRow) => ctx.db.run("UPDATE sessions SET current_actor_user_id = ?, updated = ? WHERE id = ?", actor.id, nowIso(), id)
+const actorActs = (ctx: Ctx, id: string, actor: UserRow) =>
+  ctx.db.run("UPDATE sessions SET current_actor_user_id = ?, updated = ? WHERE id = ?", actor.id, nowIso(), id)
 
 export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input: Mounts & { text: string }): Promise<void> {
   const prompt = input.text.trim()
@@ -147,7 +169,9 @@ export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input
       throw conflict("This session has read private or untrusted content, so Execution needs an approved plan. Ask the agent to submit one.")
     }
     if (marks.length) {
-      throw conflict("This session already worked in Execution with credentials, connectors or internal network access, so going back needs an approved plan. Ask the agent to submit one.")
+      throw conflict(
+        "This session already worked in Execution with credentials, connectors or internal network access, so going back needs an approved plan. Ask the agent to submit one.",
+      )
     }
     assertMountable(ctx, w, input.credentialIds, input.mcpServerIds)
     if (prompt) assertSpendable(ctx, session)
@@ -180,7 +204,10 @@ export function addCredential(ctx: Ctx, actor: UserRow, id: string, credentialId
     assertMountable(ctx, w, [...mounted, credentialId], [])
     ctx.db.run("UPDATE sessions SET approved_credential_ids = ? WHERE id = ?", JSON.stringify([...mounted, credentialId]), id)
     actorActs(ctx, id, actor)
-    appendEvent(ctx, session, "system_notice", { text: `Credential "${getLabeled(ctx, "credential", credentialId)!.name}" is now available.`, userId: actor.id })
+    appendEvent(ctx, session, "system_notice", {
+      text: `Credential "${getLabeled(ctx, "credential", credentialId)!.name}" is now available.`,
+      userId: actor.id,
+    })
   })
 }
 
@@ -194,7 +221,11 @@ export function addMcpServer(ctx: Ctx, actor: UserRow, id: string, mcpServerId: 
     ctx.db.run("UPDATE sessions SET approved_mcp_server_ids = ? WHERE id = ?", JSON.stringify([...mounted, mcpServerId]), id)
     actorActs(ctx, id, actor)
     const name = getLabeled(ctx, "mcp_server", mcpServerId)!.name
-    appendEvent(ctx, session, "system_notice", { text: `Connector "${name}" is now connected.`, forModel: `Connector "${name}" is now connected. Its tools are named mcp__${name}__<tool>.`, userId: actor.id })
+    appendEvent(ctx, session, "system_notice", {
+      text: `Connector "${name}" is now connected.`,
+      forModel: `Connector "${name}" is now connected. Its tools are named mcp__${name}__<tool>.`,
+      userId: actor.id,
+    })
     ctx.db.after(() => bindConnectors(ctx, getSession(ctx, id)!, w))
   })
 }
@@ -261,11 +292,22 @@ export function extendSession(ctx: Ctx, actor: UserRow, id: string, extra: { bud
     const { session, w } = waiting(ctx, actor, id)
     if (extra.budgetUsd) {
       const headroom = Math.min(w.daily_usd - spentToday(ctx, `workspace:${w.id}`), ctx.config.limits.global_daily_usd - spentToday(ctx, "global"))
-      if (headroom <= 0) throw new ApiError(409, "limit_reached", "Today's spending limit has been reached, so the budget can't be raised until tomorrow (UTC) or until an admin raises the limit.")
+      if (headroom <= 0)
+        throw new ApiError(
+          409,
+          "limit_reached",
+          "Today's spending limit has been reached, so the budget can't be raised until tomorrow (UTC) or until an admin raises the limit.",
+        )
       if (extra.budgetUsd > headroom) throw invalid(`At most $${headroom.toFixed(2)} can be added today.`)
     }
     if (!extra.budgetUsd && !extra.turns) throw invalid("Nothing to add.")
-    ctx.db.run("UPDATE sessions SET budget_usd = budget_usd + ?, max_turns = max_turns + ?, updated = ? WHERE id = ?", extra.budgetUsd ?? 0, extra.turns ?? 0, nowIso(), session.id)
+    ctx.db.run(
+      "UPDATE sessions SET budget_usd = budget_usd + ?, max_turns = max_turns + ?, updated = ? WHERE id = ?",
+      extra.budgetUsd ?? 0,
+      extra.turns ?? 0,
+      nowIso(),
+      session.id,
+    )
   })
 }
 
@@ -307,11 +349,18 @@ export function followUp(ctx: Ctx, actor: UserRow, id: string): string {
 
 export function openBlob(ctx: Ctx, actor: UserRow, id: string, blobId: string): { fd: number; type: string } {
   load(ctx, actor, id)
-  const event = ctx.db.get<{ payload: string }>("SELECT payload FROM session_events WHERE session_id = ? AND kind = 'tool_result' AND json_extract(payload, '$.image.blobId') = ?", id, blobId)
+  const event = ctx.db.get<{ payload: string }>(
+    "SELECT payload FROM session_events WHERE session_id = ? AND kind = 'tool_result' AND json_extract(payload, '$.image.blobId') = ?",
+    id,
+    blobId,
+  )
   const image = event && (JSON.parse(event.payload) as ToolResultPayload).image
   if (!image) throw notFound("Image")
   try {
-    return { fd: openSync(blobPath(ctx, id, image.blobId), "r"), type: /^image\/(png|jpeg|gif|webp)$/.test(image.mimeType) ? image.mimeType : "application/octet-stream" }
+    return {
+      fd: openSync(blobPath(ctx, id, image.blobId), "r"),
+      type: /^image\/(png|jpeg|gif|webp)$/.test(image.mimeType) ? image.mimeType : "application/octet-stream",
+    }
   } catch {
     throw notFound("Image")
   }

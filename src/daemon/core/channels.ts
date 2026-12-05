@@ -10,7 +10,16 @@ import { dispatcherFor } from "./egress.ts"
 import { getIntegration, integrationFor } from "./integrations.ts"
 
 type Kind = NotificationChannel["kind"]
-export type ChannelRow = { id: string; owner_kind: "user" | "workspace"; owner_id: string; kind: Kind; integration_id: string | null; config_encrypted: Buffer; events: string; enabled: number }
+export type ChannelRow = {
+  id: string
+  owner_kind: "user" | "workspace"
+  owner_id: string
+  kind: Kind
+  integration_id: string | null
+  config_encrypted: Buffer
+  events: string
+  enabled: number
+}
 export type ChannelInput = { label: string; url: string | null; events: string[]; enabled: boolean }
 export type NewChannel = ChannelInput & { ownerKind: "user" | "workspace"; workspaceId: string | null; kind: Kind }
 export type EventPayload = { event_type: EventType | "test"; workspace_name: string; session_title: string | null; console_url: string }
@@ -75,7 +84,8 @@ function owned(ctx: Ctx, actor: UserRow, id: string): ChannelRow {
   const row = getChannel(ctx, id)
   const live = getUser(ctx, actor.id)
   const workspace = row?.owner_kind === "workspace" ? getWorkspace(ctx, row.owner_id) : undefined
-  const allowed = live && !live.disabled && row && (row.owner_kind === "user" ? row.owner_id === live.id : !!workspace && isWorkspaceAdmin(ctx, live.id, workspace))
+  const allowed =
+    live && !live.disabled && row && (row.owner_kind === "user" ? row.owner_id === live.id : !!workspace && isWorkspaceAdmin(ctx, live.id, workspace))
   if (!row || !allowed) throw notFound("Notification channel")
   return row
 }
@@ -110,7 +120,13 @@ export function updateChannel(ctx: Ctx, actor: UserRow, id: string, input: Chann
   ctx.db.tx(() => {
     const row = owned(ctx, actor, id)
     const config = row.kind === "webhook" ? webhookConfig(input, openJson<WebhookConfig>(ctx.key, row.config_encrypted)) : {}
-    ctx.db.run("UPDATE notification_channels SET config_encrypted = ?, events = ?, enabled = ? WHERE id = ?", sealJson(ctx.key, config), validEvents(input.events), input.enabled ? 1 : 0, id)
+    ctx.db.run(
+      "UPDATE notification_channels SET config_encrypted = ?, events = ?, enabled = ? WHERE id = ?",
+      sealJson(ctx.key, config),
+      validEvents(input.events),
+      input.enabled ? 1 : 0,
+      id,
+    )
   })
 }
 
@@ -145,7 +161,12 @@ async function send(ctx: Ctx, row: ChannelRow, payload: EventPayload): Promise<v
   const platform = DM_PLATFORM[row.kind]!
   const integration = getIntegration(ctx, row.integration_id)
   const mapped = ctx.db.get<{ external_id: string }>("SELECT external_id FROM user_external_ids WHERE user_id = ? AND platform = ?", row.owner_id, platform)
-  if (!integration || !mapped) throw new ApiError(409, "notification_failed", `No ${KIND_LABEL[row.kind].replace(" DM", "")} account is linked to this user yet. Ask a System Admin to link it.`)
+  if (!integration || !mapped)
+    throw new ApiError(
+      409,
+      "notification_failed",
+      `No ${KIND_LABEL[row.kind].replace(" DM", "")} account is linked to this user yet. Ask a System Admin to link it.`,
+    )
   await directMessage(ctx, integration, mapped.external_id, messageText(payload, platform === "slack" ? slackSafe : discordSafe))
 }
 

@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("u2-timefld", async (t) => {
   const A = await t.page()
@@ -17,5 +17,8 @@ await run("u2-timefld", async (t) => {
   await A.keyboard.press("Backspace")
   await A.keyboard.type("10")
   const value = await at.inputValue()
-  assert(value === "10:30", `clearing the hour of "At" and typing 10 leaves "${value}" (a plain time field gives 10:30): the field jumps back to 09:00 the moment a part of it is empty, and what the user types next is lost`)
+  assert(
+    value === "10:30",
+    `clearing the hour of "At" and typing 10 leaves "${value}" (a plain time field gives 10:30): the field jumps back to 09:00 the moment a part of it is empty, and what the user types next is lost`,
+  )
 })

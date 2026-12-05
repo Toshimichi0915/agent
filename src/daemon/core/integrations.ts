@@ -15,7 +15,12 @@ type Field = { key: string; secret?: boolean; required?: boolean }
 export const INTEGRATION_FIELDS: Record<Platform, Field[]> = {
   slack: [{ key: "bot_token", secret: true, required: true }, { key: "signing_secret", secret: true, required: true }, { key: "team_id" }, { key: "api_base" }],
   discord: [{ key: "bot_token", secret: true, required: true }, { key: "application_id" }, { key: "public_key" }, { key: "api_base" }],
-  github: [{ key: "app_id", required: true }, { key: "private_key", secret: true, required: true }, { key: "webhook_secret", secret: true }, { key: "api_base" }],
+  github: [
+    { key: "app_id", required: true },
+    { key: "private_key", secret: true, required: true },
+    { key: "webhook_secret", secret: true },
+    { key: "api_base" },
+  ],
 }
 const label = (field: Field) => field.key.replaceAll("_", " ")
 const PLATFORM_LABEL: Record<Platform, string> = { slack: "Slack", discord: "Discord", github: "GitHub" }
@@ -81,7 +86,13 @@ export function updateIntegration(ctx: Ctx, actor: UserRow, id: string, input: I
     if (!row) throw notFound("Integration")
     const previous = integrationConfig(ctx, row)
     const config = mergeConfig(row.platform, input.config, previous)
-    ctx.db.run("UPDATE integrations SET name = ?, encrypted_config = ?, updated = ? WHERE id = ?", assertName(ctx, input.name, id), sealJson(ctx.key, config), nowIso(), id)
+    ctx.db.run(
+      "UPDATE integrations SET name = ?, encrypted_config = ?, updated = ? WHERE id = ?",
+      assertName(ctx, input.name, id),
+      sealJson(ctx.key, config),
+      nowIso(),
+      id,
+    )
     if (config.api_base !== previous.api_base) {
       for (const dof of ctx.db.all<{ id: string }>("SELECT id FROM dofs WHERE integration_id = ?", id)) discardDocuments(ctx, dof.id)
     }

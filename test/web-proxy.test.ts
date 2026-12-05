@@ -1,9 +1,10 @@
-import { createAdaptorServer } from "@hono/node-server"
 import { request, type Server } from "node:http"
 import { createRequire } from "node:module"
-import { WebSocket } from "ws"
 import type { AddressInfo } from "node:net"
+import { createAdaptorServer } from "@hono/node-server"
 import { expect, test } from "vitest"
+import { WebSocket } from "ws"
+
 import { createConsoleSession } from "../src/daemon/core/auth.ts"
 import { sha256hex } from "../src/daemon/crypto.ts"
 import { createApp } from "../src/daemon/http/app.ts"
@@ -36,7 +37,11 @@ const SITE = "demo.apps.test:8080"
 
 test("a public app answers through its address with a canonical Host and forwarding headers", async () => {
   const { port } = await setup()
-  const reply = await send(port, { host: SITE, path: "/hello?x=1", headers: { "x-forwarded-for": "6.6.6.6", forwarded: "for=6.6.6.6", cookie: "hortus=console-token; a=b; hortus-web=x" } })
+  const reply = await send(port, {
+    host: SITE,
+    path: "/hello?x=1",
+    headers: { "x-forwarded-for": "6.6.6.6", forwarded: "for=6.6.6.6", cookie: "hortus=console-token; a=b; hortus-web=x" },
+  })
   expect(reply.status).toBe(200)
   const seen = JSON.parse(reply.body) as { url: string; headers: Record<string, string>; env: { PORT: string } }
   expect(seen.url).toBe("/hello?x=1")
@@ -167,7 +172,11 @@ test("someone outside the workspace is refused on the Console, and return_to can
   expect((await send(port, { host: "hortus.test:8080", path: `/auth/web?site=${siteId}`, headers: { cookie: `hortus=${outsider}` } })).status).toBe(403)
   const member = createConsoleSession(ctx, bob.id, { address: "127.0.0.1", device: "test" })
   for (const target of ["//evil.example/x", "/\\evil", "https://evil.example/", "/ok\r\nx: y"]) {
-    const start = await send(port, { host: "hortus.test:8080", path: `/auth/web?site=${siteId}&return_to=${encodeURIComponent(target)}`, headers: { cookie: `hortus=${member}` } })
+    const start = await send(port, {
+      host: "hortus.test:8080",
+      path: `/auth/web?site=${siteId}&return_to=${encodeURIComponent(target)}`,
+      headers: { cookie: `hortus=${member}` },
+    })
     expect(new URL(start.headers.location!).searchParams.get("return_to")).toBe("/")
   }
   const anonymous = await send(port, { host: "hortus.test:8080", path: `/auth/web?site=${siteId}&return_to=%2Fdeep` })
@@ -196,7 +205,13 @@ test("an app that has not started listening answers 503 with a retry hint, and s
   const w = world()
   webContext(w.ctx)
   fakeWebVms(w.ctx)
-  await addSite(w.ctx, w.ctx.db.get("SELECT * FROM workspaces WHERE id = ?", w.teamWs)!, w.alice.id, siteInput(await freePort(), { command: "sleep 600" }), true)
+  await addSite(
+    w.ctx,
+    w.ctx.db.get("SELECT * FROM workspaces WHERE id = ?", w.teamWs)!,
+    w.alice.id,
+    siteInput(await freePort(), { command: "sleep 600" }),
+    true,
+  )
   await until(() => webVmOf(w.ctx, w.teamWs)?.status === "running", "the sandbox")
   const port = await listening(w.ctx)
   const starting = await send(port, { host: SITE })

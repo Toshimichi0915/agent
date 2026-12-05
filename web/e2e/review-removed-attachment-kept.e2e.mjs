@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("u5-unattach", async (t) => {
   const A = await t.page()
@@ -15,7 +15,9 @@ await run("u5-unattach", async (t) => {
   await remove.click()
   await remove.waitFor({ state: "hidden" })
   await A.waitForTimeout(1000)
-  const told = await A.locator("#main").getByText(/upload|stays|kept|Files/i).count()
+  const told = await A.locator("#main")
+    .getByText(/upload|stays|kept|Files/i)
+    .count()
   const kept = (await t.api(A, "GET", "/api/snapshot")).body.uploads.filter((u) => u.filename === "salaries-2026.csv")
   assert(
     kept.length === 0 || told > 0,

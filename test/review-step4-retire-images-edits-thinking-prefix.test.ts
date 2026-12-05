@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import type { LlmMessage, LlmReply } from "../src/daemon/llm/index.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
@@ -18,7 +19,8 @@ test("within one run the history sent before a replayed thinking block is never 
   expect(w.llm.calls).toHaveLength(22)
 
   const thinks = (message: LlmMessage) => message.content.some((block) => block.type === "opaque")
-  const plain = (messages: LlmMessage[]) => JSON.stringify(messages.map((message) => ({ ...message, content: message.content.filter((block) => block.type !== "opaque") })))
+  const plain = (messages: LlmMessage[]) =>
+    JSON.stringify(messages.map((message) => ({ ...message, content: message.content.filter((block) => block.type !== "opaque") })))
   const edited: [number, number][] = []
   w.llm.calls.forEach((later, j) => {
     w.llm.calls.slice(0, j).forEach((earlier, i) => {

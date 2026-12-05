@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("hidden-access-fields", async (t) => {
   const A = await t.page()
@@ -18,5 +18,8 @@ await run("hidden-access-fields", async (t) => {
   await d.waitFor({ state: "hidden" })
   const snap = await t.api(A, "GET", "/api/snapshot")
   const c = snap.body.credentials.find((x) => x.name === "team-token")
-  assert(c.confidentiality === "PRIVATE", `group credential was saved as ${c.confidentiality} with acl ${JSON.stringify(c.acl)}: the "Public" choice made while Owner was Global stayed in hidden state and was submitted after switching Owner to a group (the UI showed no access fields, and the Team page promises group credentials are "always private to the group")`)
+  assert(
+    c.confidentiality === "PRIVATE",
+    `group credential was saved as ${c.confidentiality} with acl ${JSON.stringify(c.acl)}: the "Public" choice made while Owner was Global stayed in hidden state and was submitted after switching Owner to a group (the UI showed no access fields, and the Team page promises group credentials are "always private to the group")`,
+  )
 })

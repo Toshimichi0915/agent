@@ -1,8 +1,9 @@
-import ipaddr from "ipaddr.js"
 import { isIP } from "node:net"
 import { networkInterfaces } from "node:os"
-import type { Config } from "../config.ts"
+import ipaddr from "ipaddr.js"
+
 import type { CidrRule } from "../../shared/model.ts"
+import type { Config } from "../config.ts"
 
 type Addr = ipaddr.IPv4 | ipaddr.IPv6
 type Cidr = [Addr, number]
@@ -62,7 +63,11 @@ export type EgressScope = { allow: "none" } | { allow: "global" } | { allow: "wo
 
 export function buildPolicy(network: Config["network"], hardBlocked: ReadonlySet<string>, scope: EgressScope, blockedDomain: string | null = null): Policy {
   const rules = scope.allow === "none" ? [] : [...network.egress_allow_cidrs, ...(scope.allow === "workspace" ? scope.rules : [])]
-  const zones = rules.length ? network.internal_dns_zones.flatMap((z) => (parseEndpoint(z.resolver) ? [{ zone: z.zone.toLowerCase().replace(/^\.|\.$/g, ""), ...parseEndpoint(z.resolver)! }] : [])) : []
+  const zones = rules.length
+    ? network.internal_dns_zones.flatMap((z) =>
+        parseEndpoint(z.resolver) ? [{ zone: z.zone.toLowerCase().replace(/^\.|\.$/g, ""), ...parseEndpoint(z.resolver)! }] : [],
+      )
+    : []
   return {
     hardBlocked,
     deny: network.egress_deny_cidrs.map((c) => ipaddr.parseCIDR(c)),

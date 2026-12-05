@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { createCredential } from "../src/daemon/core/resources.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
@@ -17,7 +18,7 @@ test("a secret containing a quote or backslash is redacted when a tool prints it
     env: [{ key: "DB_PASSWORD", value: secret, secret: true }],
   })
   w.enable("credential", credential)
-  w.llm.script.push(use(["Bash", { command: "python3 -c 'import json,os; print(json.dumps({\"DB_PASSWORD\": os.environ[\"DB_PASSWORD\"]}))'" }]), say("done"))
+  w.llm.script.push(use(["Bash", { command: 'python3 -c \'import json,os; print(json.dumps({"DB_PASSWORD": os.environ["DB_PASSWORD"]}))\'' }]), say("done"))
   const id = await w.start({ text: "show the db config", entryMode: "direct_execution", credentialIds: [credential] })
 
   const result = (await w.events(id)).find((event) => event.kind === "tool_result") as { output: string }

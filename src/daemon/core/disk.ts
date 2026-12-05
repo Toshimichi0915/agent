@@ -1,15 +1,16 @@
 import { join } from "node:path"
+
 import type { Ctx } from "../context.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
 import { measure, paced } from "../fs-safe.ts"
 import type { DiskUsage } from "../runtime.ts"
+import { homeUsage, SAY, stopShells } from "../ssh/shells.ts"
 import { hostDiskLow } from "../vm/vm.ts"
+import { stopWebVm } from "../web/sandbox.ts"
 import { getWorkspace } from "./acl.ts"
 import { emit } from "./notify.ts"
 import { failSession, NON_TERMINAL_SQL } from "./sessions.ts"
-import { homeUsage, SAY, stopShells } from "../ssh/shells.ts"
-import { stopWebVm } from "../web/sandbox.ts"
 
 const MB = 1024 * 1024
 const USAGE_MAX_AGE_MS = 5000
@@ -63,7 +64,8 @@ export async function enforceDisk(ctx: Ctx): Promise<void> {
       const over = !low && totalBytes(await workspaceUsage(ctx, w, 0)) >= quotaBytes(w)
       if (!low && !over) continue
       const stopped = stopShells(ctx, (shell) => shell.workspaceId === workspaceId, low ? SAY.hostDiskLow : SAY.overQuota)
-      if (ctx.runtime.webVms.get(workspaceId)?.handle) void stopWebVm(ctx, workspaceId, low ? "host_disk_low" : "quota_exceeded", { notify: low ? "web_vm_stopped" : "quota_exceeded" })
+      if (ctx.runtime.webVms.get(workspaceId)?.handle)
+        void stopWebVm(ctx, workspaceId, low ? "host_disk_low" : "quota_exceeded", { notify: low ? "web_vm_stopped" : "quota_exceeded" })
       ctx.db.tx(() => {
         for (const session of live.filter((s) => s.workspace_id === workspaceId)) {
           if (!failSession(ctx, session.id, low ? "host_disk_low" : "quota_exceeded")) continue

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { getWorkspace } from "../src/daemon/core/acl.ts"
 import { measureTree } from "../src/daemon/core/disk.ts"
 import { deleteWorkspace } from "../src/daemon/core/workspaces.ts"
@@ -81,7 +82,13 @@ test("guest LS shows such a file and Glob and Grep pass over it without failing"
   for (const dir of ["workspace", "uploads"]) mkdirSync(join(root, dir))
   latin1(join(root, "workspace"), 8)
   writeFileSync(join(root, "workspace", "plain.txt"), "needle\n")
-  const tools = createTools({ workspace: join(root, "workspace"), uploads: join(root, "uploads"), forbidden: [join(root, "secrets")], retryStale: false, env: {} })
+  const tools = createTools({
+    workspace: join(root, "workspace"),
+    uploads: join(root, "uploads"),
+    forbidden: [join(root, "secrets")],
+    retryStale: false,
+    env: {},
+  })
   const signal = new AbortController().signal
   expect((await tools.ls({}, signal)).entries.map((entry) => entry.name)).toEqual(["caf\uFFFD.txt", "plain.txt"])
   expect((await tools.glob({ pattern: "**" }, signal)).paths).toEqual([join(root, "workspace", "plain.txt")])

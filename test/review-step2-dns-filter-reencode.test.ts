@@ -1,11 +1,20 @@
 import dnsPacket from "dns-packet"
 import { expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import { dnsExchange } from "../src/daemon/net/dns.ts"
 import { buildPolicy } from "../src/daemon/net/firewall.ts"
 
 function rawResponse(id: number): Buffer {
-  const name = Buffer.concat([Buffer.from([63]), Buffer.alloc(63, 0xff), Buffer.from([7]), Buffer.from("example"), Buffer.from([3]), Buffer.from("com"), Buffer.from([0])])
+  const name = Buffer.concat([
+    Buffer.from([63]),
+    Buffer.alloc(63, 0xff),
+    Buffer.from([7]),
+    Buffer.from("example"),
+    Buffer.from([3]),
+    Buffer.from("com"),
+    Buffer.from([0]),
+  ])
   const header = Buffer.alloc(12)
   header.writeUInt16BE(id, 0)
   header.writeUInt16BE(0x8180, 2)

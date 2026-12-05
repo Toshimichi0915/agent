@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { appendEvent, getSession } from "../src/daemon/core/sessions.ts"
 import { classify } from "../src/daemon/engine/classifier.ts"
 import { say } from "./engine-helpers.ts"

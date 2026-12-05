@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { createTools } from "../src/exec/tools.ts"
 import { tempDir } from "./review-step2-helpers.ts"
 
@@ -12,7 +13,8 @@ test("git_inspect neutralises a filter driver even when the repository's filter 
   const repo = join(workspace, "repo")
   mkdirSync(repo, { recursive: true })
   mkdirSync(uploads)
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { cwd: repo })
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { cwd: repo })
   git("init", "-q")
   writeFileSync(join(repo, "a.txt"), "one\n")
   git("add", ".")

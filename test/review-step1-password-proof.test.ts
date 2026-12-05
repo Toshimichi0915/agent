@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { initAdmin } from "../src/daemon/core/auth.ts"
 import { createInvite } from "../src/daemon/core/users.ts"
 import { VirtualAuthenticator } from "./authenticator.ts"

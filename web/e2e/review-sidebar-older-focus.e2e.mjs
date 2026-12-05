@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("u4-older", async (t) => {
@@ -18,5 +18,8 @@ await run("u4-older", async (t) => {
     const el = document.activeElement
     return el === document.body || !el ? "body" : `${el.tagName} "${(el.textContent ?? "").trim().slice(0, 40)}"`
   })
-  assert(focused !== "body", `pressing Enter on "Show 4 older" in the sidebar removes the button and drops keyboard focus to the page body, so a keyboard user has to tab through the whole page again to reach the sessions that just appeared`)
+  assert(
+    focused !== "body",
+    `pressing Enter on "Show 4 older" in the sidebar removes the button and drops keyboard focus to the page body, so a keyboard user has to tab through the whole page again to reach the sessions that just appeared`,
+  )
 })

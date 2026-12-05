@@ -1,7 +1,46 @@
+import { cn } from "cn"
+import {
+  GlobeIcon,
+  KeyRoundIcon,
+  PencilIcon,
+  PlusIcon,
+  RotateCwIcon,
+  SettingsIcon,
+  SlidersHorizontalIcon,
+  SquareTerminalIcon,
+  TicketIcon,
+  Trash2Icon,
+  UserIcon,
+  UsersIcon,
+} from "lucide-react"
 import * as React from "react"
 import { Link } from "react-router"
-import { cn } from "cn"
-import { GlobeIcon, KeyRoundIcon, PencilIcon, PlusIcon, RotateCwIcon, SettingsIcon, SlidersHorizontalIcon, SquareTerminalIcon, TicketIcon, Trash2Icon, UserIcon, UsersIcon } from "lucide-react"
+
+import { CidrEditor, DialogForm, FieldBlock, FormDialog, RadioCards, useEdit, type Pending } from "@/components/editors"
+import { CredentialsManager, McpManager } from "@/components/resources"
+import { BlockedNotice } from "@/components/sessions"
+import {
+  BlockedDialog,
+  Callout,
+  CommitInput,
+  CopyField,
+  EmptyState,
+  NOT_BLOCKED,
+  PageHeader,
+  Pill,
+  PLATFORM_NAME,
+  PLATFORMS,
+  RevealDialog,
+  Row,
+  RowButton,
+  RowMenu,
+  Rows,
+  Section,
+  toastResult,
+  UnavailableMenuItem,
+  type Reveal,
+} from "@/components/shared"
+import { ShellsList, SshKeysList } from "@/components/ssh"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -10,12 +49,7 @@ import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { CidrEditor, DialogForm, FieldBlock, FormDialog, RadioCards, useEdit, type Pending } from "@/components/editors"
-import { CredentialsManager, McpManager } from "@/components/resources"
-import { BlockedNotice } from "@/components/sessions"
-import { ShellsList, SshKeysList } from "@/components/ssh"
 import { WebSandboxesList } from "@/components/web"
-import { BlockedDialog, Callout, CommitInput, CopyField, EmptyState, NOT_BLOCKED, PageHeader, Pill, PLATFORM_NAME, PLATFORMS, RevealDialog, Row, RowButton, RowMenu, Rows, Section, toastResult, UnavailableMenuItem, type Reveal } from "@/components/shared"
 import { useBusy } from "@/hooks/use-busy"
 import {
   addGroupMember,
@@ -41,9 +75,9 @@ import { startBlocked } from "@/lib/sessions"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { CidrRule, Group, ID, Platform, Role, Snapshot, User, Workspace } from "@/lib/types"
+import { confirmDeleteWorkspace } from "./account"
 import { AiModels } from "./providers"
 import { ChatTriggers, DataSources, Integrations } from "./sources"
-import { confirmDeleteWorkspace } from "./account"
 
 const listAnd = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`)
 
@@ -54,7 +88,11 @@ function onlyAdminNote(db: Snapshot, userId: ID, groups: Group[] = db.groups): s
 }
 
 function ExternalIdsForm({ user, onDone }: { user: User; onDone: () => void }) {
-  const [vals, setVals] = React.useState<Record<Platform, string>>({ slack: user.externalIds.slack ?? "", discord: user.externalIds.discord ?? "", github: user.externalIds.github ?? "" })
+  const [vals, setVals] = React.useState<Record<Platform, string>>({
+    slack: user.externalIds.slack ?? "",
+    discord: user.externalIds.discord ?? "",
+    github: user.externalIds.github ?? "",
+  })
   return (
     <DialogForm
       title={`Linked chat accounts for ${user.username}`}
@@ -82,7 +120,14 @@ function ExternalIdsForm({ user, onDone }: { user: User; onDone: () => void }) {
         ] as const
       ).map(([p, label, ph]) => (
         <FieldBlock key={p} label={label} htmlFor={`ext-${p}`}>
-          <Input id={`ext-${p}`} value={vals[p]} placeholder={ph} maxLength={200} onChange={(e) => setVals((v) => ({ ...v, [p]: e.target.value }))} className="font-mono text-[0.8125rem]" />
+          <Input
+            id={`ext-${p}`}
+            value={vals[p]}
+            placeholder={ph}
+            maxLength={200}
+            onChange={(e) => setVals((v) => ({ ...v, [p]: e.target.value }))}
+            className="font-mono text-[0.8125rem]"
+          />
         </FieldBlock>
       ))}
     </DialogForm>
@@ -123,7 +168,14 @@ function Users() {
     })
   const promote = (u: User) =>
     run(async () => {
-      if (await confirm({ title: `Make ${u.username} a System Admin?`, description: "System Admins can manage every user, workspace, credential and system setting.", confirmText: "Make System Admin" })) toastResult(await setUserRole(u.id, "system_admin"), "Role updated")
+      if (
+        await confirm({
+          title: `Make ${u.username} a System Admin?`,
+          description: "System Admins can manage every user, workspace, credential and system setting.",
+          confirmText: "Make System Admin",
+        })
+      )
+        toastResult(await setUserRole(u.id, "system_admin"), "Role updated")
     })
   const demote = (u: User) =>
     run(async () => {
@@ -135,15 +187,31 @@ function Users() {
               confirmText: "Remove my admin role",
               destructive: true,
             }
-          : { title: `Remove ${u.username}'s System Admin role?`, description: `${u.username} will no longer be able to manage users, workspaces, credentials or system settings.`, confirmText: "Remove role" },
+          : {
+              title: `Remove ${u.username}'s System Admin role?`,
+              description: `${u.username} will no longer be able to manage users, workspaces, credentials or system settings.`,
+              confirmText: "Remove role",
+            },
       )
       if (okd) toastResult(await setUserRole(u.id, "member"), "Role updated")
     })
   const reset = (u: User) =>
     run(async () => {
-      if (!(await confirm({ title: `Reset password for ${u.username}?`, description: "A temporary password is generated and all of their Console sessions are ended. Passkeys keep working.", confirmText: "Reset password" }))) return
+      if (
+        !(await confirm({
+          title: `Reset password for ${u.username}?`,
+          description: "A temporary password is generated and all of their Console sessions are ended. Passkeys keep working.",
+          confirmText: "Reset password",
+        }))
+      )
+        return
       const r = await resetUserPassword(u.id)
-      if (toastResult(r)) setReveal({ title: "Temporary password", description: `Give this to ${u.username} over a trusted channel. They should change it after signing in.`, value: r.value })
+      if (toastResult(r))
+        setReveal({
+          title: "Temporary password",
+          description: `Give this to ${u.username} over a trusted channel. They should change it after signing in.`,
+          value: r.value,
+        })
     })
 
   return (
@@ -192,7 +260,13 @@ function Users() {
                       {ids.length ? ` · linked: ${ids.map((p) => PLATFORM_NAME[p]).join(", ")}` : ""}
                     </p>
                   </TableCell>
-                  <TableCell className="hidden text-[0.8125rem] whitespace-normal md:table-cell">{groups.length ? groups.map((g) => `${g.name}${g.members.find((m) => m.userId === u.id)?.isAdmin ? " (admin)" : ""}`).join(", ") : <span className="text-muted-foreground">—</span>}</TableCell>
+                  <TableCell className="hidden text-[0.8125rem] whitespace-normal md:table-cell">
+                    {groups.length ? (
+                      groups.map((g) => `${g.name}${g.members.find((m) => m.userId === u.id)?.isAdmin ? " (admin)" : ""}`).join(", ")
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
                   <TableCell className="hidden text-[0.8125rem] lg:table-cell">
                     {[u.hasPassword && "Password", u.passkeyCount ? plural(u.passkeyCount, "passkey") : ""].filter(Boolean).join(" + ") || "None"}
                     {sshKeys > 0 && <span className="block text-xs text-muted-foreground">{plural(sshKeys, "SSH key")}</span>}
@@ -241,7 +315,10 @@ function Users() {
         <DialogContent className="max-h-[92svh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>SSH keys of {keysOf.item?.username}</DialogTitle>
-            <DialogDescription>Delete a key if it may be lost or stolen. Every SSH connection that signed in with it is closed immediately. Only {keysOf.item?.username} can add keys.</DialogDescription>
+            <DialogDescription>
+              Delete a key if it may be lost or stolen. Every SSH connection that signed in with it is closed immediately. Only {keysOf.item?.username} can add
+              keys.
+            </DialogDescription>
           </DialogHeader>
           {keysOf.item && <SshKeysList userId={keysOf.item.id} asAdmin />}
         </DialogContent>
@@ -292,7 +369,16 @@ function Invites() {
   const [, run] = useBusy()
   const remove = (id: ID, title: string, expired: boolean) =>
     run(async () => {
-      if (!expired && !(await confirm({ title: `Revoke the ${title}?`, description: "Its code stops working at once. If you already sent it to someone, they will need a new invite.", confirmText: "Revoke invite", destructive: true }))) return
+      if (
+        !expired &&
+        !(await confirm({
+          title: `Revoke the ${title}?`,
+          description: "Its code stops working at once. If you already sent it to someone, they will need a new invite.",
+          confirmText: "Revoke invite",
+          destructive: true,
+        }))
+      )
+        return
       toastResult(await revokeInvite(id), expired ? "Invite removed" : "Invite revoked")
     })
   return (
@@ -325,10 +411,16 @@ function Invites() {
                     {expired && <Pill tone="amber">Expired</Pill>}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    Created by {c.createdBy ? userName(db, c.createdBy) : "the operator"} · ID <span className="font-mono">{c.id}</span> (not the invite code, which is shown only once)
+                    Created by {c.createdBy ? userName(db, c.createdBy) : "the operator"} · ID <span className="font-mono">{c.id}</span> (not the invite code,
+                    which is shown only once)
                   </p>
                 </div>
-                <RowButton variant="outline" size="sm" aria-label={`${expired ? "Remove" : "Revoke"} the ${what} that ${when}`} onClick={() => void remove(c.id, `${what} that ${when}`, expired)}>
+                <RowButton
+                  variant="outline"
+                  size="sm"
+                  aria-label={`${expired ? "Remove" : "Revoke"} the ${what} that ${when}`}
+                  onClick={() => void remove(c.id, `${what} that ${when}`, expired)}
+                >
                   {expired ? "Remove" : "Revoke"}
                 </RowButton>
               </li>
@@ -346,7 +438,9 @@ function Invites() {
               value: code,
               extra: (
                 <div className="space-y-1.5">
-                  <p className="text-[0.8125rem] text-muted-foreground">Or send this link instead. It opens the sign-up page with the code already filled in.</p>
+                  <p className="text-[0.8125rem] text-muted-foreground">
+                    Or send this link instead. It opens the sign-up page with the code already filled in.
+                  </p>
                   <CopyField value={`${db.consoleUrl}/enroll?code=${code}`} label="Copy link" />
                 </div>
               ),
@@ -396,9 +490,23 @@ function Groups() {
       ...db.credentials.filter((c) => c.scope === scope).map((c) => `Credential “${c.name}”`),
       ...db.mcpServers.filter((m) => m.scope === scope).map((m) => `Connector “${m.name}”`),
     ]
-    if (items.length) return setBlocked({ open: true, title: `“${g.name}” can't be deleted yet`, description: "The group still owns the items below. Delete them first, then delete the group.", items })
+    if (items.length)
+      return setBlocked({
+        open: true,
+        title: `“${g.name}” can't be deleted yet`,
+        description: "The group still owns the items below. Delete them first, then delete the group.",
+        items,
+      })
     void run(async () => {
-      if (await confirm({ title: `Delete group “${g.name}”?`, description: "Its members lose access granted through this group, and it is removed from every access list. This cannot be undone.", confirmText: "Delete group", destructive: true })) toastResult(await deleteGroup(g.id), "Group deleted")
+      if (
+        await confirm({
+          title: `Delete group “${g.name}”?`,
+          description: "Its members lose access granted through this group, and it is removed from every access list. This cannot be undone.",
+          confirmText: "Delete group",
+          destructive: true,
+        })
+      )
+        toastResult(await deleteGroup(g.id), "Group deleted")
     })
   }
 
@@ -523,10 +631,22 @@ function Groups() {
                         {username} {u?.disabled && <span className="text-xs text-muted-foreground">(disabled)</span>}
                       </span>
                       <label className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
-                        <Checkbox checked={m.isAdmin} aria-disabled={busy || undefined} aria-label={`${username} is an admin of ${g.name}`} onCheckedChange={(c) => void toggleAdmin(g, m.userId, !!c)} />
+                        <Checkbox
+                          checked={m.isAdmin}
+                          aria-disabled={busy || undefined}
+                          aria-label={`${username} is an admin of ${g.name}`}
+                          onCheckedChange={(c) => void toggleAdmin(g, m.userId, !!c)}
+                        />
                         Admin
                       </label>
-                      <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive" aria-disabled={busy || undefined} aria-label={`Remove ${username} from ${g.name}`} onClick={() => void removeMember(g, m.userId)}>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="text-muted-foreground hover:text-destructive"
+                        aria-disabled={busy || undefined}
+                        aria-label={`Remove ${username} from ${g.name}`}
+                        onClick={() => void removeMember(g, m.userId)}
+                      >
                         Remove
                       </Button>
                     </li>
@@ -542,7 +662,13 @@ function Groups() {
                   if (uid) void addMember(g, uid)
                 }}
               >
-                <NativeSelect className="w-52" aria-label={`User to add to ${g.name}`} value={adding[g.id] ?? ""} onChange={(e) => setAdding((a) => ({ ...a, [g.id]: e.target.value }))} disabled={candidates.length === 0}>
+                <NativeSelect
+                  className="w-52"
+                  aria-label={`User to add to ${g.name}`}
+                  value={adding[g.id] ?? ""}
+                  onChange={(e) => setAdding((a) => ({ ...a, [g.id]: e.target.value }))}
+                  disabled={candidates.length === 0}
+                >
                   <NativeSelectOption value="">{candidates.length ? "Choose a user…" : "Everyone is a member"}</NativeSelectOption>
                   {candidates.map((u) => (
                     <NativeSelectOption key={u.id} value={u.id}>
@@ -591,11 +717,18 @@ function WorkspaceLimitsForm({ workspace, onDone }: { workspace: Workspace; onDo
         <FieldBlock label="Disk quota (MB)" htmlFor="wl-quota" hint="Sessions stop with an out-of-space error when the workspace grows past this.">
           <Input id="wl-quota" type="number" min={1} step={1} value={quota} onChange={(e) => setQuota(e.target.value)} required />
         </FieldBlock>
-        <FieldBlock label="Daily ceiling ($ per day)" htmlFor="wl-ceiling" hint="The most a Workspace Admin may set as the daily budget. Lowering it also lowers the budget.">
+        <FieldBlock
+          label="Daily ceiling ($ per day)"
+          htmlFor="wl-ceiling"
+          hint="The most a Workspace Admin may set as the daily budget. Lowering it also lowers the budget."
+        >
           <Input id="wl-ceiling" type="number" min={0} step="any" value={ceiling} onChange={(e) => setCeiling(e.target.value)} required />
         </FieldBlock>
       </div>
-      <FieldBlock label="Internal networks this workspace may reach" hint="Private and internal address ranges are blocked unless listed here (optionally limited to ports). While any range is listed, every session in this workspace gets automatic safety checks: on its actions in Execution and on its web lookups in Plan.">
+      <FieldBlock
+        label="Internal networks this workspace may reach"
+        hint="Private and internal address ranges are blocked unless listed here (optionally limited to ports). While any range is listed, every session in this workspace gets automatic safety checks: on its actions in Execution and on its web lookups in Plan."
+      >
         <CidrEditor ref={ranges} value={cidrs} onChange={setCidrs} />
       </FieldBlock>
     </DialogForm>
@@ -608,7 +741,8 @@ function WorkspaceForm({ onDone }: { onDone: () => void }) {
   const [kind, setKind] = React.useState<"group" | "user">(db.groups.length ? "group" : "user")
   const [owner, setOwner] = React.useState("")
   const [missing, setMissing] = React.useState(false)
-  const owners = kind === "group" ? db.groups.map((g) => ({ id: g.id, label: g.name })) : db.users.filter((u) => !u.disabled).map((u) => ({ id: u.id, label: u.username }))
+  const owners =
+    kind === "group" ? db.groups.map((g) => ({ id: g.id, label: g.name })) : db.users.filter((u) => !u.disabled).map((u) => ({ id: u.id, label: u.username }))
   return (
     <DialogForm
       title="New workspace"
@@ -628,7 +762,10 @@ function WorkspaceForm({ onDone }: { onDone: () => void }) {
       <FieldBlock label="Name" htmlFor="aws-name">
         <Input id="aws-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="platform-api" autoFocus />
       </FieldBlock>
-      <FieldBlock label="Owned by" hint={db.groups.length ? undefined : "There are no groups yet. To share a workspace with a team, first create a group under Admin → Groups."}>
+      <FieldBlock
+        label="Owned by"
+        hint={db.groups.length ? undefined : "There are no groups yet. To share a workspace with a team, first create a group under Admin → Groups."}
+      >
         <RadioCards
           idPrefix="aws-kind"
           className="grid-cols-2"
@@ -704,7 +841,9 @@ function AdminWorkspaces() {
                       {w.publicWebApps > 0 && <Pill tone="amber">Public web app</Pill>}
                       {w.webAllowInternalEgress && <Pill>Web apps reach internal network</Pill>}
                     </div>
-                    <p className="truncate text-xs text-muted-foreground">{w.ownerKind === "group" ? `Group · ${ownerLabel(db, w)}` : `Personal · ${ownerLabel(db, w)}`}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {w.ownerKind === "group" ? `Group · ${ownerLabel(db, w)}` : `Personal · ${ownerLabel(db, w)}`}
+                    </p>
                   </TableCell>
                   <TableCell className="hidden text-[0.8125rem] tabular-nums sm:table-cell">{mb(w.quotaMb)}</TableCell>
                   <TableCell className="hidden text-[0.8125rem] tabular-nums md:table-cell">
@@ -742,10 +881,21 @@ function AdminWorkspaces() {
           </Table>
         </div>
       )}
-      <Section className="mt-8" title="SSH sandboxes" description={`Private sandboxes of people working on a workspace through SSH, SFTP or a code editor. Each stops by itself ${plural(db.limits.sshIdleMin, "minute")} after its last connection closes.`}>
+      <Section
+        className="mt-8"
+        title="SSH sandboxes"
+        description={`Private sandboxes of people working on a workspace through SSH, SFTP or a code editor. Each stops by itself ${plural(db.limits.sshIdleMin, "minute")} after its last connection closes.`}
+      >
         <ShellsList />
       </Section>
-      <Section title="Web sandboxes" description={db.webHosting.baseDomain ? "One per workspace that hosts web apps. They keep running until their apps are turned off or someone stops them." : "Web hosting is turned off. To turn it on, set web.base_domain in hortusd.json and restart hortusd."}>
+      <Section
+        title="Web sandboxes"
+        description={
+          db.webHosting.baseDomain
+            ? "One per workspace that hosts web apps. They keep running until their apps are turned off or someone stops them."
+            : "Web hosting is turned off. To turn it on, set web.base_domain in hortusd.json and restart hortusd."
+        }
+      >
         <WebSandboxesList />
       </Section>
       <FormDialog {...limits.dialog}>{limits.item && <WorkspaceLimitsForm workspace={limits.item} onDone={limits.close} />}</FormDialog>
@@ -766,14 +916,18 @@ function Spending() {
       !paused ||
       (await confirm({
         title: "Pause hortus?",
-        description: "No model requests or new runs start while it is paused. A session someone is working in stops at its next step and can be continued after resuming. A scheduled run in progress ends as failed and can't be continued.",
+        description:
+          "No model requests or new runs start while it is paused. A session someone is working in stops at its next step and can be continued after resuming. A scheduled run in progress ends as failed and can't be continued.",
         confirmText: "Pause hortus",
       }))
     if (sure) toastResult(await setPaused(paused), paused ? "hortus is paused" : "hortus is running again")
   }
   return (
     <>
-      <PageHeader title="Spending & pause" description={`What all workspaces together may spend in a day, and a switch that stops all agent work. Spending resets every day at ${resetTime()}.`} />
+      <PageHeader
+        title="Spending & pause"
+        description={`What all workspaces together may spend in a day, and a switch that stops all agent work. Spending resets every day at ${resetTime()}.`}
+      />
       <BlockedNotice block={startBlocked(db)} title="No agent can work right now" className="mb-6" />
       <Section title="Spending">
         <Rows>
@@ -782,14 +936,22 @@ function Spending() {
               {usd(admin.spentTodayUsd)} of {usd(admin.globalDailyUsd)}
             </span>
           </Row>
-          <Row label="Server-wide daily limit" htmlFor="g-daily" description="When it's used up, no agent can work in any workspace until the reset or until you raise it.">
+          <Row
+            label="Server-wide daily limit"
+            htmlFor="g-daily"
+            description="When it's used up, no agent can work in any workspace until the reset or until you raise it."
+          >
             <CommitInput id="g-daily" type="number" prefix="$" suffix="/ day" value={admin.globalDailyUsd} onCommit={(v) => setGlobalDailyUsd(Number(v))} />
           </Row>
         </Rows>
       </Section>
       <Section title="Pause">
         <Rows>
-          <Row label="Pause hortus" htmlFor="g-paused" description="While paused, no model requests or new runs start. A session someone is working in stops at its next step; a scheduled run in progress ends as failed. Turn it off to resume.">
+          <Row
+            label="Pause hortus"
+            htmlFor="g-paused"
+            description="While paused, no model requests or new runs start. A session someone is working in stops at its next step; a scheduled run in progress ends as failed. Turn it off to resume."
+          >
             <Switch id="g-paused" checked={admin.paused} aria-disabled={busy || undefined} onCheckedChange={(v) => void run(() => pause(v))} />
           </Row>
         </Rows>
@@ -821,9 +983,19 @@ export function AdminSection({ section }: { section: string }) {
     case "credentials":
       return (
         <>
-          <PageHeader title="Credentials" description="Global credentials can be enabled on any workspace whose members are all on the access list. As a System Admin you can also edit or delete credentials owned by groups and users." />
+          <PageHeader
+            title="Credentials"
+            description="Global credentials can be enabled on any workspace whose members are all on the access list. As a System Admin you can also edit or delete credentials owned by groups and users."
+          />
           <CredentialsManager filter={(c) => c.scope === "global"} defaultScope="global" title="Global credentials" />
-          <CredentialsManager filter={(c) => c.scope !== "global"} defaultScope="global" hideCreate title="Group and personal credentials" description="Owned by groups and individual users. Secret values are never displayed." emptyText="No group or personal credentials exist yet." />
+          <CredentialsManager
+            filter={(c) => c.scope !== "global"}
+            defaultScope="global"
+            hideCreate
+            title="Group and personal credentials"
+            description="Owned by groups and individual users. Secret values are never displayed."
+            emptyText="No group or personal credentials exist yet."
+          />
         </>
       )
     case "mcp":
@@ -831,7 +1003,13 @@ export function AdminSection({ section }: { section: string }) {
         <>
           <PageHeader title="Connectors" description="Global connectors can be enabled on any workspace whose members are all on the access list." />
           <McpManager filter={(m) => m.scope === "global"} defaultScope="global" title="Global connectors" />
-          <McpManager filter={(m) => m.scope !== "global"} defaultScope="global" hideCreate title="Group and personal connectors" description="Owned by groups and individual users." />
+          <McpManager
+            filter={(m) => m.scope !== "global"}
+            defaultScope="global"
+            hideCreate
+            title="Group and personal connectors"
+            description="Owned by groups and individual users."
+          />
         </>
       )
     default:

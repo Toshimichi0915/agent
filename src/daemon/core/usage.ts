@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs"
+
 import type { Ctx } from "../context.ts"
 import type { SessionRow } from "../db/rows.ts"
 import { getWorkspace } from "./acl.ts"
@@ -38,7 +39,8 @@ export type Cap = SpendBlock | "budget_usd" | "max_turns"
 const CAP_TEXT: Record<Cap, string> = {
   paused: "hortus is paused by a System Admin. Nothing can start until it is resumed.",
   global_daily_usd: "Today's spending limit for this server has been reached. It resets at 00:00 UTC, or a System Admin can raise it.",
-  workspace_daily_usd: "Today's spending limit for this workspace has been reached. It resets at 00:00 UTC, or it can be raised in the workspace's Budgets & limits settings.",
+  workspace_daily_usd:
+    "Today's spending limit for this workspace has been reached. It resets at 00:00 UTC, or it can be raised in the workspace's Budgets & limits settings.",
   budget_usd: "This session has used up its budget.",
   max_turns: "This session has reached its turn limit.",
 }
@@ -46,7 +48,10 @@ const CAP_TEXT: Record<Cap, string> = {
 export const capMessage = (cap: Cap) => CAP_TEXT[cap]
 
 export function capReached(ctx: Ctx, session: Pick<SessionRow, "workspace_id" | "usage_usd" | "budget_usd" | "turns" | "max_turns">): Cap | null {
-  return spendBlocked(ctx, session.workspace_id) ?? (session.usage_usd >= session.budget_usd ? "budget_usd" : session.turns >= session.max_turns ? "max_turns" : null)
+  return (
+    spendBlocked(ctx, session.workspace_id) ??
+    (session.usage_usd >= session.budget_usd ? "budget_usd" : session.turns >= session.max_turns ? "max_turns" : null)
+  )
 }
 
 export type Cost = { tokensIn: number; tokensOut: number; usd: number }

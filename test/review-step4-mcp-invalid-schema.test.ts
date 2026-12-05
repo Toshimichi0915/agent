@@ -1,9 +1,10 @@
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
-import { createServer } from "node:http"
-import type { AddressInfo } from "node:net"
 import { afterEach, expect, test } from "vitest"
+
 import { createMcpServer } from "../src/daemon/core/resources.ts"
 import { engineWorld, say, toolNames } from "./engine-helpers.ts"
 

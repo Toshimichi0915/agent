@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("r23-glraise", async (t) => {
   const A = await t.page()
@@ -9,7 +9,11 @@ await run("r23-glraise", async (t) => {
 
   assert((await t.api(A, "PUT", "/api/admin/paused", { paused: true })).status === 200, "could not pause hortus")
   await A.goto(`${t.BASE}/w/${wid}/new`)
-  const paused = (await A.getByText(/hortus is paused/).first().innerText()).replace(/\s+/g, " ")
+  const paused = (
+    await A.getByText(/hortus is paused/)
+      .first()
+      .innerText()
+  ).replace(/\s+/g, " ")
   await t.api(A, "PUT", "/api/admin/paused", { paused: false })
 
   t.db((db) => db.prepare("INSERT INTO usage_daily (day, bucket, tokens, usd) VALUES (?, 'global', 0, 1000)").run(day))

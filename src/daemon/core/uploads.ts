@@ -1,5 +1,6 @@
 import { closeSync, constants, openSync, writeSync } from "node:fs"
 import { join } from "node:path"
+
 import { looksBinary } from "../../shared/exec.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso, sha256hex } from "../crypto.ts"
@@ -38,7 +39,10 @@ function lastBytes(text: string, maxBytes: number): string {
 }
 
 export function sanitizeFilename(name: string): string {
-  const clean = baseName(name).normalize("NFKC").replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^[._]+/, "")
+  const clean = baseName(name)
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}._-]+/gu, "_")
+    .replace(/^[._]+/, "")
   return lastBytes(clean, STORED_NAME_BYTES) || "file"
 }
 
@@ -52,7 +56,12 @@ export function extractableText(data: Buffer): string | null {
   }
 }
 
-export async function createUpload(ctx: Ctx, actor: UserRow, workspaceId: string, input: { filename: string; mimeType: string; data: Buffer }): Promise<string> {
+export async function createUpload(
+  ctx: Ctx,
+  actor: UserRow,
+  workspaceId: string,
+  input: { filename: string; mimeType: string; data: Buffer },
+): Promise<string> {
   const w = accessibleWorkspace(ctx, actor, workspaceId)
   const limit = ctx.config.workspaces.max_upload_mb
   if (input.data.length === 0) throw invalid("That file is empty.")
@@ -87,7 +96,7 @@ async function storeUpload(ctx: Ctx, actor: UserRow, w: WorkspaceRow, input: { f
     const fd = openSync(childPath(dirFd, storedName), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644)
     try {
       try {
-        for (let offset = 0; offset < input.data.length; ) offset += writeSync(fd, input.data, offset)
+        for (let offset = 0; offset < input.data.length;) offset += writeSync(fd, input.data, offset)
       } finally {
         closeSync(fd)
       }

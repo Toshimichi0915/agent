@@ -1,5 +1,17 @@
 import type { Duplex } from "node:stream"
-import { chunks, encodeFrame, FIRST_GUEST_ID, FRAME, FrameReader, GUEST_WINDOW, u32, type ExitStatus, type FrameType, type OpenRequest } from "../../shared/ssh-mux.ts"
+
+import {
+  chunks,
+  encodeFrame,
+  FIRST_GUEST_ID,
+  FRAME,
+  FrameReader,
+  GUEST_WINDOW,
+  u32,
+  type ExitStatus,
+  type FrameType,
+  type OpenRequest,
+} from "../../shared/ssh-mux.ts"
 
 export const MAX_CHANNELS = 256
 const MAX_WINDOW = 256 * 1024
@@ -196,7 +208,10 @@ export class ShellMux {
 
   open(request: Omit<OpenRequest, "window">): Promise<MuxChannel> {
     if (this.broken) return Promise.reject(new Error("Your SSH sandbox stopped. Connect again to start a new one."))
-    if (this.channels.size >= this.maxChannels) return Promise.reject(new Error(`An SSH sandbox can have at most ${this.maxChannels} terminals, transfers and port forwards open at once. Close some and try again.`))
+    if (this.channels.size >= this.maxChannels)
+      return Promise.reject(
+        new Error(`An SSH sandbox can have at most ${this.maxChannels} terminals, transfers and port forwards open at once. Close some and try again.`),
+      )
     const id = this.nextId++
     const window = windowFor(this.channels.size + 1)
     let frame: Buffer

@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, expect, test } from "vitest"
+
 import { createDof, getDocument } from "../src/daemon/core/dofs.ts"
 import { createIntegration, updateIntegration } from "../src/daemon/core/integrations.ts"
 import { syncDof } from "../src/daemon/core/sync.ts"
@@ -9,7 +10,9 @@ import { world } from "./helpers.ts"
 
 const OLD_BASE = "http://151.101.1.1"
 const NEW_BASE = "http://151.101.65.1"
-const pem = () => generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } }).privateKey
+const pem = () =>
+  generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } })
+    .privateKey
 
 const closers: (() => void)[] = []
 afterEach(() => closers.splice(0).forEach((close) => close()))
@@ -51,7 +54,15 @@ test("pointing the GitHub integration at another server discards the old server'
   ctx.runtime.egressOverrides = { route: () => ({ host: "127.0.0.1", port }) }
 
   const integrationId = createIntegration(ctx, root, { name: "gh", platform: "github", config: { app_id: "1", private_key: pem(), api_base: OLD_BASE } })
-  const { id } = createDof(ctx, root, { kind: "github", name: "gh", integrationId, confidentiality: "PUBLIC", integrity: "TAINTED", sourceConfig: JSON.stringify({ repo: "acme/app" }), acl: [] })
+  const { id } = createDof(ctx, root, {
+    kind: "github",
+    name: "gh",
+    integrationId,
+    confidentiality: "PUBLIC",
+    integrity: "TAINTED",
+    sourceConfig: JSON.stringify({ repo: "acme/app" }),
+    acl: [],
+  })
   await syncDof(ctx, id)
   expect(getDocument(ctx, id, "issues/1")).toBeDefined()
 

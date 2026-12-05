@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { searchPage } from "../src/daemon/engine/web.ts"
 
 test("searchPage does not leave a dangling hunk separator when the 20 KB cap is hit between hunks", async () => {

@@ -1,6 +1,20 @@
 {
+  "endOfLine": "lf",
   "semi": false,
   "singleQuote": false,
   "trailingComma": "all",
-  "printWidth": 160
+  "printWidth": 160,
+  "plugins": ["@ianvs/prettier-plugin-sort-imports"],
+  "importOrder": ["<BUILTIN_MODULES>", "<THIRD_PARTY_MODULES>", "", "^@shared/", "^@/", "^[.]"],
+  "importOrderTypeScriptVersion": "6.0.0",
+  "overrides": [
+    {
+      "files": "web/**",
+      "options": {
+        "plugins": ["@ianvs/prettier-plugin-sort-imports", "prettier-plugin-tailwindcss"],
+        "tailwindStylesheet": "web/src/index.css",
+        "tailwindFunctions": ["cn", "cva"]
+      }
+    }
+  ]
 }

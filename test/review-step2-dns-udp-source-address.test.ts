@@ -1,6 +1,7 @@
-import dnsPacket from "dns-packet"
 import { createSocket } from "node:dgram"
+import dnsPacket from "dns-packet"
 import { afterEach, expect, test } from "vitest"
+
 import { networkTransport } from "../src/daemon/net/dns.ts"
 
 const sockets: ReturnType<typeof createSocket>[] = []
@@ -21,7 +22,12 @@ test("a UDP answer is only accepted from the resolver's address, not from any ho
   const spoofer = await bind("127.0.0.2", port)
   resolver.on("message", (query, from) => {
     const request = dnsPacket.decode(query)
-    const forged = dnsPacket.encode({ type: "response", id: request.id, questions: request.questions, answers: [{ type: "A", name: "example.com", ttl: 60, data: "6.6.6.6" }] })
+    const forged = dnsPacket.encode({
+      type: "response",
+      id: request.id,
+      questions: request.questions,
+      answers: [{ type: "A", name: "example.com", ttl: 60, data: "6.6.6.6" }],
+    })
     spoofer.send(forged, from.port, from.address)
   })
   const query = dnsPacket.encode({ type: "query", id: 4242, flags: dnsPacket.RECURSION_DESIRED, questions: [{ type: "A", name: "example.com" }] })

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { createServer, type Server } from "node:net"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
 import { sha256hex } from "../src/daemon/crypto.ts"
 
 const MAIN = join(import.meta.dirname, "../src/daemon/main.ts")

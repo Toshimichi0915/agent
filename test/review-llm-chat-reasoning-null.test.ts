@@ -1,6 +1,7 @@
 import { createServer, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test } from "vitest"
+
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
 import { world } from "./helpers.ts"
 
@@ -11,10 +12,58 @@ test("OpenAI Chat Completions preserves accumulated reasoning_details text when 
   const server = createServer((_req, res: ServerResponse) => {
     res.writeHead(200, { "content-type": "text/event-stream" }).end(
       dataSse([
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "anthropic/claude-opus-5-5", choices: [{ index: 0, delta: { role: "assistant", reasoning_details: [{ type: "reasoning.text", index: 0, id: "rs_1", text: "Let me ", signature: null }] }, finish_reason: null }] },
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "anthropic/claude-opus-5-5", choices: [{ index: 0, delta: { reasoning_details: [{ type: "reasoning.text", index: 0, id: "rs_1", text: "check.", signature: null }] }, finish_reason: null }] },
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "anthropic/claude-opus-5-5", choices: [{ index: 0, delta: { reasoning_details: [{ type: "reasoning.text", index: 0, id: "rs_1", text: null, signature: "sig_1" }] }, finish_reason: null }] },
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "anthropic/claude-opus-5-5", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "LS", arguments: "{}" } }] }, finish_reason: "tool_calls" }] },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "anthropic/claude-opus-5-5",
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", reasoning_details: [{ type: "reasoning.text", index: 0, id: "rs_1", text: "Let me ", signature: null }] },
+              finish_reason: null,
+            },
+          ],
+        },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "anthropic/claude-opus-5-5",
+          choices: [
+            {
+              index: 0,
+              delta: { reasoning_details: [{ type: "reasoning.text", index: 0, id: "rs_1", text: "check.", signature: null }] },
+              finish_reason: null,
+            },
+          ],
+        },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "anthropic/claude-opus-5-5",
+          choices: [
+            {
+              index: 0,
+              delta: { reasoning_details: [{ type: "reasoning.text", index: 0, id: "rs_1", text: null, signature: "sig_1" }] },
+              finish_reason: null,
+            },
+          ],
+        },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "anthropic/claude-opus-5-5",
+          choices: [
+            {
+              index: 0,
+              delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "LS", arguments: "{}" } }] },
+              finish_reason: "tool_calls",
+            },
+          ],
+        },
         "[DONE]",
       ]),
     )

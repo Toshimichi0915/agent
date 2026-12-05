@@ -1,11 +1,12 @@
-import * as React from "react"
 import RFB from "@novnc/novnc"
+import { cn } from "cn"
+import * as React from "react"
+
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { coarsePointer } from "@/hooks/use-mobile"
 import { loginVmTicket } from "@/lib/actions"
 import type { ID } from "@/lib/types"
-import { cn } from "cn"
 
 type State = "connecting" | "connected" | "reconnecting" | "closed"
 
@@ -118,7 +119,11 @@ export default function VncScreen({ id, onClosed, exitTo }: { id: ID; onClosed: 
         {state !== "connected" && (
           <p role="status" className="absolute inset-0 flex items-center justify-center gap-2 bg-neutral-900/80 text-sm text-neutral-100">
             {state !== "closed" && <Spinner decorative className="size-4" />}
-            {state === "connecting" ? "Connecting to the browser…" : state === "reconnecting" ? "Connection lost. Reconnecting…" : "The sign-in browser has closed."}
+            {state === "connecting"
+              ? "Connecting to the browser…"
+              : state === "reconnecting"
+                ? "Connection lost. Reconnecting…"
+                : "The sign-in browser has closed."}
           </p>
         )}
       </div>

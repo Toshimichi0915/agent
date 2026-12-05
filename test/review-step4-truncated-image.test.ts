@@ -1,5 +1,6 @@
 import { deflateSync } from "node:zlib"
 import { expect, test } from "vitest"
+
 import { createUpload } from "../src/daemon/core/uploads.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
 
@@ -42,6 +43,9 @@ test("an image whose header is valid but whose body is cut off is not replayed t
 
   // The provider decodes images and answers 400 "Could not process image" for an undecodable one; the user_msg
   // is replayed on every later turn (and into compaction), so the session can never talk to the model again.
-  const images = w.llm.calls.at(-1)!.messages.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === "image")
+  const images = w.llm.calls
+    .at(-1)!
+    .messages.flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+    .filter((b) => b.type === "image")
   expect(images).toEqual([])
 })

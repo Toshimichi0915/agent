@@ -10,7 +10,13 @@ import { fromChatOnly, safetyReasons } from "./classifier.ts"
 
 const MAX_EVENTS = 500
 const MAX_EVENT_BYTES = 2 * 1024 * 1024
-const SOURCE_TABLES: Partial<Record<SessionAccess["kind"], string>> = { dof: "dofs", trigger_channel: "trigger_channels", mcp: "mcp_servers", upload: "workspace_uploads", web_logs: "workspace_web_sites" }
+const SOURCE_TABLES: Partial<Record<SessionAccess["kind"], string>> = {
+  dof: "dofs",
+  trigger_channel: "trigger_channels",
+  mcp: "mcp_servers",
+  upload: "workspace_uploads",
+  web_logs: "workspace_web_sites",
+}
 
 export function sessionView(ctx: Ctx, row: SessionRow): Session {
   const w = getWorkspace(ctx, row.workspace_id)
@@ -70,12 +76,19 @@ export function approvalView(ctx: Ctx, row: ApprovalRow, me: UserRow): Approval 
     created: row.created,
     decidedAt: row.decided_at,
     canDecide: row.status === "pending" && eligibleApprovers(ctx, w, session).includes(me.id),
-    canApprove: row.status === "pending" && (row.kind === "schedule_register" || row.kind === "web_site_register" ? isWorkspaceAdmin(ctx, me.id, w) : eligibleApprovers(ctx, w, session).includes(me.id)),
+    canApprove:
+      row.status === "pending" &&
+      (row.kind === "schedule_register" || row.kind === "web_site_register"
+        ? isWorkspaceAdmin(ctx, me.id, w)
+        : eligibleApprovers(ctx, w, session).includes(me.id)),
   }
 }
 
 function accessLabel(ctx: Ctx, kind: SessionAccess["kind"], ref: string): string {
-  if (kind === "rollback") return ref === "privileged" ? "Earlier Execution work with credentials, connectors or internal network access" : "The agent's reason for going back to Plan mode"
+  if (kind === "rollback")
+    return ref === "privileged"
+      ? "Earlier Execution work with credentials, connectors or internal network access"
+      : "The agent's reason for going back to Plan mode"
   const table = SOURCE_TABLES[kind]
   if (!table) return ref
   if (kind === "dof" && ctx.db.get("SELECT 1 FROM dofs WHERE id = ? AND kind = 'workspace_logs'", ref)) return "Past sessions"
@@ -88,7 +101,14 @@ export function sessionDetail(ctx: Ctx, actor: UserRow, id: string, after: numbe
   if (!row) throw notFound("Session")
   accessibleWorkspace(ctx, actor, row.workspace_id)
   type EventRow = { seq: number; mode: Session["mode"]; kind: EventKind; payload: string; tokens_in: number; tokens_out: number; usd: number; created: string }
-  type AccessRow = { source_kind: SessionAccess["kind"]; source_ref: string; confidentiality: SessionAccess["confidentiality"]; integrity: SessionAccess["integrity"]; pi_flagged: number; first_seen: string }
+  type AccessRow = {
+    source_kind: SessionAccess["kind"]
+    source_ref: string
+    confidentiality: SessionAccess["confidentiality"]
+    integrity: SessionAccess["integrity"]
+    pi_flagged: number
+    first_seen: string
+  }
   const page = ctx.db.all<EventRow & { bytes: number }>(
     `SELECT * FROM (SELECT *, sum(length(payload)) OVER (ORDER BY seq) AS bytes FROM session_events WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?)
      WHERE bytes - length(payload) < ?`,
@@ -101,8 +121,16 @@ export function sessionDetail(ctx: Ctx, actor: UserRow, id: string, after: numbe
   return {
     session: sessionView(ctx, row),
     hasMore: !!ctx.db.get("SELECT 1 FROM session_events WHERE session_id = ? AND seq > ? LIMIT 1", id, Math.max(last, Number.isFinite(after) ? after : 0)),
-    events: page
-      .map((e) => ({ seq: e.seq, mode: e.mode, kind: e.kind, payload: json<EventPayload>(e.payload), tokensIn: e.tokens_in, tokensOut: e.tokens_out, usd: e.usd, created: e.created })),
+    events: page.map((e) => ({
+      seq: e.seq,
+      mode: e.mode,
+      kind: e.kind,
+      payload: json<EventPayload>(e.payload),
+      tokensIn: e.tokens_in,
+      tokensOut: e.tokens_out,
+      usd: e.usd,
+      created: e.created,
+    })),
     accesses: ctx.db.all<AccessRow>("SELECT * FROM session_accesses WHERE session_id = ? ORDER BY first_seen, rowid", id).map((a) => ({
       kind: a.source_kind,
       ref: a.source_ref,

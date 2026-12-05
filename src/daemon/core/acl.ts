@@ -115,7 +115,12 @@ export const eligible = (ctx: Ctx, w: WorkspaceRow, kind: AclKind, resource: Lab
 export const RESOURCE_TABLES = { dof: "dofs", credential: "credentials", mcp_server: "mcp_servers", trigger_channel: "trigger_channels" } as const
 
 export function getLabeled(ctx: Ctx, kind: AclKind, id: string): (Labeled & { name: string }) | undefined {
-  const columns = kind === "dof" ? "id, name, confidentiality, owner_workspace_id" : kind === "trigger_channel" ? "id, name, confidentiality" : "id, name, confidentiality, scope"
+  const columns =
+    kind === "dof"
+      ? "id, name, confidentiality, owner_workspace_id"
+      : kind === "trigger_channel"
+        ? "id, name, confidentiality"
+        : "id, name, confidentiality, scope"
   return ctx.db.get(`SELECT ${columns} FROM ${RESOURCE_TABLES[kind]} WHERE id = ?`, id)
 }
 

@@ -1,5 +1,6 @@
 import { createServer, type AddressInfo, type Socket } from "node:net"
 import { afterEach, expect, test } from "vitest"
+
 import { configSchema } from "../src/daemon/config.ts"
 import { guestDnsExchange, networkTransport } from "../src/daemon/net/dns.ts"
 import { buildPolicy } from "../src/daemon/net/firewall.ts"

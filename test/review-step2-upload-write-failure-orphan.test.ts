@@ -26,7 +26,9 @@ test("an upload whose write fails leaves no unlisted, undeletable file behind in
   const dir = join(getWorkspace(w.ctx, w.teamWs)!.fs_path, "uploads")
   failing.on = true
   try {
-    await expect(createUpload(w.ctx, w.bob, w.teamWs, { filename: "data.bin", mimeType: "application/octet-stream", data: Buffer.alloc(1024 * 1024, 0) })).rejects.toMatchObject({
+    await expect(
+      createUpload(w.ctx, w.bob, w.teamWs, { filename: "data.bin", mimeType: "application/octet-stream", data: Buffer.alloc(1024 * 1024, 0) }),
+    ).rejects.toMatchObject({
       status: 507,
       code: "host_disk_low",
     })

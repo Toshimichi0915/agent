@@ -1,9 +1,21 @@
 import { expect, test } from "vitest"
+
 import type { ScheduleRow } from "../src/daemon/db/rows.ts"
 import { createSchedule, firingsAfter, type ScheduleInput } from "../src/daemon/engine/schedules.ts"
 import { world } from "./helpers.ts"
 
-const BASE: ScheduleInput = { name: "rule", prompt: "Check the build.", mode: "plan", credentialIds: [], mcpServerIds: [], rrule: "FREQ=DAILY", dtstart: "2030-01-01T00:00:00", tzid: "America/New_York", maxRuntimeMin: 20, enabled: true }
+const BASE: ScheduleInput = {
+  name: "rule",
+  prompt: "Check the build.",
+  mode: "plan",
+  credentialIds: [],
+  mcpServerIds: [],
+  rrule: "FREQ=DAILY",
+  dtstart: "2030-01-01T00:00:00",
+  tzid: "America/New_York",
+  maxRuntimeMin: 20,
+  enabled: true,
+}
 
 test("a rule whose firings come closer than the minimum interval only on a daylight-saving day is refused", () => {
   const { ctx, alice, teamWs } = world()

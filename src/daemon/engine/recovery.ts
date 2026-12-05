@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from "node:fs"
 import { join } from "node:path"
+
 import type { Ctx } from "../context.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
 import { emit } from "../core/notify.ts"
@@ -30,7 +31,9 @@ export function recoverSessions(ctx: Ctx): void {
       ctx.db.run("UPDATE sessions SET status = 'waiting', updated = ? WHERE id = ?", nowIso(), session.id)
       upsertWorkspaceLog(ctx, session.id)
     }
-    ctx.db.run(`UPDATE schedules SET active_session_id = NULL WHERE active_session_id IS NOT NULL AND active_session_id NOT IN (SELECT id FROM sessions WHERE ${NON_TERMINAL_SQL})`)
+    ctx.db.run(
+      `UPDATE schedules SET active_session_id = NULL WHERE active_session_id IS NOT NULL AND active_session_id NOT IN (SELECT id FROM sessions WHERE ${NON_TERMINAL_SQL})`,
+    )
   })
   restoreScrubbers(ctx)
   pruneBlobs(ctx, ctx.paths.sessionBlobs, "sessions")

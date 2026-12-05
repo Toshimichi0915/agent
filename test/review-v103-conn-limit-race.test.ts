@@ -1,8 +1,9 @@
-import { createAdaptorServer } from "@hono/node-server"
 import { request, type Server } from "node:http"
 import type { AddressInfo } from "node:net"
 import { setTimeout as sleep } from "node:timers/promises"
+import { createAdaptorServer } from "@hono/node-server"
 import { expect, test } from "vitest"
+
 import { createApp } from "../src/daemon/http/app.ts"
 import { routeByHost } from "../src/daemon/web/proxy.ts"
 import { world } from "./helpers.ts"

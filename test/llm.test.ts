@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
-import { expect, onTestFinished, test, vi } from "vitest"
 import Anthropic from "@anthropic-ai/sdk"
 import OpenAI from "openai"
+import { expect, onTestFinished, test, vi } from "vitest"
+
 import { createCliApp } from "../src/daemon/cli-server.ts"
 import { loadConfig } from "../src/daemon/config.ts"
 import { createLlm, failureText, listProviders, setProvider, type LlmMessage } from "../src/daemon/llm/index.ts"
@@ -16,7 +17,19 @@ const sse = (events: object[]) => events.map((event) => `event: ${(event as { ty
 const dataSse = (chunks: (object | string)[]) => chunks.map((chunk) => `data: ${typeof chunk === "string" ? chunk : JSON.stringify(chunk)}\n\n`).join("")
 
 const ANTHROPIC_REPLY = sse([
-  { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200 } } },
+  {
+    type: "message_start",
+    message: {
+      id: "msg_1",
+      type: "message",
+      role: "assistant",
+      model: "m",
+      content: [],
+      stop_reason: null,
+      stop_sequence: null,
+      usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200 },
+    },
+  },
   { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } },
   { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "hmm" } },
   { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig_1" } },
@@ -39,7 +52,12 @@ async function mockServer(respond: (res: ServerResponse, seen: Seen) => void) {
     let raw = ""
     req.on("data", (chunk) => (raw += chunk))
     req.on("end", () => {
-      const request: Seen = { method: req.method ?? "GET", path: req.url ?? "", headers: req.headers, body: raw ? (JSON.parse(raw) as Record<string, unknown>) : null }
+      const request: Seen = {
+        method: req.method ?? "GET",
+        path: req.url ?? "",
+        headers: req.headers,
+        body: raw ? (JSON.parse(raw) as Record<string, unknown>) : null,
+      }
       seen.push(request)
       respond(res, request)
     })
@@ -102,7 +120,14 @@ test("Anthropic streams from the provider, caches the prompt tail, preserves opa
   })
   expect(seen[1]!.body!.messages).toMatchObject([
     { role: "user", content: [{ type: "text", text: "list the files" }] },
-    { role: "assistant", content: [{ type: "thinking", thinking: "hmm", signature: "sig_1" }, { type: "text", text: "Listing files." }, { type: "tool_use", id: "toolu_1" }] },
+    {
+      role: "assistant",
+      content: [
+        { type: "thinking", thinking: "hmm", signature: "sig_1" },
+        { type: "text", text: "Listing files." },
+        { type: "tool_use", id: "toolu_1" },
+      ],
+    },
     { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", cache_control: { type: "ephemeral" } }] },
   ])
 })
@@ -113,7 +138,15 @@ test("Anthropic strips trailing /v1 from baseUrl, avoids adaptive thinking on ha
   await llm({
     role: "classifier_stage1",
     system: "Answer yes or no.",
-    messages: [{ role: "user", content: [{ type: "text", text: "history", cache: true }, { type: "text", text: "candidate" }] }],
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "history", cache: true },
+          { type: "text", text: "candidate" },
+        ],
+      },
+    ],
     maxTokens: 8,
   })
   expect(seen[0]!.path).toBe("/v1/messages")
@@ -122,7 +155,15 @@ test("Anthropic strips trailing /v1 from baseUrl, avoids adaptive thinking on ha
     max_tokens: 8,
     thinking: { type: "disabled" },
     output_config: { effort: "low" },
-    messages: [{ role: "user", content: [{ type: "text", text: "history", cache_control: { type: "ephemeral" } }, { type: "text", text: "candidate" }] }],
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "history", cache_control: { type: "ephemeral" } },
+          { type: "text", text: "candidate" },
+        ],
+      },
+    ],
   })
   expect(seen[0]!.body!.tools).toBeUndefined()
 
@@ -162,15 +203,76 @@ test("OpenAI Chat Completions streams text, merged reasoning_details, tool calls
   const { url, seen } = await mockServer((res) => {
     res.writeHead(200, { "content-type": "text/event-stream" }).end(
       dataSse([
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-5.4", choices: [{ index: 0, delta: { role: "assistant", reasoning: "raw", reasoning_details: [{ type: "reasoning.text", index: 0, text: "Let me " }] }, finish_reason: null }] },
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-5.4", choices: [{ index: 0, delta: { reasoning_details: [{ type: "reasoning.text", index: 0, text: "check." }] }, finish_reason: null }] },
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-5.4", choices: [{ index: 0, delta: { reasoning_details: [{ type: "reasoning.text", index: 0, signature: "sig_1" }] }, finish_reason: null }] },
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-5.4", choices: [{ index: 0, delta: { content: "Checking " }, finish_reason: null }] },
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-5.4", choices: [{ index: 0, delta: { content: "screen." }, finish_reason: null }] },
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-5.4", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_abc", type: "function", function: { name: "Bash", arguments: '{"command":' } }] }, finish_reason: null }] },
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-5.4", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"ls"}' } }] }, finish_reason: null }] },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "gpt-5.4",
+          choices: [
+            {
+              index: 0,
+              delta: { role: "assistant", reasoning: "raw", reasoning_details: [{ type: "reasoning.text", index: 0, text: "Let me " }] },
+              finish_reason: null,
+            },
+          ],
+        },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "gpt-5.4",
+          choices: [{ index: 0, delta: { reasoning_details: [{ type: "reasoning.text", index: 0, text: "check." }] }, finish_reason: null }],
+        },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "gpt-5.4",
+          choices: [{ index: 0, delta: { reasoning_details: [{ type: "reasoning.text", index: 0, signature: "sig_1" }] }, finish_reason: null }],
+        },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "gpt-5.4",
+          choices: [{ index: 0, delta: { content: "Checking " }, finish_reason: null }],
+        },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "gpt-5.4",
+          choices: [{ index: 0, delta: { content: "screen." }, finish_reason: null }],
+        },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "gpt-5.4",
+          choices: [
+            {
+              index: 0,
+              delta: { tool_calls: [{ index: 0, id: "call_abc", type: "function", function: { name: "Bash", arguments: '{"command":' } }] },
+              finish_reason: null,
+            },
+          ],
+        },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "gpt-5.4",
+          choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: '"ls"}' } }] }, finish_reason: null }],
+        },
         { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-5.4", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-5.4", choices: [], usage: { prompt_tokens: 1500, completion_tokens: 40, total_tokens: 1540, prompt_tokens_details: { cached_tokens: 1000 } } },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "gpt-5.4",
+          choices: [],
+          usage: { prompt_tokens: 1500, completion_tokens: 40, total_tokens: 1540, prompt_tokens_details: { cached_tokens: 1000 } },
+        },
         "[DONE]",
       ]),
     )
@@ -186,11 +288,25 @@ test("OpenAI Chat Completions streams text, merged reasoning_details, tool calls
     tools: [{ name: "Bash", description: "Run shell.", inputSchema: { type: "object", properties: { command: { type: "string" } } } }],
     messages: [
       ...msg("check page"),
-      { role: "assistant", content: [{ type: "opaque", source: "anthropic:anthropic:claude-opus-5-5", data: { type: "thinking" } }, { type: "tool_use", id: "call_0", name: "browser_screenshot", input: {} }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "opaque", source: "anthropic:anthropic:claude-opus-5-5", data: { type: "thinking" } },
+          { type: "tool_use", id: "call_0", name: "browser_screenshot", input: {} },
+        ],
+      },
       {
         role: "user",
         content: [
-          { type: "tool_result", callId: "call_0", content: [{ type: "text", text: "shot" }, { type: "image", mimeType: "image/png", data: "QUFB" }], isError: false },
+          {
+            type: "tool_result",
+            callId: "call_0",
+            content: [
+              { type: "text", text: "shot" },
+              { type: "image", mimeType: "image/png", data: "QUFB" },
+            ],
+            isError: false,
+          },
         ],
       },
     ],
@@ -213,14 +329,26 @@ test("OpenAI Chat Completions streams text, merged reasoning_details, tool calls
   expect(sentMessages[4]).toEqual({ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,QUFB" } }] })
 
   expect(reply.content).toEqual([
-    { type: "opaque", source: "openai_chat:openai-gw:gpt-5.4", data: { reasoning_details: [{ type: "reasoning.text", index: 0, text: "Let me check.", signature: "sig_1" }] } },
+    {
+      type: "opaque",
+      source: "openai_chat:openai-gw:gpt-5.4",
+      data: { reasoning_details: [{ type: "reasoning.text", index: 0, text: "Let me check.", signature: "sig_1" }] },
+    },
     { type: "text", text: "Checking screen." },
     { type: "tool_use", id: "call_abc", name: "Bash", input: { command: "ls" } },
   ])
   expect(reply).toMatchObject({ stopReason: "tool_use", tokensIn: 1500, tokensOut: 40, cacheReadTokens: 1000 })
   expect(reply.usd).toBeCloseTo((500 * 1.25 + 1000 * 0.125 + 40 * 10) / 1_000_000, 10)
 
-  await llm({ role: "agent", system: "You are hortus.", messages: [...msg("go"), { role: "assistant", content: reply.content }, { role: "user", content: [{ type: "tool_result", callId: "call_abc", content: [{ type: "text", text: "ok" }], isError: false }] }] })
+  await llm({
+    role: "agent",
+    system: "You are hortus.",
+    messages: [
+      ...msg("go"),
+      { role: "assistant", content: reply.content },
+      { role: "user", content: [{ type: "tool_result", callId: "call_abc", content: [{ type: "text", text: "ok" }], isError: false }] },
+    ],
+  })
   const replayed = (seen[1]!.body!.messages as Record<string, unknown>[])[2]!
   expect(replayed.reasoning_details).toEqual([{ type: "reasoning.text", index: 0, text: "Let me check.", signature: "sig_1" }])
   expect(replayed.reasoning).toBeUndefined()
@@ -232,20 +360,53 @@ test("OpenAI Chat Completions rejects mid-stream abort, premature EOF and finish
   const { url } = await mockServer((res) => {
     res.writeHead(200, { "content-type": "text/event-stream" })
     if (mode === "hang") {
-      res.write(dataSse([{ id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-4o-mini", choices: [{ index: 0, delta: { content: "hi" }, finish_reason: null }] }]))
+      res.write(
+        dataSse([
+          {
+            id: "c1",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "gpt-4o-mini",
+            choices: [{ index: 0, delta: { content: "hi" }, finish_reason: null }],
+          },
+        ]),
+      )
       return
     }
     if (mode === "eof") {
-      res.end(dataSse([{ id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-4o-mini", choices: [{ index: 0, delta: { content: "half" }, finish_reason: null }] }]))
+      res.end(
+        dataSse([
+          {
+            id: "c1",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "gpt-4o-mini",
+            choices: [{ index: 0, delta: { content: "half" }, finish_reason: null }],
+          },
+        ]),
+      )
       return
     }
     if (mode === "error") {
-      res.end(dataSse([{ id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-4o-mini", choices: [{ index: 0, delta: {}, finish_reason: "error" }] }, "[DONE]"]))
+      res.end(
+        dataSse([
+          { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-4o-mini", choices: [{ index: 0, delta: {}, finish_reason: "error" }] },
+          "[DONE]",
+        ]),
+      )
       return
     }
     res.end(
       dataSse([
-        { id: "c1", object: "chat.completion.chunk", created: 1, model: "gpt-4o-mini", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, type: "function", function: { name: "LS", arguments: "{}" } }] }, finish_reason: "tool_calls" }] },
+        {
+          id: "c1",
+          object: "chat.completion.chunk",
+          created: 1,
+          model: "gpt-4o-mini",
+          choices: [
+            { index: 0, delta: { tool_calls: [{ index: 0, type: "function", function: { name: "LS", arguments: "{}" } }] }, finish_reason: "tool_calls" },
+          ],
+        },
         "[DONE]",
       ]),
     )
@@ -281,7 +442,13 @@ test("OpenAI Chat Completions picks model-appropriate reasoning_effort when reas
     const chunk =
       mode === "length"
         ? { id: "c2", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: "partial" }, finish_reason: "length" }] }
-        : { id: "c3", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { refusal: "cannot help" }, finish_reason: "stop" }] }
+        : {
+            id: "c3",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "m",
+            choices: [{ index: 0, delta: { refusal: "cannot help" }, finish_reason: "stop" }],
+          }
     res.writeHead(200, { "content-type": "text/event-stream" }).end(dataSse([chunk, "[DONE]"]))
   })
   setProvider(ctx, "openai-chat", { api: "openai_chat", apiKey: "sk-test", baseUrl: url })
@@ -334,10 +501,20 @@ test("OpenAI Responses API streams responses, sends store=false, preserves encry
             status: "incomplete",
             incomplete_details: { reason: "max_output_tokens" },
             model: "gpt-5-nano",
-            output: [{ type: "message", id: "msg_2", role: "assistant", status: "incomplete", content: [{ type: "output_text", text: "Halfway...", annotations: [] }] }],
+            output: [
+              {
+                type: "message",
+                id: "msg_2",
+                role: "assistant",
+                status: "incomplete",
+                content: [{ type: "output_text", text: "Halfway...", annotations: [] }],
+              },
+            ],
             usage: { input_tokens: 2100, output_tokens: 16, total_tokens: 2116, input_tokens_details: { cached_tokens: 2000 } },
           }
-    res.writeHead(200, { "content-type": "text/event-stream" }).end(sse([{ type: index === 0 ? "response.completed" : "response.incomplete", response: completed }]))
+    res
+      .writeHead(200, { "content-type": "text/event-stream" })
+      .end(sse([{ type: index === 0 ? "response.completed" : "response.incomplete", response: completed }]))
   })
   setProvider(ctx, "openai", { api: "openai_responses", apiKey: "sk-resp-test", baseUrl: url })
   ctx.config.models.agent = { provider: "openai", model: "gpt-5.4", effort: "medium" }
@@ -358,7 +535,11 @@ test("OpenAI Responses API streams responses, sends store=false, preserves encry
     tools: [{ type: "function", name: "browser_screenshot", strict: false }],
   })
   expect(first.content).toEqual([
-    { type: "opaque", source: "openai_responses:openai:gpt-5.4", data: { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "thinking" }], encrypted_content: "enc_blob_1" } },
+    {
+      type: "opaque",
+      source: "openai_responses:openai:gpt-5.4",
+      data: { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "thinking" }], encrypted_content: "enc_blob_1" },
+    },
     { type: "text", text: "Looking." },
     { type: "tool_use", id: "call_r1", name: "browser_screenshot", input: {} },
   ])
@@ -372,7 +553,20 @@ test("OpenAI Responses API streams responses, sends store=false, preserves encry
     messages: [
       ...msg("take a shot"),
       { role: "assistant", content: first.content },
-      { role: "user", content: [{ type: "tool_result", callId: "call_r1", content: [{ type: "text", text: "captured" }, { type: "image", mimeType: "image/png", data: "QUFB" }], isError: false }] },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            callId: "call_r1",
+            content: [
+              { type: "text", text: "captured" },
+              { type: "image", mimeType: "image/png", data: "QUFB" },
+            ],
+            isError: false,
+          },
+        ],
+      },
     ],
   })
   expect(second.stopReason).toBe("max_tokens")
@@ -409,7 +603,17 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
     "[DONE]",
   ])
   const respChunk = sse([
-    { type: "response.completed", response: { id: "r1", object: "response", status: "completed", model: "m", output: [{ type: "message", id: "m1", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] }], usage: { input_tokens: 100, output_tokens: 5, total_tokens: 105 } } },
+    {
+      type: "response.completed",
+      response: {
+        id: "r1",
+        object: "response",
+        status: "completed",
+        model: "m",
+        output: [{ type: "message", id: "m1", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] }],
+        usage: { input_tokens: 100, output_tokens: 5, total_tokens: 105 },
+      },
+    },
   ])
   const origFetch = globalThis.fetch
   vi.stubGlobal(
@@ -439,11 +643,30 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
 
   // OpenRouter Chat classifier (explicit cache: true) -> block-level cache_control on system + past, NOT top-level or candidate
   ctx.config.models.classifier_stage1 = { provider: "or-chat", model: "anthropic/claude-haiku-5.5", reasoning: false, max_tokens: 8 }
-  await llm({ role: "classifier_stage1", system: "sys", messages: [{ role: "user", content: [{ type: "text", text: "past", cache: true }, { type: "text", text: "cand" }] }], cacheKey: "k2" })
+  await llm({
+    role: "classifier_stage1",
+    system: "sys",
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "past", cache: true },
+          { type: "text", text: "cand" },
+        ],
+      },
+    ],
+    cacheKey: "k2",
+  })
   expect(seen[1]!.body.cache_control).toBeUndefined()
   expect(seen[1]!.body.messages).toMatchObject([
     { role: "system", content: [{ type: "text", text: "sys", cache_control: { type: "ephemeral" } }] },
-    { role: "user", content: [{ type: "text", text: "past", cache_control: { type: "ephemeral" } }, { type: "text", text: "cand" }] },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "past", cache_control: { type: "ephemeral" } },
+        { type: "text", text: "cand" },
+      ],
+    },
   ])
 
   // OpenRouter Responses multi-turn -> top-level cache_control; classifier -> omitted
@@ -453,7 +676,20 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
   expect(seen[2]!.body.prompt_cache_key).toBe("k3")
 
   ctx.config.models.classifier_stage1 = { provider: "or-resp", model: "openai/gpt-5.4", reasoning: false, max_tokens: 8 }
-  await llm({ role: "classifier_stage1", system: "sys", messages: [{ role: "user", content: [{ type: "text", text: "past", cache: true }, { type: "text", text: "cand" }] }], cacheKey: "k4" })
+  await llm({
+    role: "classifier_stage1",
+    system: "sys",
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "past", cache: true },
+          { type: "text", text: "cand" },
+        ],
+      },
+    ],
+    cacheKey: "k4",
+  })
   expect(seen[3]!.body.cache_control).toBeUndefined()
 
   // Strict third-party host -> neither prompt_cache_key nor cache_control
@@ -471,7 +707,11 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
 })
 
 test("a provider error surfaces with the provider's message, and a missing key says how to add one", async () => {
-  const { llm, ctx } = await provider((res) => res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "max_tokens is too large" } })))
+  const { llm, ctx } = await provider((res) =>
+    res
+      .writeHead(400, { "content-type": "application/json" })
+      .end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "max_tokens is too large" } })),
+  )
   await expect(llm({ role: "agent", system: "s", messages: msg("x") })).rejects.toThrow(/max_tokens is too large/)
 
   ctx.db.run("DELETE FROM llm_providers")
@@ -498,7 +738,8 @@ test("a model without a known price needs one in the configuration before it can
 })
 
 test("provider failures from Anthropic and OpenAI are described in plain words, including mid-stream SSE errors", () => {
-  const ant = (code: number | undefined, type: string, message: string) => failureText(Anthropic.APIError.generate(code, { type: "error", error: { type, message } }, undefined, new Headers()))
+  const ant = (code: number | undefined, type: string, message: string) =>
+    failureText(Anthropic.APIError.generate(code, { type: "error", error: { type, message } }, undefined, new Headers()))
   const oai = (code: number | undefined, message: string) => failureText(OpenAI.APIError.generate(code, { error: { message } }, undefined, new Headers()))
   expect(ant(529, "overloaded_error", "Overloaded")).toBe("the AI provider is overloaded or unavailable right now. Try again in a minute.")
   expect(ant(429, "rate_limit_error", "slow down")).toBe("the AI provider is limiting requests right now. Try again in a minute.")
@@ -537,15 +778,34 @@ test("admin provider and model endpoints protect secrets, validate inputs, list 
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: "claude-opus-5-5" }] }))
   })
 
-  expect(await status(member.json("POST", "/api/admin/providers", { name: "openrouter", api: "openai_responses", apiKey: "sk-or-key", baseUrl: modelsUrl }))).toBe(403)
+  expect(
+    await status(member.json("POST", "/api/admin/providers", { name: "openrouter", api: "openai_responses", apiKey: "sk-or-key", baseUrl: modelsUrl })),
+  ).toBe(403)
   expect(await status(member.json("DELETE", "/api/admin/providers/openrouter"))).toBe(403)
   expect(await status(member.json("GET", "/api/admin/providers/openrouter/models"))).toBe(403)
   expect(await status(member.json("PUT", "/api/admin/models/agent", { provider: "anthropic", model: "claude-opus-5-5" }))).toBe(403)
 
   // Validation checks on baseUrl and apiKey
-  expect(await status(admin.json("POST", "/api/admin/providers", { name: "openrouter", api: "openai_responses", apiKey: "sk-or-key", baseUrl: "https://user:pass@evil.example" }))).toBe(400)
-  expect(await status(admin.json("POST", "/api/admin/providers", { name: "openrouter", api: "openai_responses", apiKey: "sk-or-key", baseUrl: "https://example.com/v1?x=1" }))).toBe(400)
-  expect(await status(admin.json("POST", "/api/admin/providers", { name: "openrouter", api: "openai_responses", apiKey: "sk-or-key", baseUrl: "https://example.com/\tv1" }))).toBe(400)
+  expect(
+    await status(
+      admin.json("POST", "/api/admin/providers", {
+        name: "openrouter",
+        api: "openai_responses",
+        apiKey: "sk-or-key",
+        baseUrl: "https://user:pass@evil.example",
+      }),
+    ),
+  ).toBe(400)
+  expect(
+    await status(
+      admin.json("POST", "/api/admin/providers", { name: "openrouter", api: "openai_responses", apiKey: "sk-or-key", baseUrl: "https://example.com/v1?x=1" }),
+    ),
+  ).toBe(400)
+  expect(
+    await status(
+      admin.json("POST", "/api/admin/providers", { name: "openrouter", api: "openai_responses", apiKey: "sk-or-key", baseUrl: "https://example.com/\tv1" }),
+    ),
+  ).toBe(400)
   expect(await status(admin.json("POST", "/api/admin/providers", { name: "openrouter", api: "openai_responses", apiKey: "sk-ant-…" }))).toBe(400)
 
   await admin.json("POST", "/api/admin/providers", { name: "openrouter", api: "openai_responses", apiKey: "sk-or-key", baseUrl: modelsUrl })
@@ -554,7 +814,9 @@ test("admin provider and model endpoints protect secrets, validate inputs, list 
   // Changing api without changing effective endpoint keeps stored API key.
   await admin.json("PUT", "/api/admin/providers/openrouter", { api: "openai_chat", apiKey: null, baseUrl: modelsUrl })
   // Changing baseUrl without re-entering API key is refused.
-  expect(await status(admin.json("PUT", "/api/admin/providers/openrouter", { api: "openai_chat", apiKey: null, baseUrl: "https://other.example/v1" }))).toBe(400)
+  expect(await status(admin.json("PUT", "/api/admin/providers/openrouter", { api: "openai_chat", apiKey: null, baseUrl: "https://other.example/v1" }))).toBe(
+    400,
+  )
 
   // Switching default endpoint (anthropic -> openai_responses with null baseUrl) also requires re-entering API key!
   await admin.json("POST", "/api/admin/providers", { name: "anthropic", api: "anthropic", apiKey: "sk-ant-secret" })
@@ -562,14 +824,25 @@ test("admin provider and model endpoints protect secrets, validate inputs, list 
 
   // CLI key rotation without --base-url preserves existing baseUrl, and rejects whitespace-only keys.
   const cli = createCliApp(w.ctx)
-  const wsRes = await cli.request("/provider", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "openrouter", apiKey: "   " }) })
+  const wsRes = await cli.request("/provider", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "openrouter", apiKey: "   " }),
+  })
   expect(wsRes.status).toBe(400)
-  const rotRes = await cli.request("/provider", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "openrouter", apiKey: "sk-or-key" }) })
+  const rotRes = await cli.request("/provider", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "openrouter", apiKey: "sk-or-key" }),
+  })
   expect(rotRes.status).toBe(200)
   expect(listProviders(w.ctx).find((p) => p.name === "openrouter")?.baseUrl).toBe(modelsUrl)
 
   // Remote models listing (empty pricing strings are NOT parsed as $0; null JSON / redirects / 401 return 502).
-  const listed = await admin.json<{ models: { id: string; contextTokens?: number; usdPerMtok?: { input: number; output: number } }[] }>("GET", "/api/admin/providers/openrouter/models")
+  const listed = await admin.json<{ models: { id: string; contextTokens?: number; usdPerMtok?: { input: number; output: number } }[] }>(
+    "GET",
+    "/api/admin/providers/openrouter/models",
+  )
   expect(listed.models).toEqual([
     { id: "custom/local-llm", contextTokens: 32768 },
     { id: "openai/gpt-5.4", contextTokens: 400000, usdPerMtok: { input: 2.5, output: 10 } },

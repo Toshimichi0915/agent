@@ -1,16 +1,17 @@
 import { randomInt } from "node:crypto"
+
 import type { WebSiteInput } from "../../shared/api.ts"
 import type { SiteProcess, WebHosting, WebSite } from "../../shared/model.ts"
 import { commandProblem, cwdProblem, generatedSubdomain, portProblem, siteNameProblem, subdomainProblem } from "../../shared/web.ts"
 import { webErrorText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, administeredWorkspace, getLabeled, getUser, getWorkspace, isSysAdmin, isWorkspaceAdmin, usable } from "../core/acl.ts"
+import { envCollision } from "../core/resources.ts"
+import { voidApproval } from "../core/sessions.ts"
 import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, UserRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, conflict, invalid, notFound } from "../errors.ts"
-import { voidApproval } from "../core/sessions.ts"
-import { envCollision } from "../core/resources.ts"
 import { siteUrl } from "./auth.ts"
 import { closeWebStreams, enabledSites, forgetLogs, readLog, restartSiteProcess, startOrPush, stopWebVm, webLock, webVmOf } from "./sandbox.ts"
 
@@ -30,11 +31,21 @@ export function getSite(ctx: Ctx, siteId: string): WebSiteRow | undefined {
 }
 
 export function findSite(ctx: Ctx, workspaceId: string, ref: string): WebSiteRow | undefined {
-  return ctx.db.get<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE workspace_id = ? AND (id = ? OR name = ?) ORDER BY id = ? DESC LIMIT 1", workspaceId, ref, ref, ref)
+  return ctx.db.get<WebSiteRow>(
+    "SELECT * FROM workspace_web_sites WHERE workspace_id = ? AND (id = ? OR name = ?) ORDER BY id = ? DESC LIMIT 1",
+    workspaceId,
+    ref,
+    ref,
+    ref,
+  )
 }
 
 export function normalizeCwd(cwd: string): string {
-  const trimmed = cwd.trim().replace(/^\.\/+/, "").replace(/\/+$/, "").replace(/\/{2,}/g, "/")
+  const trimmed = cwd
+    .trim()
+    .replace(/^\.\/+/, "")
+    .replace(/\/+$/, "")
+    .replace(/\/{2,}/g, "/")
   return trimmed || "."
 }
 
@@ -65,7 +76,8 @@ export function checkCredentials(ctx: Ctx, w: WorkspaceRow, credentialIds: strin
     const row = ctx.db.get<CredentialRow>("SELECT * FROM credentials WHERE id = ?", id)
     if (!row) throw invalid("One of the chosen credentials no longer exists. Refresh the page and choose again.")
     if (row.kind !== "env") throw invalid(`${row.name} is a browser sign-in. Web apps can only use credentials that set environment variables.`)
-    if (!usable(ctx, w, "credential", id)) throw conflict(`${row.name} is not turned on for this workspace. A Workspace Admin can turn it on under Credentials first.`)
+    if (!usable(ctx, w, "credential", id))
+      throw conflict(`${row.name} is not turned on for this workspace. A Workspace Admin can turn it on under Credentials first.`)
   }
   const clash = envCollision(ctx, credentialIds)
   if (clash) throw conflict(`Credentials ${clash.names[0]} and ${clash.names[1]} both set ${clash.key}, so one app can't use both.`)
@@ -93,7 +105,14 @@ function insertSite(ctx: Ctx, w: WorkspaceRow, createdBy: string, fields: SiteFi
   return id
 }
 
-export async function addSite(ctx: Ctx, w: WorkspaceRow, createdBy: string, input: WebSiteInput, enabled: boolean, after: (siteId: string) => void = () => {}): Promise<string> {
+export async function addSite(
+  ctx: Ctx,
+  w: WorkspaceRow,
+  createdBy: string,
+  input: WebSiteInput,
+  enabled: boolean,
+  after: (siteId: string) => void = () => {},
+): Promise<string> {
   let id = ""
   const commit = () =>
     ctx.db.tx(() => {
@@ -228,7 +247,8 @@ export async function rebootWebSandbox(ctx: Ctx, actor: UserRow | "operator", wo
 
 export function voidWebApprovals(ctx: Ctx): void {
   if (ctx.config.web.base_domain) return
-  for (const { id } of ctx.db.all<{ id: string }>("SELECT id FROM approvals WHERE kind = 'web_site_register' AND status = 'pending'")) voidApproval(ctx, id, "hosting_off")
+  for (const { id } of ctx.db.all<{ id: string }>("SELECT id FROM approvals WHERE kind = 'web_site_register' AND status = 'pending'"))
+    voidApproval(ctx, id, "hosting_off")
 }
 
 export function webHosting(ctx: Ctx): WebHosting {
@@ -261,7 +281,10 @@ export function siteView(ctx: Ctx, row: WebSiteRow): WebSite {
 
 export function siteViews(ctx: Ctx, workspaceIds: string[]): WebSite[] {
   if (!workspaceIds.length) return []
-  const rows = ctx.db.all<WebSiteRow>(`SELECT * FROM workspace_web_sites WHERE workspace_id IN (${workspaceIds.map(() => "?").join(", ")}) ORDER BY created, id`, ...workspaceIds)
+  const rows = ctx.db.all<WebSiteRow>(
+    `SELECT * FROM workspace_web_sites WHERE workspace_id IN (${workspaceIds.map(() => "?").join(", ")}) ORDER BY created, id`,
+    ...workspaceIds,
+  )
   return rows.map((row) => siteView(ctx, row))
 }
 
@@ -278,5 +301,7 @@ export function restartNeedsCheck(ctx: Ctx, workspaceId: string, input: unknown)
 }
 
 export function credentialNames(ctx: Ctx, w: WorkspaceRow, site: WebSiteRow): string[] {
-  return json<string[]>(site.credential_ids).map((id) => (usable(ctx, w, "credential", id) ? (getLabeled(ctx, "credential", id)?.name ?? "[revoked]") : "[revoked]"))
+  return json<string[]>(site.credential_ids).map((id) =>
+    usable(ctx, w, "credential", id) ? (getLabeled(ctx, "credential", id)?.name ?? "[revoked]") : "[revoked]",
+  )
 }

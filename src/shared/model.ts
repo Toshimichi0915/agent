@@ -144,7 +144,16 @@ export type Upload = {
 
 export type DnsZone = { zone: string; resolver: string }
 export type NetworkSettings = { dnsResolvers: string[]; internalDnsZones: DnsZone[]; egressDenyCidrs: string[]; egressAllowCidrs: CidrRule[] }
-export type ProviderInfo = { name: string; kind: "llm" | "search"; api: LlmApi | null; baseUrl: string | null; hasKey: boolean; readPages: boolean; options: Record<string, string>; updated: string }
+export type ProviderInfo = {
+  name: string
+  kind: "llm" | "search"
+  api: LlmApi | null
+  baseUrl: string | null
+  hasKey: boolean
+  readPages: boolean
+  options: Record<string, string>
+  updated: string
+}
 export type ModelSettings = {
   provider: string
   model: string
@@ -254,7 +263,16 @@ export type Session = {
   safetyReasons: SafetyReason[]
 }
 
-export type EventKind = "user_msg" | "trigger_msg" | "assistant_msg" | "tool_call" | "tool_result" | "classifier_decision" | "mode_transition" | "system_notice" | "context_compaction"
+export type EventKind =
+  | "user_msg"
+  | "trigger_msg"
+  | "assistant_msg"
+  | "tool_call"
+  | "tool_result"
+  | "classifier_decision"
+  | "mode_transition"
+  | "system_notice"
+  | "context_compaction"
 
 export type EventPayload = {
   text?: string
@@ -289,7 +307,16 @@ export type EventPayload = {
   forModel?: string
 }
 
-export type SessionEvent = { seq: number; mode: Mode; kind: EventKind; payload: EventPayload; tokensIn: number; tokensOut: number; usd: number; created: string }
+export type SessionEvent = {
+  seq: number
+  mode: Mode
+  kind: EventKind
+  payload: EventPayload
+  tokensIn: number
+  tokensOut: number
+  usd: number
+  created: string
+}
 
 export type SessionAccess = {
   kind: "dof" | "web" | "web_logs" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp"
@@ -301,7 +328,8 @@ export type SessionAccess = {
   firstSeen: string
 }
 
-export type ApprovalKind = "plan_to_execution" | "add_credential" | "add_mcp_server" | "rollback_to_plan" | "schedule_register" | "web_site_register" | "classifier_override"
+export type ApprovalKind =
+  "plan_to_execution" | "add_credential" | "add_mcp_server" | "rollback_to_plan" | "schedule_register" | "web_site_register" | "classifier_override"
 
 export type ApprovalPayload = {
   callId?: string
@@ -319,7 +347,18 @@ export type ApprovalPayload = {
 }
 
 export type ApprovalReview = { warnings: { issue: string; quote: string }[]; taintedOrigin: boolean }
-export type ScheduleProposal = { name: string; prompt: string; mode: Mode; rrule: string; dtstart: string; tzid: string; maxRuntimeMin: number; fromMode: Mode; upcoming: string[]; scheduleId?: ID }
+export type ScheduleProposal = {
+  name: string
+  prompt: string
+  mode: Mode
+  rrule: string
+  dtstart: string
+  tzid: string
+  maxRuntimeMin: number
+  fromMode: Mode
+  upcoming: string[]
+  scheduleId?: ID
+}
 
 export type Approval = {
   id: ID
@@ -366,7 +405,14 @@ export const FRESH_SIGN_IN_MIN = 10
 export type SshKey = { id: ID; userId: ID; name: string; type: string; fingerprint: string; created: string; lastUse: string | null }
 export type SshServer = { host: string; port: number; hostKeyFingerprint: string | null }
 export type ShellConnection = { id: number; keyName: string; address: string; since: string }
-export type ShellSandbox = { workspaceId: ID; userId: ID; state: "starting" | "connected" | "idle"; keyIds: ID[]; connections: ShellConnection[]; stopsAt: string | null }
+export type ShellSandbox = {
+  workspaceId: ID
+  userId: ID
+  state: "starting" | "connected" | "idle"
+  keyIds: ID[]
+  connections: ShellConnection[]
+  stopsAt: string | null
+}
 
 export type WebVisibility = "private" | "public"
 export type WebSiteSpec = { name: string; subdomain: string; command: string; port: number; cwd: string; visibility: WebVisibility; credentialIds: ID[] }
@@ -383,7 +429,13 @@ export type WebSite = WebSiteSpec & {
   created: string
   updated: string
 }
-export type WebSandbox = { workspaceId: ID; status: "starting" | "running" | "stopped"; error: string | null; since: string; apps: { name: string; visibility: WebVisibility }[] }
+export type WebSandbox = {
+  workspaceId: ID
+  status: "starting" | "running" | "stopped"
+  error: string | null
+  since: string
+  apps: { name: string; visibility: WebVisibility }[]
+}
 export type WebHosting = { baseDomain: string | null; maxSitesPerWorkspace: number; maxSandboxes: number; cpus: number; memMb: number }
 export type SiteLogLine = { seq: number; at: string; stream: "out" | "err"; text: string }
 export type SiteLogs = { lines: SiteLogLine[]; next: number }

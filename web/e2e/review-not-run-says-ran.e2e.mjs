@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 await run("r16-notran", async (t) => {
@@ -17,7 +17,13 @@ await run("r16-notran", async (t) => {
         ["execution", "user_msg", { text: "Clean the build folder and deploy", userId: me.id, attachmentIds: [] }],
         ["execution", "tool_call", { callId: "b1", name: "Bash", args: { command: "rm -rf dist && ./deploy.sh --prod" } }],
         ["execution", "tool_result", { callId: "b1", name: "Bash", output: "skipped: turn paused for approval/classifier", isError: true, synthetic: true }],
-        ["execution", "system_notice", { text: "The safety check could not run, so the agent stopped before acting: the AI provider is overloaded or unavailable right now. Try again in a minute." }],
+        [
+          "execution",
+          "system_notice",
+          {
+            text: "The safety check could not run, so the agent stopped before acting: the AI provider is overloaded or unavailable right now. Try again in a minute.",
+          },
+        ],
       ],
     }),
   )

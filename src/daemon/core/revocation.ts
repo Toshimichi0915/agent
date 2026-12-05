@@ -15,7 +15,11 @@ function groupWorkspaceIds(ctx: Ctx, groupId: string): string[] {
 function revokeActor(ctx: Ctx, userId: string, workspaceIds: string[], error: ActorError): void {
   const inScope = "workspace_id IN (SELECT value FROM json_each(?))"
   const ids = JSON.stringify(workspaceIds)
-  const sessions = ctx.db.all<{ id: string; status: string }>(`SELECT id, status FROM sessions WHERE ${inScope} AND current_actor_user_id = ? AND ${NON_TERMINAL_SQL}`, ids, userId)
+  const sessions = ctx.db.all<{ id: string; status: string }>(
+    `SELECT id, status FROM sessions WHERE ${inScope} AND current_actor_user_id = ? AND ${NON_TERMINAL_SQL}`,
+    ids,
+    userId,
+  )
   for (const session of sessions) {
     if (session.status === "running" || session.status === "queued") abortSession(ctx, session.id, error)
     else evictSession(ctx, session.id, { closeMcp: true })
@@ -61,7 +65,12 @@ export function onUserDisabled(ctx: Ctx, userId: string): void {
     )
     for (const session of personal) abortSession(ctx, session.id, "user_disabled")
     const groups = ctx.db.all<{ group_id: string; is_admin: number }>("SELECT group_id, is_admin FROM group_members WHERE user_id = ?", userId)
-    revokeActor(ctx, userId, groups.flatMap((g) => groupWorkspaceIds(ctx, g.group_id)), "user_disabled")
+    revokeActor(
+      ctx,
+      userId,
+      groups.flatMap((g) => groupWorkspaceIds(ctx, g.group_id)),
+      "user_disabled",
+    )
     for (const group of groups) if (group.is_admin) enforceGroupAdmins(ctx, group.group_id)
   })
 }

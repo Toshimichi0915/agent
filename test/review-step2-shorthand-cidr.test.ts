@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs"
 import { expect, test } from "vitest"
+
 import { loadConfig } from "../src/daemon/config.ts"
 import { normalizeCidrs } from "../src/daemon/core/workspaces.ts"
 import { buildPolicy, check, zoneFor } from "../src/daemon/net/firewall.ts"
@@ -39,7 +40,10 @@ test("the Console's allow-list normalizer refuses a shorthand CIDR or keeps the 
   } catch {
     return
   }
-  const policy = buildPolicy({ dns_resolvers: ["1.1.1.1"], internal_dns_zones: [], egress_deny_cidrs: [], egress_allow_cidrs: [] }, new Set(), { allow: "workspace", rules })
+  const policy = buildPolicy({ dns_resolvers: ["1.1.1.1"], internal_dns_zones: [], egress_deny_cidrs: [], egress_allow_cidrs: [] }, new Set(), {
+    allow: "workspace",
+    rules,
+  })
   expect(check(policy, "192.168.1.10", 8080)).toBe("allowed")
   expect(check(policy, "192.168.0.10", 8080)).toBe("not_public")
 })

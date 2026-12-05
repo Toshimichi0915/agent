@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs"
 import { expect, test } from "vitest"
+
 import { nameSession } from "../src/daemon/core/titles.ts"
 import type { LlmCall } from "../src/daemon/llm/index.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
@@ -17,7 +18,9 @@ test("a long first message is replaced by a short title the model writes, and th
   expect(w.row(id)).toMatchObject({ title: "web-access をフォークに移植" })
   expect(w.row(id).usage_usd).toBeCloseTo(0.012)
   expect(w.llm.titles).toHaveLength(1)
-  expect(w.llm.titles[0]!.messages[0]!.content).toEqual([{ type: "text", text: expect.stringMatching(/^(=+[0-9a-f]+=+)\n([^]*)\n\1\n\nWrite the title for the request above\.$/) }])
+  expect(w.llm.titles[0]!.messages[0]!.content).toEqual([
+    { type: "text", text: expect.stringMatching(/^(=+[0-9a-f]+=+)\n([^]*)\n\1\n\nWrite the title for the request above\.$/) },
+  ])
   expect(w.llm.titles[0]!.messages[0]!.content[0]).toMatchObject({ text: expect.stringContaining(LONG) })
 })
 

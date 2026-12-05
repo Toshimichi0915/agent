@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs"
 import { setTimeout as sleep } from "node:timers/promises"
 import { stripVTControlCharacters } from "node:util"
 import type { Browser, BrowserContext, Page } from "playwright-core"
+
 import { keepEnds, type BrowserAction, type ExecMethods, type PageSnapshot } from "../shared/exec.ts"
 
 type Result = ExecMethods["browser"]["result"]
@@ -68,11 +69,14 @@ export async function launchChromium(): Promise<Browser> {
   return chromium.launch({ channel: "chromium", headless: true, chromiumSandbox: true })
 }
 
-export const userAgent = (version: string) => `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version.split(".")[0]}.0.0.0 Safari/537.36`
+export const userAgent = (version: string) =>
+  `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version.split(".")[0]}.0.0.0 Safari/537.36`
 
 function plain(error: unknown): Error {
   const message = error instanceof Error ? error.message : String(error)
-  const first = stripVTControlCharacters(message).split("\n")[0]!.replace(/^[A-Za-z]+\.[A-Za-z]+: /, "")
+  const first = stripVTControlCharacters(message)
+    .split("\n")[0]!
+    .replace(/^[A-Za-z]+\.[A-Za-z]+: /, "")
   return new Error(first.replace(/^Error: /, "") || "The browser action failed.")
 }
 
@@ -125,9 +129,11 @@ export function createBrowser(options: BrowserOptions) {
     if (!session) {
       const ready = await launched()
       const state = savedState()
-      const context = await ready.newContext({ viewport: VIEWPORT, userAgent: userAgent(ready.version()), storageState: state ? JSON.parse(state) : undefined }).catch((error) => {
-        throw new Error(`The browser could not load this session's saved sign-ins: ${plain(error).message}`)
-      })
+      const context = await ready
+        .newContext({ viewport: VIEWPORT, userAgent: userAgent(ready.version()), storageState: state ? JSON.parse(state) : undefined })
+        .catch((error) => {
+          throw new Error(`The browser could not load this session's saved sign-ins: ${plain(error).message}`)
+        })
       context.setDefaultTimeout(ACTION_TIMEOUT_MS)
       context.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS)
       session = { context, state }
@@ -144,10 +150,14 @@ export function createBrowser(options: BrowserOptions) {
 
   async function perform(action: BrowserAction): Promise<Result> {
     const page = await currentPage()
-    const missing = (selector: string) => `Nothing usable on the page matched ${selector} within ${ACTION_TIMEOUT_MS / 1000} seconds. Take a snapshot to see what is there.`
+    const missing = (selector: string) =>
+      `Nothing usable on the page matched ${selector} within ${ACTION_TIMEOUT_MS / 1000} seconds. Take a snapshot to see what is there.`
     switch (action.action) {
       case "navigate": {
-        const response = await orTimeout(page.goto(action.url, { waitUntil: "load" }), `The page did not finish loading within ${NAVIGATION_TIMEOUT_MS / 1000} seconds.`).catch(async (error) => {
+        const response = await orTimeout(
+          page.goto(action.url, { waitUntil: "load" }),
+          `The page did not finish loading within ${NAVIGATION_TIMEOUT_MS / 1000} seconds.`,
+        ).catch(async (error) => {
           await settled()
           throw error
         })
@@ -179,7 +189,10 @@ export function createBrowser(options: BrowserOptions) {
         const png = await page.screenshot({ type: "png", fullPage: action.fullPage, clip })
         const note = clip ? ` (the first ${MAX_SCREENSHOT_HEIGHT} of ${height} pixels)` : ""
         if (png.length > MAX_SCREENSHOT_BYTES) {
-          return { text: `The screenshot is too large to show (${(png.length / 1024 / 1024).toFixed(1)} MB).${action.fullPage ? " Take one of the visible part only." : ""} A snapshot gives the page's text instead.`, url: page.url() }
+          return {
+            text: `The screenshot is too large to show (${(png.length / 1024 / 1024).toFixed(1)} MB).${action.fullPage ? " Take one of the visible part only." : ""} A snapshot gives the page's text instead.`,
+            url: page.url(),
+          }
         }
         return { text: `Screenshot of "${await titleOf(page)}"${note}.`, url: page.url(), png: png.toString("base64") }
       }

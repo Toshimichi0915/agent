@@ -1,8 +1,8 @@
 import { expect, test } from "vitest"
+
 import { createCliApp } from "../src/daemon/cli-server.ts"
-import { createCredential } from "../src/daemon/core/resources.ts"
+import { createCredential, type StorageState } from "../src/daemon/core/resources.ts"
 import { openJson } from "../src/daemon/crypto.ts"
-import type { StorageState } from "../src/daemon/core/resources.ts"
 import { world } from "./helpers.ts"
 
 const state = (value: string) => ({ cookies: [{ name: "sid", value, domain: ".example.com", path: "/" }], origins: [] })

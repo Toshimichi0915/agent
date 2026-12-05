@@ -1,7 +1,33 @@
-import { ACCOUNT, ADMIN, MINE, workspaceNav } from "@/pages/settings/nav"
+import { cn } from "cn"
+import {
+  CalendarClockIcon,
+  CheckIcon,
+  ChevronsUpDownIcon,
+  FolderIcon,
+  GlobeIcon,
+  InboxIcon,
+  KeyboardIcon,
+  LayoutDashboardIcon,
+  LogOutIcon,
+  MonitorIcon,
+  MoonIcon,
+  PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+  ShieldIcon,
+  SquarePenIcon,
+  SquareTerminalIcon,
+  SunIcon,
+  TriangleAlertIcon,
+  UserIcon,
+  UsersIcon,
+} from "lucide-react"
 import * as React from "react"
 import { Link, Outlet, useLocation, useMatch, useNavigate } from "react-router"
-import { CalendarClockIcon, CheckIcon, ChevronsUpDownIcon, FolderIcon, GlobeIcon, InboxIcon, KeyboardIcon, LayoutDashboardIcon, LogOutIcon, MonitorIcon, MoonIcon, PlusIcon, SearchIcon, SquarePenIcon, SquareTerminalIcon, SettingsIcon, ShieldIcon, SunIcon, TriangleAlertIcon, UserIcon, UsersIcon } from "lucide-react"
+
+import { DialogForm, FieldBlock, FormDialog } from "@/components/editors"
+import { StatusIcon } from "@/components/sessions"
+import { toastResult } from "@/components/shared"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -40,9 +66,6 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar"
 import { Spinner } from "@/components/ui/spinner"
-import { DialogForm, FieldBlock, FormDialog } from "@/components/editors"
-import { StatusIcon } from "@/components/sessions"
-import { toastResult } from "@/components/shared"
 import { touchOnly } from "@/hooks/use-mobile"
 import { createWorkspace, logout } from "@/lib/actions"
 import { useFocusNet } from "@/lib/focus"
@@ -55,7 +78,7 @@ import { toast } from "@/lib/toast"
 import type { Session, Workspace } from "@/lib/types"
 import { lastWorkspaceId, MOD, openNewWorkspace, openPalette, openShortcuts, rememberWorkspace, useUi } from "@/lib/ui"
 import { showWebApps } from "@/lib/web"
-import { cn } from "cn"
+import { ACCOUNT, ADMIN, MINE, workspaceNav } from "@/pages/settings/nav"
 
 function useCurrentWorkspace(): Workspace | undefined {
   const db = useDb()
@@ -110,7 +133,9 @@ function WorkspaceSwitcher({ current }: { current: Workspace | undefined }) {
   const group = mine.filter((w) => w.ownerKind === "group")
   const item = (w: Workspace) => (
     <DropdownMenuItem key={w.id} onSelect={() => navigate(`/w/${w.id}`)} className="gap-2">
-      <span className="flex size-6 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">{w.ownerKind === "group" ? <UsersIcon className="size-3.5" /> : <UserIcon className="size-3.5" />}</span>
+      <span className="flex size-6 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground">
+        {w.ownerKind === "group" ? <UsersIcon className="size-3.5" /> : <UserIcon className="size-3.5" />}
+      </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate">{w.name}</span>
       </span>
@@ -124,10 +149,14 @@ function WorkspaceSwitcher({ current }: { current: Workspace | undefined }) {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton size="lg" tooltip={current ? `Workspace: ${current.name}` : "Choose workspace"} className="data-[state=open]:bg-sidebar-accent">
-              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-background text-muted-foreground">{current?.ownerKind === "group" ? <UsersIcon className="size-4" /> : <UserIcon className="size-4" />}</span>
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-background text-muted-foreground">
+                {current?.ownerKind === "group" ? <UsersIcon className="size-4" /> : <UserIcon className="size-4" />}
+              </span>
               <span className="grid min-w-0 flex-1 text-left leading-tight">
                 <span className="truncate text-sm font-medium">{current?.name ?? "No workspace"}</span>
-                <span className="truncate text-xs text-muted-foreground">{current ? (current.ownerKind === "group" ? `Group · ${ownerLabel(db, current)}` : "Personal workspace") : "Create one to begin"}</span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {current ? (current.ownerKind === "group" ? `Group · ${ownerLabel(db, current)}` : "Personal workspace") : "Create one to begin"}
+                </span>
               </span>
               <ChevronsUpDownIcon className="ml-auto text-muted-foreground" />
             </SidebarMenuButton>
@@ -194,9 +223,7 @@ function UserMenu() {
               </DropdownMenuItem>
             )}
             <DropdownMenuSub>
-              <DropdownMenuSubTrigger>
-                {theme === "dark" ? <MoonIcon /> : theme === "light" ? <SunIcon /> : <MonitorIcon />} Theme
-              </DropdownMenuSubTrigger>
+              <DropdownMenuSubTrigger>{theme === "dark" ? <MoonIcon /> : theme === "light" ? <SunIcon /> : <MonitorIcon />} Theme</DropdownMenuSubTrigger>
               <DropdownMenuSubContent>
                 <DropdownMenuRadioGroup value={theme} onValueChange={setTheme}>
                   <DropdownMenuRadioItem value="system">System</DropdownMenuRadioItem>
@@ -303,7 +330,11 @@ function AppSidebar({ current }: { current: Workspace | undefined }) {
     <Sidebar collapsible="icon">
       <SidebarHeader>
         <div className="flex h-8 items-center gap-2 px-1 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
-          <Link to="/" className="flex items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring" aria-label="hortus home">
+          <Link
+            to="/"
+            className="flex items-center gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            aria-label="hortus home"
+          >
             <Logo />
             <span className="text-[0.9375rem] font-semibold tracking-tight group-data-[collapsible=icon]:hidden">hortus</span>
           </Link>
@@ -404,10 +435,16 @@ function AppSidebar({ current }: { current: Workspace | undefined }) {
                 </SidebarMenuButton>
                 {unread > 0 && (
                   <>
-                    <SidebarMenuBadge aria-hidden className="rounded-full bg-brand px-1.5 text-[0.6875rem] text-brand-foreground peer-hover/menu-button:text-brand-foreground peer-data-active/menu-button:text-brand-foreground">
+                    <SidebarMenuBadge
+                      aria-hidden
+                      className="rounded-full bg-brand px-1.5 text-[0.6875rem] text-brand-foreground peer-hover/menu-button:text-brand-foreground peer-data-active/menu-button:text-brand-foreground"
+                    >
                       {unread}
                     </SidebarMenuBadge>
-                    <span aria-hidden className="pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-brand group-data-[collapsible=icon]:block" />
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-brand group-data-[collapsible=icon]:block"
+                    />
                   </>
                 )}
               </SidebarMenuItem>
@@ -500,7 +537,11 @@ function CommandPalette({ current }: { current: Workspace | undefined }) {
             ))}
             {current &&
               workspaceNav(current).map((i) => (
-                <CommandItem key={`w-${i.id}`} value={`settings workspace ${current.name} ${i.label}`} onSelect={() => go(`/settings/workspace/${current.id}/${i.id}`)}>
+                <CommandItem
+                  key={`w-${i.id}`}
+                  value={`settings workspace ${current.name} ${i.label}`}
+                  onSelect={() => go(`/settings/workspace/${current.id}/${i.id}`)}
+                >
                   <i.icon /> {i.label} <span className="text-muted-foreground">· {current.name}</span>
                 </CommandItem>
               ))}

@@ -25,8 +25,9 @@ When a person later confirms or overrides an entry, remove it.
 
 ```sh
 pnpm install
+pnpm format                      # Prettier over the whole repo, imports sorted too; pnpm format:check only checks
 npx tsc --noEmit                 # server type-check
-npx eslint src test              # server lint (--fix sorts imports)
+npx eslint src test              # server lint
 npx vitest run                   # backend tests; one file: npx vitest run test/logs.test.ts
 pnpm --dir web typecheck
 pnpm --dir web lint
@@ -35,7 +36,7 @@ pnpm --dir web e2e               # all Console e2e scripts in parallel, about 30
 node web/e2e/drafts.e2e.mjs      # one e2e script
 ```
 
-Before calling a change done, run the checks for what you touched: the first three for `src/` or `test/`, the web ones for `web/`. A change to `src/shared/` or to an API the Console uses needs both.
+Before calling a change done, run `pnpm format`, then the checks for what you touched: `tsc`, `eslint` and `vitest` for `src/` or `test/`, the web ones for `web/`. A change to `src/shared/` or to an API the Console uses needs both.
 
 ### VM image
 
@@ -50,7 +51,7 @@ Rebuild after any change under `src/exec/`, `src/shared/exec.ts` or `image/`: th
 ## Server (`src/`)
 
 - **Node runs the TypeScript directly.** There is no build step, so only erasable syntax is allowed (no enums, namespaces or constructor parameter properties) and imports carry the `.ts` extension. Node 22.19 or newer.
-- **Style** is Prettier's: no semicolons, double quotes, 160 columns.
+- **Style** is Prettier's (`.prettierrc`, shared with the Console): no semicolons, double quotes, trailing commas, 160 columns.
 - **Everything hangs off `Ctx`** (`src/daemon/context.ts`): config, paths, database, runtime state and the two test seams, `ctx.llm` and `ctx.bootVm`.
 - **Database:** better-sqlite3, synchronous. Wrap multi-statement changes in `ctx.db.tx(() => …)`, and schedule side effects that must follow the commit with `ctx.db.after(…)`. Every commit broadcasts `changed`, which makes Consoles refetch their snapshot. The schema is `src/daemon/db/schema.sql`; row types are in `rows.ts`.
 - **Schema changes** go in two places: `schema.sql`, which creates new databases, and a new `src/daemon/db/migrations/NNNN-what-it-changes.sql`, which upgrades existing ones when the daemon starts.

@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("cidr-enter-drops-range", async (t) => {
   const A = await t.page()
@@ -15,7 +15,10 @@ await run("cidr-enter-drops-range", async (t) => {
   const stillOpen = await d.isVisible()
   const snap = await t.api(A, "GET", "/api/snapshot")
   const cidrs = snap.body.workspaces.find((w) => w.name === "ws1").egressAllowCidrs
-  assert(stillOpen && cidrs.length === 0, `pressing Enter in "IP range" ${stillOpen ? "kept the dialog open" : "submitted and closed the whole Limits dialog"}; saved egress ranges = ${JSON.stringify(cidrs)} (the typed 10.20.30.0/24 was silently dropped)`)
+  assert(
+    stillOpen && cidrs.length === 0,
+    `pressing Enter in "IP range" ${stillOpen ? "kept the dialog open" : "submitted and closed the whole Limits dialog"}; saved egress ranges = ${JSON.stringify(cidrs)} (the typed 10.20.30.0/24 was silently dropped)`,
+  )
   const listed = await d.getByText("10.20.30.0/24", { exact: true }).count()
   assert(listed === 1, "Enter in IP range did not add the range to the list")
 })

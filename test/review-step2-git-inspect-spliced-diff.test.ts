@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { createTools } from "../src/exec/tools.ts"
 import { tempDir } from "./review-step2-helpers.ts"
 
@@ -12,7 +13,8 @@ test("a git_inspect diff larger than the output buffer is cut at line boundaries
   mkdirSync(join(workspace, "repo"), { recursive: true })
   mkdirSync(uploads)
   const repo = join(workspace, "repo")
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { cwd: repo, maxBuffer: 64 << 20 })
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { cwd: repo, maxBuffer: 64 << 20 })
   const lines = (prefix: string) => Array.from({ length: 40_000 }, (_, i) => `${prefix} line number ${i} with some padding text`).join("\n") + "\n"
   writeFileSync(join(repo, "big.txt"), lines("old"))
   git("init", "-q")

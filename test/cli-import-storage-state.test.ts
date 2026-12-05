@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { createCliApp } from "../src/daemon/cli-server.ts"
 import { world } from "./helpers.ts"
 
@@ -7,12 +8,21 @@ const STATE = { cookies: [{ name: "sid", value: "s3cr3t-session-cookie", domain:
 test("`hortus cred import-storage-state` stores a file as the named user's personal browser sign-in", async () => {
   const { ctx, alice } = world()
   const app = createCliApp(ctx)
-  const post = (body: object) => app.request("/cred/import-storage-state", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  const post = (body: object) =>
+    app.request("/cred/import-storage-state", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
 
   const ok = await post({ username: "Alice", name: "example-login", targetDomains: ["example.com"], storageState: STATE })
   expect(ok.status).toBe(200)
-  const row = ctx.db.get<{ scope: string; kind: string; confidentiality: string; target_domains: string; created_by_user_id: string }>("SELECT * FROM credentials WHERE name = 'example-login'")
-  expect(row).toMatchObject({ scope: `user:${alice.id}`, kind: "storage_state", confidentiality: "PRIVATE", target_domains: '["example.com"]', created_by_user_id: alice.id })
+  const row = ctx.db.get<{ scope: string; kind: string; confidentiality: string; target_domains: string; created_by_user_id: string }>(
+    "SELECT * FROM credentials WHERE name = 'example-login'",
+  )
+  expect(row).toMatchObject({
+    scope: `user:${alice.id}`,
+    kind: "storage_state",
+    confidentiality: "PRIVATE",
+    target_domains: '["example.com"]',
+    created_by_user_id: alice.id,
+  })
 
   const unknownUser = await post({ username: "nobody", name: "x", targetDomains: ["example.com"], storageState: STATE })
   expect(unknownUser.status).toBe(404)

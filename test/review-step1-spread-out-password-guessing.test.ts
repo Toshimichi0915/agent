@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { login, resetPassword } from "../src/daemon/core/auth.ts"
 import { world } from "./helpers.ts"
 
@@ -10,7 +11,12 @@ test("password guesses against one account spread over many addresses are still 
   for (let net = 0; net < 30; net++) {
     for (let i = 0; i < 10; i++) {
       const address = `2001:db8:${net.toString(16)}:1::${i + 1}`
-      statuses.push(await login(ctx, { username: "bob", password: `guess-${net}-${i}-password`, address, device: "bot" }).then(() => 200, (e: { status: number }) => e.status))
+      statuses.push(
+        await login(ctx, { username: "bob", password: `guess-${net}-${i}-password`, address, device: "bot" }).then(
+          () => 200,
+          (e: { status: number }) => e.status,
+        ),
+      )
     }
   }
   // Spec ("Password ... rate-limited per IP and username"): one account cannot be guessed at without limit.

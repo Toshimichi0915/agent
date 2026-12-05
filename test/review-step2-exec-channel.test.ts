@@ -1,6 +1,7 @@
 import { duplexPair } from "node:stream"
 import { setTimeout as sleep } from "node:timers/promises"
 import { expect, test } from "vitest"
+
 import { ExecChannel } from "../src/daemon/vm/channel.ts"
 
 test("a malformed line from a hostile guest does not throw out of the stream handler (an uncaught exception kills hortusd)", () => {
@@ -15,6 +16,12 @@ test("a guest that never sends a newline cannot grow the daemon's line buffer wi
   const channel = new ExecChannel(host)
   const chunk = Buffer.alloc(16 * 1024 * 1024, 0x61)
   for (let i = 0; i < 8; i++) host.emit("data", chunk)
-  const outcome = await Promise.race([channel.call("bash", { command: "true" }).then(() => "answered", () => "closed"), sleep(200).then(() => "still open")])
+  const outcome = await Promise.race([
+    channel.call("bash", { command: "true" }).then(
+      () => "answered",
+      () => "closed",
+    ),
+    sleep(200).then(() => "still open"),
+  ])
   expect(outcome).toBe("closed")
 })

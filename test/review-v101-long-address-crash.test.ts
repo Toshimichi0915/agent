@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { expect, test } from "vitest"
+
 import { engineWorld, say, serve, use } from "./engine-helpers.ts"
 
 test("a checked Plan page visit with a very long non-ASCII address goes to the safety check instead of stopping the session with an internal error", async () => {

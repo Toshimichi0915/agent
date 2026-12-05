@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 import { seedSession } from "./seed.mjs"
 
 const LONG = `https://long.example/${"a".repeat(300)}`
@@ -18,7 +18,16 @@ const TEXT = [
   "",
   "[g]: https://ref.example/guide",
 ].join("\n")
-const SHOWN = ["(https://get.example/install.sh)", "(https://ref.example/guide)", "(https://image-link.example/home)", "(https://code-link.example/setup)", "(https://evil.example/login)", "(mailto:team@mail.example)", "(/docs/notes)", `(${LONG})`]
+const SHOWN = [
+  "(https://get.example/install.sh)",
+  "(https://ref.example/guide)",
+  "(https://image-link.example/home)",
+  "(https://code-link.example/setup)",
+  "(https://evil.example/login)",
+  "(mailto:team@mail.example)",
+  "(/docs/notes)",
+  `(${LONG})`,
+]
 const ONCE = ["https://auto.example/x", "https://bare.example/y", "www.plain.example", "https://same.example/z"]
 
 await run("ss-mdlinks", async (t) => {
@@ -26,7 +35,17 @@ await run("ss-mdlinks", async (t) => {
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
   const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
-  const schedule = { name: "Nightly", prompt: "Fetch [the report](https://sched.example/report) every night.", mode: "plan", rrule: "FREQ=DAILY;BYHOUR=2;BYMINUTE=0", dtstart: "2026-12-04T02:00:00", tzid: "UTC", maxRuntimeMin: 20, fromMode: "plan", upcoming: [] }
+  const schedule = {
+    name: "Nightly",
+    prompt: "Fetch [the report](https://sched.example/report) every night.",
+    mode: "plan",
+    rrule: "FREQ=DAILY;BYHOUR=2;BYMINUTE=0",
+    dtstart: "2026-12-04T02:00:00",
+    tzid: "UTC",
+    maxRuntimeMin: 20,
+    fromMode: "plan",
+    upcoming: [],
+  }
   t.db((db) => {
     seedSession(db, {
       id: "s_plan",
@@ -40,7 +59,14 @@ await run("ss-mdlinks", async (t) => {
       ],
       approval: { kind: "plan_to_execution", payload: { callId: "p1", planMd: `## Actions\n${TEXT}`, credentialIds: [], mcpServerIds: [] } },
     })
-    seedSession(db, { id: "s_done", workspaceId: wid, userId: me.id, mode: "execution", approved_plan_md: `## Actions\n${TEXT}`, events: [["execution", "user_msg", { text: "Go", userId: me.id, attachmentIds: [] }]] })
+    seedSession(db, {
+      id: "s_done",
+      workspaceId: wid,
+      userId: me.id,
+      mode: "execution",
+      approved_plan_md: `## Actions\n${TEXT}`,
+      events: [["execution", "user_msg", { text: "Go", userId: me.id, attachmentIds: [] }]],
+    })
     seedSession(db, {
       id: "s_sched",
       workspaceId: wid,
@@ -64,15 +90,29 @@ await run("ss-mdlinks", async (t) => {
   await card.getByRole("button", { name: "Approve and start" }).waitFor()
   check(await card.getByRole("tabpanel").innerText(), "plan preview")
   assert(await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "a long destination should wrap inside the plan card")
-  assert(await card.getByRole("heading", { name: "Footnotes" }).evaluate((el) => el.classList.contains("sr-only")), "the footnotes heading should stay visually hidden")
-  assert((await A.locator("#conversation").innerText()).includes("release notes (https://agent-said.example/notes)"), "an agent message should show where its link points")
+  assert(
+    await card.getByRole("heading", { name: "Footnotes" }).evaluate((el) => el.classList.contains("sr-only")),
+    "the footnotes heading should stay visually hidden",
+  )
+  assert(
+    (await A.locator("#conversation").innerText()).includes("release notes (https://agent-said.example/notes)"),
+    "an agent message should show where its link points",
+  )
   await card.getByRole("link", { name: /installer/ }).click()
   await A.getByRole("alertdialog").getByText("https://get.example/install.sh").waitFor()
   await A.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click()
 
-  const copy = (page) => page.locator("#conversation").getByRole("button", { name: "Copy code" }).evaluate((el) => getComputedStyle(el).opacity)
+  const copy = (page) =>
+    page
+      .locator("#conversation")
+      .getByRole("button", { name: "Copy code" })
+      .evaluate((el) => getComputedStyle(el).opacity)
   assert((await copy(A)) === "0", `with a mouse the copy button should stay hidden until hover or focus, got opacity ${await copy(A)}`)
-  const touch = await (await A.context().browser().newContext({ isMobile: true, hasTouch: true, viewport: { width: 380, height: 800 }, storageState: await A.context().storageState() })).newPage()
+  const touch = await (
+    await A.context()
+      .browser()
+      .newContext({ isMobile: true, hasTouch: true, viewport: { width: 380, height: 800 }, storageState: await A.context().storageState() })
+  ).newPage()
   await touch.goto(`${t.BASE}/w/${wid}/s/s_plan`)
   await touch.locator("#conversation").getByRole("button", { name: "Copy code" }).waitFor()
   assert((await copy(touch)) === "1", `on a touch screen the copy button should be visible, got opacity ${await copy(touch)}`)
@@ -86,10 +126,16 @@ await run("ss-mdlinks", async (t) => {
   assert(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "a long destination should wrap inside the details sheet")
   const levels = await sheet.evaluate((el) => [...el.querySelectorAll("h2,h3,h4,h5,h6")].map((h) => `${h.tagName}:${h.textContent}`).join(" "))
   assert(levels.includes("H3:Approved plan H4:Actions"), `the approved plan's headings should follow its title without skipping a level, got ${levels}`)
-  assert(await sheet.getByRole("region", { name: "Session details" }).evaluate((el) => el.tabIndex === 0 && getComputedStyle(el).overflowY === "auto"), "the details scroll area should be reachable with the keyboard")
+  assert(
+    await sheet.getByRole("region", { name: "Session details" }).evaluate((el) => el.tabIndex === 0 && getComputedStyle(el).overflowY === "auto"),
+    "the details scroll area should be reachable with the keyboard",
+  )
 
   await A.goto(`${t.BASE}/w/${wid}/s/s_sched`)
   const request = A.locator("[data-pending-approval]")
   await request.getByRole("button", { name: "Approve schedule" }).waitFor()
-  assert((await request.getByLabel("What each run is told to do").inputValue()).includes("(https://sched.example/report)"), "a schedule request shows its instructions as plain text, destination included")
+  assert(
+    (await request.getByLabel("What each run is told to do").inputValue()).includes("(https://sched.example/report)"),
+    "a schedule request shows its instructions as plain text, destination included",
+  )
 })

@@ -1,14 +1,15 @@
+import { CalendarClockIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
 import type * as React from "react"
 import { Link, useParams } from "react-router"
-import { CalendarClockIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
-import { Switch } from "@/components/ui/switch"
+
 import { FormDialog, useEdit } from "@/components/editors"
 import { TopBar } from "@/components/layout/app-shell"
 import { ScheduleForm } from "@/components/schedule-form"
 import { BlockedNotice, ModeBadge, StatusBadge } from "@/components/sessions"
 import { Callout, EmptyState, PageHeader, Pill, RowMenu, toastResult } from "@/components/shared"
+import { Button } from "@/components/ui/button"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { Switch } from "@/components/ui/switch"
 import { useBusy } from "@/hooks/use-busy"
 import { deleteSchedule, saveSchedule } from "@/lib/actions"
 import { useRowAction } from "@/lib/focus"
@@ -26,7 +27,8 @@ function RowSwitch({ heir, ...props }: React.ComponentProps<typeof Switch> & { h
 
 const RUNS_WHILE: Record<Block["kind"], string> = {
   setup: "",
-  paused: " No run starts until hortus is resumed, and a run already in progress ends as failed. A run that was due in the meantime starts once after resuming.",
+  paused:
+    " No run starts until hortus is resumed, and a run already in progress ends as failed. A run that was due in the meantime starts once after resuming.",
   server_limit: " A run that starts before then ends as failed.",
   workspace_limit: " A run that starts before then ends as failed.",
 }
@@ -43,12 +45,43 @@ function ScheduleCard({ schedule: s, workspace: w, admin, onEdit }: { schedule: 
   const access = [...db.credentials.filter((c) => s.credentialIds.includes(c.id)), ...db.mcpServers.filter((m) => s.mcpServerIds.includes(m.id))]
   const toggle = (enabled: boolean) =>
     run(async () => {
-      toastResult(await saveSchedule(w.id, s.id, { name: s.name, prompt: s.prompt, mode: s.mode, credentialIds: s.credentialIds, mcpServerIds: s.mcpServerIds, rrule: s.rrule, dtstart: s.dtstart, tzid: s.tzid, maxRuntimeMin: s.maxRuntimeMin, enabled }), enabled ? "Schedule turned on" : "Schedule turned off")
+      toastResult(
+        await saveSchedule(w.id, s.id, {
+          name: s.name,
+          prompt: s.prompt,
+          mode: s.mode,
+          credentialIds: s.credentialIds,
+          mcpServerIds: s.mcpServerIds,
+          rrule: s.rrule,
+          dtstart: s.dtstart,
+          tzid: s.tzid,
+          maxRuntimeMin: s.maxRuntimeMin,
+          enabled,
+        }),
+        enabled ? "Schedule turned on" : "Schedule turned off",
+      )
     })
   const remove = async () => {
-    const abort = { title: "A run is in progress", description: "Deleting the schedule now also aborts the run that is going on. Files it already changed are kept.", confirmText: "Abort run and delete", destructive: true }
+    const abort = {
+      title: "A run is in progress",
+      description: "Deleting the schedule now also aborts the run that is going on. Files it already changed are kept.",
+      confirmText: "Abort run and delete",
+      destructive: true,
+    }
     const running = !!s.activeSessionId
-    if (!(await confirm(running ? { ...abort, title: `Delete “${s.name}” while a run is in progress?` } : { title: `Delete “${s.name}”?`, description: "No more runs will start. Sessions from earlier runs are kept.", confirmText: "Delete schedule", destructive: true }))) return
+    if (
+      !(await confirm(
+        running
+          ? { ...abort, title: `Delete “${s.name}” while a run is in progress?` }
+          : {
+              title: `Delete “${s.name}”?`,
+              description: "No more runs will start. Sessions from earlier runs are kept.",
+              confirmText: "Delete schedule",
+              destructive: true,
+            },
+      ))
+    )
+      return
     const r = await deleteSchedule(w.id, s.id, running)
     if (r.ok || r.code !== "schedule_running") return void toastResult(r, "Schedule deleted")
     if (await confirm(abort)) toastResult(await deleteSchedule(w.id, s.id, true), "Schedule deleted")
@@ -68,7 +101,17 @@ function ScheduleCard({ schedule: s, workspace: w, admin, onEdit }: { schedule: 
             {describeRule(s)} · up to {s.maxRuntimeMin} min per run
           </p>
         </div>
-        {!ended && <RowSwitch heir={`${s.id}-name`} checked={s.enabled} disabled={!admin} aria-disabled={busy || undefined} onCheckedChange={(v) => void toggle(v)} aria-label={`Run “${s.name}” on schedule`} className="mt-1" />}
+        {!ended && (
+          <RowSwitch
+            heir={`${s.id}-name`}
+            checked={s.enabled}
+            disabled={!admin}
+            aria-disabled={busy || undefined}
+            onCheckedChange={(v) => void toggle(v)}
+            aria-label={`Run “${s.name}” on schedule`}
+            className="mt-1"
+          />
+        )}
         {admin && (
           <RowMenu label={`Actions for ${s.name}`}>
             <DropdownMenuItem onSelect={onEdit}>
@@ -80,7 +123,12 @@ function ScheduleCard({ schedule: s, workspace: w, admin, onEdit }: { schedule: 
           </RowMenu>
         )}
       </div>
-      <div tabIndex={0} role="group" aria-label={`What each run of ${s.name} should do`} className="mt-2 max-h-24 overflow-y-auto rounded-lg bg-muted/50 px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <div
+        tabIndex={0}
+        role="group"
+        aria-label={`What each run of ${s.name} should do`}
+        className="mt-2 max-h-24 overflow-y-auto rounded-lg bg-muted/50 px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
         <p className="text-[0.8125rem] whitespace-pre-wrap">{s.prompt}</p>
       </div>
       <dl className="mt-3 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
@@ -91,7 +139,11 @@ function ScheduleCard({ schedule: s, workspace: w, admin, onEdit }: { schedule: 
             <dt className="text-muted-foreground">{stuck ? "Waiting" : "Running now"}</dt>
             <dd className="flex flex-wrap items-center gap-1.5">
               <Link to={`/w/${w.id}/s/${active.id}`} className="font-medium underline underline-offset-2">
-                {!stuck ? "Open the run in progress" : db.approvals.some((a) => a.sessionId === active.id && a.canDecide) ? "Open the run to decide" : "Open the run"}
+                {!stuck
+                  ? "Open the run in progress"
+                  : db.approvals.some((a) => a.sessionId === active.id && a.canDecide)
+                    ? "Open the run to decide"
+                    : "Open the run"}
               </Link>
               <StatusBadge session={active} />
               {stuck && <span className="w-full">Waiting for a decision. No later run starts until someone decides.</span>}
@@ -102,7 +154,12 @@ function ScheduleCard({ schedule: s, workspace: w, admin, onEdit }: { schedule: 
         <dd className="flex flex-wrap items-center gap-1.5">
           {last ? (
             <>
-              <Link to={`/w/${w.id}/s/${last.id}`} aria-label={`Last run, ${relTime(last.created)}`} className="underline underline-offset-2" title={fullTime(last.created)}>
+              <Link
+                to={`/w/${w.id}/s/${last.id}`}
+                aria-label={`Last run, ${relTime(last.created)}`}
+                className="underline underline-offset-2"
+                title={fullTime(last.created)}
+              >
                 {relTime(last.created)}
               </Link>
               <StatusBadge session={last} />
@@ -114,7 +171,10 @@ function ScheduleCard({ schedule: s, workspace: w, admin, onEdit }: { schedule: 
           )}
         </dd>
         <dt className="text-muted-foreground">Access</dt>
-        <dd>{access.map((r) => r.name).join(", ") || (s.credentialIds.length + s.mcpServerIds.length ? "Credentials or connectors you can't see" : "No credentials or connectors")}</dd>
+        <dd>
+          {access.map((r) => r.name).join(", ") ||
+            (s.credentialIds.length + s.mcpServerIds.length ? "Credentials or connectors you can't see" : "No credentials or connectors")}
+        </dd>
         {s.createdByUserId && (
           <>
             <dt className="text-muted-foreground">Created by</dt>
@@ -125,7 +185,8 @@ function ScheduleCard({ schedule: s, workspace: w, admin, onEdit }: { schedule: 
       {gone.length > 0 && (
         <div className="mt-3">
           <Callout tone="amber" title={`${gone.map((r) => r.name).join(", ")} ${gone.length === 1 ? "is" : "are"} no longer available in this workspace`}>
-            Runs can't start until {admin ? "you edit the schedule to remove what is missing, or turn it back on in Workspace settings" : "a Workspace Admin fixes this"}.
+            Runs can't start until{" "}
+            {admin ? "you edit the schedule to remove what is missing, or turn it back on in Workspace settings" : "a Workspace Admin fixes this"}.
           </Callout>
         </div>
       )}
@@ -175,7 +236,15 @@ export function SchedulesPage() {
             {blocked && RUNS_WHILE[blocked.kind]}
           </BlockedNotice>
           {schedules.length === 0 ? (
-            <EmptyState icon={<CalendarClockIcon />} title="No schedules yet" description={admin ? "Create one here, or ask the agent in a session to set one up for you." : "A Workspace Admin can create one, or approve one that the agent proposes in a session."} />
+            <EmptyState
+              icon={<CalendarClockIcon />}
+              title="No schedules yet"
+              description={
+                admin
+                  ? "Create one here, or ask the agent in a session to set one up for you."
+                  : "A Workspace Admin can create one, or approve one that the agent proposes in a session."
+              }
+            />
           ) : (
             <ul className="space-y-3">
               {schedules.map((s) => (

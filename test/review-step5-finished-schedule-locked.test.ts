@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { createSchedule, tickSchedules } from "../src/daemon/engine/schedules.ts"
 import { client } from "./client.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
@@ -6,7 +7,18 @@ import { engineWorld, say } from "./engine-helpers.ts"
 test("a schedule whose COUNT is used up can still be renamed or kept disabled", async () => {
   const w = engineWorld([say("done")], {})
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
-  const body = { name: "once", prompt: "Do it once.", mode: "execution" as const, credentialIds: [], mcpServerIds: [], rrule: "FREQ=DAILY;COUNT=1", dtstart: `${tomorrow}T03:00:00`, tzid: "UTC", maxRuntimeMin: 30, enabled: true }
+  const body = {
+    name: "once",
+    prompt: "Do it once.",
+    mode: "execution" as const,
+    credentialIds: [],
+    mcpServerIds: [],
+    rrule: "FREQ=DAILY;COUNT=1",
+    dtstart: `${tomorrow}T03:00:00`,
+    tzid: "UTC",
+    maxRuntimeMin: 30,
+    enabled: true,
+  }
   const id = createSchedule(w.ctx, w.alice, w.teamWs, body)
   tickSchedules(w.ctx, new Date(Date.now() + 3 * 86_400_000))
   await w.idle()

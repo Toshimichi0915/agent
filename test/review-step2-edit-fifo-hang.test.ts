@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { PROJECT, tempDir } from "./review-step2-helpers.ts"
 
 const SCRIPT = `

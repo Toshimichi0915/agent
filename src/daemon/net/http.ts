@@ -1,5 +1,6 @@
 import { isIP, type Socket } from "node:net"
 import { Agent, buildConnector, fetch, type Response } from "undici"
+
 import { ApiError } from "../errors.ts"
 import { resolveHost, type DnsTransport } from "./dns.ts"
 import { check, permits, type Policy, type Verdict } from "./firewall.ts"
@@ -117,12 +118,18 @@ export async function safeFetch(input: string | URL, options: SafeFetchOptions):
   let { method = "GET", body } = options
   const headers = { ...options.headers }
   for (let hop = 0; ; hop++) {
-    const response = await fetch(url, { method, headers, body, signal: options.signal, redirect: "manual", dispatcher: options.dispatcher }).catch(unwrapFetchError)
+    const response = await fetch(url, { method, headers, body, signal: options.signal, redirect: "manual", dispatcher: options.dispatcher }).catch(
+      unwrapFetchError,
+    )
     const location = response.headers.get("location")
     if (!REDIRECTS.has(response.status) || !location) return response
     await response.body?.cancel()
     if (hop >= options.redirects.max) {
-      throw new ApiError(502, "too_many_redirects", options.redirects.max ? "The server redirected too many times." : "The server answered with a redirect, which is not followed here.")
+      throw new ApiError(
+        502,
+        "too_many_redirects",
+        options.redirects.max ? "The server redirected too many times." : "The server answered with a redirect, which is not followed here.",
+      )
     }
     const next = httpUrl(location, url)
     if (next.origin !== url.origin) {

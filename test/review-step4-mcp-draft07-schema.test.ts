@@ -1,9 +1,10 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
 import { afterEach, expect, test } from "vitest"
 import { z } from "zod"
+
 import { createMcpServer } from "../src/daemon/core/resources.ts"
 import { engineWorld, say, toolNames } from "./engine-helpers.ts"
 

@@ -1,7 +1,8 @@
-import Database from "better-sqlite3"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
+import Database from "better-sqlite3"
 import { afterEach, expect, test } from "vitest"
+
 import { Db, OLDEST_SCHEMA_VERSION, type Migration } from "../src/daemon/db/index.ts"
 
 const oldestSchema = readFileSync(new URL(`./fixtures/schema-${OLDEST_SCHEMA_VERSION}.sql`, import.meta.url), "utf8")

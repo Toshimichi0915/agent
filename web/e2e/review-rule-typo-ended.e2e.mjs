@@ -1,4 +1,4 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 await run("r11-rule", async (t) => {
   const A = await t.page()
@@ -15,5 +15,8 @@ await run("r11-rule", async (t) => {
   await dialog.getByLabel("Rule").fill("FREQ=WEEKLY;BYDAY=MON")
   await A.waitForTimeout(300)
   const text = await preview.innerText()
-  assert(!/has ended/.test(text), `a mistyped rule (BYDAY=MON) is reported as one that has ended, which sends the user looking at the start date instead of the typo; the preview says: "${text}"`)
+  assert(
+    !/has ended/.test(text),
+    `a mistyped rule (BYDAY=MON) is reported as one that has ended, which sends the user looking at the start date instead of the typo; the preview says: "${text}"`,
+  )
 })

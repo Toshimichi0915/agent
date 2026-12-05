@@ -1,4 +1,5 @@
 import { expect, test } from "vitest"
+
 import { ADAPTERS, type ServiceTools } from "../src/daemon/engine/web-services.ts"
 
 test("Parallel's free page reader answering without a result is not passed on as the page's text", async () => {

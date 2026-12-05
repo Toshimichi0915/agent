@@ -7,7 +7,10 @@ import { conflict } from "../errors.ts"
 export const MAX_PLAN_BYTES = 32 * 1024
 
 export function assertMountable(ctx: Ctx, w: WorkspaceRow, credentialIds: string[], mcpServerIds: string[]): void {
-  for (const [kind, ids] of [["credential", credentialIds], ["mcp_server", mcpServerIds]] as const) {
+  for (const [kind, ids] of [
+    ["credential", credentialIds],
+    ["mcp_server", mcpServerIds],
+  ] as const) {
     for (const id of ids) {
       if (!usable(ctx, w, kind, id)) throw conflict(`${getLabeled(ctx, kind, id)?.name ?? "A requested resource"} is no longer available in this workspace.`)
     }

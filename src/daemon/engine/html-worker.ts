@@ -1,5 +1,6 @@
-import { convert, type DomNode } from "html-to-text"
 import { parentPort, workerData } from "node:worker_threads"
+import { convert, type DomNode } from "html-to-text"
+
 import { excerptLine } from "../../shared/exec.ts"
 
 type HtmlJob = { task: "html"; html: string; pageUrl: string }
@@ -23,7 +24,13 @@ function convertHtml(html: string, pageUrl: string): string {
   const skip = (tags: string[]) => tags.map((selector) => ({ selector, format: "skip" as const }))
   const stripped = convert(html, {
     wordwrap: false,
-    selectors: [...skip(BASE_SKIP), ...skip(CHROME_SKIP), { selector: "main > header", format: "block" }, { selector: "article > header", format: "block" }, link],
+    selectors: [
+      ...skip(BASE_SKIP),
+      ...skip(CHROME_SKIP),
+      { selector: "main > header", format: "block" },
+      { selector: "article > header", format: "block" },
+      link,
+    ],
   })
   if (stripped.trim()) return stripped
   return convert(html, { wordwrap: false, selectors: [...skip(BASE_SKIP), link] })

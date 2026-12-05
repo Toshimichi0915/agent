@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { expect, test } from "vitest"
+
 import { eligible, getLabeled, getWorkspace } from "../src/daemon/core/acl.ts"
 import { createGroup, deleteGroup, setGroupMember } from "../src/daemon/core/groups.ts"
 import { createCredential, createMcpServer, deleteScoped, setResourceEnabled, updateCredential, updateMcpServer } from "../src/daemon/core/resources.ts"
@@ -50,7 +51,8 @@ test("personal workspaces are self-service up to the limit; group workspaces nee
 test("a new workspace gets its directories, default ceilings and a pinned log data source", () => {
   const { ctx, aliceWs } = world()
   const w = getWorkspace(ctx, aliceWs)!
-  for (const dir of ["workspace", "uploads", "cache/xdg", "cache/cargo", "cache/gomod", "cache/npm", "cache/pip"]) expect(existsSync(join(w.fs_path, dir))).toBe(true)
+  for (const dir of ["workspace", "uploads", "cache/xdg", "cache/cargo", "cache/gomod", "cache/npm", "cache/pip"])
+    expect(existsSync(join(w.fs_path, dir))).toBe(true)
   expect(w).toMatchObject({ quota_mb: 10240, max_daily_usd: 20, daily_usd: 20 })
   const dof = ctx.db.get<{ id: string; name: string; confidentiality: string; integrity: string }>("SELECT * FROM dofs WHERE owner_workspace_id = ?", aliceWs)!
   expect(dof).toMatchObject({ name: `workspace-logs:${aliceWs}`, confidentiality: "PRIVATE", integrity: "TAINTED" })
@@ -76,7 +78,13 @@ test("budget ceilings belong to System Admins; Workspace Admins adjust within th
   expect(() => updateWorkspace(ctx, alice, teamWs, { defaultSessionUsd: 21 })).toThrow(/can't exceed the daily budget/)
   expect(() => updateWorkspace(ctx, root, teamWs, { egressAllowCidrs: [{ cidr: "10.0.0.0/33" }] })).toThrow(/not a CIDR range/)
 
-  updateWorkspace(ctx, alice, teamWs, { dailyUsd: 18, defaultSessionUsd: 12, defaultMaxTurns: 80, approvalPolicy: "any_member", alwaysEnableSafetyChecks: true })
+  updateWorkspace(ctx, alice, teamWs, {
+    dailyUsd: 18,
+    defaultSessionUsd: 12,
+    defaultMaxTurns: 80,
+    approvalPolicy: "any_member",
+    alwaysEnableSafetyChecks: true,
+  })
   updateWorkspace(ctx, root, teamWs, { maxDailyUsd: 10, quotaMb: 2048, egressAllowCidrs: [{ cidr: "10.20.30.0/24", ports: [443, 22, 443] }] })
   expect(getWorkspace(ctx, teamWs)).toMatchObject({
     max_daily_usd: 10,
@@ -110,7 +118,10 @@ test("BLP: a private resource needs every workspace member on its access list", 
   const w = world()
   const { ctx, root, alice, bob, teamWs } = w
   const onlyAlice = envCredential(ctx, root, "global", "only-alice", ["A"], [{ kind: "user", id: alice.id }])
-  const both = mcpServer(ctx, root, "global", "both", [{ kind: "user", id: alice.id }, { kind: "user", id: bob.id }])
+  const both = mcpServer(ctx, root, "global", "both", [
+    { kind: "user", id: alice.id },
+    { kind: "user", id: bob.id },
+  ])
   expect(eligibleOn(w, teamWs, "credential", onlyAlice)).toBe(false)
   expect(eligibleOn(w, teamWs, "mcp_server", both)).toBe(true)
 })
@@ -156,7 +167,8 @@ test("names and keys are validated when written", () => {
   cred({})
   expect(() => cred({})).toThrow(/already exists/)
 
-  const mcp = (extra: object) => createMcpServer(ctx, alice, { ...base, scope, name: "srv", url: "HTTPS://Example.com/Mcp", headers: [], integrity: "TAINTED", ...extra })
+  const mcp = (extra: object) =>
+    createMcpServer(ctx, alice, { ...base, scope, name: "srv", url: "HTTPS://Example.com/Mcp", headers: [], integrity: "TAINTED", ...extra })
   expect(() => mcp({ name: "a__b" })).toThrow(/two underscores/)
   expect(() => mcp({ url: "ftp://example.com" })).toThrow(/http:\/\/ or https:\/\//)
   expect(() => mcp({ url: "https://" })).toThrow(/http:\/\/ or https:\/\//)
@@ -175,10 +187,16 @@ test("two enabled resources of a kind can't share a name on one workspace", () =
   setResourceEnabled(ctx, alice, teamWs, "credential", other, true)
   expect(() => setResourceEnabled(ctx, alice, teamWs, "credential", globalOne, true)).toThrow(/already has another credential named "gh"/)
   expect(() => updateCredential(ctx, alice, other, { ...base, name: "gh", env: [{ key: "OTHER", value: null, secret: true }] })).toThrow(/already exists/)
-  expect(() => updateCredential(ctx, root, globalOne, { ...base, name: "other", acl: [{ kind: "group", id: team }], env: [{ key: "GLOBAL", value: null, secret: true }] })).not.toThrow()
-  expect(() => updateCredential(ctx, root, globalOne, { ...base, name: "x", acl: [{ kind: "group", id: team }], env: [{ key: "GLOBAL", value: null, secret: true }] })).not.toThrow()
+  expect(() =>
+    updateCredential(ctx, root, globalOne, { ...base, name: "other", acl: [{ kind: "group", id: team }], env: [{ key: "GLOBAL", value: null, secret: true }] }),
+  ).not.toThrow()
+  expect(() =>
+    updateCredential(ctx, root, globalOne, { ...base, name: "x", acl: [{ kind: "group", id: team }], env: [{ key: "GLOBAL", value: null, secret: true }] }),
+  ).not.toThrow()
   setResourceEnabled(ctx, alice, teamWs, "credential", globalOne, true)
-  expect(() => updateCredential(ctx, root, globalOne, { ...base, name: "gh", acl: [{ kind: "group", id: team }], env: [{ key: "GLOBAL", value: null, secret: true }] })).toThrow(/already has another credential named "gh"/)
+  expect(() =>
+    updateCredential(ctx, root, globalOne, { ...base, name: "gh", acl: [{ kind: "group", id: team }], env: [{ key: "GLOBAL", value: null, secret: true }] }),
+  ).toThrow(/already has another credential named "gh"/)
 
   const tracker = mcpServer(ctx, alice, `group:${team}`, "tracker")
   const tracker2 = mcpServer(ctx, alice, `group:${team}`, "tracker2")
@@ -300,16 +318,37 @@ test("a stored secret can't be revealed by flipping it to non-secret without re-
   const server = mcpServer(w.ctx, w.alice, `user:${w.alice.id}`, "tracker")
   const api = client(w.ctx, w.alice)
   const base = { description: "", confidentiality: "PRIVATE", acl: [] }
-  expect(await status(api.json("PUT", `/api/credentials/${credential}`, { ...base, name: "deploy", targetDomains: [], env: [{ key: "TOKEN", value: null, secret: false }] }))).toBe(400)
-  expect(await status(api.json("PUT", `/api/mcp-servers/${server}`, { ...base, name: "tracker", url: "https://mcp.example.com/mcp", integrity: "TAINTED", headers: [{ name: "authorization", value: null, secret: false }] }))).toBe(400)
+  expect(
+    await status(
+      api.json("PUT", `/api/credentials/${credential}`, { ...base, name: "deploy", targetDomains: [], env: [{ key: "TOKEN", value: null, secret: false }] }),
+    ),
+  ).toBe(400)
+  expect(
+    await status(
+      api.json("PUT", `/api/mcp-servers/${server}`, {
+        ...base,
+        name: "tracker",
+        url: "https://mcp.example.com/mcp",
+        integrity: "TAINTED",
+        headers: [{ name: "authorization", value: null, secret: false }],
+      }),
+    ),
+  ).toBe(400)
   expect(JSON.stringify(await api.json("GET", "/api/snapshot"))).not.toMatch(/secret-value|super-secret-token/)
 
-  await api.json("PUT", `/api/credentials/${credential}`, { ...base, name: "deploy", targetDomains: [], env: [{ key: "TOKEN", value: "now-public", secret: false }] })
+  await api.json("PUT", `/api/credentials/${credential}`, {
+    ...base,
+    name: "deploy",
+    targetDomains: [],
+    env: [{ key: "TOKEN", value: "now-public", secret: false }],
+  })
   await api.json("PUT", `/api/credentials/${credential}`, { ...base, name: "deploy", targetDomains: [], env: [{ key: "TOKEN", value: null, secret: true }] })
   expect(JSON.stringify(await api.json("GET", "/api/snapshot"))).not.toContain("now-public")
 })
 
 test("egress rules can't open port 53", async () => {
   const w = world()
-  expect(await status(client(w.ctx, w.root).json("PATCH", `/api/workspaces/${w.teamWs}`, { egressAllowCidrs: [{ cidr: "10.0.0.0/8", ports: [53, 443] }] }))).toBe(400)
+  expect(
+    await status(client(w.ctx, w.root).json("PATCH", `/api/workspaces/${w.teamWs}`, { egressAllowCidrs: [{ cidr: "10.0.0.0/8", ports: [53, 443] }] })),
+  ).toBe(400)
 })

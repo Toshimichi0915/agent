@@ -1,5 +1,5 @@
-import { run, assert, ADMIN_PW } from "./lib.mjs"
 import { say } from "./fake-model.mjs"
+import { ADMIN_PW, assert, run } from "./lib.mjs"
 
 const URL = "https://reader:hunter2@collect.example.net/q?about=payroll"
 
@@ -21,7 +21,10 @@ await run(
     const label = (await row.innerText()).replace(/\s+/g, " ").trim()
     await row.click()
     const body = A.locator(`#${await row.getAttribute("aria-controls")}`)
-    await body.getByText(/Error|Result|Outcome/).first().waitFor()
+    await body
+      .getByText(/Error|Result|Outcome/)
+      .first()
+      .waitFor()
     const detail = (await body.innerText()).replace(/\s+/g, " ").trim()
     assert(/can.t be fetched/.test(detail), `control: expected the address check to refuse the fetch, got: ${detail}`)
     assert(

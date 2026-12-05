@@ -1,4 +1,5 @@
 import { expect, onTestFinished, test, vi } from "vitest"
+
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
 import { world } from "./helpers.ts"
 
@@ -8,7 +9,19 @@ const dataSse = (chunks: (object | string)[]) => chunks.map((chunk) => `data: ${
 test("one-shot prompt-injection scans do not attach cache_control to unique random-boundary user content on Anthropic or OpenRouter", async () => {
   const seen: { url: string; body: Record<string, unknown> }[] = []
   const antReply = sse([
-    { type: "message_start", message: { id: "m1", type: "message", role: "assistant", model: "m", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } } },
+    {
+      type: "message_start",
+      message: {
+        id: "m1",
+        type: "message",
+        role: "assistant",
+        model: "m",
+        content: [],
+        stop_reason: null,
+        stop_sequence: null,
+        usage: { input_tokens: 100, output_tokens: 1 },
+      },
+    },
     { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
     { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "CLEAN" } },
     { type: "content_block_stop", index: 0 },

@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
 import { resolvePaths } from "../src/daemon/paths.ts"
 
 const MAIN = join(import.meta.dirname, "../src/daemon/main.ts")

@@ -15,7 +15,15 @@ type Result = { output?: string; isError?: boolean; synthetic?: boolean; refused
 function action(name: string, args: unknown, result: Result | undefined, blocked: boolean): string {
   const unrun = blocked || result?.refused || (result?.synthetic && result.output !== "interrupted")
   const { verb, target } = toolSummary(name, args, unrun ? "tried" : "done")
-  const note = blocked ? " (blocked by the safety check)" : unrun ? " (not run)" : result?.synthetic ? " (stopped; it may be partly done)" : result?.isError ? " (failed)" : ""
+  const note = blocked
+    ? " (blocked by the safety check)"
+    : unrun
+      ? " (not run)"
+      : result?.synthetic
+        ? " (stopped; it may be partly done)"
+        : result?.isError
+          ? " (failed)"
+          : ""
   return `Action: ${verb} ${clip(target, 200)}`.trimEnd() + note
 }
 
@@ -33,7 +41,11 @@ export function buildSessionSummary(session: SessionRow, events: EventRow[]): st
   for (const { kind, payload } of parsed) {
     if (kind === "user_msg" || kind === "trigger_msg") lines.push("", `User: ${clip(String(payload.text ?? ""), MESSAGE_CHARS)}`)
     else if (kind === "assistant_msg" && payload.text) lines.push("", `Agent: ${clip(String(payload.text), MESSAGE_CHARS)}`)
-    else if (kind === "tool_call") lines.push(...(lines.at(-1)!.startsWith("Action: ") ? [] : [""]), action(String(payload.name), payload.args, results.get(payload.callId), !!blocked.get(payload.callId)))
+    else if (kind === "tool_call")
+      lines.push(
+        ...(lines.at(-1)!.startsWith("Action: ") ? [] : [""]),
+        action(String(payload.name), payload.args, results.get(payload.callId), !!blocked.get(payload.callId)),
+      )
   }
   return lines.join("\n")
 }
