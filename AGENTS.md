@@ -15,7 +15,6 @@ When a person later confirms or overrides an entry, remove it.
 ## Hard rules
 
 - **Never use the default `~/.hortus`.** It may hold real data. Every daemon, CLI or script you start must set `HORTUS_HOME` to a directory under `.tmp/` (the tests and e2e harness already do).
-- **Never call the real Anthropic API.** Tests script the model through `ctx.llm`; e2e scripts use the fake streaming server in `web/e2e/fake-model.mjs`.
 - **Temporary files go under `.tmp/`** (git-ignored), not `/tmp`.
 - **No comments unless absolutely necessary.** Behaviour is documented by tests. Don't add planning or analysis documents either; `DECISIONS.md` is the only such file.
 - **Keep it simple.** Prefer a well-known library over a lot of hand-written code, and don't add abstractions for one caller.
@@ -105,9 +104,3 @@ run("my-check", async (t) => {
 - `review-*.e2e.mjs` scripts each pin one issue found in review. Keep them passing; if a fix changes the behaviour one of them clicks through, change as little of the script as possible and say so.
 - Scripts use Playwright's headless Chromium. Install it once with `pnpm --dir web exec playwright-core install --no-remove chromium-headless-shell` (`--no-remove` keeps other Playwright browsers), or set `CHROMIUM_PATH` to another Chromium; a full Chromium makes the suite about 15% slower.
 - `console.e2e.mjs` saves a screenshot of every page to `.tmp/e2e-shots` only with `E2E_SHOTS=1`.
-
-## Not covered by any check
-
-- The LLM layer has only run against the fake streaming server.
-- aarch64 hosts are untested.
-- Touch behaviour is checked only in Chromium's phone emulation.
