@@ -119,16 +119,16 @@ export function ResourcePicker({
 export function ModelsChip({ workspace, canChange }: { workspace: Workspace; canChange: boolean }) {
   const db = useDb()
   const preset = workspacePreset(db, workspace)
-  const agent = preset.models.agent.model
+  const agent = preset.models.agent?.model
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
           className="max-w-48 rounded-full px-2.5 text-muted-foreground hover:text-foreground"
-          aria-label={`AI models: ${preset.name} preset, agent ${agent}`}
+          aria-label={agent ? `AI models: ${preset.name} preset, agent ${agent}` : `AI models: ${preset.name} preset, not configured`}
         >
-          <CpuIcon /> <span className="truncate">{agent}</span> <ChevronDownIcon className="opacity-60" />
+          <CpuIcon /> <span className="truncate">{agent ?? "Not configured"}</span> <ChevronDownIcon className="opacity-60" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" aria-labelledby="models-chip-title" className="w-[min(20rem,calc(100vw-2rem))] p-0">
@@ -141,14 +141,17 @@ export function ModelsChip({ workspace, canChange }: { workspace: Workspace; can
           </p>
         </div>
         <dl className="space-y-1.5 px-3 py-2.5 text-xs">
-          {LLM_ROLES.map((role) => (
-            <div key={role} className="flex justify-between gap-3">
-              <dt className="shrink-0 text-muted-foreground">{LLM_ROLE_LABELS[role]}</dt>
-              <dd className="min-w-0 truncate font-mono" title={`${preset.models[role].provider} / ${preset.models[role].model}`}>
-                {preset.models[role].model}
-              </dd>
-            </div>
-          ))}
+          {LLM_ROLES.map((role) => {
+            const m = preset.models[role]
+            return (
+              <div key={role} className="flex justify-between gap-3">
+                <dt className="shrink-0 text-muted-foreground">{LLM_ROLE_LABELS[role]}</dt>
+                <dd className="min-w-0 truncate font-mono" title={m ? `${m.provider} / ${m.model}` : "Not configured"}>
+                  {m ? m.model : "Not configured"}
+                </dd>
+              </div>
+            )
+          })}
         </dl>
         <div className="border-t px-3 py-2">
           <Link to={`/settings/workspace/${workspace.id}/models`} className="text-xs font-medium underline-offset-2 hover:underline">

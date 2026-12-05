@@ -64,7 +64,7 @@ test("a content-filtered OpenAI Chat reply that already streamed a tool call sto
 
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   setProvider(w.ctx, "openai-chat", { api: "openai_chat", apiKey: "sk-test", baseUrl: url })
-  modelsFor(w.ctx, null).agent = { provider: "openai-chat", model: "gpt-4o-mini" }
+  modelsFor(w.ctx, null).agent = { provider: "openai-chat", model: "gpt-4o-mini", usd_per_mtok: { input: 0.15, output: 0.6 } }
   w.ctx.llm = createLlm(w.ctx)
 
   const id = await w.start({ text: "list files" })

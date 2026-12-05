@@ -68,7 +68,7 @@ CREATE TABLE group_members (
 );
 
 -- Encrypted Providers, Integrations & Unified ACLs (AES-256-GCM via ~/.hortus/master.key)
--- llm_providers includes web search keys under 'search:<provider>' (e.g., 'anthropic', 'search:brave')
+-- llm_providers stores LLM provider keys and web search keys under 'search:<provider>' (e.g., 'search:brave')
 CREATE TABLE llm_providers (
   name TEXT PRIMARY KEY,
   encrypted_config BLOB NOT NULL,

@@ -9,7 +9,7 @@ const estimate = (call: LlmCall) => Math.ceil(JSON.stringify({ system: call.syst
 
 test("after a rollback, earlier long messages replayed as the Plan seed can't leave the session permanently over the context window", async () => {
   const w = engineWorld([])
-  modelsFor(w.ctx, null).agent.context_tokens = WINDOW
+  modelsFor(w.ctx, null).agent = { provider: "test", model: "test-model", context_tokens: WINDOW, usd_per_mtok: { input: 0, output: 0 } }
   w.ctx.llm = async (call) => {
     if (call.role === "pi_detector") return say("CLEAN", { usd: 0 })
     if (call.role !== "agent") return say("no", { usd: 0 })

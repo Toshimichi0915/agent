@@ -6,9 +6,11 @@ import { expect, onTestFinished, test, vi } from "vitest"
 
 import { createCliApp } from "../src/daemon/cli-server.ts"
 import { configSchema, loadConfig, withLegacyModels } from "../src/daemon/config.ts"
+import { nowIso, sealJson } from "../src/daemon/crypto.ts"
+import { retireOldImages, stripOpaque } from "../src/daemon/engine/transcript.ts"
 import { createLlm, failureText, listProviders, setProvider, type LlmMessage } from "../src/daemon/llm/index.ts"
 import { modelsFor } from "../src/daemon/llm/presets.ts"
-import type { ModelPrice, Snapshot } from "../src/shared/model.ts"
+import type { ProviderModelOption, Snapshot } from "../src/shared/model.ts"
 import { client, status } from "./client.ts"
 import { world } from "./helpers.ts"
 
@@ -72,10 +74,20 @@ async function mockServer(respond: (res: ServerResponse, seen: Seen) => void) {
   return { url, seen }
 }
 
+const OPUS_PRICE = { input: 4, output: 20 }
+const HAIKU_PRICE = { input: 0.1, output: 0.5 }
+const GPT54_PRICE = { input: 1.25, output: 10 }
+const TEST_PRICE = { input: 1, output: 2 }
+
 async function provider(respond: (res: ServerResponse, seen: Seen) => void) {
   const { ctx } = world()
   const { url, seen } = await mockServer(respond)
-  setProvider(ctx, "anthropic", { apiKey: " sk-test ", baseUrl: url })
+  setProvider(ctx, "anthropic", { api: "anthropic", apiKey: " sk-test ", baseUrl: url })
+  const models = modelsFor(ctx, null)
+  models.agent = { provider: "anthropic", model: "claude-opus-5-5", effort: "high", usd_per_mtok: OPUS_PRICE }
+  models.classifier_stage1 = { provider: "anthropic", model: "claude-haiku-5-5", reasoning: false, max_tokens: 8, usd_per_mtok: HAIKU_PRICE }
+  models.classifier_stage2 = { provider: "anthropic", model: "claude-opus-5-5", effort: "medium", usd_per_mtok: OPUS_PRICE }
+  models.pi_detector = { provider: "anthropic", model: "claude-haiku-5-5", reasoning: false, usd_per_mtok: HAIKU_PRICE }
   return { ctx, url, seen, llm: createLlm(ctx) }
 }
 
@@ -170,7 +182,7 @@ test("Anthropic strips trailing /v1 from baseUrl, avoids adaptive thinking on ha
   })
   expect(seen[0]!.body!.tools).toBeUndefined()
 
-  modelsFor(ctx, null).agent = { provider: "anthropic", model: "anthropic/claude-haiku-4.5", effort: "high" }
+  modelsFor(ctx, null).agent = { provider: "anthropic", model: "anthropic/claude-haiku-4.5", effort: "high", usd_per_mtok: HAIKU_PRICE }
   await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
   expect(seen[1]!.body!.thinking).toBeUndefined()
   expect(seen[1]!.body!.output_config).toBeUndefined()
@@ -281,7 +293,7 @@ test("OpenAI Chat Completions streams text, merged reasoning_details, tool calls
     )
   })
   setProvider(ctx, "openai-gw", { api: "openai_chat", apiKey: "sk-openai-test", baseUrl: url })
-  modelsFor(ctx, null).agent = { provider: "openai-gw", model: "gpt-5.4", effort: "high" }
+  modelsFor(ctx, null).agent = { provider: "openai-gw", model: "gpt-5.4", effort: "high", usd_per_mtok: GPT54_PRICE }
   const llm = createLlm(ctx)
 
   const reply = await llm({
@@ -417,7 +429,7 @@ test("OpenAI Chat Completions rejects mid-stream abort, premature EOF and finish
     )
   })
   setProvider(ctx, "openai-chat", { api: "openai_chat", apiKey: "sk-test", baseUrl: url })
-  modelsFor(ctx, null).agent = { provider: "openai-chat", model: "gpt-4o-mini" }
+  modelsFor(ctx, null).agent = { provider: "openai-chat", model: "gpt-4o-mini", usd_per_mtok: TEST_PRICE }
   const llm = createLlm(ctx)
 
   const abort = new AbortController()
@@ -459,22 +471,22 @@ test("OpenAI Chat Completions picks model-appropriate reasoning_effort when reas
   setProvider(ctx, "openai-chat", { api: "openai_chat", apiKey: "sk-test", baseUrl: url })
   const llm = createLlm(ctx)
 
-  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "gpt-4o-mini", reasoning: false, max_tokens: 8 }
+  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "gpt-4o-mini", reasoning: false, max_tokens: 8, usd_per_mtok: TEST_PRICE }
   const cut = await llm({ role: "classifier_stage1", workspaceId: null, system: "s", messages: msg("hi") })
   expect(cut.stopReason).toBe("max_tokens")
   expect(seen[0]!.body!.reasoning_effort).toBeUndefined()
   expect(seen[0]!.body!.max_completion_tokens).toBe(8)
 
-  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "gpt-5-nano", reasoning: false, max_tokens: 8 }
+  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "gpt-5-nano", reasoning: false, max_tokens: 8, usd_per_mtok: TEST_PRICE }
   await llm({ role: "classifier_stage1", workspaceId: null, system: "s", messages: msg("hi") })
   expect(seen[1]!.body!.reasoning_effort).toBe("minimal")
 
-  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "o4-mini", reasoning: false, max_tokens: 8 }
+  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "o4-mini", reasoning: false, max_tokens: 8, usd_per_mtok: TEST_PRICE }
   await llm({ role: "classifier_stage1", workspaceId: null, system: "s", messages: msg("hi") })
   expect(seen[2]!.body!.reasoning_effort).toBe("low")
 
   mode = "refusal"
-  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "gpt-5.4", reasoning: false, max_tokens: 8 }
+  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "gpt-5.4", reasoning: false, max_tokens: 8, usd_per_mtok: GPT54_PRICE }
   const refused = await llm({ role: "classifier_stage1", workspaceId: null, system: "s", messages: msg("hi") })
   expect(refused.stopReason).toBe("refusal")
   expect(seen[3]!.body!.reasoning_effort).toBe("none")
@@ -522,8 +534,8 @@ test("OpenAI Responses API streams responses, sends store=false, preserves encry
       .end(sse([{ type: index === 0 ? "response.completed" : "response.incomplete", response: completed }]))
   })
   setProvider(ctx, "openai", { api: "openai_responses", apiKey: "sk-resp-test", baseUrl: url })
-  modelsFor(ctx, null).agent = { provider: "openai", model: "gpt-5.4", effort: "medium" }
-  modelsFor(ctx, null).classifier_stage1 = { provider: "openai", model: "gpt-5-nano", reasoning: false, max_tokens: 8 }
+  modelsFor(ctx, null).agent = { provider: "openai", model: "gpt-5.4", effort: "medium", usd_per_mtok: GPT54_PRICE }
+  modelsFor(ctx, null).classifier_stage1 = { provider: "openai", model: "gpt-5-nano", reasoning: false, max_tokens: 8, usd_per_mtok: TEST_PRICE }
   const llm = createLlm(ctx)
   const tools = [{ name: "browser_screenshot", description: "Screenshot.", inputSchema: { type: "object", properties: {} } }]
 
@@ -642,13 +654,19 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
   const llm = createLlm(ctx)
 
   // OpenRouter Chat multi-turn -> top-level cache_control + prompt_cache_key
-  modelsFor(ctx, null).agent = { provider: "or-chat", model: "anthropic/claude-haiku-5.5" }
+  modelsFor(ctx, null).agent = { provider: "or-chat", model: "anthropic/claude-haiku-5.5", usd_per_mtok: HAIKU_PRICE }
   await llm({ role: "agent", workspaceId: null, system: "sys", messages: msg("hi"), cacheKey: "k1" })
   expect(seen[0]!.body.cache_control).toEqual({ type: "ephemeral" })
   expect(seen[0]!.body.prompt_cache_key).toBe("k1")
 
   // OpenRouter Chat classifier (explicit cache: true) -> block-level cache_control on system + past, NOT top-level or candidate
-  modelsFor(ctx, null).classifier_stage1 = { provider: "or-chat", model: "anthropic/claude-haiku-5.5", reasoning: false, max_tokens: 8 }
+  modelsFor(ctx, null).classifier_stage1 = {
+    provider: "or-chat",
+    model: "anthropic/claude-haiku-5.5",
+    reasoning: false,
+    max_tokens: 8,
+    usd_per_mtok: HAIKU_PRICE,
+  }
   await llm({
     role: "classifier_stage1",
     workspaceId: null,
@@ -677,12 +695,12 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
   ])
 
   // OpenRouter Responses multi-turn -> top-level cache_control; classifier -> omitted
-  modelsFor(ctx, null).agent = { provider: "or-resp", model: "openai/gpt-5.4" }
+  modelsFor(ctx, null).agent = { provider: "or-resp", model: "openai/gpt-5.4", usd_per_mtok: GPT54_PRICE }
   await llm({ role: "agent", workspaceId: null, system: "sys", messages: msg("hi"), cacheKey: "k3" })
   expect(seen[2]!.body.cache_control).toEqual({ type: "ephemeral" })
   expect(seen[2]!.body.prompt_cache_key).toBe("k3")
 
-  modelsFor(ctx, null).classifier_stage1 = { provider: "or-resp", model: "openai/gpt-5.4", reasoning: false, max_tokens: 8 }
+  modelsFor(ctx, null).classifier_stage1 = { provider: "or-resp", model: "openai/gpt-5.4", reasoning: false, max_tokens: 8, usd_per_mtok: GPT54_PRICE }
   await llm({
     role: "classifier_stage1",
     workspaceId: null,
@@ -701,15 +719,15 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
   expect(seen[3]!.body.cache_control).toBeUndefined()
 
   // Strict third-party host -> neither prompt_cache_key nor cache_control
-  modelsFor(ctx, null).agent = { provider: "thirdparty", model: "gpt-4o-mini" }
+  modelsFor(ctx, null).agent = { provider: "thirdparty", model: "gpt-4o-mini", usd_per_mtok: TEST_PRICE }
   await llm({ role: "agent", workspaceId: null, system: "sys", messages: msg("hi"), cacheKey: "k5" })
   expect(seen[4]!.body.prompt_cache_key).toBeUndefined()
   expect(seen[4]!.body.cache_control).toBeUndefined()
 
-  modelsFor(ctx, null).agent = { provider: "or-chat", model: "anthropic/claude-haiku-5.5" }
+  modelsFor(ctx, null).agent = { provider: "or-chat", model: "anthropic/claude-haiku-5.5", usd_per_mtok: HAIKU_PRICE }
   await llm({ role: "agent", workspaceId: null, system: "sys", messages: msg("hi"), cacheKey: "k6", cacheUpTo: 0 })
   expect(seen[5]!.body.cache_control).toBeUndefined()
-  modelsFor(ctx, null).agent = { provider: "or-resp", model: "openai/gpt-5.4" }
+  modelsFor(ctx, null).agent = { provider: "or-resp", model: "openai/gpt-5.4", usd_per_mtok: GPT54_PRICE }
   await llm({ role: "agent", workspaceId: null, system: "sys", messages: msg("hi"), cacheKey: "k7", cacheUpTo: 0 })
   expect(seen[6]!.body.cache_control).toBeUndefined()
 })
@@ -735,22 +753,22 @@ test("an interrupted call stops waiting for the provider", async () => {
   expect(abort.signal.aborted).toBe(true)
 })
 
-test("a model without a known price needs one in the configuration before it can be used", async () => {
+test("a model without a configured price needs one in the configuration before it can be used", async () => {
   const { llm, ctx, seen } = await provider(anthropicStream)
-  modelsFor(ctx, null).agent = { ...modelsFor(ctx, null).agent, model: "some-future-model" }
+  modelsFor(ctx, null).agent = { provider: "anthropic", model: "some-future-model" }
   await expect(llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).rejects.toThrow(/usd_per_mtok/)
   expect(seen).toEqual([])
 
-  modelsFor(ctx, null).agent = { ...modelsFor(ctx, null).agent, usd_per_mtok: { input: 1, output: 2 } }
+  modelsFor(ctx, null).agent = { provider: "anthropic", model: "some-future-model", usd_per_mtok: { input: 1, output: 2 } }
   expect((await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).usd).toBeCloseTo((450 * 1 + 50 * 2) / 1_000_000, 10)
 
-  modelsFor(ctx, null).agent = { ...modelsFor(ctx, null).agent, usd_per_mtok: { input: 1, output: 2, cache_read: 0.25, cache_write: 1.5 } }
+  modelsFor(ctx, null).agent = { provider: "anthropic", model: "some-future-model", usd_per_mtok: { input: 1, output: 2, cache_read: 0.25, cache_write: 1.5 } }
   expect((await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).usd).toBeCloseTo(
     (100 * 1 + 1000 * 0.25 + 200 * 1.5 + 50 * 2) / 1_000_000,
     10,
   )
 
-  modelsFor(ctx, null).agent = { ...modelsFor(ctx, null).agent, usd_per_mtok: { input: 1, output: 2, cache_read: 0, cache_write: 0 } }
+  modelsFor(ctx, null).agent = { provider: "anthropic", model: "some-future-model", usd_per_mtok: { input: 1, output: 2, cache_read: 0, cache_write: 0 } }
   expect((await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).usd).toBeCloseTo((100 * 1 + 50 * 2) / 1_000_000, 10)
 })
 
@@ -913,13 +931,10 @@ test("admin provider and model endpoints protect secrets, validate inputs, list 
   expect(listProviders(w.ctx).find((p) => p.name === "openrouter")?.baseUrl).toBe(modelsUrl)
 
   // Remote models listing (empty pricing strings are NOT parsed as $0; null JSON / redirects / 401 return 502).
-  const listed = await admin.json<{ models: { id: string; contextTokens?: number; usdPerMtok?: ModelPrice }[] }>(
-    "GET",
-    "/api/admin/providers/openrouter/models",
-  )
+  const listed = await admin.json<{ models: ProviderModelOption[] }>("GET", "/api/admin/providers/openrouter/models")
   expect(listed.models).toEqual([
     { id: "custom/local-llm", contextTokens: 32768 },
-    { id: "openai/gpt-5.4", contextTokens: 400000, usdPerMtok: { input: 2.5, output: 10 } },
+    { id: "openai/gpt-5.4", contextTokens: 400000, usdPerMtok: { input: 2.5, output: 10 }, priceSource: "provider" },
   ])
   modelsMode = "null"
   expect(await status(admin.json("GET", "/api/admin/providers/openrouter/models"))).toBe(502)
@@ -936,7 +951,6 @@ test("admin provider and model endpoints protect secrets, validate inputs, list 
   expect(antSeen[0]!.headers["x-api-key"]).toBe("sk-ant-secret")
 
   const before = (await admin.json<Snapshot>("GET", "/api/snapshot")).admin!
-  const presetsBefore = (await admin.json<Snapshot>("GET", "/api/snapshot")).modelPresets
   expect(before.providers.find((p) => p.name === "openrouter")).toMatchObject({ name: "openrouter", kind: "llm", api: "openai_chat", baseUrl: modelsUrl })
   expect(JSON.stringify(before)).not.toContain("sk-or-key")
   expect(JSON.stringify(before)).not.toContain("sk-ant-secret")
@@ -980,7 +994,12 @@ test("admin provider and model endpoints protect secrets, validate inputs, list 
   expect(await status(admin.json("DELETE", "/api/admin/providers/openrouter"))).toBe(409)
 
   // Once switched away, deletion succeeds.
-  await admin.json("PUT", "/api/admin/model-presets/default/models/agent", presetsBefore[0]!.models.agent)
+  await admin.json("PUT", "/api/admin/model-presets/default/models/agent", {
+    provider: "anthropic",
+    model: "claude-opus-5-5",
+    effort: "high",
+    usdPerMtok: OPUS_PRICE,
+  })
   await admin.json("DELETE", "/api/admin/providers/openrouter")
   const after = (await admin.json<Snapshot>("GET", "/api/snapshot")).admin!
   expect(after.providers.map((p) => p.name)).toEqual(["anthropic"])
@@ -1048,16 +1067,16 @@ test("admin model API persists, clears and validates custom cache read/write pri
   })
   await admin.json("POST", "/api/admin/providers", { name: "gateway", api: "openai_chat", apiKey: "sk-gw", baseUrl: modelsUrl })
 
-  const listed = await admin.json<{ models: { id: string; contextTokens?: number; usdPerMtok?: ModelPrice }[] }>("GET", "/api/admin/providers/gateway/models")
+  const listed = await admin.json<{ models: ProviderModelOption[] }>("GET", "/api/admin/providers/gateway/models")
   expect(listed.models).toEqual([
-    { id: "openrouter/claude", contextTokens: 200000, usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
-    { id: "openrouter/free-cache", usdPerMtok: { input: 0, output: 0, cacheRead: 0 } },
-    { id: "requesty/fallback-caching", usdPerMtok: { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 2.5 } },
-    { id: "requesty/tiered", contextTokens: 200000, usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
+    { id: "openrouter/claude", contextTokens: 200000, usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, priceSource: "provider" },
+    { id: "openrouter/free-cache", usdPerMtok: { input: 0, output: 0, cacheRead: 0 }, priceSource: "provider" },
+    { id: "requesty/fallback-caching", usdPerMtok: { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 2.5 }, priceSource: "provider" },
+    { id: "requesty/tiered", contextTokens: 200000, usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, priceSource: "provider" },
     { id: "thirdparty/numeric-prompt-ignored" },
     { id: "together/per-million-ignored", contextTokens: 128000 },
-    { id: "vercel/sonnet", contextTokens: 200000, usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
-    { id: "xai/grok", contextTokens: 256000, usdPerMtok: { input: 2, output: 8, cacheRead: 0.2 } },
+    { id: "vercel/sonnet", contextTokens: 200000, usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, priceSource: "provider" },
+    { id: "xai/grok", contextTokens: 256000, usdPerMtok: { input: 2, output: 8, cacheRead: 0.2 }, priceSource: "provider" },
   ])
 
   expect(
@@ -1090,8 +1109,8 @@ test("admin model API persists, clears and validates custom cache read/write pri
     model: "custom/m",
     usdPerMtok: { input: 3, output: 15, cacheRead: 0, cacheWrite: 3.75 },
   })
-  expect(loadConfig(w.ctx.paths).model_presets[0]!.models.agent.usd_per_mtok).toEqual({ input: 3, output: 15, cache_read: 0, cache_write: 3.75 })
-  expect((await admin.json<Snapshot>("GET", "/api/snapshot")).modelPresets[0]!.models.agent.usdPerMtok).toEqual({
+  expect(loadConfig(w.ctx.paths).model_presets[0]!.models.agent?.usd_per_mtok).toEqual({ input: 3, output: 15, cache_read: 0, cache_write: 3.75 })
+  expect((await admin.json<Snapshot>("GET", "/api/snapshot")).modelPresets[0]!.models.agent?.usdPerMtok).toEqual({
     input: 3,
     output: 15,
     cacheRead: 0,
@@ -1103,6 +1122,210 @@ test("admin model API persists, clears and validates custom cache read/write pri
     model: "custom/m",
     usdPerMtok: { input: 3, output: 15, cacheRead: null, cacheWrite: null },
   })
-  expect(loadConfig(w.ctx.paths).model_presets[0]!.models.agent.usd_per_mtok).toEqual({ input: 3, output: 15 })
-  expect((await admin.json<Snapshot>("GET", "/api/snapshot")).modelPresets[0]!.models.agent.usdPerMtok).toEqual({ input: 3, output: 15 })
+  expect(loadConfig(w.ctx.paths).model_presets[0]!.models.agent?.usd_per_mtok).toEqual({ input: 3, output: 15 })
+  expect((await admin.json<Snapshot>("GET", "/api/snapshot")).modelPresets[0]!.models.agent?.usdPerMtok).toEqual({ input: 3, output: 15 })
+})
+
+test("unconfigured roles and providers without an API format fail cleanly without defaulting to Anthropic", async () => {
+  const w = world()
+  const admin = client(w.ctx, w.root)
+  const llm = createLlm(w.ctx)
+
+  await expect(llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })).rejects.toThrow(/No model is configured/)
+  expect(() => setProvider(w.ctx, "custom-gw", { apiKey: "sk-custom" })).toThrow(/Choose an API format/)
+
+  w.ctx.db.run(
+    "INSERT INTO llm_providers (name, encrypted_config, updated) VALUES (?, ?, ?)",
+    "legacy-unknown",
+    sealJson(w.ctx.key, { apiKey: "sk-legacy" }),
+    nowIso(),
+  )
+  expect(listProviders(w.ctx).find((p) => p.name === "legacy-unknown")?.api).toBeNull()
+  expect(await status(admin.json("GET", "/api/admin/providers/legacy-unknown/models"))).toBe(400)
+
+  modelsFor(w.ctx, null).agent = { provider: "legacy-unknown", model: "some-model", usd_per_mtok: TEST_PRICE }
+  await expect(llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })).rejects.toThrow(/no API format configured/)
+})
+
+test("model catalog enriches pricing and context limits, keeps provider metadata first, caches fetches and ignores failures", async () => {
+  const w = world()
+  const admin = client(w.ctx, w.root)
+
+  const { url: providerUrl } = await mockServer((res, req) => {
+    if (req.path.startsWith("/v1/models")) {
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          data: [{ id: "claude-sonnet-4-6", max_input_tokens: 1_000_000 }, { id: "unknown-private-model" }],
+        }),
+      )
+      return
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        data: [
+          { id: "models/gemini-2.5-pro", inputTokenLimit: 1_048_576 },
+          { id: "gpt-5.4" },
+          { id: "openai/gpt-5.4:free" },
+          { id: "openai/gpt-5.4", context_length: 256_000, pricing: { prompt: "0.000009", completion: "0.000018" } },
+        ],
+      }),
+    )
+  })
+
+  let catalogMode: "ok" | "redirect" | "error" = "ok"
+  const { url: catalogUrl, seen: catalogSeen } = await mockServer((res) => {
+    if (catalogMode === "redirect") return void res.writeHead(302, { location: "https://evil.example/api.json" }).end()
+    if (catalogMode === "error") return void res.writeHead(500).end("boom")
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        anthropic: {
+          name: "Anthropic",
+          models: {
+            "claude-sonnet-4-6": {
+              id: "claude-sonnet-4-6",
+              cost: { input: 3, output: 15, cache_read: 0.3, cache_write: 3.75 },
+              limit: { context: 200_000 },
+            },
+          },
+        },
+        openai: {
+          name: "OpenAI",
+          models: {
+            "gpt-5.4": {
+              id: "gpt-5.4",
+              cost: { input: 2.5, output: 10, cache_read: 0.25 },
+              limit: { context: 400_000 },
+            },
+          },
+        },
+        google: {
+          name: "Google",
+          models: {
+            "gemini-2.5-pro": {
+              id: "gemini-2.5-pro",
+              cost: { input: 1.25, output: 10, cache_read: 0.125 },
+              limit: { context: 1_000_000 },
+            },
+          },
+        },
+      }),
+    )
+  })
+
+  w.ctx.modelCatalogUrl = catalogUrl
+  await admin.json("POST", "/api/admin/providers", { name: "anthropic", api: "anthropic", apiKey: "sk-ant", baseUrl: providerUrl })
+  await admin.json("POST", "/api/admin/providers", { name: "my-proxy", api: "openai_chat", apiKey: "sk-proxy", baseUrl: providerUrl })
+
+  const ant = await admin.json<{ models: ProviderModelOption[] }>("GET", "/api/admin/providers/anthropic/models")
+  expect(ant.models).toEqual([
+    {
+      id: "claude-sonnet-4-6",
+      contextTokens: 1_000_000,
+      usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+      priceSource: "catalog",
+    },
+    { id: "unknown-private-model" },
+  ])
+
+  const proxy = await admin.json<{ models: ProviderModelOption[] }>("GET", "/api/admin/providers/my-proxy/models")
+  expect(proxy.models).toEqual([
+    { id: "gpt-5.4", contextTokens: 400_000, usdPerMtok: { input: 2.5, output: 10, cacheRead: 0.25 }, priceSource: "catalog" },
+    { id: "models/gemini-2.5-pro", contextTokens: 1_048_576, usdPerMtok: { input: 1.25, output: 10, cacheRead: 0.125 }, priceSource: "catalog" },
+    { id: "openai/gpt-5.4", contextTokens: 256_000, usdPerMtok: { input: 9, output: 18 }, priceSource: "provider" },
+    { id: "openai/gpt-5.4:free" },
+  ])
+  expect(catalogSeen).toHaveLength(1)
+
+  // Redirect or error from catalog degrades gracefully without failing model listing.
+  w.ctx.runtime.modelCatalog = null
+  catalogMode = "redirect"
+  const afterRedirect = await admin.json<{ models: ProviderModelOption[] }>("GET", "/api/admin/providers/anthropic/models")
+  expect(afterRedirect.models).toEqual([{ id: "claude-sonnet-4-6", contextTokens: 1_000_000 }, { id: "unknown-private-model" }])
+
+  w.ctx.runtime.modelCatalog = null
+  catalogMode = "error"
+  const afterError = await admin.json<{ models: ProviderModelOption[] }>("GET", "/api/admin/providers/anthropic/models")
+  expect(afterError.models).toEqual([{ id: "claude-sonnet-4-6", contextTokens: 1_000_000 }, { id: "unknown-private-model" }])
+})
+
+test("stripOpaque removes prefix-bound signed reasoning while preserving non-prefix-bound reasoning blocks", async () => {
+  const { ctx } = world()
+  let mode: "deepseek" | "gemini" | "claude-or" | "openai-or" = "deepseek"
+  const { url } = await mockServer((res) => {
+    const toolCall = [{ index: 0, id: "call_1", type: "function", function: { name: "LS", arguments: "{}" } }]
+    const delta =
+      mode === "deepseek"
+        ? { role: "assistant", reasoning_content: "step by step", tool_calls: toolCall }
+        : mode === "gemini"
+          ? {
+              role: "assistant",
+              reasoning_details: [{ type: "reasoning.encrypted", id: "r1", format: "google-gemini-v1", data: "thought_sig_1" }],
+              tool_calls: toolCall,
+            }
+          : mode === "claude-or"
+            ? {
+                role: "assistant",
+                reasoning_details: [{ type: "reasoning.text", index: 0, format: "anthropic-claude-v1", text: "hmm" }],
+                tool_calls: toolCall,
+              }
+            : {
+                role: "assistant",
+                reasoning_details: [{ type: "reasoning.encrypted", id: "r2", format: "openai-responses-v1", data: "enc_1" }],
+                tool_calls: toolCall,
+              }
+    res
+      .writeHead(200, { "content-type": "text/event-stream" })
+      .end(
+        dataSse([{ id: "c1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta, finish_reason: "tool_calls" }] }, "[DONE]"]),
+      )
+  })
+  setProvider(ctx, "gw", { api: "openai_chat", apiKey: "sk-test", baseUrl: url })
+  modelsFor(ctx, null).agent = { provider: "gw", model: "m", usd_per_mtok: TEST_PRICE }
+  const llm = createLlm(ctx)
+
+  const deepseek = await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
+  expect(deepseek.content[0]).toMatchObject({ type: "opaque", keepOnEdit: true, data: { reasoning_content: "step by step" } })
+
+  mode = "gemini"
+  const gemini = await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
+  expect(gemini.content[0]).toMatchObject({ type: "opaque", keepOnEdit: true })
+
+  mode = "claude-or"
+  const claudeOr = await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
+  expect(claudeOr.content[0]).toMatchObject({ type: "opaque" })
+  expect((claudeOr.content[0] as { keepOnEdit?: boolean }).keepOnEdit).toBeUndefined()
+
+  mode = "openai-or"
+  const openaiOr = await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
+  expect((openaiOr.content[0] as { keepOnEdit?: boolean }).keepOnEdit).toBeUndefined()
+
+  const messages: LlmMessage[] = [
+    { role: "user", content: [{ type: "text", text: "go" }] },
+    {
+      role: "assistant",
+      content: [
+        deepseek.content[0]!,
+        gemini.content[0]!,
+        claudeOr.content[0]!,
+        openaiOr.content[0]!,
+        { type: "opaque", source: "anthropic:ant:claude", data: { type: "thinking", thinking: "t", signature: "s" } },
+        { type: "opaque", source: "openai_responses:oai:gpt-5.4", data: { type: "reasoning", encrypted_content: "enc" } },
+        { type: "text", text: "done" },
+      ],
+    },
+  ]
+  expect(stripOpaque(messages)).toBe(true)
+  expect(messages[1]!.content).toEqual([deepseek.content[0], gemini.content[0], { type: "text", text: "done" }])
+
+  // Image retirement also preserves keepOnEdit blocks while dropping prefix-bound ones.
+  const imgHistory: LlmMessage[] = []
+  for (let i = 0; i < 21; i++) {
+    imgHistory.push({ role: "user", content: [{ type: "image", mimeType: "image/png", data: "QUFB" }] })
+  }
+  imgHistory.push({
+    role: "assistant",
+    content: [deepseek.content[0]!, claudeOr.content[0]!, { type: "text", text: "after" }],
+  })
+  expect(retireOldImages(imgHistory)).toBe(true)
+  expect(imgHistory.at(-1)!.content).toEqual([deepseek.content[0], { type: "text", text: "after" }])
 })

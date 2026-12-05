@@ -28,7 +28,6 @@ try {
     await page.getByRole("button", { name: "Edit Agent model" }).click()
     const form = page.getByRole("dialog").first()
     await form.getByLabel("Provider").selectOption("openrouter")
-    await form.getByRole("button", { name: "Load models" }).click()
     await form.getByText("Loaded 20 models from openrouter").waitFor()
 
     const filter = form.getByLabel("Filter loaded models")
@@ -38,7 +37,7 @@ try {
 
     assert(await form.isVisible(), "pressing Enter in the loaded-models filter must not submit and close the dialog")
     const agent = (await t.api(page, "GET", "/api/snapshot")).body.modelPresets[0].models.agent
-    assert(agent.provider === "anthropic", `Enter in filter unexpectedly saved provider=${agent.provider} model=${agent.model}`)
+    assert(agent === null, `Enter in filter unexpectedly saved agent=${JSON.stringify(agent)}`)
   })
 } finally {
   fakeProvider.close()

@@ -1,6 +1,7 @@
 import type { Agent } from "undici"
 
 import type { Mode, Scope } from "../shared/model.ts"
+import type { ModelCatalogCache } from "./llm/catalog.ts"
 import type { DnsTransport } from "./net/dns.ts"
 import { Connections } from "./net/http.ts"
 import type { Shell } from "./ssh/shells.ts"
@@ -83,6 +84,7 @@ export class Runtime {
   readonly webStreams = new Set<WebStream>()
   readonly webTickets = new Map<string, WebTicket>()
   webSlots = 0
+  modelCatalog: ModelCatalogCache | null = null
 
   evictSessionVm(sessionId: string): void {
     const vm = this.sessionVms.get(sessionId)

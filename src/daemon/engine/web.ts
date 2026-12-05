@@ -237,7 +237,7 @@ export async function extractFromPage(
   const scrubbed = scrubber.scrub(text)
   const scrubbedUrl = scrubber.scrub(url)
   const scrubbedPrompt = scrubber.scrub(prompt)
-  const modelWindow = modelsFor(ctx, session.workspace_id).pi_detector.context_tokens ?? DEFAULT_CONTEXT_TOKENS
+  const modelWindow = modelsFor(ctx, session.workspace_id).pi_detector?.context_tokens ?? DEFAULT_CONTEXT_TOKENS
   const maxBytes = Math.min(EXTRACT_MAX_INPUT_BYTES, Math.max(8 * 1024, Math.floor(modelWindow * 0.5 * 3)))
   const rawBytes = Buffer.from(scrubbed)
   const truncatedInput = rawBytes.length > maxBytes

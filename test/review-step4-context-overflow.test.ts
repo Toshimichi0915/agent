@@ -21,7 +21,7 @@ test("one turn of large tool results that overflows the context window does not 
       read: () => ({ content: page, totalLines: 1, uploads: [] }),
     },
   )
-  modelsFor(w.ctx, null).agent.context_tokens = WINDOW
+  modelsFor(w.ctx, null).agent = { provider: "test", model: "test-model", context_tokens: WINDOW, usd_per_mtok: { input: 0, output: 0 } }
   const scripted = w.ctx.llm
   w.ctx.llm = async (call) => {
     if (call.role === "agent" && estimate(call) > WINDOW) throw new Error(`400 prompt is too long: ${estimate(call)} tokens > ${WINDOW} maximum`)

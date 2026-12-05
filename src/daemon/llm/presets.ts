@@ -1,16 +1,24 @@
 import type { z } from "zod"
 
 import type { createModelPresetBody, modelPresetBody, modelRoleBody } from "../../shared/api.ts"
-import { isValidLlmProviderName, knownModelPrice, LLM_ROLE_LABELS, LLM_ROLES, modelSetupProblem, type LlmRole } from "../../shared/llm.ts"
+import {
+  defaultApiForProvider,
+  isSearchProvider,
+  isValidLlmProviderName,
+  LLM_ROLE_LABELS,
+  LLM_ROLES,
+  modelSetupProblem,
+  type LlmRole,
+} from "../../shared/llm.ts"
 import type { ModelPreset, ModelSettings } from "../../shared/model.ts"
 import { roleInPreset } from "../../shared/wording.ts"
 import { saveConfig, type Config } from "../config.ts"
 import type { Ctx } from "../context.ts"
 import { getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, requireActive, requireSysAdmin } from "../core/acl.ts"
-import { newId } from "../crypto.ts"
+import { newId, openJson } from "../crypto.ts"
 import type { UserRow } from "../db/rows.ts"
 import { conflict, forbidden, invalid, notFound } from "../errors.ts"
-import { configPrice, normZero, type ModelConfig } from "./types.ts"
+import { configPrice, normZero, type ModelConfig, type ProviderConfig } from "./types.ts"
 
 type StoredPreset = Config["model_presets"][number]
 
@@ -27,10 +35,11 @@ export const modelsFor = (ctx: Ctx, workspaceId: string | null) => presetFor(ctx
 
 export const providerUses = (ctx: Ctx, provider: string): string[] =>
   ctx.config.model_presets.flatMap((preset) =>
-    LLM_ROLES.filter((role) => preset.models[role].provider === provider).map((role) => roleInPreset(role, preset.name)),
+    LLM_ROLES.filter((role) => preset.models[role]?.provider === provider).map((role) => roleInPreset(role, preset.name)),
   )
 
-function settingsView(m: ModelConfig): ModelSettings {
+function settingsView(m: ModelConfig | null): ModelSettings | null {
+  if (!m) return null
   return {
     provider: m.provider,
     model: m.model,
@@ -43,15 +52,15 @@ function settingsView(m: ModelConfig): ModelSettings {
 }
 
 export function presetsView(ctx: Ctx): { modelPresets: ModelPreset[]; defaultModelPreset: string } {
-  const keyed = keyedProviders(ctx)
+  const states = providerStates(ctx)
   return {
     modelPresets: ctx.config.model_presets.map((preset) => ({
       id: preset.id,
       name: preset.name,
       description: preset.description,
       systemAdminsOnly: preset.system_admins_only,
-      needsSetup: setupProblems(preset, keyed).length > 0,
-      models: Object.fromEntries(LLM_ROLES.map((role) => [role, settingsView(preset.models[role])])) as Record<LlmRole, ModelSettings>,
+      needsSetup: setupProblems(preset, states).length > 0,
+      models: Object.fromEntries(LLM_ROLES.map((role) => [role, settingsView(preset.models[role])])) as Record<LlmRole, ModelSettings | null>,
     })),
     defaultModelPreset: ctx.config.default_model_preset,
   }
@@ -76,20 +85,32 @@ function savePresets(ctx: Ctx, next: Partial<Pick<Config, "model_presets" | "def
   ctx.config.default_model_preset = merged.default_model_preset
 }
 
-const keyedProviders = (ctx: Ctx) => new Set(ctx.db.all<{ name: string }>("SELECT name FROM llm_providers").map((row) => row.name))
+function providerStates(ctx: Ctx): { ready: Set<string>; missingApi: Set<string> } {
+  const ready = new Set<string>()
+  const missingApi = new Set<string>()
+  for (const row of ctx.db.all<{ name: string; encrypted_config: Buffer }>("SELECT name, encrypted_config FROM llm_providers")) {
+    if (isSearchProvider(row.name)) continue
+    const cfg = openJson<ProviderConfig>(ctx.key, row.encrypted_config)
+    if (cfg.api ?? defaultApiForProvider(row.name)) ready.add(row.name)
+    else missingApi.add(row.name)
+  }
+  return { ready, missingApi }
+}
 
-function setupProblems(preset: StoredPreset, keyed: ReadonlySet<string>): string[] {
+function setupProblems(preset: StoredPreset, states: { ready: ReadonlySet<string>; missingApi: ReadonlySet<string> }): string[] {
   return LLM_ROLES.flatMap((role) => {
     const m = preset.models[role]
-    const problem = modelSetupProblem({ provider: m.provider, model: m.model, hasCustomPrice: !!m.usd_per_mtok }, keyed)
-    if (problem === "no API key") return [`${LLM_ROLE_LABELS[role]} uses “${m.provider}”, which has no API key`]
-    if (problem === "no price") return [`${LLM_ROLE_LABELS[role]} has no price for “${m.model}”`]
+    const problem = modelSetupProblem(m && { provider: m.provider, hasPrice: !!m.usd_per_mtok }, states.ready, states.missingApi)
+    if (problem === "not configured") return [`${LLM_ROLE_LABELS[role]} has no model configured`]
+    if (problem === "no API format") return [`${LLM_ROLE_LABELS[role]} uses “${m!.provider}”, which has no API format configured`]
+    if (problem === "no API key") return [`${LLM_ROLE_LABELS[role]} uses “${m!.provider}”, which has no API key`]
+    if (problem === "no price") return [`${LLM_ROLE_LABELS[role]} has no price for “${m!.model}”`]
     return []
   })
 }
 
 function requireReady(ctx: Ctx, preset: StoredPreset, actor: UserRow): void {
-  const problems = setupProblems(preset, keyedProviders(ctx))
+  const problems = setupProblems(preset, providerStates(ctx))
   if (problems.length) {
     const next = isSysAdmin(actor) ? "Fix those roles under Admin → AI & models first." : "Ask a System Admin to fix those roles first."
     throw invalid(`“${preset.name}” can't be used yet: ${problems.join("; ")}. ${next}`)
@@ -176,27 +197,31 @@ export function updateModelRole(ctx: Ctx, actor: UserRow, presetId: string, rawR
     if (!(LLM_ROLES as readonly string[]).includes(rawRole)) throw notFound("Model role")
     const role = rawRole as LlmRole
     if (!isValidLlmProviderName(entry.provider)) throw invalid(`"${entry.provider}" is not a valid model provider name.`)
-    const hasProvider = !!ctx.db.get("SELECT 1 FROM llm_providers WHERE name = ?", entry.provider)
-    if (!hasProvider && entry.provider !== preset.models[role].provider) {
+    const states = providerStates(ctx)
+    if (!states.ready.has(entry.provider) && entry.provider !== preset.models[role]?.provider) {
+      if (states.missingApi.has(entry.provider)) {
+        throw invalid(`Provider "${entry.provider}" has no API format configured. Edit it and choose an API format first.`)
+      }
       throw invalid(`Provider "${entry.provider}" has no API key configured. Add it first.`)
     }
-    if (!entry.usdPerMtok && !knownModelPrice(entry.model)) {
-      throw invalid(`No built-in price is known for "${entry.model}". Enter input and output prices per million tokens so budgets can be enforced.`)
+    if (!entry.usdPerMtok) {
+      throw invalid("Enter input and output prices per million tokens (use 0 for local or free models) so budgets can be enforced.")
     }
-    const cfg: ModelConfig = { provider: entry.provider, model: entry.model }
-    if (entry.effort) cfg.effort = entry.effort
-    if (entry.reasoning !== undefined && entry.reasoning !== null) cfg.reasoning = entry.reasoning
-    if (entry.maxTokens) cfg.max_tokens = entry.maxTokens
-    if (entry.contextTokens) cfg.context_tokens = entry.contextTokens
-    if (entry.usdPerMtok) {
-      const { input, output, cacheRead, cacheWrite } = entry.usdPerMtok
-      cfg.usd_per_mtok = {
+    const { input, output, cacheRead, cacheWrite } = entry.usdPerMtok
+    const cfg: ModelConfig = {
+      provider: entry.provider,
+      model: entry.model,
+      usd_per_mtok: {
         input: normZero(input),
         output: normZero(output),
         ...(cacheRead != null ? { cache_read: normZero(cacheRead) } : {}),
         ...(cacheWrite != null ? { cache_write: normZero(cacheWrite) } : {}),
-      }
+      },
     }
+    if (entry.effort) cfg.effort = entry.effort
+    if (entry.reasoning !== undefined && entry.reasoning !== null) cfg.reasoning = entry.reasoning
+    if (entry.maxTokens) cfg.max_tokens = entry.maxTokens
+    if (entry.contextTokens) cfg.context_tokens = entry.contextTokens
     savePresets(ctx, {
       model_presets: ctx.config.model_presets.map((p) => (p.id === presetId ? { ...p, models: { ...p.models, [role]: cfg } } : p)),
     })

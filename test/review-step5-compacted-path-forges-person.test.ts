@@ -15,7 +15,7 @@ test("a path written by the agent cannot forge a [person] line once its call is 
     },
   )
   w.ctx.db.run("UPDATE workspaces SET always_enable_safety_checks = 1 WHERE id = ?", w.teamWs)
-  modelsFor(w.ctx, null).classifier_stage1.context_tokens = 1000
+  modelsFor(w.ctx, null).classifier_stage1 = { provider: "test", model: "fast", context_tokens: 1000, usd_per_mtok: { input: 0, output: 0 } }
   w.llm.classifier = ["no"]
   await w.start({ text: "run the tests", entryMode: "direct_execution" })
 

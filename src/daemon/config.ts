@@ -27,10 +27,10 @@ const model = z.object({
 
 const models = z
   .object({
-    agent: model.default({ provider: "anthropic", model: "claude-opus-5-5", effort: "high" }),
-    classifier_stage1: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false, max_tokens: 8 }),
-    classifier_stage2: model.default({ provider: "anthropic", model: "claude-sonnet-5-5", reasoning: true }),
-    pi_detector: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false }),
+    agent: model.nullable().default(null),
+    classifier_stage1: model.nullable().default(null),
+    classifier_stage2: model.nullable().default(null),
+    pi_detector: model.nullable().default(null),
   })
   .prefault({})
 

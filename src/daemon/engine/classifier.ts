@@ -254,7 +254,10 @@ function promptBuilder(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Can
   const fixed = header(ctx, session)
   const final = `<candidate>\n${callText(candidate.name, candidate.args, true)}\n</candidate>`
   const models = modelsFor(ctx, session.workspace_id)
-  const window = Math.min(models.classifier_stage1.context_tokens ?? DEFAULT_CONTEXT_TOKENS, models.classifier_stage2.context_tokens ?? DEFAULT_CONTEXT_TOKENS)
+  const window = Math.min(
+    models.classifier_stage1?.context_tokens ?? DEFAULT_CONTEXT_TOKENS,
+    models.classifier_stage2?.context_tokens ?? DEFAULT_CONTEXT_TOKENS,
+  )
   const budget = window * 0.8 * BYTES_PER_TOKEN
   const size = () => Buffer.byteLength(fixed) + Buffer.byteLength(final) + entries.reduce((sum, entry) => sum + Buffer.byteLength(entry.text) + 1, 0)
   while (size() > budget) {

@@ -23,7 +23,7 @@ export type LlmToolResultBlock = {
   content: (LlmTextBlock | LlmImageBlock)[]
   isError: boolean
 }
-export type LlmOpaqueBlock = { type: "opaque"; source: string; data: unknown }
+export type LlmOpaqueBlock = { type: "opaque"; source: string; data: unknown; keepOnEdit?: true }
 
 export type LlmBlock = LlmTextBlock | LlmImageBlock | LlmToolUseBlock | LlmToolResultBlock | LlmOpaqueBlock
 export type LlmMessage = { role: "user" | "assistant"; content: LlmBlock[] }
@@ -60,7 +60,7 @@ export type LlmReply = {
 export type Llm = (call: LlmCall) => Promise<LlmReply>
 
 export type ProviderConfig = { api?: LlmApi; apiKey: string; baseUrl?: string; readPages?: boolean; options?: Record<string, string> }
-export type ModelConfig = Config["model_presets"][number]["models"][LlmRole]
+export type ModelConfig = NonNullable<Config["model_presets"][number]["models"][LlmRole]>
 
 export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 

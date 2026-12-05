@@ -8,7 +8,7 @@ import {
   effectiveBaseUrl,
   isSearchProvider,
   isValidProviderName,
-  knownModelPrice,
+  LLM_ROLE_LABELS,
   MAX_MODEL_PRICE,
   parseBaseUrl,
   roundUsd,
@@ -24,6 +24,7 @@ import type { UserRow } from "../db/rows.ts"
 import { ApiError, conflict, invalid, notFound } from "../errors.ts"
 import { readCapped } from "../net/http.ts"
 import { callAnthropic } from "./anthropic.ts"
+import { loadModelCatalog, lookupCatalogModel } from "./catalog.ts"
 import { callOpenAiChat } from "./openai-chat.ts"
 import { callOpenAiResponses } from "./openai-responses.ts"
 import { modelsFor, providerUses } from "./presets.ts"
@@ -76,15 +77,14 @@ export function failureText(error: unknown): string {
 }
 
 export function priceFor(settings: ModelConfig): ModelPrice {
-  const price = settings.usd_per_mtok ? configPrice(settings.usd_per_mtok) : knownModelPrice(settings.model)
-  if (!price) {
+  if (!settings.usd_per_mtok) {
     throw new ApiError(
       500,
       "unknown_model_price",
-      `No price is known for model "${settings.model}". Set input and output prices under Settings → Admin → AI & models, or add usd_per_mtok in hortusd.json so budgets can be enforced.`,
+      `No price is configured for model "${settings.model}". Set input and output prices under Settings → Admin → AI & models, or add usd_per_mtok in hortusd.json so budgets can be enforced.`,
     )
   }
-  return price
+  return configPrice(settings.usd_per_mtok)
 }
 
 export function setProvider(
@@ -136,14 +136,14 @@ export function setProvider(
     const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", name)
     if (opts.createOnly && row) throw conflict(`A provider named "${name}" already exists. Edit it instead.`)
     const existing = row ? openJson<ProviderConfig>(ctx.key, row.encrypted_config) : undefined
-    const existingApi = search ? undefined : (existing?.api ?? defaultApiForProvider(name) ?? "anthropic")
+    const existingApi = search ? undefined : (existing?.api ?? defaultApiForProvider(name) ?? undefined)
     const api = search ? undefined : (input.api ?? existing?.api ?? defaultApiForProvider(name) ?? undefined)
     if (!search && !api) throw invalid('Choose an API format for this provider: "anthropic", "openai_chat", or "openai_responses".')
     const baseUrl = baseProvided ? parsedBase : existing?.baseUrl
     if (service?.baseUrl === "required" && !baseUrl) throw invalid(`${service.label} runs on your own server. Enter its base URL.`)
     const endpointMoved = search
       ? (baseUrl ?? "") !== (existing?.baseUrl ?? "")
-      : effectiveBaseUrl(api!, baseUrl) !== effectiveBaseUrl(existingApi!, existing?.baseUrl)
+      : !!existing && (!existingApi || effectiveBaseUrl(api!, baseUrl) !== effectiveBaseUrl(existingApi, existing.baseUrl))
     const keyOptional = !!service && keyIsOptional(service, baseUrl)
     if (input.clearKey && !keyOptional)
       throw invalid(`${service?.label ?? "This provider"} needs an API key, so the stored one can't be removed. Enter a new key instead.`)
@@ -196,7 +196,7 @@ export function listProviders(ctx: Ctx): ProviderInfo[] {
       return {
         name: row.name,
         kind: search ? "search" : "llm",
-        api: search ? null : (config.api ?? defaultApiForProvider(row.name) ?? "anthropic"),
+        api: search ? null : (config.api ?? defaultApiForProvider(row.name) ?? null),
         baseUrl: config.baseUrl ?? null,
         hasKey: !!config.apiKey,
         readPages: !!config.readPages || (!!service && !service.searches),
@@ -286,7 +286,8 @@ export async function listProviderModels(ctx: Ctx, actor: UserRow, rawName: stri
   const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", name)
   if (!row) throw notFound("Provider")
   const config = openJson<ProviderConfig>(ctx.key, row.encrypted_config)
-  const api = config.api ?? defaultApiForProvider(name) ?? "anthropic"
+  const api = config.api ?? defaultApiForProvider(name)
+  if (!api) throw invalid(`Provider "${name}" has no API format configured. Edit it and choose an API format first.`)
   const base = (config.baseUrl ?? DEFAULT_BASE_URL[api]).replace(/\/+$/, "")
   const url = api === "anthropic" ? `${base.endsWith("/v1") ? base : `${base}/v1`}/models?limit=100` : `${base}/models`
   const headers: Record<string, string> =
@@ -315,11 +316,15 @@ export async function listProviderModels(ctx: Ctx, actor: UserRow, rawName: stri
     throw new ApiError(502, "provider_models_failed", `The provider "${name}" answered HTTP ${response.status} when listing models.`)
   }
   let data: Buffer
+  let truncated: boolean
   try {
-    ;({ data } = await readCapped(response, MAX_MODELS_BYTES))
+    ;({ data, truncated } = await readCapped(response, MAX_MODELS_BYTES))
   } catch (error) {
     if (signal?.aborted) throw error
     throw new ApiError(502, "provider_unreachable", `Could not read the model list from "${name}". Try again in a moment.`)
+  }
+  if (truncated) {
+    throw new ApiError(502, "provider_models_invalid", `The model list from "${name}" was too large to read.`)
   }
 
   let parsed: unknown
@@ -340,18 +345,47 @@ export async function listProviderModels(ctx: Ctx, actor: UserRow, rawName: stri
     const id = entry.id.trim()
     if (!id || id.length > 200) continue
     const option: ProviderModelOption = { id }
-    const contextTokens = parseContextTokens(entry.context_length) ?? parseContextTokens(entry.context_window)
+    const contextTokens =
+      parseContextTokens(entry.context_length) ??
+      parseContextTokens(entry.context_window) ??
+      parseContextTokens(entry.max_input_tokens) ??
+      parseContextTokens(entry.inputTokenLimit)
     if (contextTokens !== undefined) option.contextTokens = contextTokens
     const usdPerMtok = extractRemotePrice(entry)
-    if (usdPerMtok) option.usdPerMtok = usdPerMtok
+    if (usdPerMtok) {
+      option.usdPerMtok = usdPerMtok
+      option.priceSource = "provider"
+    }
     byId.set(id, option)
   }
-  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
+  const list = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
+  if (list.some((option) => !option.usdPerMtok || option.contextTokens === undefined)) {
+    const catalog = await loadModelCatalog(ctx, signal)
+    if (catalog) {
+      for (const option of list) {
+        const found = lookupCatalogModel(catalog, { name, api, baseUrl: config.baseUrl }, option.id)
+        if (!found) continue
+        if (option.contextTokens === undefined && found.contextTokens !== undefined) option.contextTokens = found.contextTokens
+        if (!option.usdPerMtok && found.usdPerMtok) {
+          option.usdPerMtok = found.usdPerMtok
+          option.priceSource = "catalog"
+        }
+      }
+    }
+  }
+  return list
 }
 
 export function createLlm(ctx: Ctx): Llm {
   return async (call) => {
     const settings = modelsFor(ctx, call.workspaceId)[call.role]
+    if (!settings) {
+      throw new ApiError(
+        503,
+        "model_unconfigured",
+        `No model is configured for "${LLM_ROLE_LABELS[call.role]}". Configure it under Settings → Admin → AI & models.`,
+      )
+    }
     const price = priceFor(settings)
     const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", settings.provider)
     if (isSearchProvider(settings.provider) || !row) {
@@ -362,7 +396,14 @@ export function createLlm(ctx: Ctx): Llm {
       )
     }
     const provider = openJson<ProviderConfig>(ctx.key, row.encrypted_config)
-    const api = provider.api ?? defaultApiForProvider(settings.provider) ?? "anthropic"
+    const api = provider.api ?? defaultApiForProvider(settings.provider)
+    if (!api) {
+      throw new ApiError(
+        503,
+        "provider_missing_api",
+        `Provider "${settings.provider}" has no API format configured. Edit it under Settings → Admin → AI & models.`,
+      )
+    }
     if (api === "anthropic") return callAnthropic(provider, settings, price, call)
     if (api === "openai_chat") return callOpenAiChat(provider, settings, price, call)
     return callOpenAiResponses(provider, settings, price, call)

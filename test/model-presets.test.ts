@@ -12,17 +12,58 @@ import { testContext, world } from "./helpers.ts"
 const snapshot = async (w: ReturnType<typeof world>, as = w.root) => client(w.ctx, as).json<Snapshot>("GET", "/api/snapshot")
 const errorOf = async (res: Response) => ((await res.json()) as { error: { message: string } }).error.message
 
+const PRICE = { input: 2, output: 10 }
+
+async function configureDefault(w: ReturnType<typeof world>) {
+  const root = client(w.ctx, w.root)
+  await root.json("PUT", "/api/admin/model-presets/default/models/agent", { provider: "openai", model: "gpt-6.2-sol", effort: "high", usdPerMtok: PRICE })
+  await root.json("PUT", "/api/admin/model-presets/default/models/classifier_stage1", {
+    provider: "openai",
+    model: "gpt-6-luna",
+    reasoning: false,
+    maxTokens: 8,
+    usdPerMtok: { input: 0.1, output: 0.5 },
+  })
+  await root.json("PUT", "/api/admin/model-presets/default/models/classifier_stage2", {
+    provider: "openai",
+    model: "gpt-6.1-terra",
+    reasoning: true,
+    usdPerMtok: PRICE,
+  })
+  await root.json("PUT", "/api/admin/model-presets/default/models/pi_detector", {
+    provider: "openai",
+    model: "gpt-6-luna",
+    reasoning: false,
+    usdPerMtok: { input: 0.1, output: 0.5 },
+  })
+}
+
 function keyed(w: ReturnType<typeof world>) {
-  setProvider(w.ctx, "anthropic", { apiKey: "sk-ant" })
+  setProvider(w.ctx, "openai", { api: "openai_responses", apiKey: "sk-oai" })
   setProvider(w.ctx, "openrouter", { api: "openai_chat", apiKey: "sk-or" })
 }
 
-test("a config written with a single models block loads as one preset named Default that is the default", () => {
-  const config = configSchema.parse(withLegacyModels({ models: { agent: { provider: "openrouter", model: "openai/gpt-5.4" } } }))
+test("a fresh config starts with a single Default preset whose four roles are all unconfigured", () => {
+  const config = configSchema.parse({})
+  expect(config.model_presets).toHaveLength(1)
+  expect(config.model_presets[0]).toEqual({
+    id: "default",
+    name: "Default",
+    description: "",
+    system_admins_only: false,
+    models: { agent: null, classifier_stage1: null, classifier_stage2: null, pi_detector: null },
+  })
+  expect(config.default_model_preset).toBe("default")
+})
+
+test("a config written with a single models block loads as one preset named Default with unspecified roles left null", () => {
+  const config = configSchema.parse(withLegacyModels({ models: { agent: { provider: "openrouter", model: "openai/gpt-5.4", usd_per_mtok: PRICE } } }))
   expect(config.model_presets).toHaveLength(1)
   expect(config.model_presets[0]).toMatchObject({ id: "default", name: "Default", description: "", system_admins_only: false })
-  expect(config.model_presets[0]!.models.agent).toEqual({ provider: "openrouter", model: "openai/gpt-5.4" })
-  expect(config.model_presets[0]!.models.classifier_stage1.model).toBe("claude-haiku-5-5")
+  expect(config.model_presets[0]!.models.agent).toEqual({ provider: "openrouter", model: "openai/gpt-5.4", usd_per_mtok: PRICE })
+  expect(config.model_presets[0]!.models.classifier_stage1).toBeNull()
+  expect(config.model_presets[0]!.models.classifier_stage2).toBeNull()
+  expect(config.model_presets[0]!.models.pi_detector).toBeNull()
   expect(config.default_model_preset).toBe("default")
   expect("models" in config).toBe(false)
 })
@@ -42,14 +83,15 @@ test("a config whose default preset does not exist, or that repeats a preset nam
 
 test("an existing hortusd.json with a models block keeps working after the upgrade", () => {
   const p = testContext().paths
-  writeFileSync(p.config, JSON.stringify({ models: { agent: { provider: "anthropic", model: "claude-sonnet-5-5" } } }))
-  expect(loadConfig(p).model_presets[0]!.models.agent.model).toBe("claude-sonnet-5-5")
+  writeFileSync(p.config, JSON.stringify({ models: { agent: { provider: "openai", model: "gpt-6.2-sol", usd_per_mtok: PRICE } } }))
+  expect(loadConfig(p).model_presets[0]!.models.agent?.model).toBe("gpt-6.2-sol")
 })
 
 test("a System Admin saves the current models as a new preset and makes it the default", async () => {
   const w = world()
   const root = client(w.ctx, w.root)
   keyed(w)
+  await configureDefault(w)
 
   const { id } = await root.json<{ id: string }>("POST", "/api/admin/model-presets", { name: "  Economy ", description: "Cheaper models", copyFrom: "default" })
   let view = await snapshot(w)
@@ -57,11 +99,11 @@ test("a System Admin saves the current models as a new preset and makes it the d
   expect(view.modelPresets[1]).toMatchObject({ id, description: "Cheaper models", systemAdminsOnly: false, models: view.modelPresets[0]!.models })
   expect(view.defaultModelPreset).toBe("default")
 
-  await root.json("PUT", `/api/admin/model-presets/${id}/models/agent`, { provider: "openrouter", model: "openai/gpt-5.4", effort: "low" })
-  expect(modelsFor(w.ctx, w.teamWs).agent.model).toBe("claude-opus-5-5")
+  await root.json("PUT", `/api/admin/model-presets/${id}/models/agent`, { provider: "openrouter", model: "openai/gpt-5.4", effort: "low", usdPerMtok: PRICE })
+  expect(modelsFor(w.ctx, w.teamWs).agent?.model).toBe("gpt-6.2-sol")
 
   await root.json("PUT", "/api/admin/default-model-preset", { id })
-  expect(modelsFor(w.ctx, w.teamWs).agent).toEqual({ provider: "openrouter", model: "openai/gpt-5.4", effort: "low" })
+  expect(modelsFor(w.ctx, w.teamWs).agent).toEqual({ provider: "openrouter", model: "openai/gpt-5.4", effort: "low", usd_per_mtok: PRICE })
   view = await snapshot(w)
   expect(view.defaultModelPreset).toBe(id)
   expect(loadConfig(w.ctx.paths).default_model_preset).toBe(id)
@@ -83,18 +125,29 @@ test("preset names are unique regardless of case, and a rename keeps the models 
   expect(view.modelPresets[1]!.models).toEqual(view.modelPresets[0]!.models)
 })
 
-test("a preset whose roles have no API key can't be made the default or chosen for a workspace", async () => {
+test("a preset whose roles are unconfigured or lack an API key can't be made the default or chosen for a workspace", async () => {
   const w = world()
   const root = client(w.ctx, w.root)
   const { id } = await root.json<{ id: string }>("POST", "/api/admin/model-presets", { name: "Economy", copyFrom: "default" })
-  const res = await root("PUT", "/api/admin/default-model-preset", { id })
+  let res = await root("PUT", "/api/admin/default-model-preset", { id })
   expect(res.status).toBe(400)
-  expect(await errorOf(res)).toContain("Agent uses “anthropic”, which has no API key")
+  expect(await errorOf(res)).toContain("Agent has no model configured")
   expect(w.ctx.config.default_model_preset).toBe("default")
   expect(await status(root.json("PUT", `/api/workspaces/${w.teamWs}/model-preset`, { presetId: id }))).toBe(400)
   expect((await snapshot(w, w.alice)).modelPresets.map((p) => p.needsSetup)).toEqual([true, true])
+
   keyed(w)
-  expect((await snapshot(w, w.alice)).modelPresets.map((p) => p.needsSetup)).toEqual([false, false])
+  await configureDefault(w)
+  const { id: readyId } = await root.json<{ id: string }>("POST", "/api/admin/model-presets", { name: "Ready", copyFrom: "default" })
+  expect((await snapshot(w, w.alice)).modelPresets.map((p) => p.needsSetup)).toEqual([false, true, false])
+
+  w.ctx.db.run("DELETE FROM llm_providers WHERE name = 'openai'")
+  res = await root("PUT", "/api/admin/default-model-preset", { id: readyId })
+  expect(res.status).toBe(400)
+  expect(await errorOf(res)).toContain("Agent uses “openai”, which has no API key")
+  expect((await snapshot(w, w.alice)).modelPresets.map((p) => p.needsSetup)).toEqual([true, true, true])
+  keyed(w)
+  expect((await snapshot(w, w.alice)).modelPresets.map((p) => p.needsSetup)).toEqual([false, true, false])
 })
 
 test("a config written with the earlier active_model_preset key keeps its default preset", () => {
@@ -113,30 +166,32 @@ test("a config written with the earlier active_model_preset key keeps its defaul
 test("a Workspace Admin picks a preset for the workspace; members only see it", async () => {
   const w = world()
   keyed(w)
+  await configureDefault(w)
   const root = client(w.ctx, w.root)
   const { id } = await root.json<{ id: string }>("POST", "/api/admin/model-presets", { name: "Economy", copyFrom: "default" })
-  await root.json("PUT", `/api/admin/model-presets/${id}/models/agent`, { provider: "anthropic", model: "claude-sonnet-5-5" })
+  await root.json("PUT", `/api/admin/model-presets/${id}/models/agent`, { provider: "openai", model: "gpt-6.1-terra", usdPerMtok: PRICE })
 
   expect(await status(client(w.ctx, w.bob).json("PUT", `/api/workspaces/${w.teamWs}/model-preset`, { presetId: id }))).toBe(403)
   expect(await status(client(w.ctx, w.carol).json("PUT", `/api/workspaces/${w.teamWs}/model-preset`, { presetId: id }))).toBe(404)
   await client(w.ctx, w.alice).json("PUT", `/api/workspaces/${w.teamWs}/model-preset`, { presetId: id })
 
-  expect(modelsFor(w.ctx, w.teamWs).agent.model).toBe("claude-sonnet-5-5")
-  expect(modelsFor(w.ctx, w.aliceWs).agent.model).toBe("claude-opus-5-5")
-  expect(modelsFor(w.ctx, null).agent.model).toBe("claude-opus-5-5")
+  expect(modelsFor(w.ctx, w.teamWs).agent?.model).toBe("gpt-6.1-terra")
+  expect(modelsFor(w.ctx, w.aliceWs).agent?.model).toBe("gpt-6.2-sol")
+  expect(modelsFor(w.ctx, null).agent?.model).toBe("gpt-6.2-sol")
   const bobView = await snapshot(w, w.bob)
   expect(bobView.workspaces.find((x) => x.id === w.teamWs)!.modelPresetId).toBe(id)
   expect(bobView.modelPresets.map((p) => p.name)).toEqual(["Default", "Economy"])
   expect(bobView.admin).toBeNull()
 
   await client(w.ctx, w.alice).json("PUT", `/api/workspaces/${w.teamWs}/model-preset`, { presetId: null })
-  expect(modelsFor(w.ctx, w.teamWs).agent.model).toBe("claude-opus-5-5")
+  expect(modelsFor(w.ctx, w.teamWs).agent?.model).toBe("gpt-6.2-sol")
   expect(await status(client(w.ctx, w.alice).json("PUT", `/api/workspaces/${w.teamWs}/model-preset`, { presetId: "missing" }))).toBe(400)
 })
 
 test("only a System Admin can choose a preset kept for System Admins, and a workspace already on it can keep it", async () => {
   const w = world()
   keyed(w)
+  await configureDefault(w)
   const root = client(w.ctx, w.root)
   const alice = client(w.ctx, w.alice)
   const { id } = await root.json<{ id: string }>("POST", "/api/admin/model-presets", { name: "Premium", copyFrom: "default", systemAdminsOnly: true })
@@ -158,9 +213,10 @@ test("only a System Admin can choose a preset kept for System Admins, and a work
 test("deleting a preset moves its workspaces back to the default; the default preset and providers in use can't be deleted", async () => {
   const w = world()
   keyed(w)
+  await configureDefault(w)
   const root = client(w.ctx, w.root)
   const { id } = await root.json<{ id: string }>("POST", "/api/admin/model-presets", { name: "Economy", copyFrom: "default" })
-  await root.json("PUT", `/api/admin/model-presets/${id}/models/pi_detector`, { provider: "openrouter", model: "openai/gpt-5.4" })
+  await root.json("PUT", `/api/admin/model-presets/${id}/models/pi_detector`, { provider: "openrouter", model: "openai/gpt-5.4", usdPerMtok: PRICE })
   await root.json("PUT", `/api/workspaces/${w.teamWs}/model-preset`, { presetId: id })
 
   const blocked = await root("DELETE", "/api/admin/providers/openrouter")

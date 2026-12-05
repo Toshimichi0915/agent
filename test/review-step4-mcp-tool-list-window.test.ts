@@ -21,7 +21,7 @@ afterEach(() => {
 // definitions are sent with every request and compaction cannot shrink them.
 test("connector tool definitions larger than the context window don't make every model call of the session fail", async () => {
   const w = engineWorld([])
-  modelsFor(w.ctx, null).agent.context_tokens = WINDOW
+  modelsFor(w.ctx, null).agent = { provider: "test", model: "test-model", context_tokens: WINDOW, usd_per_mtok: { input: 0, output: 0 } }
   w.ctx.llm = async (call) => {
     if (call.role === "pi_detector") return say("CLEAN", { usd: 0 })
     if (call.role !== "agent") return say("no", { usd: 0 })

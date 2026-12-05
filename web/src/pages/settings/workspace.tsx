@@ -3,7 +3,7 @@ import { DatabaseIcon, KeyRoundIcon, PlugIcon, ShieldCheckIcon, Trash2Icon, User
 import * as React from "react"
 import { Link, useNavigate } from "react-router"
 
-import { knownModelPrice, LLM_ROLE_DESCRIPTIONS, LLM_ROLE_LABELS, LLM_ROLES } from "@shared/llm"
+import { LLM_ROLE_DESCRIPTIONS, LLM_ROLE_LABELS, LLM_ROLES } from "@shared/llm"
 import { ChannelsManager } from "@/components/channels"
 import { RadioCards } from "@/components/editors"
 import { CredentialsManager, McpManager } from "@/components/resources"
@@ -104,7 +104,8 @@ const FOLLOW_DEFAULT = "__default"
 
 function PresetSummary({ preset }: { preset: ModelPreset }) {
   const agent = preset.models.agent
-  const price = agent.usdPerMtok ?? knownModelPrice(agent.model)
+  if (!agent) return <span className="mt-0.5 block text-xs text-muted-foreground">Agent: not configured</span>
+  const price = agent.usdPerMtok
   return (
     <span className="mt-0.5 block text-xs text-muted-foreground">
       Agent: <span className="font-mono break-all">{`${agent.provider} / ${agent.model}`}</span>
@@ -113,7 +114,8 @@ function PresetSummary({ preset }: { preset: ModelPreset }) {
   )
 }
 
-const modelLine = (m: ModelSettings) => `${m.provider} / ${m.model}${m.reasoning === false ? " · reasoning off" : m.effort ? ` · reasoning ${m.effort}` : ""}`
+const modelLine = (m: ModelSettings | null) =>
+  m ? `${m.provider} / ${m.model}${m.reasoning === false ? " · reasoning off" : m.effort ? ` · reasoning ${m.effort}` : ""}` : "Not configured"
 
 function Models({ w, admin, sys }: { w: Workspace; admin: boolean; sys: boolean }) {
   const db = useDb()

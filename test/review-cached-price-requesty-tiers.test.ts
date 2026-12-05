@@ -53,9 +53,9 @@ test("tiered remote pricing prefers an untiered/null-threshold base tier over a 
   const listed = await admin.json<{ models: { id: string; usdPerMtok?: ModelPrice }[] }>("GET", "/api/admin/providers/requesty/models")
 
   expect(listed.models).toEqual([
-    { id: "requesty/null-base-tier", usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
-    { id: "requesty/omitted-base-tier", usdPerMtok: { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 2.5 } },
+    { id: "requesty/null-base-tier", usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }, priceSource: "provider" },
+    { id: "requesty/omitted-base-tier", usdPerMtok: { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 2.5 }, priceSource: "provider" },
     { id: "requesty/surcharge-only" },
-    { id: "requesty/unpriced-first-tier", usdPerMtok: { input: 3, output: 15, cacheRead: 0.3 } },
+    { id: "requesty/unpriced-first-tier", usdPerMtok: { input: 3, output: 15, cacheRead: 0.3 }, priceSource: "provider" },
   ])
 })

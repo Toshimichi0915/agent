@@ -198,14 +198,14 @@ const SEED_SHARE = 0.25
 export const DEFAULT_CONTEXT_TOKENS = 1_000_000
 export const TOO_LONG = /prompt is too long|context (limit|window|length)|context_length_exceeded|maximum context|too many tokens|exceeds the context/i
 
-export const contextWindow = (ctx: Ctx, workspaceId: string | null) => modelsFor(ctx, workspaceId).agent.context_tokens ?? DEFAULT_CONTEXT_TOKENS
+export const contextWindow = (ctx: Ctx, workspaceId: string | null) => modelsFor(ctx, workspaceId).agent?.context_tokens ?? DEFAULT_CONTEXT_TOKENS
 
-export function stripOpaque(messages: LlmMessage[]): boolean {
+export function stripOpaque(messages: LlmMessage[], all = false): boolean {
   let removed = false
   for (const message of messages) {
     if (message.role !== "assistant") continue
     const before = message.content.length
-    message.content = message.content.filter((block) => block.type !== "opaque")
+    message.content = message.content.filter((block) => block.type !== "opaque" || (!all && block.keepOnEdit))
     if (message.content.length !== before) removed = true
   }
   return removed

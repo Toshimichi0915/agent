@@ -37,12 +37,24 @@ test("OpenAI adapters send low effort rather than none when reasoning=false on m
   setProvider(ctx, "openrouter", { api: "openai_chat", apiKey: "sk-or", baseUrl: url })
   const llm = createLlm(ctx)
 
-  modelsFor(ctx, null).classifier_stage1 = { provider: "openrouter", model: "anthropic/claude-opus-5-5", reasoning: false, max_tokens: 512 }
+  modelsFor(ctx, null).classifier_stage1 = {
+    provider: "openrouter",
+    model: "anthropic/claude-opus-5-5",
+    reasoning: false,
+    max_tokens: 512,
+    usd_per_mtok: { input: 4, output: 20 },
+  }
   await llm({ role: "classifier_stage1", workspaceId: null, system: "s", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })
   expect(bodies[0]!.reasoning_effort).toBe("low")
 
   expect(cannotDisableReasoning("openai/o3:nitro")).toBe(true)
-  modelsFor(ctx, null).classifier_stage1 = { provider: "openrouter", model: "openai/o3:nitro", reasoning: false, max_tokens: 512 }
+  modelsFor(ctx, null).classifier_stage1 = {
+    provider: "openrouter",
+    model: "openai/o3:nitro",
+    reasoning: false,
+    max_tokens: 512,
+    usd_per_mtok: { input: 2, output: 8 },
+  }
   await llm({ role: "classifier_stage1", workspaceId: null, system: "s", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })
   expect(bodies[1]!.reasoning_effort).toBe("low")
 })

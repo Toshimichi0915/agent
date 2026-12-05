@@ -71,7 +71,7 @@ test("OpenAI Chat Completions keeps parallel tool calls separate when a server r
 
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   setProvider(ctx, "ollama", { api: "openai_chat", apiKey: "sk-local", baseUrl: url })
-  modelsFor(ctx, null).agent = { provider: "ollama", model: "gpt-4o-mini" }
+  modelsFor(ctx, null).agent = { provider: "ollama", model: "gpt-4o-mini", usd_per_mtok: { input: 0, output: 0 } }
 
   const reply = await createLlm(ctx)({
     role: "agent",

@@ -129,14 +129,17 @@ export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, op
       ? COMPACT_AT * window - overhead
       : Infinity
   let mustStrip = !!opts.overflowed
+  let mustStripAll = false
 
   const ask = async (toolChoice?: "none"): Promise<LlmReply> => {
     let lastTokens = Infinity
     let lastStripped = false
+    let lastStrippedAll = false
     let lastError: Error | undefined
     for (let attempt = 0; attempt < 5; attempt++) {
       const messages = structuredClone(historyBase)
-      let stripped = mustStrip || attempt > 0 ? stripOpaque(messages) : false
+      let strippedAll = mustStripAll
+      let stripped = mustStrip || attempt > 0 ? stripOpaque(messages, strippedAll) : false
       let edited = false
       if (Number.isFinite(budget)) {
         const historyBudget = Math.max(0, budget - requestTokens)
@@ -144,14 +147,22 @@ export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, op
           if (shorten(messages, cap)) edited = true
         }
       }
-      if (edited && stripOpaque(messages)) stripped = true
-      if (stripped) mustStrip = true
+      if (edited && stripOpaque(messages, strippedAll)) stripped = true
       const request: LlmTextBlock = { type: "text", text: COMPACTION_REQUEST }
       const last = messages.at(-1)!
       if (last.role === "user") last.content.push(request)
       else messages.push({ role: "user", content: [request] })
       const tokens = estimateTokens(messages)
-      if (attempt > 0 && tokens >= lastTokens && (!stripped || lastStripped)) throw lastError!
+      if (attempt > 0 && tokens >= lastTokens && (!stripped || lastStripped)) {
+        if (!lastStrippedAll && stripOpaque(messages, true)) {
+          stripped = true
+          strippedAll = true
+        } else {
+          throw lastError!
+        }
+      }
+      if (stripped) mustStrip = true
+      if (strippedAll) mustStripAll = true
       const cacheUpTo = edited || mustStrip || toolChoice ? 0 : (opts.cachedMessages ?? 0)
       try {
         return await ctx.llm({
@@ -169,6 +180,7 @@ export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, op
         lastError = error
         lastTokens = tokens
         lastStripped = stripped
+        lastStrippedAll = strippedAll
         budget = Math.min(Number.isFinite(budget) ? budget / 2 : COMPACT_AT * window - overhead, Math.floor(tokens * 0.5))
       }
     }

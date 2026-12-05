@@ -4,6 +4,7 @@ import { loadConfig, type Config } from "./config.ts"
 import { createAuthState, type AuthState } from "./core/auth.ts"
 import { loadOrCreateMasterKey } from "./crypto.ts"
 import { Db } from "./db/index.ts"
+import { DEFAULT_MODEL_CATALOG_URL } from "./llm/catalog.ts"
 import { createLlm, type Llm } from "./llm/index.ts"
 import { expandHome, resolvePaths, type Paths } from "./paths.ts"
 import { Runtime } from "./runtime.ts"
@@ -19,6 +20,7 @@ export type Ctx = {
   runtime: Runtime
   auth: AuthState
   llm: Llm
+  modelCatalogUrl: string
   bootVm(spec: VmSpec): Promise<Vm>
   workspacesRoot(): string
 }
@@ -38,6 +40,7 @@ export function createContext(home?: string): Ctx {
     runtime: new Runtime(),
     auth: createAuthState(),
     llm: (call) => createLlm(ctx)(call),
+    modelCatalogUrl: process.env.HORTUS_MODEL_CATALOG_URL ?? DEFAULT_MODEL_CATALOG_URL,
     bootVm: (spec) => bootVm(ctx, spec),
     workspacesRoot: () => expandHome(ctx.config.workspaces.root_dir, paths.home),
   }

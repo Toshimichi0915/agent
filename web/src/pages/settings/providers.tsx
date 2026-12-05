@@ -19,11 +19,9 @@ import {
   DEFAULT_BASE_URL,
   DEFAULT_CACHE_READ_FACTOR,
   DEFAULT_CACHE_WRITE_FACTOR,
-  defaultApiForProvider,
   effectiveBaseUrl,
   isLegacyNonReasoningOpenAi,
   isValidLlmProviderName,
-  knownModelPrice,
   LLM_APIS,
   LLM_EFFORTS,
   LLM_ROLE_DESCRIPTIONS,
@@ -33,7 +31,6 @@ import {
   modelSetupProblem,
   parseBaseUrl,
   roundUsd,
-  SUGGESTED_MODELS,
   type LlmApi,
   type LlmEffort,
   type LlmRole,
@@ -140,15 +137,6 @@ function toReasoningChoice(model: ModelSettings): ReasoningChoice {
   return "default"
 }
 
-function priceDiffersFromKnown(remote: ModelPrice, known: ModelPrice): boolean {
-  if (remote.input !== known.input || remote.output !== known.output) return true
-  const knownRead = known.cacheRead ?? roundUsd(known.input * DEFAULT_CACHE_READ_FACTOR)
-  const knownWrite = known.cacheWrite ?? roundUsd(known.input * DEFAULT_CACHE_WRITE_FACTOR)
-  if (remote.cacheRead !== undefined && remote.cacheRead !== knownRead) return true
-  if (remote.cacheWrite !== undefined && remote.cacheWrite !== knownWrite) return true
-  return false
-}
-
 function formatCacheParts(price: ModelPrice): string | null {
   const parts = [
     price.cacheRead !== undefined ? `$${price.cacheRead} read` : null,
@@ -158,23 +146,15 @@ function formatCacheParts(price: ModelPrice): string | null {
 }
 
 function formatPrice(model: ModelSettings): string {
-  const custom = model.usdPerMtok
-  const price = custom ?? knownModelPrice(model.model)
+  const price = model.usdPerMtok
   if (!price) return "No price configured"
   const cache = formatCacheParts(price)
-  const notes = [cache ? `cache: ${cache}` : null, custom ? "custom" : null].filter(Boolean)
-  return `$${price.input} / $${price.output} per 1M tokens${notes.length ? ` (${notes.join(", ")})` : ""}`
+  return `$${price.input} / $${price.output} per 1M tokens${cache ? ` (cache: ${cache})` : ""}`
 }
 
 function formatOptionPrice(price: ModelPrice): string {
   const cache = formatCacheParts(price)
   return cache ? `$${price.input} / $${price.output}, cache ${cache}` : `$${price.input} / $${price.output}`
-}
-
-function formatBuiltInPrice(price: ModelPrice): string {
-  const read = price.cacheRead ?? roundUsd(price.input * DEFAULT_CACHE_READ_FACTOR)
-  const write = price.cacheWrite ?? roundUsd(price.input * DEFAULT_CACHE_WRITE_FACTOR)
-  return `$${price.input} input / $${price.output} output / $${read} cache read / $${write} cache write`
 }
 
 function parseOptionalInt(raw: string, max: number): { ok: true; value: number | null } | { ok: false; error: string } {
@@ -193,9 +173,8 @@ function formatReasoning(model: ModelSettings): string {
 }
 
 function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | null; existingNames: ReadonlySet<string>; onDone: () => void }) {
-  const initialApi: LlmApi = item?.api ?? (existingNames.has("anthropic") ? "openai_responses" : "anthropic")
-  const [api, setApi] = React.useState<LlmApi>(initialApi)
-  const [name, setName] = React.useState(item?.name ?? (existingNames.has(API_DEFAULT_NAME[initialApi]) ? "" : API_DEFAULT_NAME[initialApi]))
+  const [api, setApi] = React.useState<LlmApi | "">(item?.api ?? "")
+  const [name, setName] = React.useState(item?.name ?? "")
   const [nameTouched, setNameTouched] = React.useState(!!item)
   const [apiKey, setApiKey] = React.useState("")
   const [baseUrl, setBaseUrl] = React.useState(item?.baseUrl ?? "")
@@ -204,7 +183,8 @@ function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | nu
   const duplicate = !item && !!trimmedName && existingNames.has(trimmedName)
   const parsedUrl = parseBaseUrl(baseUrl)
   const baseUrlError = parsedUrl.ok ? null : parsedUrl.error
-  const endpointChanged = !!item && parsedUrl.ok && effectiveBaseUrl(api, parsedUrl.value) !== effectiveBaseUrl(item.api ?? "anthropic", item.baseUrl)
+  const endpointChanged =
+    !!item && (!item.api || (!!api && parsedUrl.ok && effectiveBaseUrl(api, parsedUrl.value) !== effectiveBaseUrl(item.api, item.baseUrl)))
   const needsKey = !item || endpointChanged
 
   return (
@@ -212,12 +192,13 @@ function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | nu
       title={item ? `Edit provider “${item.name}”` : "Add model provider"}
       description="API keys are stored encrypted. After saving they are never shown again, only replaced."
       submitLabel={item ? "Save changes" : "Add provider"}
-      canSubmit={!!trimmedName && !invalidName && !duplicate && !baseUrlError && (!needsKey || !!apiKey.trim())}
-      save={() =>
-        item
+      canSubmit={!!api && !!trimmedName && !invalidName && !duplicate && !baseUrlError && (!needsKey || !!apiKey.trim())}
+      save={() => {
+        if (!api) return null
+        return item
           ? saveProvider(item.name, { api, apiKey: apiKey.trim() ? apiKey.trim() : null, baseUrl: baseUrl.trim() || null })
           : createProvider({ name: trimmedName, api, apiKey: apiKey.trim(), baseUrl: baseUrl.trim() || null })
-      }
+      }}
       onSaved={() => {
         toast.success(item ? `Provider “${item.name}” updated` : `Provider “${trimmedName}” added`)
         onDone()
@@ -231,13 +212,14 @@ function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | nu
             className="w-full"
             value={api}
             onChange={(e) => {
-              const next = e.target.value as LlmApi
+              const next = e.target.value as LlmApi | ""
               setApi(next)
               if (!item && !nameTouched) {
-                setName(existingNames.has(API_DEFAULT_NAME[next]) ? "" : API_DEFAULT_NAME[next])
+                setName(next && !existingNames.has(API_DEFAULT_NAME[next]) ? API_DEFAULT_NAME[next] : "")
               }
             }}
           >
+            {(!item || !item.api) && <NativeSelectOption value="">Choose an API format…</NativeSelectOption>}
             {LLM_APIS.map((value) => (
               <NativeSelectOption key={value} value={value}>
                 {API_LABEL[value]}
@@ -248,7 +230,7 @@ function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | nu
         <FieldBlock
           label="Name"
           htmlFor="prov-name"
-          hint={item ? "The provider name can't be changed." : "Lowercase letters, digits, - and _. For example: anthropic, openai, openrouter."}
+          hint={item ? "The provider name can't be changed." : "Lowercase letters, digits, - and _. For example: openai, anthropic, openrouter."}
           error={
             duplicate
               ? `A provider named “${trimmedName}” already exists. Edit it instead.`
@@ -262,7 +244,7 @@ function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | nu
             value={name}
             disabled={!!item}
             maxLength={64}
-            placeholder={API_DEFAULT_NAME[api]}
+            placeholder={api ? API_DEFAULT_NAME[api] : "e.g. openai"}
             className="font-mono text-[0.8125rem]"
             autoComplete="off"
             spellCheck={false}
@@ -279,25 +261,27 @@ function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | nu
         htmlFor="prov-key"
         hint={
           item
-            ? endpointChanged
-              ? "Re-enter the API key because the endpoint changed. Stored keys are never sent to a different server."
-              : "Stored and never shown again. Leave empty to keep it, or type a new key to replace it."
+            ? !item.api
+              ? "Re-enter the API key after choosing an API format. Stored keys are never sent until an endpoint is confirmed."
+              : endpointChanged
+                ? "Re-enter the API key because the endpoint changed. Stored keys are never sent to a different server."
+                : "Stored and never shown again. Leave empty to keep it, or type a new key to replace it."
             : "Stored encrypted and never sent back to the browser. For a local server without authentication, enter any placeholder value."
         }
       >
-        <SecretInput
-          id="prov-key"
-          value={apiKey}
-          onChange={setApiKey}
-          placeholder={item && !endpointChanged ? STORED_PLACEHOLDER : api === "anthropic" ? "sk-ant-…" : "sk-…"}
-        />
+        <SecretInput id="prov-key" value={apiKey} onChange={setApiKey} placeholder={item && !endpointChanged ? STORED_PLACEHOLDER : "Paste API key"} />
       </FieldBlock>
-      <FieldBlock label="Base URL (optional)" htmlFor="prov-url" hint={API_BASE_HINT[api]} error={baseUrlError}>
+      <FieldBlock
+        label="Base URL (optional)"
+        htmlFor="prov-url"
+        hint={api ? API_BASE_HINT[api] : "Choose an API format first, or enter a compatible endpoint URL."}
+        error={baseUrlError}
+      >
         <Input
           id="prov-url"
           value={baseUrl}
           onChange={(e) => setBaseUrl(e.target.value)}
-          placeholder={DEFAULT_BASE_URL[api]}
+          placeholder={api ? DEFAULT_BASE_URL[api] : "https://…"}
           maxLength={2000}
           className="font-mono text-[0.8125rem]"
           autoComplete="off"
@@ -306,7 +290,9 @@ function ProviderForm({ item, existingNames, onDone }: { item: ProviderInfo | nu
       </FieldBlock>
       {endpointChanged && !apiKey.trim() && (
         <Callout tone="amber">
-          The endpoint now points at a different server. Enter the API key again so hortus never sends a stored key to another server.
+          {item && !item.api
+            ? "Choose an API format and re-enter the API key so hortus never sends a stored key to an unconfirmed server."
+            : "The endpoint now points at a different server. Enter the API key again so hortus never sends a stored key to another server."}
         </Callout>
       )}
     </DialogForm>
@@ -498,15 +484,15 @@ function ModelRoleForm({
   const current = preset.models[role]
   const label = LLM_ROLE_LABELS[role]
   const info = ROLE_INFO[role]
-  const [provider, setProvider] = React.useState(current.provider)
-  const [model, setModel] = React.useState(current.model)
-  const [reasoning, setReasoning] = React.useState<ReasoningChoice>(toReasoningChoice(current))
-  const [maxTokens, setMaxTokens] = React.useState(current.maxTokens !== null ? String(current.maxTokens) : "")
-  const [contextTokens, setContextTokens] = React.useState(current.contextTokens !== null ? String(current.contextTokens) : "")
-  const [inputUsd, setInputUsd] = React.useState(current.usdPerMtok !== null ? String(current.usdPerMtok.input) : "")
-  const [outputUsd, setOutputUsd] = React.useState(current.usdPerMtok !== null ? String(current.usdPerMtok.output) : "")
-  const [cacheReadUsd, setCacheReadUsd] = React.useState(current.usdPerMtok?.cacheRead !== undefined ? String(current.usdPerMtok.cacheRead) : "")
-  const [cacheWriteUsd, setCacheWriteUsd] = React.useState(current.usdPerMtok?.cacheWrite !== undefined ? String(current.usdPerMtok.cacheWrite) : "")
+  const [provider, setProvider] = React.useState(current?.provider ?? providers.find((p) => p.api !== null)?.name ?? providers[0]?.name ?? "")
+  const [model, setModel] = React.useState(current?.model ?? "")
+  const [reasoning, setReasoning] = React.useState<ReasoningChoice>(current ? toReasoningChoice(current) : info.preferNoReasoning ? "off" : "default")
+  const [maxTokens, setMaxTokens] = React.useState(current?.maxTokens != null ? String(current.maxTokens) : "")
+  const [contextTokens, setContextTokens] = React.useState(current?.contextTokens != null ? String(current.contextTokens) : "")
+  const [inputUsd, setInputUsd] = React.useState(current?.usdPerMtok != null ? String(current.usdPerMtok.input) : "")
+  const [outputUsd, setOutputUsd] = React.useState(current?.usdPerMtok != null ? String(current.usdPerMtok.output) : "")
+  const [cacheReadUsd, setCacheReadUsd] = React.useState(current?.usdPerMtok?.cacheRead !== undefined ? String(current.usdPerMtok.cacheRead) : "")
+  const [cacheWriteUsd, setCacheWriteUsd] = React.useState(current?.usdPerMtok?.cacheWrite !== undefined ? String(current.usdPerMtok.cacheWrite) : "")
   const [inputPriceError, setInputPriceError] = React.useState<string | null>(null)
   const [outputPriceError, setOutputPriceError] = React.useState<string | null>(null)
   const [cacheReadError, setCacheReadError] = React.useState<string | null>(null)
@@ -514,6 +500,7 @@ function ModelRoleForm({
   const [maxTokensError, setMaxTokensError] = React.useState<string | null>(null)
   const [contextError, setContextError] = React.useState<string | null>(null)
   const [remote, setRemote] = React.useState<ProviderModelOption[] | null>(null)
+  const [autoFillSource, setAutoFillSource] = React.useState<"provider" | "catalog" | null>(null)
   const [filter, setFilter] = React.useState("")
   const [loading, setLoading] = React.useState(false)
   const [loadError, setLoadError] = React.useState<string | null>(null)
@@ -522,11 +509,10 @@ function ModelRoleForm({
   const inputPriceRef = React.useRef<HTMLInputElement>(null)
   const priceHintId = React.useId()
 
-  React.useEffect(() => () => loadAbort.current?.abort(), [])
-
   const selectedProvider = providers.find((p) => p.name === provider) ?? null
-  const api: LlmApi = selectedProvider?.api ?? defaultApiForProvider(provider) ?? "openai_responses"
-  const builtIn = knownModelPrice(model)
+  const selectedProviderName = selectedProvider?.api ? selectedProvider.name : null
+  const trimmedModel = model.trim()
+  const loadedOption = remote?.find((m) => m.id === trimmedModel) ?? null
   const parsedMaxPreview = parseOptionalInt(maxTokens, 1_000_000)
   const effectiveMax = parsedMaxPreview.ok ? (parsedMaxPreview.value ?? info.defaultMaxTokens) : null
   const reasoningAlwaysOn = cannotDisableReasoning(model)
@@ -538,15 +524,20 @@ function ModelRoleForm({
     return q ? remote.filter((m) => m.id.toLowerCase().includes(q)) : remote
   }, [remote, filter])
 
-  const loadModels = async () => {
-    if (!selectedProvider) return
+  const cancelLoad = React.useCallback(() => {
+    loadAbort.current?.abort()
+    loadAbort.current = null
+    loadSeq.current++
+  }, [])
+
+  const loadModels = React.useCallback(async (targetProvider: string) => {
     loadAbort.current?.abort()
     const controller = new AbortController()
     loadAbort.current = controller
     const seq = ++loadSeq.current
     setLoading(true)
     setLoadError(null)
-    const r = await listProviderModels(selectedProvider.name, controller.signal)
+    const r = await listProviderModels(targetProvider, controller.signal)
     if (loadSeq.current !== seq || controller.signal.aborted) return
     setLoading(false)
     if (!r.ok) {
@@ -555,8 +546,22 @@ function ModelRoleForm({
     }
     setRemote(r.value)
     setFilter("")
-    if (r.value.length === 0) setLoadError(`“${selectedProvider.name}” returned an empty model list. You can still type a model ID manually.`)
-  }
+    if (r.value.length === 0) setLoadError(`“${targetProvider}” returned an empty model list. You can still type a model ID manually.`)
+  }, [])
+
+  React.useEffect(() => {
+    if (!selectedProviderName) {
+      cancelLoad()
+      setLoading(false)
+      setRemote(null)
+      setAutoFillSource(null)
+      setLoadError(null)
+      setFilter("")
+      return
+    }
+    void loadModels(selectedProviderName)
+    return cancelLoad
+  }, [selectedProviderName, loadModels, cancelLoad])
 
   const clearPriceErrors = () => {
     setInputPriceError(null)
@@ -565,21 +570,25 @@ function ModelRoleForm({
     setCacheWriteError(null)
   }
 
-  const clearCustomPrices = () => {
-    setInputUsd("")
-    setOutputUsd("")
-    setCacheReadUsd("")
-    setCacheWriteUsd("")
+  const applyPrice = (price: ModelPrice | undefined, source: "provider" | "catalog" | null) => {
     clearPriceErrors()
+    if (price) {
+      setInputUsd(String(price.input))
+      setOutputUsd(String(price.output))
+      setCacheReadUsd(price.cacheRead !== undefined ? String(price.cacheRead) : "")
+      setCacheWriteUsd(price.cacheWrite !== undefined ? String(price.cacheWrite) : "")
+      setAutoFillSource(source)
+    } else {
+      setInputUsd("")
+      setOutputUsd("")
+      setCacheReadUsd("")
+      setCacheWriteUsd("")
+      setAutoFillSource(null)
+    }
   }
 
   const onPriceChange = (field: "input" | "output" | "cacheRead" | "cacheWrite", value: string) => {
-    const next = {
-      input: field === "input" ? value : inputUsd,
-      output: field === "output" ? value : outputUsd,
-      cacheRead: field === "cacheRead" ? value : cacheReadUsd,
-      cacheWrite: field === "cacheWrite" ? value : cacheWriteUsd,
-    }
+    setAutoFillSource(null)
     if (field === "input") {
       setInputUsd(value)
       setInputPriceError(null)
@@ -593,41 +602,15 @@ function ModelRoleForm({
       setCacheWriteUsd(value)
       setCacheWriteError(null)
     }
-    if (builtIn && !next.input.trim() && !next.output.trim() && !next.cacheRead.trim() && !next.cacheWrite.trim()) {
-      clearPriceErrors()
-    }
   }
 
   const pickRemote = (id: string) => {
     if (!id) return
     setModel(id)
-    clearPriceErrors()
     setContextError(null)
-    const entry = remote?.find((m) => m.id === id)
+    const entry = remote?.find((m) => m.id === id) ?? null
     setContextTokens(entry?.contextTokens ? String(entry.contextTokens) : "")
-    const known = knownModelPrice(id)
-    if (entry?.usdPerMtok && (!known || priceDiffersFromKnown(entry.usdPerMtok, known))) {
-      const sameInput = !!known && entry.usdPerMtok.input === known.input
-      const cacheRead = entry.usdPerMtok.cacheRead ?? (sameInput ? known.cacheRead : undefined)
-      const cacheWrite = entry.usdPerMtok.cacheWrite ?? (sameInput ? known.cacheWrite : undefined)
-      setInputUsd(String(entry.usdPerMtok.input))
-      setOutputUsd(String(entry.usdPerMtok.output))
-      setCacheReadUsd(cacheRead !== undefined ? String(cacheRead) : "")
-      setCacheWriteUsd(cacheWrite !== undefined ? String(cacheWrite) : "")
-    } else {
-      setInputUsd("")
-      setOutputUsd("")
-      setCacheReadUsd("")
-      setCacheWriteUsd("")
-    }
-  }
-
-  const pickSuggested = (id: string) => {
-    if (!id) return
-    setModel(id)
-    clearCustomPrices()
-    setContextError(null)
-    setContextTokens("")
+    applyPrice(entry?.usdPerMtok, entry?.usdPerMtok ? (entry.priceSource ?? "provider") : null)
   }
 
   const parsePriceField = (raw: string): { ok: true; value: number } | { ok: false; error: string } => {
@@ -644,26 +627,24 @@ function ModelRoleForm({
 
   const defaultReadPct = Math.round(DEFAULT_CACHE_READ_FACTOR * 100)
   const defaultWritePct = Math.round(DEFAULT_CACHE_WRITE_FACTOR * 100)
-  const hasCustomPrice = inputUsd.trim() !== "" || outputUsd.trim() !== "" || cacheReadUsd.trim() !== "" || cacheWriteUsd.trim() !== ""
-  const basePriceOptional = !!builtIn && !hasCustomPrice
   const parsedInput = inputUsd.trim() !== "" ? parsePriceField(inputUsd) : null
-  const validCustomInput = parsedInput?.ok ? parsedInput.value : null
-  const cacheReadPlaceholder = basePriceOptional
-    ? String(builtIn.cacheRead ?? roundUsd(builtIn.input * DEFAULT_CACHE_READ_FACTOR))
-    : validCustomInput !== null
-      ? String(roundUsd(validCustomInput * DEFAULT_CACHE_READ_FACTOR))
-      : `${defaultReadPct}% of input`
-  const cacheWritePlaceholder = basePriceOptional
-    ? String(builtIn.cacheWrite ?? roundUsd(builtIn.input * DEFAULT_CACHE_WRITE_FACTOR))
-    : validCustomInput !== null
-      ? String(roundUsd(validCustomInput * DEFAULT_CACHE_WRITE_FACTOR))
-      : `${defaultWritePct}% of input`
+  const validInput = parsedInput?.ok ? parsedInput.value : null
+  const cacheReadPlaceholder = validInput !== null ? String(roundUsd(validInput * DEFAULT_CACHE_READ_FACTOR)) : `${defaultReadPct}% of input`
+  const cacheWritePlaceholder = validInput !== null ? String(roundUsd(validInput * DEFAULT_CACHE_WRITE_FACTOR)) : `${defaultWritePct}% of input`
   const defaultCacheHint = `Leaving cache read or cache write empty defaults to ${defaultReadPct}% and ${defaultWritePct}% of the input price.`
-  const priceHint = builtIn
-    ? hasCustomPrice
-      ? `Built-in price: ${formatBuiltInPrice(builtIn)} per 1M tokens. Clear all price fields to use it. ${defaultCacheHint}`
-      : `Built-in price: ${formatBuiltInPrice(builtIn)} per 1M tokens. Leave all price fields empty to use it.`
-    : `No built-in price is known for this model. Enter input and output prices (use 0 for local or free models) so spending limits work. ${defaultCacheHint}`
+  const loadedPrice = loadedOption?.usdPerMtok ?? null
+  const priceDiffersFromLoaded =
+    !!loadedPrice &&
+    (inputUsd.trim() !== String(loadedPrice.input) ||
+      outputUsd.trim() !== String(loadedPrice.output) ||
+      cacheReadUsd.trim() !== (loadedPrice.cacheRead !== undefined ? String(loadedPrice.cacheRead) : "") ||
+      cacheWriteUsd.trim() !== (loadedPrice.cacheWrite !== undefined ? String(loadedPrice.cacheWrite) : ""))
+  const priceHint =
+    autoFillSource === "catalog"
+      ? `Auto-filled from models.dev. Edit any field to override. ${defaultCacheHint}`
+      : autoFillSource === "provider"
+        ? `Auto-filled from ${provider}. Edit any field to override. ${defaultCacheHint}`
+        : `Enter input and output prices (use 0 for local or free models) so spending limits work. ${defaultCacheHint}`
 
   return (
     <DialogForm
@@ -682,49 +663,40 @@ function ModelRoleForm({
         const hasOut = outputUsd.trim() !== ""
         const hasCacheRead = cacheReadUsd.trim() !== ""
         const hasCacheWrite = cacheWriteUsd.trim() !== ""
-        const hasAny = hasIn || hasOut || hasCacheRead || hasCacheWrite
         let usdPerMtok: ModelPrice | null = null
         clearPriceErrors()
-        if (!hasAny) {
-          if (!builtIn) {
-            setInputPriceError("Enter an input price (0 for local or free models).")
-            setOutputPriceError("Enter an output price (0 for local or free models).")
-            valid = false
-          }
-        } else {
-          const inRes = hasIn ? parsePriceField(inputUsd) : null
-          const outRes = hasOut ? parsePriceField(outputUsd) : null
-          const readRes = hasCacheRead ? parsePriceField(cacheReadUsd) : null
-          const writeRes = hasCacheWrite ? parsePriceField(cacheWriteUsd) : null
-          if (!inRes) {
-            setInputPriceError(builtIn ? "Enter an input price too, or clear all custom prices." : "Enter an input price (0 for local or free models).")
-            valid = false
-          } else if (!inRes.ok) {
-            setInputPriceError(inRes.error)
-            valid = false
-          }
-          if (!outRes) {
-            setOutputPriceError(builtIn ? "Enter an output price too, or clear all custom prices." : "Enter an output price (0 for local or free models).")
-            valid = false
-          } else if (!outRes.ok) {
-            setOutputPriceError(outRes.error)
-            valid = false
-          }
-          if (readRes && !readRes.ok) {
-            setCacheReadError(readRes.error)
-            valid = false
-          }
-          if (writeRes && !writeRes.ok) {
-            setCacheWriteError(writeRes.error)
-            valid = false
-          }
-          if (valid && inRes?.ok && outRes?.ok) {
-            usdPerMtok = {
-              input: inRes.value,
-              output: outRes.value,
-              ...(readRes?.ok ? { cacheRead: readRes.value } : {}),
-              ...(writeRes?.ok ? { cacheWrite: writeRes.value } : {}),
-            }
+        const inRes = hasIn ? parsePriceField(inputUsd) : null
+        const outRes = hasOut ? parsePriceField(outputUsd) : null
+        const readRes = hasCacheRead ? parsePriceField(cacheReadUsd) : null
+        const writeRes = hasCacheWrite ? parsePriceField(cacheWriteUsd) : null
+        if (!inRes) {
+          setInputPriceError("Enter an input price (0 for local or free models).")
+          valid = false
+        } else if (!inRes.ok) {
+          setInputPriceError(inRes.error)
+          valid = false
+        }
+        if (!outRes) {
+          setOutputPriceError("Enter an output price (0 for local or free models).")
+          valid = false
+        } else if (!outRes.ok) {
+          setOutputPriceError(outRes.error)
+          valid = false
+        }
+        if (readRes && !readRes.ok) {
+          setCacheReadError(readRes.error)
+          valid = false
+        }
+        if (writeRes && !writeRes.ok) {
+          setCacheWriteError(writeRes.error)
+          valid = false
+        }
+        if (valid && inRes?.ok && outRes?.ok) {
+          usdPerMtok = {
+            input: inRes.value,
+            output: outRes.value,
+            ...(readRes?.ok ? { cacheRead: readRes.value } : {}),
+            ...(writeRes?.ok ? { cacheWrite: writeRes.value } : {}),
           }
         }
 
@@ -744,7 +716,7 @@ function ModelRoleForm({
           setContextError(null)
         }
 
-        if (!valid || !parsedMax.ok || !parsedCtx.ok) return null
+        if (!valid || !parsedMax.ok || !parsedCtx.ok || !usdPerMtok) return null
         return updateModelRole(preset.id, role, {
           provider: provider.trim(),
           model: model.trim(),
@@ -764,42 +736,55 @@ function ModelRoleForm({
       <FieldBlock
         label="Provider"
         htmlFor="mr-provider"
-        hint={!selectedProvider ? `Add an API key for “${provider}” on the AI & models page, or pick another configured provider.` : undefined}
+        hint={
+          !selectedProvider
+            ? provider
+              ? `Add an API key for “${provider}” on the AI & models page, or pick another configured provider.`
+              : "Add a model provider on the AI & models page first."
+            : !selectedProvider.api
+              ? `Choose an API format for “${selectedProvider.name}” on the AI & models page before loading models or using it.`
+              : undefined
+        }
       >
         <NativeSelect
           id="mr-provider"
           className="w-full"
           value={provider}
+          disabled={providers.length === 0 && !provider}
           onChange={(e) => {
-            loadAbort.current?.abort()
-            loadSeq.current++
+            const next = e.target.value
+            if (next === provider) return
+            cancelLoad()
             setLoading(false)
-            setProvider(e.target.value)
+            setProvider(next)
             setRemote(null)
+            setAutoFillSource(null)
             setLoadError(null)
             setFilter("")
           }}
         >
-          {!selectedProvider && <NativeSelectOption value={provider}>{provider} (no API key yet)</NativeSelectOption>}
+          {!selectedProvider && (
+            <NativeSelectOption value={provider}>{provider ? `${provider} (no API key yet)` : "No model providers configured"}</NativeSelectOption>
+          )}
           {providers.map((p) => (
             <NativeSelectOption key={p.name} value={p.name}>
-              {p.name} ({p.api ? API_SHORT[p.api] : "LLM"})
+              {p.name} ({p.api ? API_SHORT[p.api] : "no API format"})
             </NativeSelectOption>
           ))}
         </NativeSelect>
       </FieldBlock>
 
       <div className="space-y-2">
-        <FieldBlock label="Model ID" htmlFor="mr-model" hint="Type any model ID, pick a common one below, or load the list from the provider.">
+        <FieldBlock label="Model ID" htmlFor="mr-model" hint="Choose a model loaded from the provider below, or type any model ID manually.">
           <Input
             id="mr-model"
             value={model}
             maxLength={200}
             onChange={(e) => {
               setModel(e.target.value)
-              clearPriceErrors()
+              setAutoFillSource(null)
             }}
-            placeholder={SUGGESTED_MODELS[api][0]}
+            placeholder={remote?.[0]?.id ?? "Enter a model ID"}
             className="font-mono text-[0.8125rem]"
             autoComplete="off"
             spellCheck={false}
@@ -807,9 +792,15 @@ function ModelRoleForm({
           />
         </FieldBlock>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" disabled={!selectedProvider || loading} onClick={() => void loadModels()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!selectedProviderName || loading}
+            onClick={() => void (selectedProviderName && loadModels(selectedProviderName))}
+          >
             {loading ? <Spinner decorative /> : <RefreshCwIcon />}
-            {loading ? "Loading…" : "Load models"}
+            {loading ? "Loading…" : remote ? "Reload models" : "Load models"}
           </Button>
           {loadError && (
             <p role="alert" className="min-w-0 text-xs [overflow-wrap:anywhere] text-destructive">
@@ -819,7 +810,7 @@ function ModelRoleForm({
         </div>
       </div>
 
-      {remote && remote.length > 0 ? (
+      {remote && remote.length > 0 && (
         <div className="space-y-2 rounded-lg border bg-muted/30 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p role="status" className="min-w-0 text-xs font-medium [overflow-wrap:anywhere] text-muted-foreground">
@@ -841,7 +832,7 @@ function ModelRoleForm({
           <NativeSelect
             aria-label="Choose a loaded model"
             className="w-full"
-            value={filtered.some((m) => m.id === model) ? model : ""}
+            value={filtered.some((m) => m.id === trimmedModel) ? trimmedModel : ""}
             onChange={(e) => pickRemote(e.target.value)}
           >
             <NativeSelectOption value="">{filtered.length ? `Select a model (${filtered.length} shown)…` : "No models match that filter"}</NativeSelectOption>
@@ -853,26 +844,6 @@ function ModelRoleForm({
             ))}
           </NativeSelect>
         </div>
-      ) : (
-        <FieldBlock label="Common models" htmlFor="mr-common">
-          <NativeSelect
-            id="mr-common"
-            className="w-full"
-            value={SUGGESTED_MODELS[api].includes(model) ? model : ""}
-            onChange={(e) => pickSuggested(e.target.value)}
-          >
-            <NativeSelectOption value="">Choose a suggested model…</NativeSelectOption>
-            {SUGGESTED_MODELS[api].map((id) => {
-              const p = knownModelPrice(id)
-              return (
-                <NativeSelectOption key={id} value={id}>
-                  {id}
-                  {p ? ` (${formatOptionPrice(p)})` : ""}
-                </NativeSelectOption>
-              )
-            })}
-          </NativeSelect>
-        </FieldBlock>
       )}
 
       <FieldBlock
@@ -909,7 +880,7 @@ function ModelRoleForm({
           <span aria-hidden="true" className="text-sm font-medium">
             Pricing
           </span>
-          {builtIn && hasCustomPrice && (
+          {loadedPrice && priceDiffersFromLoaded && (
             <Button
               type="button"
               variant="ghost"
@@ -917,34 +888,38 @@ function ModelRoleForm({
               className="h-auto px-2 py-0.5 text-xs"
               onClick={() => {
                 inputPriceRef.current?.focus()
-                clearCustomPrices()
+                applyPrice(loadedPrice, loadedOption?.priceSource ?? "provider")
+                if (!contextTokens.trim() && loadedOption?.contextTokens) {
+                  setContextTokens(String(loadedOption.contextTokens))
+                  setContextError(null)
+                }
               }}
             >
-              Use built-in prices
+              {inputUsd.trim() === "" && outputUsd.trim() === "" ? "Use loaded price" : "Reset to loaded price"}
             </Button>
           )}
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <FieldBlock label={basePriceOptional ? "Input $/1M tokens (optional)" : "Input $/1M tokens"} htmlFor="mr-in-usd" error={inputPriceError}>
+          <FieldBlock label="Input $/1M tokens" htmlFor="mr-in-usd" error={inputPriceError}>
             <Input
               ref={inputPriceRef}
               id="mr-in-usd"
               type="text"
               inputMode="decimal"
               value={inputUsd}
-              placeholder={basePriceOptional ? String(builtIn.input) : "e.g. 0"}
+              placeholder="e.g. 0"
               aria-describedby={priceHintId}
               autoComplete="off"
               onChange={(e) => onPriceChange("input", e.target.value)}
             />
           </FieldBlock>
-          <FieldBlock label={basePriceOptional ? "Output $/1M tokens (optional)" : "Output $/1M tokens"} htmlFor="mr-out-usd" error={outputPriceError}>
+          <FieldBlock label="Output $/1M tokens" htmlFor="mr-out-usd" error={outputPriceError}>
             <Input
               id="mr-out-usd"
               type="text"
               inputMode="decimal"
               value={outputUsd}
-              placeholder={basePriceOptional ? String(builtIn.output) : "e.g. 0"}
+              placeholder="e.g. 0"
               aria-describedby={priceHintId}
               autoComplete="off"
               onChange={(e) => onPriceChange("output", e.target.value)}
@@ -975,7 +950,7 @@ function ModelRoleForm({
             />
           </FieldBlock>
         </div>
-        <p id={priceHintId} className="text-xs text-muted-foreground">
+        <p id={priceHintId} className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
           {priceHint}
         </p>
       </fieldset>
@@ -1023,12 +998,12 @@ function ModelRoleForm({
   )
 }
 
-const roleProblem = (m: ModelSettings, providerNames: ReadonlySet<string>) =>
-  modelSetupProblem({ provider: m.provider, model: m.model, hasCustomPrice: !!m.usdPerMtok }, providerNames)
+const roleProblem = (m: ModelSettings | null, readyProviders: ReadonlySet<string>, missingApiProviders: ReadonlySet<string>) =>
+  modelSetupProblem(m && { provider: m.provider, hasPrice: !!m.usdPerMtok }, readyProviders, missingApiProviders)
 
 function providerUsage(presets: ModelPreset[], provider: string): string {
   const parts = presets.flatMap((p) => {
-    const n = LLM_ROLES.filter((role) => p.models[role].provider === provider).length
+    const n = LLM_ROLES.filter((role) => p.models[role]?.provider === provider).length
     if (!n) return []
     return [n === LLM_ROLES.length ? `all roles in “${p.name}”` : `${n} of ${LLM_ROLES.length} roles in “${p.name}”`]
   })
@@ -1138,7 +1113,8 @@ function PresetItem({
   preset: p,
   isDefault,
   usedBy,
-  providerNames,
+  readyProviders,
+  missingApiProviders,
   expanded,
   onToggle,
   onEditRole,
@@ -1150,7 +1126,8 @@ function PresetItem({
   preset: ModelPreset
   isDefault: boolean
   usedBy: Workspace[]
-  providerNames: ReadonlySet<string>
+  readyProviders: ReadonlySet<string>
+  missingApiProviders: ReadonlySet<string>
   expanded: boolean
   onToggle: () => void
   onEditRole: (role: LlmRole) => void
@@ -1165,7 +1142,7 @@ function PresetItem({
       : usedBy.length <= 3
         ? `Used by ${usedBy.map((w) => w.name).join(", ")}`
         : `Used by ${plural(usedBy.length, "workspace")}`
-  const problems = LLM_ROLES.filter((role) => roleProblem(p.models[role], providerNames)).length
+  const problems = LLM_ROLES.filter((role) => roleProblem(p.models[role], readyProviders, missingApiProviders)).length
   const agent = p.models.agent
   const rolesId = `preset-${p.id}-roles`
   return (
@@ -1196,7 +1173,7 @@ function PresetItem({
             </span>
             {p.description && <span className="block text-[0.8125rem] [overflow-wrap:anywhere] text-muted-foreground">{p.description}</span>}
             <span className="block font-mono text-xs break-all text-muted-foreground">
-              Agent: {agent.provider} / {agent.model}
+              Agent: {agent ? `${agent.provider} / ${agent.model}` : "not configured"}
             </span>
             <span className="block text-xs [overflow-wrap:anywhere] text-muted-foreground">{usage}</span>
           </span>
@@ -1235,8 +1212,9 @@ function PresetItem({
           {LLM_ROLES.map((role) => {
             const m = p.models[role]
             const label = LLM_ROLE_LABELS[role]
-            const noKey = !providerNames.has(m.provider)
-            const noPrice = !m.usdPerMtok && !knownModelPrice(m.model)
+            const noApi = !!m && missingApiProviders.has(m.provider)
+            const noKey = !!m && !noApi && !readyProviders.has(m.provider)
+            const noPrice = !!m && !m.usdPerMtok
             return (
               <li key={role} className="flex items-start gap-3 px-3 py-3">
                 <div className="mt-0.5 hidden size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground sm:flex">
@@ -1245,6 +1223,16 @@ function PresetItem({
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-sm font-medium">{label}</span>
+                    {!m && (
+                      <Pill tone="amber" icon={<TriangleAlertIcon />}>
+                        Not configured
+                      </Pill>
+                    )}
+                    {noApi && (
+                      <Pill tone="amber" icon={<TriangleAlertIcon />}>
+                        API format required
+                      </Pill>
+                    )}
                     {noKey && (
                       <Pill tone="amber" icon={<TriangleAlertIcon />}>
                         No API key
@@ -1257,14 +1245,20 @@ function PresetItem({
                     )}
                   </div>
                   <p className="text-xs text-muted-foreground">{ROLE_INFO[role].description}</p>
-                  <p className="font-mono text-xs break-all text-foreground">
-                    {m.provider} / {m.model}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    {formatReasoning(m)} · {formatPrice(m)}
-                    {m.maxTokens ? ` · max ${m.maxTokens.toLocaleString()} out` : ""}
-                    {m.contextTokens ? ` · ${m.contextTokens.toLocaleString()} ctx` : ""}
-                  </p>
+                  {m ? (
+                    <>
+                      <p className="font-mono text-xs break-all text-foreground">
+                        {m.provider} / {m.model}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {formatReasoning(m)} · {formatPrice(m)}
+                        {m.maxTokens ? ` · max ${m.maxTokens.toLocaleString()} out` : ""}
+                        {m.contextTokens ? ` · ${m.contextTokens.toLocaleString()} ctx` : ""}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">No model selected yet.</p>
+                  )}
                 </div>
                 <RowButton variant="outline" size="sm" aria-label={`Edit ${label} model in ${p.name}`} onClick={() => onEditRole(role)}>
                   Edit
@@ -1293,6 +1287,8 @@ export function AiModels() {
 
   const llmProviders = admin.providers.filter((p) => p.kind === "llm")
   const providerNames = new Set(llmProviders.map((p) => p.name))
+  const readyProviders = new Set(llmProviders.filter((p) => p.api !== null).map((p) => p.name))
+  const missingApiProviders = new Set(llmProviders.filter((p) => p.api === null).map((p) => p.name))
   const searchServices = admin.providers
     .flatMap((p) => {
       const id = webServiceOf(p.name)
@@ -1303,13 +1299,13 @@ export function AiModels() {
   const fallback = defaultPreset(db)
   const usedPresets = presets.filter((p) => p.id === fallback.id || workspacesUsing(db, p.id).length > 0)
   const missing = usedPresets.flatMap((p) => {
-    const roles = LLM_ROLES.filter((role) => !providerNames.has(p.models[role].provider)).map((role) => LLM_ROLE_LABELS[role])
+    const roles = LLM_ROLES.filter((role) => roleProblem(p.models[role], readyProviders, missingApiProviders) !== null).map((role) => LLM_ROLE_LABELS[role])
     return roles.length ? [{ preset: p, roles }] : []
   })
   const rolePreset = editRole.item ? presets.find((p) => p.id === editRole.item!.presetId) : undefined
 
   const usedBy = (name: string) =>
-    presets.flatMap((p) => LLM_ROLES.filter((role) => p.models[role].provider === name).map((role) => roleInPreset(role, p.name)))
+    presets.flatMap((p) => LLM_ROLES.filter((role) => p.models[role]?.provider === name).map((role) => roleInPreset(role, p.name)))
 
   const toggle = (id: ID, open?: boolean) =>
     setExpanded((cur) => {
@@ -1420,8 +1416,8 @@ export function AiModels() {
 
       {missing.length > 0 && (
         <div className="mb-6">
-          <Callout tone="amber" title="Model provider API key missing">
-            <p>Some presets that workspaces use have roles with no API key. Add a provider key below or switch those roles to a configured provider.</p>
+          <Callout tone="amber" title="Models need setup">
+            <p>Some presets that workspaces use have roles that need setup. Add a provider API key below and configure each role so agents can run.</p>
             <ul className="mt-1 list-disc space-y-0.5 pl-5">
               {missing.map(({ preset: p, roles }) => (
                 <li key={p.id}>
@@ -1433,12 +1429,15 @@ export function AiModels() {
         </div>
       )}
 
-      <Section title="Model providers" description="API keys and endpoints for Anthropic, OpenAI Responses, or OpenAI Chat Completions compatible services.">
+      <Section
+        title="Model providers"
+        description="API keys and endpoints for OpenAI Responses, OpenAI Chat Completions, or Anthropic Messages compatible services."
+      >
         {llmProviders.length === 0 ? (
           <EmptyState
             icon={<KeyRoundIcon />}
             title="No model providers configured"
-            description="Add an Anthropic, OpenAI, OpenRouter, or self-hosted endpoint API key so agents can run."
+            description="Add an OpenAI, Anthropic, OpenRouter, or self-hosted endpoint API key so agents can run."
           />
         ) : (
           <ul className="divide-y rounded-xl border bg-card">
@@ -1451,7 +1450,13 @@ export function AiModels() {
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-sm font-medium break-all">{p.name}</span>
-                      {p.api && <Pill>{API_SHORT[p.api]}</Pill>}
+                      {p.api ? (
+                        <Pill>{API_SHORT[p.api]}</Pill>
+                      ) : (
+                        <Pill tone="amber" icon={<TriangleAlertIcon />}>
+                          API format required
+                        </Pill>
+                      )}
                     </div>
                     <p className="text-xs text-muted-foreground" title={fullTime(p.updated)}>
                       {providerUsage(presets, p.name)} · updated {relTime(p.updated)}
@@ -1494,7 +1499,8 @@ export function AiModels() {
               preset={p}
               isDefault={p.id === fallback.id}
               usedBy={workspacesUsing(db, p.id)}
-              providerNames={providerNames}
+              readyProviders={readyProviders}
+              missingApiProviders={missingApiProviders}
               expanded={expanded.has(p.id)}
               onToggle={() => toggle(p.id)}
               onEditRole={(role) => editRole.open({ presetId: p.id, role })}

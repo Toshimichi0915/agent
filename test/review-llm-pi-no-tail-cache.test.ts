@@ -52,6 +52,7 @@ test("one-shot prompt-injection scans do not attach cache_control to unique rand
   setProvider(ctx, "openrouter", { api: "openai_chat", apiKey: "sk-or", baseUrl: "https://openrouter.ai/api/v1" })
   const llm = createLlm(ctx)
 
+  modelsFor(ctx, null).pi_detector = { provider: "anthropic", model: "claude-haiku-5-5", reasoning: false, usd_per_mtok: { input: 0.1, output: 0.5 } }
   await llm({
     role: "pi_detector",
     workspaceId: null,
@@ -63,7 +64,12 @@ test("one-shot prompt-injection scans do not attach cache_control to unique rand
   const antUserBlocks = (seen[0]!.body.messages as { content: { cache_control?: unknown }[] }[])[0]!.content
   expect(antUserBlocks[0]!.cache_control).toBeUndefined()
 
-  modelsFor(ctx, null).pi_detector = { provider: "openrouter", model: "anthropic/claude-haiku-5-5", reasoning: false }
+  modelsFor(ctx, null).pi_detector = {
+    provider: "openrouter",
+    model: "anthropic/claude-haiku-5-5",
+    reasoning: false,
+    usd_per_mtok: { input: 0.1, output: 0.5 },
+  }
   await llm({
     role: "pi_detector",
     workspaceId: null,

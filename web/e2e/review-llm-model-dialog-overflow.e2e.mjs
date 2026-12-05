@@ -47,13 +47,11 @@ try {
 
     // 1. Loaded-models status line with a 64-character provider name
     await dlg.getByLabel("Provider").selectOption(okName)
-    await dlg.getByRole("button", { name: "Load models" }).click()
     await dlg.getByRole("status").waitFor()
     await checkNoOverflow("Loaded models status")
 
     // 2. Load-models error alert with a 64-character provider name
     await dlg.getByLabel("Provider").selectOption(badName)
-    await dlg.getByRole("button", { name: "Load models" }).click()
     await dlg.getByRole("alert").waitFor()
     await checkNoOverflow("Load models error alert")
 

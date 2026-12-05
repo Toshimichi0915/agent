@@ -23,6 +23,7 @@ export function testContext(): Ctx {
   const home = mkdtempSync(join(tmpdir(), "hortus-test-"))
   homes.push(home)
   const ctx = createContext(home)
+  ctx.modelCatalogUrl = ""
   contexts.push(ctx)
   return ctx
 }

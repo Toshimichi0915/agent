@@ -49,8 +49,14 @@ test("extractFromPage is not capped to 16 output tokens when pi_detector.max_tok
     server.close()
   })
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  setProvider(ctx, "anthropic", { apiKey: "sk-test", baseUrl: url })
-  modelsFor(ctx, null).pi_detector.max_tokens = 16
+  setProvider(ctx, "anthropic", { api: "anthropic", apiKey: "sk-test", baseUrl: url })
+  modelsFor(ctx, null).pi_detector = {
+    provider: "anthropic",
+    model: "claude-haiku-5-5",
+    reasoning: false,
+    max_tokens: 16,
+    usd_per_mtok: { input: 0.1, output: 0.5 },
+  }
   ctx.llm = createLlm(ctx)
 
   const id = addSession(ctx, teamWs, { actor: alice })

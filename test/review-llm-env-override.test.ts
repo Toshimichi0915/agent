@@ -99,18 +99,19 @@ test("LLM clients ignore ambient ANTHROPIC_BASE_URL, OPENAI_BASE_URL, OPENAI_ORG
   const llm = createLlm(ctx)
   const messages = [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }]
 
-  modelsFor(ctx, null).agent = { provider: "anthropic", model: "claude-haiku-5-5" }
+  const price = { input: 1, output: 2 }
+  modelsFor(ctx, null).agent = { provider: "anthropic", model: "claude-haiku-5-5", usd_per_mtok: price }
   await llm({ role: "agent", workspaceId: null, system: "s", messages })
-  modelsFor(ctx, null).agent = { provider: "openai", model: "gpt-4o-mini" }
+  modelsFor(ctx, null).agent = { provider: "openai", model: "gpt-4o-mini", usd_per_mtok: price }
   await llm({ role: "agent", workspaceId: null, system: "s", messages })
-  modelsFor(ctx, null).agent = { provider: "openai-chat", model: "gpt-4o-mini" }
+  modelsFor(ctx, null).agent = { provider: "openai-chat", model: "gpt-4o-mini", usd_per_mtok: price }
   await llm({ role: "agent", workspaceId: null, system: "s", messages })
 
   expect(seenUrls).toEqual(["https://api.anthropic.com/v1/messages", "https://api.openai.com/v1/responses", "https://api.openai.com/v1/chat/completions"])
 
-  modelsFor(ctx, null).agent = { provider: "openrouter", model: "gpt-4o-mini" }
+  modelsFor(ctx, null).agent = { provider: "openrouter", model: "gpt-4o-mini", usd_per_mtok: price }
   await llm({ role: "agent", workspaceId: null, system: "s", messages })
-  modelsFor(ctx, null).agent = { provider: "openrouter-resp", model: "gpt-4o-mini" }
+  modelsFor(ctx, null).agent = { provider: "openrouter-resp", model: "gpt-4o-mini", usd_per_mtok: price }
   await llm({ role: "agent", workspaceId: null, system: "s", messages })
   expect(thirdPartyHeaders).toHaveLength(2)
   for (const headers of thirdPartyHeaders) {

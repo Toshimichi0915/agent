@@ -44,11 +44,10 @@ pnpm hortus image build        # same as: node src/cli/main.ts image build
 # 3. Start the daemon (keep it running)
 pnpm start                      # same as: node src/daemon/main.ts
 
-# 4. In another terminal: create the first System Admin and store the API key
+# 4. In another terminal: create the first System Admin
 pnpm hortus init
-pnpm hortus provider set anthropic
 
-# 5. Open the Console and sign in
+# 5. Open the Console, sign in, and add an LLM provider and models under Settings → Admin → AI & models
 xdg-open http://localhost:7443
 ```
 
@@ -77,7 +76,7 @@ If stdin is not a TTY, the CLI reads its answers from stdin one line at a time, 
 
 ```sh
 printf 'admin\ncorrect-horse-battery\n' | hortus init
-HORTUS_PROVIDER_KEY=sk-ant-... hortus provider set anthropic
+HORTUS_PROVIDER_KEY=sk-... hortus provider set openai
 ```
 
 Most other administration, such as users, groups, workspaces, network settings and limits, is done in the Console's Admin panel.
@@ -89,7 +88,7 @@ Settings live in `~/.hortus/hortusd.json`. The file is created with every defaul
 | Section        | Key settings (defaults)                                                                                                                                                                                       |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `console`      | `listen` (`127.0.0.1:7443`), `base_url` (`http://localhost:7443`), `tls` (`{ cert, key }` or `null`), `trust_proxy` (`false`)                                                                                 |
-| `model_presets`, `default_model_preset` | Named sets of models, `[{ id, name, description, system_admins_only, models }]`, and the `id` of the default one (one preset, `default`, at first). Each `models` has `agent` (`claude-opus-5-5`, effort `high`), `classifier_stage1` and `pi_detector` (`claude-haiku-5-5`), `classifier_stage2` (`claude-sonnet-5-5`). A model missing from the built-in price table needs `usd_per_mtok: { input, output }` (optional `cache_read` and `cache_write`, defaulting to 10% and 125% of `input`). A workspace uses the default unless a preset is chosen in its AI models settings; `system_admins_only` presets can be chosen only by System Admins. An older file with a single `models` block is read as one preset named Default. Presets are managed under Settings → Admin → AI & models. |
+| `model_presets`, `default_model_preset` | Named sets of models, `[{ id, name, description, system_admins_only, models }]`, and the `id` of the default one (one preset, `default`, with all four roles — `agent`, `classifier_stage1`, `classifier_stage2`, `pi_detector` — unconfigured at first). Each configured role stores `provider`, `model` and `usd_per_mtok: { input, output }` (optional `cache_read` and `cache_write`, defaulting to 10% and 125% of `input`). When picking a model in the Console, models are fetched from the provider's `/models` API and missing prices or context windows are auto-filled from `models.dev` (editable before saving). A workspace uses the default unless a preset is chosen in its AI models settings; `system_admins_only` presets can be chosen only by System Admins. An older file with a single `models` block is read as one preset named Default. Presets are managed under Settings → Admin → AI & models. |
 | `search`       | `max_results` (`10`, at most 20). The services themselves are added under Settings → Admin → AI & models or with `hortus provider set search:<service>`.                                                     |
 | `ssh`          | `listen` (`127.0.0.1:2222`, `null` turns SSH off), `public_host` (host and optional port shown in the Console, default: the Console's host and the listen port), `proxy_protocol` (`false`; only with a loopback `listen`), `keepalive_interval_s` (`30`), `keepalive_count_max` (`3`) |
 | `vm`           | `cpus` (`2`), `mem_mb` (`4096`), `scratch_mb` (`8192`), `max_concurrent` (`8`), `max_login` (`2`), `max_inspect` (`2`), `max_shell` (`4`), `max_web` (`4`), `web_cpus` (`2`), `web_mem_mb` (`2048`), `web_scratch_mb` (`4096`), `idle_timeout_min` (`15`), `shell_idle_timeout_min` (`10`), `boot_timeout_s` (`60`), `image_dir` (`~/.hortus/images/current`) |
@@ -115,6 +114,7 @@ Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or w
 | `HORTUS_HOME`           | Data directory (default `~/.hortus`). Use a separate one for development. |
 | `HORTUS_PROVIDER_KEY`   | API key for `hortus provider set`, so it isn't prompted for             |
 | `HORTUS_CONTAINER_TOOL` | Container tool for `hortus image build` (default: docker, then podman)  |
+| `HORTUS_MODEL_CATALOG_URL` | Override the model pricing/context catalog URL (default `https://models.dev/api.json`; set empty to disable external catalog lookups) |
 | `HORTUS_TEST_IMAGE`     | VM image directory used by the VM tests                                 |
 
 ### Data directory

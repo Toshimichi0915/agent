@@ -29,6 +29,7 @@ const CACHE = { type: "ephemeral" as const }
 type CachePart = ChatCompletionContentPart & { cache_control?: typeof CACHE }
 type ReasoningDetail = Record<string, unknown> & {
   type?: string
+  format?: string
   index?: number
   id?: string
   text?: string
@@ -37,6 +38,15 @@ type ReasoningDetail = Record<string, unknown> & {
   data?: string
 }
 type OpaqueReasoning = { reasoning?: string; reasoning_content?: string; reasoning_details?: ReasoningDetail[] }
+
+function isPrefixBoundReasoning(details: ReasoningDetail[]): boolean {
+  return details.some((item) => {
+    const format = typeof item.format === "string" ? item.format : ""
+    if (/^google-gemini/i.test(format)) return false
+    if (/^(anthropic-claude|openai-responses|xai-responses)/i.test(format)) return true
+    return typeof item.signature === "string" && item.signature.length > 0
+  })
+}
 
 function mergeReasoningDetails(acc: Map<string, ReasoningDetail>, incoming: unknown[]): void {
   for (const raw of incoming) {
@@ -230,12 +240,10 @@ export async function callOpenAiChat(provider: ProviderConfig, settings: ModelCo
           .map(([, entry]) => ({ id: entry.id || newId("call"), name: entry.name, input: parseToolArgs(entry.args) }))
   const content: LlmBlock[] = []
   if (orderedCalls.length && (reasoningDetails.size || reasoningContent || reasoning)) {
-    const data: OpaqueReasoning = reasoningDetails.size
-      ? { reasoning_details: [...reasoningDetails.values()] }
-      : reasoningContent
-        ? { reasoning_content: reasoningContent }
-        : { reasoning }
-    content.push({ type: "opaque", source, data })
+    const details = reasoningDetails.size ? [...reasoningDetails.values()] : null
+    const data: OpaqueReasoning = details ? { reasoning_details: details } : reasoningContent ? { reasoning_content: reasoningContent } : { reasoning }
+    const keepOnEdit = !details || !isPrefixBoundReasoning(details)
+    content.push({ type: "opaque", source, data, ...(keepOnEdit ? { keepOnEdit: true } : {}) })
   }
   if (text) content.push({ type: "text", text })
   for (const toolCall of orderedCalls) content.push({ type: "tool_use", id: toolCall.id, name: toolCall.name, input: toolCall.input })

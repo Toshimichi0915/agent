@@ -166,7 +166,7 @@ test("a web lookup in Plan is judged by its own instructions, with only earlier 
 
 test("old tool calls are shortened when the history outgrows the classifier's context, and a call that still doesn't fit is denied", async () => {
   const s = setup({ classifier_stage1: ["no"] })
-  modelsFor(s.ctx, null).classifier_stage1.context_tokens = 4000
+  modelsFor(s.ctx, null).classifier_stage1 = { provider: "test", model: "fast", context_tokens: 4000, usd_per_mtok: { input: 0, output: 0 } }
   s.event("user_msg", { text: "KEEP-THIS-REQUEST" })
   for (let i = 0; i < 10; i++) s.event("tool_call", { callId: String(i), name: "Write", args: { path: `file-${i}.txt`, content: "y".repeat(2000) } })
 

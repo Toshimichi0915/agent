@@ -21,8 +21,24 @@ const freePort = () =>
     })
   })
 
-export async function hortusd(HOME, config = {}) {
-  const env = { ...process.env, HORTUS_HOME: HOME }
+const E2E_MODEL_PRESETS = {
+  default_model_preset: "default",
+  model_presets: [
+    {
+      id: "default",
+      name: "Default",
+      models: {
+        agent: { provider: "e2e", model: "e2e-agent", effort: "high", usd_per_mtok: { input: 1, output: 5 } },
+        classifier_stage1: { provider: "e2e", model: "e2e-fast", reasoning: false, max_tokens: 8, usd_per_mtok: { input: 0.1, output: 0.5 } },
+        classifier_stage2: { provider: "e2e", model: "e2e-agent", effort: "medium", usd_per_mtok: { input: 1, output: 5 } },
+        pi_detector: { provider: "e2e", model: "e2e-fast", reasoning: false, usd_per_mtok: { input: 0.1, output: 0.5 } },
+      },
+    },
+  ],
+}
+
+export async function hortusd(HOME, config = {}, extraEnv = {}) {
+  const env = { ...process.env, HORTUS_HOME: HOME, HORTUS_MODEL_CATALOG_URL: "", ...extraEnv }
   let child
   let log = ""
   process.on("exit", () => child?.kill())
@@ -81,14 +97,19 @@ export async function launch() {
   return browser
 }
 
-export async function setup(name, { model = false, vm = false, config = {} } = {}) {
+export async function setup(name, { model = false, vm = false, config = {}, catalogUrl = "" } = {}) {
   const HOME = `${process.env.E2E_HOME_ROOT ?? `${ROOT}/.tmp`}/e2e-${name}`
   rmSync(HOME, { recursive: true, force: true })
   mkdirSync(HOME, { recursive: true })
   if (vm) symlinkSync(`${ROOT}/.tmp/vmhome/images`, `${HOME}/images`)
   const launching = launch()
   const fake = model ? await startFakeModel() : null
-  const daemon = await hortusd(HOME, { ...(vm ? { vm: { mem_mb: 1024, scratch_mb: 1024 } } : {}), schedules: { tick_s: 1 }, ...config })
+  const presetSeed = (model || vm) && !config.model_presets && !config.models ? E2E_MODEL_PRESETS : {}
+  const daemon = await hortusd(
+    HOME,
+    { ...presetSeed, ...(vm ? { vm: { mem_mb: 1024, scratch_mb: 1024 } } : {}), schedules: { tick_s: 1 }, ...config },
+    { HORTUS_MODEL_CATALOG_URL: catalogUrl },
+  )
   const cli = (path, body) =>
     new Promise((resolve, reject) => {
       const req = request({ socketPath: `${HOME}/run/cli.sock`, path, method: "POST" }, async (res) => {
@@ -98,7 +119,7 @@ export async function setup(name, { model = false, vm = false, config = {} } = {
       })
       req.on("error", reject).end(JSON.stringify(body))
     })
-  const setProvider = (baseUrl) => cli("/provider", { name: "anthropic", apiKey: "e2e-key", baseUrl })
+  const setProvider = (baseUrl) => cli("/provider", { name: "e2e", api: "anthropic", apiKey: "e2e-key", baseUrl })
   await cli("/init", { username: "admin", password: ADMIN_PW })
   if (fake) await setProvider(fake.url)
   const browser = await launching

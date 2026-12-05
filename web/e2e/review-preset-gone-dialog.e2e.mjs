@@ -4,7 +4,7 @@ run("review-preset-gone-dialog", async (t) => {
   const A = await t.page()
   A.setDefaultTimeout(10000)
   await t.login(A, "admin", ADMIN_PW)
-  await t.api(A, "POST", "/api/admin/providers", { name: "anthropic", api: "anthropic", apiKey: "sk-ant-e2e" })
+  await t.api(A, "POST", "/api/admin/providers", { name: "anthropic", api: "anthropic", apiKey: "sk-ant-e2e", baseUrl: "http://127.0.0.1:1" })
   const { id } = (await t.api(A, "POST", "/api/admin/model-presets", { name: "Spare", copyFrom: "default" })).body
 
   await A.goto(`${t.BASE}/settings/admin/providers`)

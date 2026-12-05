@@ -77,7 +77,7 @@ test("OpenAI Chat Completions preserves accumulated reasoning_details text when 
 
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   setProvider(ctx, "openrouter", { api: "openai_chat", apiKey: "sk-or", baseUrl: url })
-  modelsFor(ctx, null).agent = { provider: "openrouter", model: "anthropic/claude-opus-5-5" }
+  modelsFor(ctx, null).agent = { provider: "openrouter", model: "anthropic/claude-opus-5-5", usd_per_mtok: { input: 4, output: 20 } }
 
   const reply = await createLlm(ctx)({ role: "agent", workspaceId: null, system: "s", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })
   expect(reply.content[0]).toEqual({

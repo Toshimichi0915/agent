@@ -38,6 +38,10 @@ export async function startFakeModel() {
   }
 
   const server = createServer(async (req, res) => {
+    if (req.method === "GET" && req.url?.startsWith("/v1/models")) {
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ data: [] }))
+      return
+    }
     let raw = ""
     for await (const chunk of req) raw += chunk
     const body = JSON.parse(raw)

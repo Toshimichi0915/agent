@@ -98,53 +98,18 @@ export const isGpt5Zero = (model: string): boolean => /(?:^|\/)gpt-5(?:-(?:mini|
 export const cannotDisableReasoning = (model: string): boolean =>
   isGpt5Zero(model) || /(?:^|\/)(claude-(?:opus-5[.-]5|fable|mythos)|o[134](?:-|$|:))/i.test(model.trim())
 
-const KNOWN_PRICES: [RegExp, ModelPrice][] = [
-  [/^claude-(fable|mythos)-5[.-]2/, { input: 8, output: 40, cacheRead: 0.8, cacheWrite: 10 }],
-  [/^claude-(fable|mythos)-5/, { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 }],
-  [/^claude-opus-5[.-]5/, { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 }],
-  [/^claude-opus-(5|4[.-][5-8])/, { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 }],
-  [/^claude-sonnet-5/, { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 }],
-  [/^claude-sonnet-4/, { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }],
-  [/^claude-haiku-5[.-]5/, { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }],
-  [/^claude-haiku-4[.-]5/, { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 }],
-  [/^gpt-5\.6-sol/, { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 }],
-  [/^gpt-5\.6-terra/, { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2.5 }],
-  [/^gpt-5\.6-luna/, { input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0.25 }],
-  [/^gpt-5(?:[.-]\d+)?-nano/, { input: 0.05, output: 0.4, cacheRead: 0.005 }],
-  [/^gpt-5(?:[.-]\d+)?-mini/, { input: 0.25, output: 2, cacheRead: 0.025 }],
-  [/^gpt-5(?:[.-]\d+)?(?:-|$)/, { input: 1.25, output: 10, cacheRead: 0.125 }],
-  [/^gpt-4\.1-nano/, { input: 0.1, output: 0.4, cacheRead: 0.025 }],
-  [/^gpt-4\.1-mini/, { input: 0.4, output: 1.6, cacheRead: 0.1 }],
-  [/^gpt-4\.1(?:-|$)/, { input: 2, output: 8, cacheRead: 0.5 }],
-  [/^gpt-4o-mini/, { input: 0.15, output: 0.6, cacheRead: 0.075 }],
-  [/^gpt-4o(?:-|$)/, { input: 2.5, output: 10, cacheRead: 1.25 }],
-  [/^o4-mini/, { input: 1.1, output: 4.4, cacheRead: 0.275 }],
-  [/^o3-mini/, { input: 1.1, output: 4.4, cacheRead: 0.275 }],
-  [/^o3(?:-|$)/, { input: 2, output: 8, cacheRead: 0.5 }],
-]
+export type ModelSetupProblem = "not configured" | "no API key" | "no API format" | "no price"
 
-export function knownModelPrice(model: string): ModelPrice | null {
-  const normalized = model
-    .trim()
-    .toLowerCase()
-    .replace(/^(anthropic|openai)\//, "")
-    .replace(/:.*$/, "")
-  return KNOWN_PRICES.find(([pattern]) => pattern.test(normalized))?.[1] ?? null
-}
-
-export const SUGGESTED_MODELS: Record<LlmApi, readonly string[]> = {
-  anthropic: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-4-6", "claude-haiku-4-5-20251001"],
-  openai_responses: ["gpt-5.4", "gpt-5-mini", "gpt-5-nano", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o3", "o4-mini"],
-  openai_chat: ["gpt-5.4", "gpt-5-mini", "gpt-5-nano", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o3", "o4-mini"],
-}
-
-export type ModelSetupProblem = "no API key" | "no price"
+const EMPTY_SET: ReadonlySet<string> = new Set()
 
 export function modelSetupProblem(
-  m: { provider: string; model: string; hasCustomPrice: boolean },
-  keyedProviders: ReadonlySet<string>,
+  m: { provider: string; hasPrice: boolean } | null,
+  readyProviders: ReadonlySet<string>,
+  missingApiProviders: ReadonlySet<string> = EMPTY_SET,
 ): ModelSetupProblem | null {
-  if (!keyedProviders.has(m.provider)) return "no API key"
-  if (!m.hasCustomPrice && !knownModelPrice(m.model)) return "no price"
+  if (!m) return "not configured"
+  if (missingApiProviders.has(m.provider)) return "no API format"
+  if (!readyProviders.has(m.provider)) return "no API key"
+  if (!m.hasPrice) return "no price"
   return null
 }

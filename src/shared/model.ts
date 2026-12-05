@@ -170,9 +170,9 @@ export type ModelPreset = {
   description: string
   systemAdminsOnly: boolean
   needsSetup: boolean
-  models: Record<LlmRole, ModelSettings>
+  models: Record<LlmRole, ModelSettings | null>
 }
-export type ProviderModelOption = { id: string; contextTokens?: number; usdPerMtok?: ModelPrice }
+export type ProviderModelOption = { id: string; contextTokens?: number; usdPerMtok?: ModelPrice; priceSource?: "provider" | "catalog" }
 export type AdminSettings = {
   network: NetworkSettings
   globalDailyUsd: number
