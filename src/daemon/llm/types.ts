@@ -50,7 +50,7 @@ export type LlmReply = {
 
 export type Llm = (call: LlmCall) => Promise<LlmReply>
 
-export type ProviderConfig = { api?: LlmApi; apiKey: string; baseUrl?: string; readPages?: boolean }
+export type ProviderConfig = { api?: LlmApi; apiKey: string; baseUrl?: string; readPages?: boolean; options?: Record<string, string> }
 export type ModelConfig = Config["models"][LlmRole]
 
 export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])

@@ -18,12 +18,12 @@ import {
   type LlmEffort,
   type LlmRole,
 } from "@shared/llm"
-import { keyIsOptional, SEARCH_PREFIX, WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf, type WebServiceId } from "@shared/search"
+import { keyIsOptional, SEARCH_PREFIX, SERVICE_GROUPS, serviceGroup, WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf, type WebServiceId } from "@shared/search"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
 import { DialogForm, FieldBlock, FormDialog, STORED_PLACEHOLDER, useEdit } from "@/components/editors"
 import { BlockedDialog, Callout, EmptyState, NOT_BLOCKED, PageHeader, Pill, RowButton, RowMenu, SecretInput, Section, toastResult } from "@/components/shared"
@@ -227,37 +227,46 @@ function SearchServiceForm({ item, configured, onDone }: { item: ProviderInfo | 
   const [apiKey, setApiKey] = React.useState("")
   const [baseUrl, setBaseUrl] = React.useState(item?.baseUrl ?? "")
   const [readPages, setReadPages] = React.useState(item?.readPages ?? false)
+  const [options, setOptions] = React.useState<Record<string, string>>(item?.options ?? {})
+  const [removeKey, setRemoveKey] = React.useState(false)
   const parsedUrl = parseBaseUrl(baseUrl)
   const baseUrlError = parsedUrl.ok ? null : parsedUrl.error
   const endpointChanged = !!item && parsedUrl.ok && (parsedUrl.value ?? null) !== item.baseUrl
   const keyOptional = parsedUrl.ok && keyIsOptional(service, parsedUrl.value)
-  const keepsKey = !!item?.hasKey && !endpointChanged
+  const canRemoveKey = !!item?.hasKey && !endpointChanged && keyOptional
+  const keepsKey = !!item?.hasKey && !endpointChanged && !(canRemoveKey && removeKey)
   const needsKey = !keyOptional && !keepsKey
+  const ownServer = service.key === "self-hosted" || service.baseUrl === "required"
   const keyHint = keepsKey
     ? "Leave empty to keep the stored key, or type a new key to replace it."
     : item?.hasKey && endpointChanged
       ? keyOptional
         ? "The stored key is not kept because the address changed. Enter it again if the new server needs one."
         : "Re-enter the API key because the address changed. Stored keys are never sent to a different server."
-      : keyOptional
+      : keyOptional && ownServer
         ? "Only needed if your server asks for one. It is sent as a bearer token."
-        : service.keylessWhenSelfHosted
+        : service.key === "self-hosted"
           ? `Needed for ${service.label}'s own service. A server you run yourself (enter its base URL below) may not need one.`
           : undefined
   const missingBase = service.baseUrl === "required" && !(parsedUrl.ok && parsedUrl.value)
+  const missingOption = (service.options ?? []).some((option) => option.required && !options[option.id]?.trim())
   const name = `${SEARCH_PREFIX}${id}`
+  const choices = item ? [id] : available
+  const groups = SERVICE_GROUPS.map((group) => ({ group, ids: choices.filter((value) => serviceGroup(WEB_SERVICES[value]) === group) })).filter((entry) => entry.ids.length)
 
   return (
     <DialogForm
       title={item ? `Edit ${service.label}` : "Add search service"}
       description="API keys are stored encrypted and never shown again."
       submitLabel={item ? "Save changes" : "Add service"}
-      canSubmit={!baseUrlError && !missingBase && (!needsKey || !!apiKey.trim())}
+      canSubmit={!baseUrlError && !missingBase && !missingOption && (!needsKey || !!apiKey.trim())}
       save={() => {
         const body = {
-          apiKey: apiKey.trim() || (item ? null : ""),
+          apiKey: (!removeKey && apiKey.trim()) || (item ? null : ""),
+          ...(canRemoveKey && removeKey ? { clearKey: true } : {}),
           baseUrl: (service.baseUrl !== "none" && baseUrl.trim()) || null,
-          ...(service.canReadPages ? { readPages } : {}),
+          ...(service.canReadPages && service.searches ? { readPages } : {}),
+          ...(service.options ? { options: Object.fromEntries(service.options.map((option) => [option.id, options[option.id]?.trim() ?? ""])) } : {}),
         }
         return item ? saveProvider(name, body) : createProvider({ name, ...body })
       }}
@@ -267,7 +276,11 @@ function SearchServiceForm({ item, configured, onDone }: { item: ProviderInfo | 
       }}
       onCancel={onDone}
     >
-      <FieldBlock label="Service" htmlFor="search-service" hint={item ? "The service can't be changed. Remove it and add another instead." : undefined}>
+      <FieldBlock
+        label="Service"
+        htmlFor="search-service"
+        hint={[service.note, item && "The service can't be changed. Remove it and add another instead."].filter(Boolean).join(" ") || undefined}
+      >
         <NativeSelect
           id="search-service"
           className="w-full"
@@ -278,18 +291,66 @@ function SearchServiceForm({ item, configured, onDone }: { item: ProviderInfo | 
             setApiKey("")
             setBaseUrl("")
             setReadPages(false)
+            setOptions({})
           }}
         >
-          {(item ? [id] : available).map((value) => (
-            <NativeSelectOption key={value} value={value}>
-              {WEB_SERVICES[value].label}
-            </NativeSelectOption>
+          {groups.map(({ group, ids }) => (
+            <NativeSelectOptGroup key={group} label={group}>
+              {ids.map((value) => (
+                <NativeSelectOption key={value} value={value}>
+                  {WEB_SERVICES[value].label}
+                </NativeSelectOption>
+              ))}
+            </NativeSelectOptGroup>
           ))}
         </NativeSelect>
       </FieldBlock>
-      <FieldBlock label={keyOptional ? "API key (optional)" : "API key"} htmlFor="search-key" hint={keyHint}>
-        <SecretInput id="search-key" value={apiKey} onChange={setApiKey} placeholder={keepsKey ? STORED_PLACEHOLDER : service.keyHint} />
-      </FieldBlock>
+      {service.key !== "none" && !(canRemoveKey && removeKey) && (
+        <FieldBlock label={keyOptional ? "API key (optional)" : "API key"} htmlFor="search-key" hint={keyHint}>
+          <SecretInput id="search-key" value={apiKey} onChange={setApiKey} placeholder={keepsKey ? STORED_PLACEHOLDER : service.keyHint} />
+        </FieldBlock>
+      )}
+      {canRemoveKey && (
+        <label htmlFor="search-remove-key" className="flex items-center gap-2.5 text-sm">
+          <Checkbox id="search-remove-key" checked={removeKey} onCheckedChange={(c) => setRemoveKey(!!c)} />
+          Remove the stored key and use {service.label} without one
+        </label>
+      )}
+      {service.options?.map((option) => {
+        const fieldId = `search-option-${option.id}`
+        const value = options[option.id] ?? ""
+        const change = (next: string) => setOptions((all) => ({ ...all, [option.id]: next }))
+        return (
+          <FieldBlock
+            key={option.id}
+            label={option.required || option.choices ? option.label : `${option.label} (optional)`}
+            htmlFor={fieldId}
+            hint={option.hint ?? (option.default && !option.choices ? `Leave empty to use ${option.default}.` : undefined)}
+          >
+            {option.choices ? (
+              <NativeSelect id={fieldId} className="w-full" value={value || option.default} onChange={(e) => change(e.target.value)}>
+                {option.choices.map((choice) => (
+                  <NativeSelectOption key={choice} value={choice}>
+                    {choice}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            ) : (
+              <Input
+                id={fieldId}
+                value={value}
+                onChange={(e) => change(e.target.value)}
+                placeholder={option.default}
+                maxLength={200}
+                className="font-mono text-[0.8125rem]"
+                autoComplete="off"
+                spellCheck={false}
+                required={option.required}
+              />
+            )}
+          </FieldBlock>
+        )
+      })}
       {service.baseUrl !== "none" && (
         <FieldBlock
           label={service.baseUrl === "required" ? "Base URL" : "Base URL (optional)"}
@@ -310,7 +371,7 @@ function SearchServiceForm({ item, configured, onDone }: { item: ProviderInfo | 
           />
         </FieldBlock>
       )}
-      {service.canReadPages && (
+      {service.canReadPages && service.searches && (
         <label htmlFor="search-read-pages" className="flex items-start gap-2.5 text-sm">
           <Checkbox id="search-read-pages" checked={readPages} onCheckedChange={(c) => setReadPages(!!c)} className="mt-0.5" />
           <span className="space-y-0.5">
@@ -896,7 +957,7 @@ export function AiModels() {
           <EmptyState
             icon={<SearchIcon />}
             title="No search service"
-            description="Add a search service such as Brave Search, Tavily, Exa or your own SearXNG to let agents search the web."
+            description="Add a search service such as Brave Search, Tavily, Exa, your own SearXNG, or DuckDuckGo, which needs no API key, to let agents search the web."
           />
         ) : (
           <ul className="divide-y rounded-xl border bg-card">
@@ -920,6 +981,13 @@ export function AiModels() {
                         Base URL <span className="font-mono break-all">{p.baseUrl}</span>
                       </p>
                     )}
+                    {WEB_SERVICES[p.id].options
+                      ?.filter((option) => p.options[option.id])
+                      .map((option) => (
+                        <p key={option.id} className="text-xs text-muted-foreground">
+                          {option.label} <span className="font-mono break-all">{p.options[option.id]}</span>
+                        </p>
+                      ))}
                   </div>
                   <RowMenu label={`Actions for ${label}`}>
                     <DropdownMenuItem onSelect={() => editSearch.open(p)}>

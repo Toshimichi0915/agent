@@ -9,7 +9,7 @@ import { loadConfig } from "../daemon/config.ts"
 import { expandHome, resolvePaths } from "../daemon/paths.ts"
 import { buildImage } from "../daemon/vm/image.ts"
 import { webErrorText } from "../shared/wording.ts"
-import { WEB_SERVICE_IDS } from "../shared/search.ts"
+import { WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf } from "../shared/search.ts"
 
 function call<T>(path: string, payload: unknown): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -101,10 +101,27 @@ program
   .option("--base-url <url>", "override the provider's API endpoint")
   .option("--read-pages", "web search services only: also read pages that refuse hortus, need JavaScript or are PDFs")
   .option("--no-read-pages", "web search services only: stop reading pages through this service")
-  .action(async (name: string, opts: { api?: string; baseUrl?: string; readPages?: boolean }) => {
-    const apiKey = process.env.HORTUS_PROVIDER_KEY ?? (await ask(`API key for ${name}: `, true))
-    await call("/provider", { name, api: opts.api, apiKey, baseUrl: opts.baseUrl, readPages: opts.readPages })
-    console.log(`Saved the API key for "${name}".`)
+  .option("--no-key", "web search services that work without a key: remove the stored API key and don't ask for one")
+  .option(
+    "--set <setting=value>",
+    "web search services only: a service setting such as the model, e.g. --set model=gpt-6-luna; repeat for more, and give an empty value to go back to the default",
+    (pair: string, all: string[]) => [...all, pair],
+    [],
+  )
+  .action(async (name: string, opts: { api?: string; baseUrl?: string; readPages?: boolean; key: boolean; set: string[] }) => {
+    const options = Object.fromEntries(
+      opts.set.map((pair) => {
+        const at = pair.indexOf("=")
+        if (at < 1) throw new Error(`Write --set as setting=value, for example --set model=gpt-6-luna (got "${pair}").`)
+        return [pair.slice(0, at).trim(), pair.slice(at + 1).trim()]
+      }),
+    )
+    const service = webServiceOf(name.trim())
+    const keyless = !!service && WEB_SERVICES[service].key === "none"
+    const blank = !service ? "" : WEB_SERVICES[service].key === "required" ? " (Enter keeps a stored key)" : " (Enter keeps a stored key, or goes without one)"
+    const apiKey = keyless || !opts.key ? "" : (process.env.HORTUS_PROVIDER_KEY ?? (await ask(`API key for ${name}${blank}: `, true)))
+    await call("/provider", { name, api: opts.api, apiKey, baseUrl: opts.baseUrl, readPages: opts.readPages, ...(opts.key ? {} : { clearKey: true }), ...(opts.set.length ? { options } : {}) })
+    console.log(`Saved "${name}".`)
   })
 
 program

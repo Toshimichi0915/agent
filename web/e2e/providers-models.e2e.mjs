@@ -198,8 +198,31 @@ try {
     await addButton.click()
     await toast("SearXNG added")
     await form.waitFor({ state: "hidden" })
+
+    await addService("cloudflare")
+    await form.getByLabel("API key").fill("cf-e2e-token")
+    assert(await addButton.isDisabled(), "Cloudflare Web Search can't be added without its account ID")
+    await form.getByLabel("Account ID").fill("acct-e2e")
+    await form.getByLabel("Search backend").selectOption("exa")
+    await addButton.click()
+    await toast("Cloudflare Web Search added")
+    await form.waitFor({ state: "hidden" })
+    assert(
+      JSON.stringify((await snapshot()).admin.providers.find((p) => p.name === "search:cloudflare")?.options) === JSON.stringify({ account: "acct-e2e", backend: "exa" }),
+      "Cloudflare's settings should be stored",
+    )
+    await A.getByText("acct-e2e", { exact: true }).waitFor()
+
+    await addService("duckduckgo")
+    assert((await form.getByLabel("API key").count()) === 0, "DuckDuckGo should not ask for an API key")
+    await addButton.click()
+    await toast("DuckDuckGo (no key) added")
+    await form.waitFor({ state: "hidden" })
     const names = (await snapshot()).admin.providers.filter((p) => p.kind === "search").map((p) => p.name)
-    assert(JSON.stringify(names.sort()) === JSON.stringify(["search:brave", "search:exa", "search:searxng"]), `unexpected search services: ${names}`)
+    assert(
+      JSON.stringify(names.sort()) === JSON.stringify(["search:brave", "search:cloudflare", "search:duckduckgo", "search:exa", "search:searxng"]),
+      `unexpected search services: ${names}`,
+    )
 
     await rowMenu("Exa", "Remove")
     await confirm("Remove Exa?", "Remove service")

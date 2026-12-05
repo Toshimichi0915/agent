@@ -93,7 +93,7 @@ export function priceFor(settings: ModelConfig): ModelPrice {
 export function setProvider(
   ctx: Ctx,
   rawName: string,
-  input: { api?: LlmApi; apiKey?: string | null; baseUrl?: string | null; readPages?: boolean },
+  input: { api?: LlmApi; apiKey?: string | null; baseUrl?: string | null; readPages?: boolean; options?: Record<string, string>; clearKey?: boolean },
   opts: { actor?: UserRow; createOnly?: boolean } = {},
 ): void {
   if (opts.actor) requireSysAdmin(ctx, opts.actor)
@@ -106,6 +106,12 @@ export function setProvider(
   if (search && input.api) throw invalid("Web search services don't take an LLM API format.")
   if (!search && input.readPages !== undefined) throw invalid("Only web search services can read pages.")
   if (service && input.readPages && !service.canReadPages) throw invalid(`${service.label} can't read pages for hortus. Turn off page reading for it.`)
+  for (const [id, value] of Object.entries(input.options ?? {})) {
+    const option = service?.options?.find((known) => known.id === id)
+    if (!option) throw invalid(`${service?.label ?? "This provider"} has no setting named "${id}".${service?.options ? ` Its settings are ${service.options.map((known) => known.id).join(", ")}.` : ""}`)
+    if (value && !PRINTABLE_ASCII.test(value)) throw invalid(`${option.label} contains unsupported characters. Use only plain letters, digits and punctuation.`)
+    if (value && option.choices && !option.choices.includes(value)) throw invalid(`${option.label} must be one of ${option.choices.join(", ")}.`)
+  }
 
   let parsedBase: string | undefined
   const baseProvided = input.baseUrl !== undefined
@@ -117,6 +123,8 @@ export function setProvider(
   if (service?.baseUrl === "none" && parsedBase) throw invalid(`${service.label} always uses its own endpoint. Leave the base URL empty.`)
 
   const entered = input.apiKey?.trim() ?? ""
+  if (entered && service?.key === "none") throw invalid(`${service.label} doesn't use an API key. Leave it empty.`)
+  if (input.clearKey && entered) throw invalid("Either enter a new API key or remove the stored one, not both.")
   if (entered && !PRINTABLE_ASCII.test(entered)) {
     throw invalid("The API key contains unsupported characters. Check for line breaks or special symbols.")
   }
@@ -135,16 +143,24 @@ export function setProvider(
       ? (baseUrl ?? "") !== (existing?.baseUrl ?? "")
       : effectiveBaseUrl(api!, baseUrl) !== effectiveBaseUrl(existingApi!, existing?.baseUrl)
     const keyOptional = !!service && keyIsOptional(service, baseUrl)
-    const kept = endpointMoved ? "" : (existing?.apiKey ?? "")
+    if (input.clearKey && !keyOptional) throw invalid(`${service?.label ?? "This provider"} needs an API key, so the stored one can't be removed. Enter a new key instead.`)
+    const kept = endpointMoved || input.clearKey ? "" : (existing?.apiKey ?? "")
     if (!entered) {
       if (existing?.apiKey && endpointMoved && !keyOptional) throw invalid("Re-enter the API key: the endpoint now points at a different server.")
       if (!kept && !keyOptional) throw invalid("The API key can't be empty.")
+    }
+    const options = Object.fromEntries(Object.entries({ ...existing?.options, ...input.options }).filter(([, value]) => value))
+    const missing = service?.options?.find((option) => option.required && !options[option.id])
+    if (missing) throw invalid(`Enter the ${missing.label} for ${service!.label}.`)
+    if (service?.searchesOnlyWithKey && !(entered || kept) && !(input.readPages ?? existing?.readPages)) {
+      throw invalid(`Without an API key, ${service.label} only reads pages. Turn on page reading or enter an API key.`)
     }
     const stored: ProviderConfig = {
       ...(api ? { api } : {}),
       apiKey: entered || kept,
       ...(baseUrl ? { baseUrl } : {}),
       ...((input.readPages ?? existing?.readPages) ? { readPages: true } : {}),
+      ...(Object.keys(options).length ? { options } : {}),
     }
     ctx.db.run(
       "INSERT INTO llm_providers (name, encrypted_config, updated) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET encrypted_config = excluded.encrypted_config, updated = excluded.updated",
@@ -172,13 +188,16 @@ export function listProviders(ctx: Ctx): ProviderInfo[] {
     .map((row) => {
       const config = openJson<ProviderConfig>(ctx.key, row.encrypted_config)
       const search = isSearchProvider(row.name)
+      const id = webServiceOf(row.name)
+      const service = id ? WEB_SERVICES[id] : null
       return {
         name: row.name,
         kind: search ? "search" : "llm",
         api: search ? null : (config.api ?? defaultApiForProvider(row.name) ?? "anthropic"),
         baseUrl: config.baseUrl ?? null,
         hasKey: !!config.apiKey,
-        readPages: !!config.readPages,
+        readPages: !!config.readPages || (!!service && !service.searches),
+        options: config.options ?? {},
         updated: row.updated,
       }
     })

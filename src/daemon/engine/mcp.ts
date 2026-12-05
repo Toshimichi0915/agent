@@ -16,8 +16,8 @@ export const MAX_TOOL_LIST_BYTES = 512 * 1024
 const MAX_REDIRECTS = 3
 
 export type McpTool = { name: string; description: string; inputSchema: Record<string, unknown> }
-export type McpResult = { text: string; isError: boolean }
-export type McpTarget = { url: string; headers: Record<string, string>; dispatcher: Agent }
+export type McpResult = { text: string; isError: boolean; meta?: Record<string, unknown> }
+export type McpTarget = { url: string; headers: Record<string, string>; dispatcher: Agent; redirects?: number }
 export type McpConnection = {
   listTools(signal?: AbortSignal): Promise<McpTool[]>
   callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<McpResult>
@@ -78,7 +78,7 @@ function limited(body: ReadableStream<Uint8Array>, perEvent: boolean, answersReq
   })
 }
 
-function limitedFetch(dispatcher: Agent, end: (error: ApiError) => void): FetchLike {
+function limitedFetch(dispatcher: Agent, redirects: number, end: (error: ApiError) => void): FetchLike {
   return async (url, init) => {
     const response = await safeFetch(url, {
       dispatcher,
@@ -86,7 +86,7 @@ function limitedFetch(dispatcher: Agent, end: (error: ApiError) => void): FetchL
       headers: Object.fromEntries(new Headers(init?.headers)),
       body: typeof init?.body === "string" ? init.body : undefined,
       signal: init?.signal ?? undefined,
-      redirects: { max: MAX_REDIRECTS, sameOrigin: true },
+      redirects: { max: redirects, sameOrigin: true },
     })
     const perEvent = /^text\/event-stream/i.test(response.headers.get("content-type") ?? "")
     return new Response(response.body && limited(response.body, perEvent, init?.method === "POST", end), {
@@ -133,7 +133,7 @@ export function connectMcp(target: McpTarget): McpConnection {
     try {
       const url = new URL(target.url)
       const options = {
-        fetch: limitedFetch(target.dispatcher, (error) => stop.abort(error)),
+        fetch: limitedFetch(target.dispatcher, target.redirects ?? MAX_REDIRECTS, (error) => stop.abort(error)),
         requestInit: { headers: target.headers },
         redirectPolicy: "follow" as const,
       }
@@ -198,7 +198,7 @@ export function connectMcp(target: McpTarget): McpConnection {
           !hasText && result.structuredContent
             ? JSON.stringify(result.structuredContent)
             : result.content.map((block) => (block.type === "text" ? block.text : `[${block.type} content omitted]`)).join("\n")
-        return { text, isError: result.isError === true }
+        return { text, isError: result.isError === true, ...(result._meta ? { meta: result._meta } : {}) }
       }),
     close: () => current?.stop.abort(mcpError("The MCP connection was closed.")),
   }

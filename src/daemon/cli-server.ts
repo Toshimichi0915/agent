@@ -24,7 +24,7 @@ import { WEB_SERVICES, webServiceOf } from "../shared/search.ts"
 const initBody = z.object({ username: z.string(), password: z.string() })
 const mayBeKeyless = (name: string) => {
   const id = webServiceOf(name)
-  return !!id && WEB_SERVICES[id].keylessWhenSelfHosted
+  return !!id && WEB_SERVICES[id].key !== "required"
 }
 const namedProviderBody = providerBody
   .extend({ name: z.string(), apiKey: z.string().trim().max(4096) })

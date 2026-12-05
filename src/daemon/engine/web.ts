@@ -4,7 +4,7 @@ import { Worker } from "node:worker_threads"
 import { PAGE_BYTES, trimUtf8End } from "../../shared/exec.ts"
 import type { Mode } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
-import { WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf, type WebServiceId } from "../../shared/search.ts"
+import { optionValues, WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf, type WebServiceId } from "../../shared/search.ts"
 import { dispatcherFor, egressFor, type EgressTarget } from "../core/egress.ts"
 import { deterministicPi, inert } from "../core/pi.ts"
 import { getSession } from "../core/sessions.ts"
@@ -19,7 +19,8 @@ import { readCapped, safeFetch } from "../net/http.ts"
 import type { CachedWebPage } from "../runtime.ts"
 import { scrubberOf } from "./scrub.ts"
 import { DEFAULT_CONTEXT_TOKENS } from "./transcript.ts"
-import { ADAPTERS, type ServiceRequest } from "./web-services.ts"
+import { connectMcp } from "./mcp.ts"
+import { ADAPTERS, ServiceFailed, type SearchAnswer, type ServiceRequest, type ServiceSettings, type ServiceTools } from "./web-services.ts"
 
 const MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024
 const TIMEOUT_MS = 30_000
@@ -28,6 +29,9 @@ const SNIPPET_CHARS = 500
 const READER_STATUSES = new Set([403, 429, 451, 503])
 const SCRIPT_SHELL_CHARS = 200
 const CHAIN_TIMEOUT_MS = 60_000
+const MCP_TIMEOUT_MS = 60_000
+const ANSWER_CHARS = 6000
+const MAX_ANSWER_SOURCES = 50
 const TEXT_TYPES = /^(text\/|application\/(json|xml|xhtml\+xml|javascript|x-ndjson|yaml|x-yaml|toml)\b|application\/[^\s;]+\+json\b)/
 
 const WORKER_TIMEOUT_MS = 3000
@@ -254,10 +258,8 @@ export async function extractFromPage(
   }
 }
 
-type StoredService = { id: WebServiceId; key: string; base: string; readPages: boolean }
+type StoredService = { id: WebServiceId; label: string; readPages: boolean; settings: ServiceSettings }
 type Json = Record<string, unknown>
-
-class ServiceFailed extends Error {}
 
 function storedServices(ctx: Ctx): StoredService[] {
   const rows = ctx.db.all<{ name: string; encrypted_config: Buffer }>("SELECT name, encrypted_config FROM llm_providers WHERE name LIKE 'search:%'")
@@ -265,15 +267,20 @@ function storedServices(ctx: Ctx): StoredService[] {
     .flatMap((row) => {
       const id = webServiceOf(row.name)
       if (!id) return []
+      const info = WEB_SERVICES[id]
       const config = openJson<ProviderConfig>(ctx.key, row.encrypted_config)
       const base = config.baseUrl ?? ADAPTERS[id].base
-      return base ? [{ id, key: config.apiKey, base, readPages: !!config.readPages }] : []
+      const settings = { base, key: config.apiKey, options: optionValues(info, config.options) }
+      return base ? [{ id, label: info.label, readPages: !!config.readPages || !info.searches, settings }] : []
     })
     .sort((a, b) => WEB_SERVICE_IDS.indexOf(a.id) - WEB_SERVICE_IDS.indexOf(b.id))
 }
 
+const hider = (key: string) => (text: string) =>
+  key.length < 4 ? text : [key, encodeURIComponent(key), JSON.stringify(key).slice(1, -1)].reduce((hidden, form) => hidden.split(form).join("[REDACTED]"), text)
+
 async function callService(ctx: Ctx, service: StoredService, request: ServiceRequest, signal: AbortSignal): Promise<unknown> {
-  const hide = (text: string) => (service.key.length < 4 ? text : text.split(service.key).join("[REDACTED]").split(encodeURIComponent(service.key)).join("[REDACTED]"))
+  const hide = hider(service.settings.key)
   let response: Awaited<ReturnType<typeof safeFetch>>
   let data: Buffer
   try {
@@ -282,7 +289,7 @@ async function callService(ctx: Ctx, service: StoredService, request: ServiceReq
       method: request.method,
       headers: request.headers,
       ...(request.body !== undefined ? { body: JSON.stringify(request.body) } : {}),
-      signal: deadline(signal),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(request.timeoutMs ?? TIMEOUT_MS)]),
       redirects: { max: 0 },
     })
     data = (await readCapped(response, MAX_DOWNLOAD_BYTES)).data
@@ -291,7 +298,7 @@ async function callService(ctx: Ctx, service: StoredService, request: ServiceReq
     if ((error as Error).name === "TimeoutError") throw new ServiceFailed("it did not answer in time")
     throw new ServiceFailed(error instanceof ApiError ? hide(error.message.replace(/\.$/, "")) : "it could not be reached")
   }
-  if (!response.ok) throw new ServiceFailed(`it answered ${response.status}`)
+  if (!(request.okStatuses?.includes(response.status) ?? response.ok)) throw new ServiceFailed(`it answered ${response.status}`, response.status)
   const text = data.toString("utf8")
   if (request.answersText) return text
   let body: unknown
@@ -301,22 +308,64 @@ async function callService(ctx: Ctx, service: StoredService, request: ServiceReq
     throw new ServiceFailed("its answer could not be read")
   }
   if (body && typeof body === "object" && !Array.isArray(body) && ADAPTERS[service.id].failed?.(body as Json)) {
-    console.error(`hortusd: ${WEB_SERVICES[service.id].label} reported an error:`, hide(text.slice(0, 500)))
+    console.error(`hortusd: ${service.label} reported an error:`, hide(text.slice(0, 500)))
     throw new ServiceFailed("it reported an error")
   }
   return body
 }
 
-const failureOf = (error: unknown, chain: AbortSignal) =>
-  chain.aborted ? "it did not answer in time" : error instanceof ServiceFailed ? error.message : "its answer could not be read"
+async function callMcpTool(ctx: Ctx, service: StoredService, url: URL, headers: Record<string, string>, tool: string | string[], args: Json, signal: AbortSignal): Promise<string> {
+  const connection = connectMcp({ url: url.href, headers, dispatcher: dispatcherFor(ctx, { allow: "global" }), redirects: 0 })
+  const timed = AbortSignal.any([signal, AbortSignal.timeout(MCP_TIMEOUT_MS)])
+  try {
+    const names = [tool].flat()
+    const name = names.length > 1 ? (await connection.listTools(timed)).find((offered) => names.includes(offered.name))?.name : names[0]
+    if (!name) throw new ServiceFailed("it does not offer web search")
+    const result = await connection.callTool(name, args, timed)
+    if (result.isError) {
+      console.error(`hortusd: ${service.label} reported an error:`, hider(service.settings.key)(result.text.slice(0, 500)))
+      throw new ServiceFailed("it reported an error")
+    }
+    if (Object.entries(result.meta ?? {}).some(([name, value]) => /ratelimited$/i.test(name) && value === true)) throw new ServiceFailed("it reported a rate limit")
+    return result.text
+  } catch (error) {
+    if (signal.aborted || error instanceof ServiceFailed) throw error
+    console.error(`hortusd: ${service.label} could not be used:`, hider(service.settings.key)(String((error as Error).message)))
+    throw new ServiceFailed(timed.aborted ? "it did not answer in time" : "it could not be reached")
+  } finally {
+    connection.close()
+  }
+}
+
+const toolsFor = (ctx: Ctx, service: StoredService, signal: AbortSignal): ServiceTools => ({
+  call: (request) => callService(ctx, service, request, signal),
+  mcp: (url, headers, tool, args) => callMcpTool(ctx, service, url, headers, tool, args, signal),
+  settings: service.settings,
+  signal,
+})
+
+const failureOf = (error: unknown) => (error instanceof ServiceFailed ? error.message : "its answer could not be read")
 
 const oneLine = (text: string, max: number) => {
   const flat = convert(text.slice(0, max * 4), { wordwrap: false }).replace(/\s+/g, " ").trim()
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
 }
 
+function searchText(found: SearchAnswer, count: number): string {
+  const list = found.hits
+    .slice(0, found.answer ? MAX_ANSWER_SOURCES : count)
+    .map((hit, i) => `${i + 1}. ${oneLine(hit.title, 300) || hit.url}\n   ${hit.url}\n   ${oneLine(hit.snippet, SNIPPET_CHARS)}`.trimEnd())
+    .join("\n")
+  if (!found.answer) return list || "No results."
+  const answer = found.answer.length > ANSWER_CHARS ? `${found.answer.slice(0, ANSWER_CHARS - 1)}…` : found.answer
+  return list ? `${answer}\n\nSources:\n${list}` : answer
+}
+
 export async function webSearch(ctx: Ctx, query: string, signal: AbortSignal): Promise<string> {
-  const services = storedServices(ctx)
+  const services = storedServices(ctx).filter((service) => {
+    const info = WEB_SERVICES[service.id]
+    return !!ADAPTERS[service.id].search && !(info.searchesOnlyWithKey && !service.settings.key)
+  })
   if (!services.length) {
     throw new ApiError(
       503,
@@ -325,22 +374,22 @@ export async function webSearch(ctx: Ctx, query: string, signal: AbortSignal): P
     )
   }
   const count = Math.min(MAX_SEARCH_RESULTS, ctx.config.search.max_results)
-  const chain = AbortSignal.any([signal, AbortSignal.timeout(CHAIN_TIMEOUT_MS)])
+  const stopAt = Date.now() + CHAIN_TIMEOUT_MS
   const failures: string[] = []
   for (const service of services) {
-    const adapter = ADAPTERS[service.id]
-    const label = WEB_SERVICES[service.id].label
+    if (Date.now() >= stopAt) break
     try {
-      const hits = adapter.hits((await callService(ctx, service, adapter.search(service.base, query, count, service.key), chain)) as Json).slice(0, count)
-      const list = hits
-        .map((hit, i) => `${i + 1}. ${oneLine(hit.title, 300) || hit.url}\n   ${hit.url}\n   ${oneLine(hit.snippet, SNIPPET_CHARS)}`.trimEnd())
-        .join("\n")
-      const note = failures.length ? `[${failures.join("; ")}. These results are from ${label}.]\n` : ""
-      return `${note}${list || "No results."}`
+      const hide = hider(service.settings.key)
+      const found = await ADAPTERS[service.id].search!(toolsFor(ctx, service, signal), query, count)
+      const hidden = {
+        ...(found.answer ? { answer: hide(found.answer) } : {}),
+        hits: found.hits.map((hit) => ({ title: hide(hit.title), url: hide(hit.url), snippet: hide(hit.snippet) })),
+      }
+      const note = failures.length ? `[${failures.join("; ")}. These results are from ${service.label}.]\n` : ""
+      return `${note}${searchText(hidden, count)}`
     } catch (error) {
       if (signal.aborted) throw error
-      failures.push(`${label} failed: ${failureOf(error, chain)}`)
-      if (chain.aborted) break
+      failures.push(`${service.label} failed: ${failureOf(error)}`)
     }
   }
   throw new ApiError(502, "search_failed", `Web search failed. ${failures.join("; ")}.`)
@@ -359,15 +408,14 @@ async function isPublicHost(ctx: Ctx, egress: EgressTarget, hostname: string): P
 async function readThroughService(ctx: Ctx, egress: EgressTarget, url: string, reason: string, signal: AbortSignal): Promise<string | null> {
   const readers = storedServices(ctx).filter((service) => service.readPages && ADAPTERS[service.id].read)
   if (!readers.length || !(await isPublicHost(ctx, egress, new URL(url).hostname))) return null
-  const chain = AbortSignal.any([signal, AbortSignal.timeout(CHAIN_TIMEOUT_MS)])
+  const stopAt = Date.now() + CHAIN_TIMEOUT_MS
   for (const service of readers) {
-    const adapter = ADAPTERS[service.id]
+    if (Date.now() >= stopAt) break
     try {
-      const text = adapter.page!((await callService(ctx, service, adapter.read!(service.base, url, service.key), chain)) as Json | string, url)?.trim()
-      if (text) return `[The site ${reason}, so this page was read through ${WEB_SERVICES[service.id].label}.]\n\n${text}`
+      const text = (await ADAPTERS[service.id].read!(toolsFor(ctx, service, signal), url))?.trim()
+      if (text) return `[The site ${reason}, so this page was read through ${service.label}.]\n\n${hider(service.settings.key)(text)}`
     } catch (error) {
       if (signal.aborted) throw error
-      if (chain.aborted) break
     }
   }
   return null

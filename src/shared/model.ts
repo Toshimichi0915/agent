@@ -144,7 +144,7 @@ export type Upload = {
 
 export type DnsZone = { zone: string; resolver: string }
 export type NetworkSettings = { dnsResolvers: string[]; internalDnsZones: DnsZone[]; egressDenyCidrs: string[]; egressAllowCidrs: CidrRule[] }
-export type ProviderInfo = { name: string; kind: "llm" | "search"; api: LlmApi | null; baseUrl: string | null; hasKey: boolean; readPages: boolean; updated: string }
+export type ProviderInfo = { name: string; kind: "llm" | "search"; api: LlmApi | null; baseUrl: string | null; hasKey: boolean; readPages: boolean; options: Record<string, string>; updated: string }
 export type ModelSettings = {
   provider: string
   model: string
