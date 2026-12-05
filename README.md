@@ -175,7 +175,6 @@ test/                Vitest tests
 
 ## Known limits
 
-- The LLM layer has only been tested against a local fake of the streaming API, not the live Anthropic API.
 - Only x86_64 hosts have been exercised.
 - The guest network is IPv4 only.
 
