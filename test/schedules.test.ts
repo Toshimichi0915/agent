@@ -3,7 +3,8 @@ import { expect, test } from "vitest"
 import { getSession } from "../src/daemon/core/sessions.ts"
 import { createSchedule, deleteSchedule, firingsAfter, tickSchedules, updateSchedule, type ScheduleInput } from "../src/daemon/engine/schedules.ts"
 import type { ScheduleRow } from "../src/daemon/db/rows.ts"
-import { engineWorld, say } from "./engine-helpers.ts"
+import { client } from "./client.ts"
+import { engineWorld, say, toolNames, use } from "./engine-helpers.ts"
 import { envCredential, world } from "./helpers.ts"
 
 const DAILY: ScheduleInput = { name: "nightly", prompt: "Summarise yesterday's commits.", mode: "plan", credentialIds: [], mcpServerIds: [], rrule: "FREQ=DAILY", dtstart: "2026-01-01T09:00:00", tzid: "America/New_York", maxRuntimeMin: 20, enabled: true }
@@ -142,4 +143,125 @@ test("a repeat rule that takes too long to work out is cut short instead of hold
   const started = Date.now()
   expect(firingsAfter(sparse, new Date(), 2000).length).toBeLessThan(2000)
   expect(Date.now() - started).toBeLessThan(1000)
+})
+
+test("an agent can list the workspace's schedules and ask to change one, and approving changes it instead of adding another", async () => {
+  const w = engineWorld()
+  const { ctx, alice, teamWs } = w
+  const id = createSchedule(ctx, alice, teamWs, DAILY)
+  const change = { schedule_id: id, name: "nightly", prompt: "Summarise yesterday's commits as hortus-bot.", mode: "plan", rrule: "FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0", dtstart: "2026-01-05T09:00:00", tzid: "Asia/Tokyo", max_runtime_min: 45 }
+  w.llm.script.push(
+    use(["list_schedules", {}]),
+    use(["request_schedule", { ...change, schedule_id: undefined }]),
+    use(["request_schedule", { ...change, schedule_id: "sch_missing" }]),
+    use(["request_schedule", change]),
+    say("changed"),
+  )
+  const session = await w.start({ text: "make the nightly schedule commit as hortus-bot" })
+
+  expect(toolNames(w.llm.calls[0]!)).toContain("list_schedules")
+  const results = (await w.events(session)).filter((e) => e.kind === "tool_result") as { output: string; isError?: boolean }[]
+  expect(JSON.parse(results[0]!.output)).toMatchObject([{ id, name: "nightly", enabled: true, rrule: "FREQ=DAILY", tzid: "America/New_York", prompt: DAILY.prompt, credentials: [] }])
+  expect(results[1]).toMatchObject({ isError: true, output: expect.stringContaining(`already has a schedule named "nightly" (id ${id})`) })
+  expect(results[2]).toMatchObject({ isError: true, output: expect.stringContaining('no schedule with the id "sch_missing"') })
+  expect(JSON.parse(w.pending(session)!.payload).schedule).toMatchObject({ scheduleId: id, name: "nightly" })
+
+  await w.decide(session, { decision: "approve" })
+  expect(ctx.db.all("SELECT id, name, prompt, rrule, tzid, max_runtime_min, enabled, created_by_user_id FROM schedules")).toEqual([
+    { id, name: "nightly", prompt: change.prompt, rrule: change.rrule, tzid: "Asia/Tokyo", max_runtime_min: 45, enabled: 1, created_by_user_id: alice.id },
+  ])
+  expect((await w.events(session)).filter((e) => e.kind === "tool_result").at(-1)).toMatchObject({ output: expect.stringContaining('The schedule "nightly" was changed; its next run is at') })
+})
+
+test("a change request keeps a switched-off schedule off, and can't be approved once the schedule is gone", async () => {
+  const w = engineWorld()
+  const { ctx, alice, teamWs } = w
+  const id = createSchedule(ctx, alice, teamWs, { ...DAILY, enabled: false })
+  const change = { schedule_id: id, name: "renamed", prompt: "Write the report.", mode: "plan", rrule: "FREQ=DAILY", dtstart: "2026-01-01T09:00:00", tzid: "UTC" }
+  w.llm.script.push(use(["request_schedule", change]), say("ok"), use(["request_schedule", change]), say("ok"))
+  const session = await w.start({ text: "rename it" })
+  await w.decide(session, { decision: "approve" })
+  expect(rowOf(ctx, id)).toMatchObject({ name: "renamed", enabled: 0 })
+  expect((await w.events(session)).filter((e) => e.kind === "tool_result").at(-1)).toMatchObject({ output: expect.stringContaining("it is switched off") })
+
+  await w.send(session, "change it again")
+  ctx.db.run("DELETE FROM schedules WHERE id = ?", id)
+  const approval = w.pending(session)!
+  const res = await client(ctx, alice)("POST", `/api/approvals/${approval.id}/decide`, { decision: "approve" })
+  expect(res.status).toBe(409)
+  expect(await res.json()).toMatchObject({ error: { message: expect.stringContaining("has been deleted") } })
+  expect(ctx.db.all("SELECT id FROM schedules")).toEqual([])
+  expect(w.pending(session)).toBeDefined()
+})
+
+const toolResults = async (w: ReturnType<typeof engineWorld>, session: string) => (await w.events(session)).filter((e) => e.kind === "tool_result") as { output: string; isError?: boolean }[]
+
+test("a change request can't rename a schedule to the name another schedule already has", async () => {
+  const w = engineWorld()
+  const { ctx, alice, teamWs } = w
+  const id = createSchedule(ctx, alice, teamWs, DAILY)
+  createSchedule(ctx, alice, teamWs, { ...DAILY, name: "weekly", rrule: "FREQ=WEEKLY" })
+  w.llm.script.push(use(["request_schedule", { schedule_id: id, name: "weekly", prompt: DAILY.prompt, mode: "plan", rrule: "FREQ=DAILY", dtstart: DAILY.dtstart, tzid: DAILY.tzid }]), say("ok"))
+  const session = await w.start({ text: "rename nightly to weekly" })
+  expect(w.pending(session)).toBeUndefined()
+  expect((await toolResults(w, session))[0]).toMatchObject({ isError: true, output: expect.stringContaining('already has a schedule named "weekly"') })
+})
+
+test("a switched-off schedule whose repeat rule has ended can still be renamed through a change request", async () => {
+  const w = engineWorld()
+  const { ctx, alice, teamWs } = w
+  const ended = { ...DAILY, rrule: "FREQ=DAILY;COUNT=1", dtstart: "2020-01-01T09:00:00", enabled: false }
+  const id = createSchedule(ctx, alice, teamWs, ended)
+  w.llm.script.push(use(["request_schedule", { schedule_id: id, name: "old nightly", prompt: ended.prompt, mode: "plan", rrule: ended.rrule, dtstart: ended.dtstart, tzid: ended.tzid }]), say("ok"))
+  const session = await w.start({ text: "rename it to old nightly" })
+  expect((await toolResults(w, session))[0]?.output ?? "").not.toMatch(/never run again/)
+  expect(JSON.parse(w.pending(session)!.payload).schedule).toMatchObject({ scheduleId: id, name: "old nightly" })
+})
+
+test("deleting a schedule ends a pending request to change it, so the session doesn't wait for an approval nobody can give", async () => {
+  const w = engineWorld()
+  const { ctx, alice, teamWs } = w
+  const id = createSchedule(ctx, alice, teamWs, DAILY)
+  w.llm.script.push(use(["request_schedule", { schedule_id: id, name: "nightly", prompt: "Write the report.", mode: "plan", rrule: "FREQ=DAILY", dtstart: DAILY.dtstart, tzid: DAILY.tzid }]), say("ok"))
+  const session = await w.start({ text: "change it" })
+  expect(w.pending(session)).toBeDefined()
+  deleteSchedule(ctx, alice, teamWs, id, false)
+  expect(w.pending(session)).toBeUndefined()
+})
+
+test("a change request that leaves out the time limit keeps the schedule's current one instead of resetting it", async () => {
+  const w = engineWorld()
+  const { ctx, alice, teamWs } = w
+  const id = createSchedule(ctx, alice, teamWs, DAILY)
+  w.llm.script.push(use(["request_schedule", { schedule_id: id, name: "nightly", prompt: "Write the report.", mode: "plan", rrule: "FREQ=DAILY", dtstart: DAILY.dtstart, tzid: DAILY.tzid }]), say("ok"))
+  const session = await w.start({ text: "only change what it does" })
+  expect(JSON.parse(w.pending(session)!.payload).schedule).toMatchObject({ scheduleId: id, maxRuntimeMin: 20 })
+})
+
+test("a new schedule needs every setting, and a change request keeps the credentials it leaves out", async () => {
+  const w = engineWorld()
+  const { ctx, alice, team, teamWs } = w
+  const token = envCredential(ctx, alice, `group:${team}`, "token")
+  w.enable("credential", token)
+  const id = createSchedule(ctx, alice, teamWs, { ...DAILY, mode: "execution", credentialIds: [token] })
+  w.llm.script.push(use(["request_schedule", { name: "new", prompt: "Do it." }]), use(["request_schedule", { schedule_id: id, prompt: "Do it better." }]), say("ok"))
+  const session = await w.start({ text: "improve the nightly prompt" })
+  expect((await toolResults(w, session))[0]).toMatchObject({ isError: true, output: expect.stringContaining("A new schedule needs mode, rrule, dtstart, tzid") })
+  const { credentialIds, schedule } = JSON.parse(w.pending(session)!.payload)
+  expect(credentialIds).toEqual([token])
+  expect(schedule).toMatchObject({ scheduleId: id, name: "nightly", prompt: "Do it better.", mode: "execution", rrule: "FREQ=DAILY", maxRuntimeMin: 20 })
+})
+
+test("a change request that switches a schedule to Plan mode drops the credentials it leaves out instead of being refused", async () => {
+  const w = engineWorld()
+  const { ctx, alice, team, teamWs } = w
+  const token = envCredential(ctx, alice, `group:${team}`, "token")
+  w.enable("credential", token)
+  const id = createSchedule(ctx, alice, teamWs, { ...DAILY, mode: "execution", credentialIds: [token] })
+  w.llm.script.push(use(["request_schedule", { schedule_id: id, mode: "plan" }]), say("ok"))
+  const session = await w.start({ text: "make the nightly schedule plan first" })
+  expect((await toolResults(w, session))[0]?.output ?? "").not.toMatch(/Plan mode can't have credentials/)
+  const { credentialIds, schedule } = JSON.parse(w.pending(session)!.payload)
+  expect(credentialIds).toEqual([])
+  expect(schedule).toMatchObject({ scheduleId: id, mode: "plan" })
 })

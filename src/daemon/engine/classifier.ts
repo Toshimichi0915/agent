@@ -29,6 +29,7 @@ const UNGATED = new Set([
   "request_plan_rollback",
   "request_schedule",
   "request_web_site",
+  "list_schedules",
   "web_list",
   "web_logs",
 ])

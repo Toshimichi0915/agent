@@ -319,7 +319,7 @@ export type ApprovalPayload = {
 }
 
 export type ApprovalReview = { warnings: { issue: string; quote: string }[]; taintedOrigin: boolean }
-export type ScheduleProposal = { name: string; prompt: string; mode: Mode; rrule: string; dtstart: string; tzid: string; maxRuntimeMin: number; fromMode: Mode; upcoming: string[] }
+export type ScheduleProposal = { name: string; prompt: string; mode: Mode; rrule: string; dtstart: string; tzid: string; maxRuntimeMin: number; fromMode: Mode; upcoming: string[]; scheduleId?: ID }
 
 export type Approval = {
   id: ID

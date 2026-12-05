@@ -12,8 +12,8 @@ import { useBusy } from "@/hooks/use-busy"
 import { decideApproval } from "@/lib/actions"
 import { plural, relTime } from "@/lib/format"
 import { userName, workspaceAdminNames } from "@/lib/perms"
-import { describeRule, nextRuns, NO_RUNS, ruleReadable, runTime, startText } from "@/lib/rrule"
-import { actionText, APPROVAL_TITLE, SOURCE_LABEL, startBlocked, triedText, wasRead } from "@/lib/sessions"
+import { describeRule, nextRuns, NO_RUNS, ruleReadable, runTime, startText, type RuleSpec } from "@/lib/rrule"
+import { actionText, approvalTitle, SOURCE_LABEL, startBlocked, triedText, wasRead } from "@/lib/sessions"
 import { setDraft, useDb, useDraft } from "@/lib/store"
 import type { Approval, ApprovalKind, ApprovalReview, DecideApprovalBody, Session, SessionAccess, WebSiteSpec } from "@/lib/types"
 import { hasProblems, hostingOn, specOf, specProblems } from "@/lib/web"
@@ -86,6 +86,14 @@ function Review({ review, subject }: { review: ApprovalReview | undefined; subje
   )
 }
 
+const MODE_NAME = { plan: "Plan", execution: "Execution" } as const
+const repeats = (spec: RuleSpec) => `${describeRule(spec)}, starting ${startText(spec.dtstart)}`
+
+function Currently({ value, next }: { value: string; next: string }) {
+  if (value === next) return null
+  return <span className="block text-xs font-normal break-words text-muted-foreground">Currently: {value}</span>
+}
+
 function AgentReason({ text }: { text: string | undefined }) {
   return (
     <div>
@@ -140,7 +148,7 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
 
   const heading = (
     <h2 id={`${id}-title`} className="text-sm font-semibold">
-      {APPROVAL_TITLE[a.kind]}
+      {approvalTitle(a)}
     </h2>
   )
 
@@ -172,6 +180,13 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
   const schedule = a.payload.schedule
   const promptBytes = new Blob([prompt]).size
   const promptProblem = !!schedule && (!prompt.trim() || promptBytes > PLAN_LIMIT)
+  const changed = schedule?.scheduleId ? (db.schedules.find((x) => x.id === schedule.scheduleId) ?? null) : undefined
+  const accessNames = (credentialIds: string[], mcpServerIds: string[]) => {
+    const names = [...db.credentials.filter((c) => credentialIds.includes(c.id)), ...db.mcpServers.filter((m) => mcpServerIds.includes(m.id))].map((r) => r.name)
+    const hidden = credentialIds.length + mcpServerIds.length - names.length
+    return [...names, ...(hidden ? [`${hidden} more you can't see`] : [])].join(", ") || "No credentials or connectors"
+  }
+  const access = accessNames(a.payload.credentialIds ?? [], a.payload.mcpServerIds ?? [])
   const siteProblem = a.kind === "web_site_register" && (!site || !hostingOn(db) || hasProblems(specProblems(db, w, site)))
   const actor = userName(db, session.currentActorUserId ?? session.initiatorUserId)
   const note = whoDecides(a, session, actor, workspaceAdminNames(db, w))
@@ -281,16 +296,33 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
           <Review review={a.payload.review} subject="schedule" />
           <div className="space-y-3 border-t px-4 py-3.5">
             {schedule.fromMode === "execution" && <Callout tone="amber">The agent asked for this while already working in Execution mode, so no plan review came before it. Read the prompt carefully.</Callout>}
+            <div id={`${id}-gone`} role="status" className="empty:hidden">
+              {changed === null && (
+                <Callout tone="rose" title="The schedule this request would change has been deleted">
+                  Reject the request; the agent can then ask for a new schedule.
+                </Callout>
+              )}
+            </div>
+            {changed && (
+              <Callout title={`This changes the existing schedule “${changed.name}”`}>
+                Approving replaces its settings with the ones below; “Currently” shows what it does today.{changed.enabled ? "" : " It is switched off and stays off."}
+              </Callout>
+            )}
             <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
               <dt className="text-muted-foreground">Name</dt>
-              <dd className="font-medium break-words">{schedule.name}</dd>
+              <dd className="font-medium break-words">
+                {schedule.name}
+                {changed && <Currently value={changed.name} next={schedule.name} />}
+              </dd>
               <dt className="text-muted-foreground">Each run starts in</dt>
               <dd>
                 <ModeBadge mode={schedule.mode} />
+                {changed && <Currently value={MODE_NAME[changed.mode]} next={MODE_NAME[schedule.mode]} />}
               </dd>
               <dt className="text-muted-foreground">Repeats</dt>
               <dd>
-                {describeRule(schedule)}, starting {startText(schedule.dtstart)}
+                {repeats(schedule)}
+                {changed && <Currently value={repeats(changed)} next={repeats(schedule)} />}
               </dd>
               <dt className="text-muted-foreground">Next runs</dt>
               <dd>
@@ -299,9 +331,15 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
                   .join(" · ") || (ruleReadable(schedule) ? NO_RUNS : "None")}
               </dd>
               <dt className="text-muted-foreground">Time limit</dt>
-              <dd>{schedule.maxRuntimeMin} minutes per run</dd>
+              <dd>
+                {schedule.maxRuntimeMin} minutes per run
+                {changed && <Currently value={`${changed.maxRuntimeMin} minutes per run`} next={`${schedule.maxRuntimeMin} minutes per run`} />}
+              </dd>
               <dt className="text-muted-foreground">Access</dt>
-              <dd>{[...requestedCredentials, ...requestedConnectors].map((r) => r.name).join(", ") || "No credentials or connectors"}</dd>
+              <dd>
+                {access}
+                {changed && <Currently value={accessNames(changed.credentialIds, changed.mcpServerIds)} next={access} />}
+              </dd>
             </dl>
             <div className="space-y-1.5">
               <Label htmlFor={`${id}-prompt`}>What each run is told to do</Label>
@@ -309,6 +347,12 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
               <p id={`${id}-prompt-note`} className={cn("text-xs text-muted-foreground", promptProblem && "text-destructive")}>
                 {promptBytes < 1024 ? "Under 1" : (promptBytes / 1024).toFixed(1)} KB of 32 KB. {!prompt.trim() ? "Write what each run should do." : promptBytes > PLAN_LIMIT ? "Shorten it." : `Runs happen on their own, with nobody watching.${a.canApprove ? " You can edit this text before approving." : ""}`}
               </p>
+              {changed && changed.prompt !== prompt && (
+                <details className="text-sm">
+                  <summary className="cursor-pointer text-xs text-muted-foreground">What each run is told today</summary>
+                  <p className="mt-1.5 max-h-60 overflow-y-auto rounded-lg bg-muted/50 px-3 py-2 whitespace-pre-wrap">{changed.prompt}</p>
+                </details>
+              )}
             </div>
           </div>
           <div className="border-t px-4 py-3.5">
@@ -383,8 +427,8 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
           </form>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant={override ? "outline" : "default"} onClick={() => void approve()} disabled={busy || !a.canApprove || planProblem || promptProblem || siteProblem || !!blocked} aria-describedby={blocked ? `${id}-blocked` : undefined}>
-              <CheckIcon /> {override ? "Allow this once" : plan ? "Approve and start" : schedule ? "Approve schedule" : site ? "Approve and start app" : "Approve"}
+            <Button variant={override ? "outline" : "default"} onClick={() => void approve()} disabled={busy || !a.canApprove || planProblem || promptProblem || siteProblem || changed === null || !!blocked} aria-describedby={blocked ? `${id}-blocked` : changed === null ? `${id}-gone` : undefined}>
+              <CheckIcon /> {override ? "Allow this once" : plan ? "Approve and start" : schedule ? (schedule.scheduleId ? "Approve change" : "Approve schedule") : site ? "Approve and start app" : "Approve"}
             </Button>
             {override ? (
               <Button onClick={() => void decide({ decision: "reject" }, "Kept blocked. The agent continues.")} disabled={busy || !a.canDecide}>

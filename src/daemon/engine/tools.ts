@@ -3,14 +3,14 @@ import { z } from "zod"
 import { BASH_INLINE_HEAD, BASH_INLINE_TAIL, capSplit, capText, excerptLine, PAGE_BYTES, pageLines, prettyJson, truncateLine, type ExecMethods, type PageSnapshot } from "../../shared/exec.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess, type Access } from "../core/access.ts"
-import { getWorkspace, isWorkspaceAdmin, usable } from "../core/acl.ts"
+import { getLabeled, getWorkspace, isWorkspaceAdmin, usable } from "../core/acl.ts"
 import { dofList, dofRead, dofReadAttachment, dofSearch } from "../core/broker.ts"
 import { deterministicPi, piFlagged, piWarning } from "../core/pi.ts"
 import { envCollision } from "../core/resources.ts"
 import { appendEvent, getSession } from "../core/sessions.ts"
 import type { UploadRow } from "../core/uploads.ts"
 import { json } from "../db/index.ts"
-import type { CredentialRow, McpServerRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
+import type { CredentialRow, McpServerRow, ScheduleRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
 import type { ApprovalReview } from "../../shared/model.ts"
 import { webErrorText } from "../../shared/wording.ts"
 import { spend } from "../core/usage.ts"
@@ -18,7 +18,7 @@ import type { CachedWebPage } from "../runtime.ts"
 import { openApproval } from "./approvals.ts"
 import { cleanIntent, prescan, type Subject } from "./classifier.ts"
 import { MAX_PLAN_BYTES } from "./mounts.ts"
-import { checkSchedule, nextRuns } from "./schedules.ts"
+import { checkSchedule, getSchedule, nextRuns, scheduleView } from "./schedules.ts"
 import { SecretSyncFailed } from "./vms.ts"
 import { scrubberOf } from "./scrub.ts"
 import { extractFromPage, searchPage, webFetchCached, webSearch } from "./web.ts"
@@ -449,38 +449,95 @@ const SUBMIT_PLAN = tool(
 
 const maySchedule = (ctx: Ctx, session: SessionRow, w: WorkspaceRow) => !session.is_scheduled && !!session.current_actor_user_id && isWorkspaceAdmin(ctx, session.current_actor_user_id, w)
 
+const resourceNames = (ctx: Ctx, w: WorkspaceRow, kind: "credential" | "mcp_server", ids: string[]): string[] =>
+  ids.map((id) => {
+    const name = getLabeled(ctx, kind, id)?.name
+    return !name ? "(deleted)" : usable(ctx, w, kind, id) ? name : `${name} (no longer available in this workspace)`
+  })
+
+const LIST_SCHEDULES = tool("list_schedules", "List this workspace's schedules with all their settings, to check what exists before asking for a new one or a change.", z.object({}), (_args, call) => {
+  const { ctx } = call
+  const session = live(call)
+  const w = getWorkspace(ctx, session.workspace_id)!
+  if (!maySchedule(ctx, session, w)) return fail("Only a Workspace Admin can see the schedules.")
+  const rows = ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? ORDER BY name, id", w.id)
+  if (!rows.length) return { text: "This workspace has no schedules yet." }
+  const views = rows.map((row) => {
+    const view = scheduleView(row)
+    return {
+      id: row.id,
+      name: row.name,
+      enabled: view.enabled,
+      mode: row.mode,
+      rrule: row.rrule,
+      dtstart: row.dtstart,
+      tzid: row.tzid,
+      max_runtime_min: row.max_runtime_min,
+      credentials: resourceNames(ctx, w, "credential", view.credentialIds),
+      mcp_servers: resourceNames(ctx, w, "mcp_server", view.mcpServerIds),
+      next_runs: view.upcoming.slice(0, 3),
+      prompt: row.prompt,
+    }
+  })
+  return { text: JSON.stringify(views, null, 2) }
+})
+
+const SCHEDULE_FIELDS = ["name", "prompt", "mode", "rrule", "dtstart", "tzid"] as const
+
 const REQUEST_SCHEDULE = tool(
   "request_schedule",
-  "Ask a Workspace Admin to approve a recurring task. Every run starts a fresh session that knows only the prompt, so the prompt must be self-contained.",
+  "Ask a Workspace Admin to approve a recurring task, or a change to an existing one. Every run starts a fresh session that knows only the prompt, so the prompt must be self-contained.",
   z.object({
-    name: z.string().min(1).max(64),
-    prompt: z.string().min(1).describe("What each run should do."),
-    mode: z.enum(["plan", "execution"]).describe("plan: each run plans, then waits for a person to approve before acting. execution: each run acts right away with the credentials and connectors listed here."),
-    credentials: z.array(z.string()).default([]).describe("Names of credentials each run needs (execution mode only)."),
-    mcp_servers: z.array(z.string()).default([]).describe("Names of connectors each run needs (execution mode only)."),
-    rrule: z.string().max(1000).describe("RFC 5545 recurrence rule, for example FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0. At most once every 5 minutes."),
-    dtstart: z.string().describe("First occurrence as a local date and time, for example 2026-01-05T09:00:00."),
-    tzid: z.string().describe("IANA time zone of dtstart, for example Europe/Berlin."),
-    max_runtime_min: z.number().int().min(1).max(1440).default(30).describe("Time limit of one run in minutes."),
+    schedule_id: z.string().optional().describe("To change an existing schedule instead of adding one: its id from list_schedules. Settings you leave out keep their current values."),
+    name: z.string().min(1).max(64).optional().describe("Required for a new schedule."),
+    prompt: z.string().min(1).optional().describe("What each run should do. Required for a new schedule."),
+    mode: z
+      .enum(["plan", "execution"])
+      .optional()
+      .describe("plan: each run plans, then waits for a person to approve before acting. execution: each run acts right away with the credentials and connectors listed here. Required for a new schedule."),
+    credentials: z.array(z.string()).optional().describe("Names of credentials each run needs (execution mode only). A new schedule has none unless listed."),
+    mcp_servers: z.array(z.string()).optional().describe("Names of connectors each run needs (execution mode only). A new schedule has none unless listed."),
+    rrule: z.string().max(1000).optional().describe("RFC 5545 recurrence rule, for example FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0. At most once every 5 minutes. Required for a new schedule."),
+    dtstart: z.string().optional().describe("First occurrence as a local date and time, for example 2026-01-05T09:00:00. Required for a new schedule."),
+    tzid: z.string().optional().describe("IANA time zone of dtstart, for example Europe/Berlin. Required for a new schedule."),
+    max_runtime_min: z.number().int().min(1).max(1440).optional().describe("Time limit of one run in minutes (30 for a new schedule unless given)."),
   }),
   async (args, call) => {
     const { ctx } = call
     const session = live(call)
     const w = getWorkspace(ctx, session.workspace_id)!
     if (!maySchedule(ctx, session, w)) return fail("Only a Workspace Admin can ask for a schedule.")
+    const existing = args.schedule_id ? getSchedule(ctx, args.schedule_id) : undefined
+    if (args.schedule_id && existing?.workspace_id !== w.id) return fail(`This workspace has no schedule with the id "${args.schedule_id}". Use list_schedules to find it.`)
+    const missing = existing ? [] : SCHEDULE_FIELDS.filter((field) => args[field] === undefined)
+    if (missing.length) return fail(`A new schedule needs ${missing.join(", ")}. To change an existing schedule instead, give its schedule_id from list_schedules.`)
+    const asked = {
+      name: (args.name ?? existing!.name).trim(),
+      prompt: args.prompt ?? existing!.prompt,
+      mode: args.mode ?? existing!.mode,
+      rrule: args.rrule ?? existing!.rrule,
+      dtstart: args.dtstart ?? existing!.dtstart,
+      tzid: args.tzid ?? existing!.tzid,
+      maxRuntimeMin: args.max_runtime_min ?? existing?.max_runtime_min ?? 30,
+    }
+    const sameName = ctx.db.get<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? AND name = ? AND id IS NOT ?", w.id, asked.name, existing?.id ?? null)
+    if (sameName) {
+      return fail(`This workspace already has a schedule named "${sameName.name}" (id ${sameName.id}). To change that one, ask with its schedule_id; otherwise choose a different name.`)
+    }
     const available = catalog(ctx, w)
-    const credentialIds = byName(available.credentials, args.credentials, "credential").map((row) => row.id)
-    const mcpServerIds = byName(available.mcpServers, args.mcp_servers, "connector").map((row) => row.id)
-    const asked = { name: args.name, prompt: args.prompt, mode: args.mode, rrule: args.rrule, dtstart: args.dtstart, tzid: args.tzid, maxRuntimeMin: args.max_runtime_min }
-    const proposal = { ...asked, rrule: checkSchedule(ctx, w, { ...asked, credentialIds, mcpServerIds, enabled: true }).rrule }
+    const keep = (ids: string) => (existing && asked.mode === "execution" ? json<string[]>(ids) : [])
+    const credentialIds = args.credentials ? byName(available.credentials, args.credentials, "credential").map((row) => row.id) : keep(existing?.credential_ids ?? "[]")
+    const mcpServerIds = args.mcp_servers ? byName(available.mcpServers, args.mcp_servers, "connector").map((row) => row.id) : keep(existing?.mcp_server_ids ?? "[]")
+    const proposal = { ...asked, rrule: checkSchedule(ctx, w, { ...asked, credentialIds, mcpServerIds, enabled: existing ? !!existing.enabled : true }).rrule }
     const review = await reviewed(call, available, {
       kind: "schedule",
-      text: args.prompt,
-      credentials: args.credentials,
-      connectors: args.mcp_servers,
-      schedule: `${args.rrule}, starting ${args.dtstart} (${args.tzid}), each run in ${args.mode} mode`,
+      text: proposal.prompt,
+      credentials: resourceNames(ctx, w, "credential", credentialIds),
+      connectors: resourceNames(ctx, w, "mcp_server", mcpServerIds),
+      schedule: `${proposal.rrule}, starting ${proposal.dtstart} (${proposal.tzid}), each run in ${proposal.mode} mode${existing ? `, replacing the settings of the existing schedule "${existing.name}"` : ""}`,
     })
-    openApproval(ctx, live(call), "schedule_register", { callId: call.callId, schedule: { ...proposal, fromMode: session.mode, upcoming: nextRuns(proposal) }, credentialIds, mcpServerIds, review })
+    const schedule = { ...proposal, fromMode: session.mode, upcoming: nextRuns(proposal), ...(existing ? { scheduleId: existing.id } : {}) }
+    openApproval(ctx, live(call), "schedule_register", { callId: call.callId, schedule, credentialIds, mcpServerIds, review })
     return { text: "", paused: true }
   },
 )
@@ -632,7 +689,7 @@ function webTools(ctx: Ctx, session: SessionRow): Tool[] {
 }
 
 export function builtinTools(ctx: Ctx, session: SessionRow, w: WorkspaceRow): Tool[] {
-  const schedule = maySchedule(ctx, session, w) ? [REQUEST_SCHEDULE] : []
+  const schedule = maySchedule(ctx, session, w) ? [LIST_SCHEDULES, REQUEST_SCHEDULE] : []
   if (session.mode === "plan") {
     const web = cleanIntent(ctx, session) ? WEB_TOOLS : WEB_TOOLS.filter((tool) => tool.name !== "web_search")
     return [...READ_TOOLS, ...DOF_TOOLS, ...web, SUBMIT_PLAN, ...schedule, ...webTools(ctx, session)]

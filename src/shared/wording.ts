@@ -22,6 +22,8 @@ const TOOLS: Record<string, [done: string, now: string, base: string, arg?: stri
   browser_screenshot: ["Took a screenshot", "Taking a screenshot", "take a screenshot"],
   submit_plan: ["Submitted a plan", "Submitting a plan", "submit a plan"],
   request_schedule: ["Asked for a schedule", "Asking for a schedule", "ask for a schedule", "name"],
+  request_schedule_change: ["Asked to change a schedule", "Asking to change a schedule", "ask to change a schedule", "name"],
+  list_schedules: ["Listed schedules", "Listing schedules", "list schedules"],
   request_credential: ["Asked for a credential", "Asking for a credential", "ask for a credential", "name"],
   request_mcp_server: ["Asked for a connector", "Asking for a connector", "ask for a connector", "name"],
   request_plan_rollback: ["Asked to go back to Plan mode", "Asking to go back to Plan mode", "ask to go back to Plan mode"],
@@ -53,7 +55,7 @@ export function toolSummary(name: string, args: unknown, form: Form = "done"): {
     }
     return { verb: verb(form, TOOLS.web_fetch!), target: withLine(url, input?.start_line) }
   }
-  const tool = TOOLS[name]
+  const tool = TOOLS[name === "request_schedule" && input?.schedule_id ? "request_schedule_change" : name]
   const value = tool?.[3] ? input?.[tool[3]] : ""
   const target = typeof value === "string" && value ? value : name === "LS" ? "/workspace" : ""
   const fromLine = name === "Read" ? input?.offset : name === "dof_read" || name === "dof_read_attachment" ? input?.start_line : undefined

@@ -6,7 +6,7 @@ import type { Ctx } from "../context.ts"
 import { scheduleAuthorized } from "../core/access.ts"
 import { administeredWorkspace, getWorkspace } from "../core/acl.ts"
 import { revalidate } from "../core/revalidate.ts"
-import { abortSession, getSession, isTerminal } from "../core/sessions.ts"
+import { abortSession, getSession, isTerminal, voidApproval } from "../core/sessions.ts"
 import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ScheduleRow, UserRow, WorkspaceRow } from "../db/rows.ts"
@@ -98,7 +98,7 @@ export function checkSchedule(ctx: Ctx, w: WorkspaceRow, input: ScheduleInput): 
   return { name, rrule, nextFireAt: firstFiring(ctx, { ...input, rrule }, new Date(), input.enabled) }
 }
 
-const getSchedule = (ctx: Ctx, id: string) => ctx.db.get<ScheduleRow>("SELECT * FROM schedules WHERE id = ?", id)
+export const getSchedule = (ctx: Ctx, id: string) => ctx.db.get<ScheduleRow>("SELECT * FROM schedules WHERE id = ?", id)
 
 function managed(ctx: Ctx, actor: UserRow, workspaceId: string, id: string): { row: ScheduleRow; w: WorkspaceRow } {
   const row = getSchedule(ctx, id)
@@ -136,26 +136,27 @@ export function createSchedule(ctx: Ctx, actor: UserRow, workspaceId: string, in
 }
 
 export function updateSchedule(ctx: Ctx, actor: UserRow, workspaceId: string, id: string, input: ScheduleInput): void {
-  ctx.db.tx(() => {
-    const { w } = managed(ctx, actor, workspaceId, id)
-    const { name, rrule, nextFireAt } = checkSchedule(ctx, w, input)
-    ctx.db.run(
-      `UPDATE schedules SET name = ?, mode = ?, prompt = ?, credential_ids = ?, mcp_server_ids = ?, rrule = ?, dtstart = ?, tzid = ?, max_runtime_min = ?, enabled = ?, next_fire_at = coalesce(?, next_fire_at) WHERE id = ?`,
-      name,
-      input.mode,
-      input.prompt,
-      JSON.stringify(input.credentialIds),
-      JSON.stringify(input.mcpServerIds),
-      rrule,
-      input.dtstart,
-      input.tzid,
-      input.maxRuntimeMin,
-      input.enabled ? 1 : 0,
-      nextFireAt,
-      id,
-    )
-    revalidate(ctx)
-  })
+  ctx.db.tx(() => rewriteSchedule(ctx, managed(ctx, actor, workspaceId, id).w, id, input))
+}
+
+export function rewriteSchedule(ctx: Ctx, w: WorkspaceRow, id: string, input: ScheduleInput): void {
+  const { name, rrule, nextFireAt } = checkSchedule(ctx, w, input)
+  ctx.db.run(
+    `UPDATE schedules SET name = ?, mode = ?, prompt = ?, credential_ids = ?, mcp_server_ids = ?, rrule = ?, dtstart = ?, tzid = ?, max_runtime_min = ?, enabled = ?, next_fire_at = coalesce(?, next_fire_at) WHERE id = ?`,
+    name,
+    input.mode,
+    input.prompt,
+    JSON.stringify(input.credentialIds),
+    JSON.stringify(input.mcpServerIds),
+    rrule,
+    input.dtstart,
+    input.tzid,
+    input.maxRuntimeMin,
+    input.enabled ? 1 : 0,
+    nextFireAt,
+    id,
+  )
+  revalidate(ctx)
 }
 
 export function deleteSchedule(ctx: Ctx, actor: UserRow, workspaceId: string, id: string, abortActive: boolean): void {
@@ -167,6 +168,8 @@ export function deleteSchedule(ctx: Ctx, actor: UserRow, workspaceId: string, id
       abortSession(ctx, active.id, "schedule_deleted")
     }
     ctx.db.run("DELETE FROM schedules WHERE id = ?", id)
+    const changes = ctx.db.all<{ id: string }>("SELECT id FROM approvals WHERE kind = 'schedule_register' AND status = 'pending' AND payload ->> '$.schedule.scheduleId' = ?", id)
+    for (const approval of changes) voidApproval(ctx, approval.id, "schedule_deleted")
     revalidate(ctx)
   })
 }

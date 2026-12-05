@@ -17,7 +17,7 @@ const STATUS_LABEL: Record<SessionStatus, string> = {
   aborted: "Aborted",
 }
 
-export const APPROVAL_TITLE: Record<ApprovalKind, string> = {
+const APPROVAL_TITLE: Record<ApprovalKind, string> = {
   plan_to_execution: "Review plan",
   add_credential: "Credential request",
   add_mcp_server: "Connector request",
@@ -26,6 +26,8 @@ export const APPROVAL_TITLE: Record<ApprovalKind, string> = {
   web_site_register: "Request to host a web app",
   classifier_override: "Paused by a safety check",
 }
+
+export const approvalTitle = (a: Pick<Approval, "kind" | "payload">) => (a.payload.schedule?.scheduleId ? "Schedule change request" : APPROVAL_TITLE[a.kind])
 
 export function approvalSummary(a: Approval, db: Pick<Snapshot, "credentials" | "mcpServers">): string {
   const p = a.payload

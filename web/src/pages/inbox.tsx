@@ -7,7 +7,7 @@ import { EmptyState, IconBtn, PageHeader, Pill, Section, toastResult, type Tone 
 import { markNotificationsRead } from "@/lib/actions"
 import { EVENT_LABEL } from "@/lib/events"
 import { fullTime, plural, relTime } from "@/lib/format"
-import { APPROVAL_TITLE, approvalSummary } from "@/lib/sessions"
+import { approvalSummary, approvalTitle } from "@/lib/sessions"
 import { useDb } from "@/lib/store"
 import type { EventType } from "@/lib/types"
 import { cn } from "cn"
@@ -32,7 +32,7 @@ function Approvals() {
               <Link to={`/w/${a.workspaceId}/s/${a.sessionId}`} className="flex items-center gap-3 px-4 py-3 outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5">
-                    <Pill tone={a.kind === "classifier_override" ? "rose" : "amber"}>{APPROVAL_TITLE[a.kind]}</Pill>
+                    <Pill tone={a.kind === "classifier_override" ? "rose" : "amber"}>{approvalTitle(a)}</Pill>
                     {!a.canDecide && <Pill>Someone else decides</Pill>}
                     <span className="text-xs text-muted-foreground" title={fullTime(a.created)}>
                       {workspace ? `${workspace.name} · ` : ""}

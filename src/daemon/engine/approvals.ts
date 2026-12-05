@@ -14,7 +14,7 @@ import type { ApprovalKind, ApprovalRow, SessionRow, UserRow } from "../db/rows.
 import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { DENIAL, safetyReasons } from "./classifier.ts"
 import { assertMountable, MAX_PLAN_BYTES } from "./mounts.ts"
-import { insertSchedule } from "./schedules.ts"
+import { getSchedule, insertSchedule, rewriteSchedule } from "./schedules.ts"
 import { hideSecretsOf, scrubberOf } from "./scrub.ts"
 import { siteUrl } from "../web/auth.ts"
 import { addSite, requireHosting } from "../web/sites.ts"
@@ -176,15 +176,18 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       answer(JSON.stringify({ site_id: siteId, name: site.name, url: siteUrl(ctx, site), status: "starting" }))
     } else if (kind === "schedule_register") {
       const proposal = payload.schedule!
-      const scheduleId = insertSchedule(ctx, w, actor.id, {
-        ...proposal,
-        prompt: input.prompt ?? proposal.prompt,
-        credentialIds: payload.credentialIds ?? [],
-        mcpServerIds: payload.mcpServerIds ?? [],
-        enabled: true,
-      })
-      const next = ctx.db.get<{ next_fire_at: string }>("SELECT next_fire_at FROM schedules WHERE id = ?", scheduleId)!.next_fire_at
-      answer(`Approved. The schedule "${proposal.name}" was created; its first run is at ${next}.`)
+      const settings = { ...proposal, prompt: input.prompt ?? proposal.prompt, credentialIds: payload.credentialIds ?? [], mcpServerIds: payload.mcpServerIds ?? [] }
+      if (proposal.scheduleId) {
+        const current = getSchedule(ctx, proposal.scheduleId)
+        if (current?.workspace_id !== w.id) throw conflict("The schedule this request would change has been deleted. Reject the request; the agent can then ask for a new schedule.")
+        rewriteSchedule(ctx, w, current.id, { ...settings, enabled: !!current.enabled })
+        const changed = getSchedule(ctx, current.id)!
+        answer(`Approved. The schedule "${changed.name}" was changed; ${changed.enabled ? `its next run is at ${changed.next_fire_at}` : "it is switched off, so it won't run until a Workspace Admin switches it on in Schedules"}.`)
+      } else {
+        const scheduleId = insertSchedule(ctx, w, actor.id, { ...settings, enabled: true })
+        const created = getSchedule(ctx, scheduleId)!
+        answer(`Approved. The schedule "${created.name}" was created; its first run is at ${created.next_fire_at}.`)
+      }
     } else {
       answer("Rollback approved.")
       rollbackToPlan(ctx, session, { text: payload.reason ?? "", flagged: rollbackFlagged })
