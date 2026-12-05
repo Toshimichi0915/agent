@@ -26,7 +26,7 @@ export const DEFAULT_BASE_URL: Record<LlmApi, string> = {
 
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
-function hasControlChar(text: string): boolean {
+export function hasControlChar(text: string): boolean {
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i)
     if (code < 0x20 || code === 0x7f) return true
@@ -119,4 +119,15 @@ export const SUGGESTED_MODELS: Record<LlmApi, readonly string[]> = {
   anthropic: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-4-6", "claude-haiku-4-5-20251001"],
   openai_responses: ["gpt-5.4", "gpt-5-mini", "gpt-5-nano", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o3", "o4-mini"],
   openai_chat: ["gpt-5.4", "gpt-5-mini", "gpt-5-nano", "gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o3", "o4-mini"],
+}
+
+export type ModelSetupProblem = "no API key" | "no price"
+
+export function modelSetupProblem(
+  m: { provider: string; model: string; hasCustomPrice: boolean },
+  keyedProviders: ReadonlySet<string>,
+): ModelSetupProblem | null {
+  if (!keyedProviders.has(m.provider)) return "no API key"
+  if (!m.hasCustomPrice && !knownModelPrice(m.model)) return "no price"
+  return null
 }

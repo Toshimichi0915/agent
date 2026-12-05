@@ -41,6 +41,7 @@ import * as schedules from "../engine/schedules.ts"
 import { sessionDetail } from "../engine/views.ts"
 import { ApiError, forbidden, invalid, notFound, unauthorized } from "../errors.ts"
 import * as llm from "../llm/index.ts"
+import * as presets from "../llm/presets.ts"
 import type { Stream } from "../runtime.ts"
 import { addSshKey, removeSshKey } from "../ssh/keys.ts"
 import { resetShellHome, stopShellFromConsole } from "../ssh/shells.ts"
@@ -582,8 +583,20 @@ export function createApp(ctx: Ctx, webDist?: string) {
       throw error
     }
   })
-  app.put("/api/admin/models/:role", body(schema.modelRoleBody), (c) => {
-    llm.updateModelRole(ctx, c.var.user, c.req.param("role"), c.req.valid("json"))
+  app.post("/api/admin/model-presets", body(schema.createModelPresetBody), (c) =>
+    c.json({ id: presets.createModelPreset(ctx, c.var.user, c.req.valid("json")) }),
+  )
+  app.put("/api/admin/model-presets/:id", body(schema.modelPresetBody), (c) => {
+    presets.updateModelPreset(ctx, c.var.user, c.req.param("id"), c.req.valid("json"))
+    return c.json({ ok: true })
+  })
+  app.delete("/api/admin/model-presets/:id", (c) => (presets.deleteModelPreset(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.put("/api/admin/model-presets/:id/models/:role", body(schema.modelRoleBody), (c) => {
+    presets.updateModelRole(ctx, c.var.user, c.req.param("id"), c.req.param("role"), c.req.valid("json"))
+    return c.json({ ok: true })
+  })
+  app.put("/api/admin/active-model-preset", body(schema.activeModelPresetBody), (c) => {
+    presets.setActiveModelPreset(ctx, c.var.user, c.req.valid("json").id)
     return c.json({ ok: true })
   })
 

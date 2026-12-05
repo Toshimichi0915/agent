@@ -7,6 +7,7 @@ import { afterEach, expect, test } from "vitest"
 
 import { createMcpServer } from "../src/daemon/core/resources.ts"
 import type { LlmCall } from "../src/daemon/llm/index.ts"
+import { activeModels } from "../src/daemon/llm/presets.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
 
 const WINDOW = 10_000
@@ -20,7 +21,7 @@ afterEach(() => {
 // definitions are sent with every request and compaction cannot shrink them.
 test("connector tool definitions larger than the context window don't make every model call of the session fail", async () => {
   const w = engineWorld([])
-  w.ctx.config.models.agent.context_tokens = WINDOW
+  activeModels(w.ctx).agent.context_tokens = WINDOW
   w.ctx.llm = async (call) => {
     if (call.role === "pi_detector") return say("CLEAN", { usd: 0 })
     if (call.role !== "agent") return say("no", { usd: 0 })

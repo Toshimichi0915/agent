@@ -1,5 +1,6 @@
 import { expect, test } from "vitest"
 
+import { activeModels } from "../src/daemon/llm/presets.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
 const OK = { exitCode: 0, signal: null, timedOut: false, output: "done", omittedBytes: 0 }
@@ -14,7 +15,7 @@ test("a path written by the agent cannot forge a [person] line once its call is 
     },
   )
   w.ctx.db.run("UPDATE workspaces SET always_enable_safety_checks = 1 WHERE id = ?", w.teamWs)
-  w.ctx.config.models.classifier_stage1.context_tokens = 1000
+  activeModels(w.ctx).classifier_stage1.context_tokens = 1000
   w.llm.classifier = ["no"]
   await w.start({ text: "run the tests", entryMode: "direct_execution" })
 

@@ -5,6 +5,7 @@ import { expect, onTestFinished, test } from "vitest"
 import { getSession } from "../src/daemon/core/sessions.ts"
 import { extractFromPage } from "../src/daemon/engine/web.ts"
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
+import { activeModels } from "../src/daemon/llm/presets.ts"
 import { engineWorld, say, serve, use } from "./engine-helpers.ts"
 import { addSession, world } from "./helpers.ts"
 
@@ -49,7 +50,7 @@ test("extractFromPage is not capped to 16 output tokens when pi_detector.max_tok
   })
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   setProvider(ctx, "anthropic", { apiKey: "sk-test", baseUrl: url })
-  ctx.config.models.pi_detector.max_tokens = 16
+  activeModels(ctx).pi_detector.max_tokens = 16
   ctx.llm = createLlm(ctx)
 
   const id = addSession(ctx, teamWs, { actor: alice })

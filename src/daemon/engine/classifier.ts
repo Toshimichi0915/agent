@@ -9,6 +9,7 @@ import { moneyCap, type Cost } from "../core/usage.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, McpServerRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { failureText, type LlmMessage, type LlmReply } from "../llm/index.ts"
+import { activeModels } from "../llm/presets.ts"
 import { DEFAULT_CONTEXT_TOKENS, TOO_LONG } from "./transcript.ts"
 
 export const DENIAL = "Blocked by safety classifier: action deviates from approved scope"
@@ -253,8 +254,8 @@ function promptBuilder(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Can
   const fixed = header(ctx, session)
   const final = `<candidate>\n${callText(candidate.name, candidate.args, true)}\n</candidate>`
   const window = Math.min(
-    ctx.config.models.classifier_stage1.context_tokens ?? DEFAULT_CONTEXT_TOKENS,
-    ctx.config.models.classifier_stage2.context_tokens ?? DEFAULT_CONTEXT_TOKENS,
+    activeModels(ctx).classifier_stage1.context_tokens ?? DEFAULT_CONTEXT_TOKENS,
+    activeModels(ctx).classifier_stage2.context_tokens ?? DEFAULT_CONTEXT_TOKENS,
   )
   const budget = window * 0.8 * BYTES_PER_TOKEN
   const size = () => Buffer.byteLength(fixed) + Buffer.byteLength(final) + entries.reduce((sum, entry) => sum + Buffer.byteLength(entry.text) + 1, 0)

@@ -3,6 +3,7 @@ import { expect, test } from "vitest"
 import { appendEvent, getSession } from "../src/daemon/core/sessions.ts"
 import { classify, cleanIntent, gateFor, prescan, safetyReasons, urlGiven } from "../src/daemon/engine/classifier.ts"
 import type { LlmCall } from "../src/daemon/llm/index.ts"
+import { activeModels } from "../src/daemon/llm/presets.ts"
 import { say } from "./engine-helpers.ts"
 import { addSession, envCredential, world } from "./helpers.ts"
 
@@ -165,7 +166,7 @@ test("a web lookup in Plan is judged by its own instructions, with only earlier 
 
 test("old tool calls are shortened when the history outgrows the classifier's context, and a call that still doesn't fit is denied", async () => {
   const s = setup({ classifier_stage1: ["no"] })
-  s.ctx.config.models.classifier_stage1.context_tokens = 4000
+  activeModels(s.ctx).classifier_stage1.context_tokens = 4000
   s.event("user_msg", { text: "KEEP-THIS-REQUEST" })
   for (let i = 0; i < 10; i++) s.event("tool_call", { callId: String(i), name: "Write", args: { path: `file-${i}.txt`, content: "y".repeat(2000) } })
 

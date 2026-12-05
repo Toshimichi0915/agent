@@ -1,3 +1,5 @@
+import { LLM_ROLE_LABELS, type LlmRole } from "./llm.ts"
+
 type Form = "done" | "now" | "next" | "tried"
 
 const TOOLS: Record<string, [done: string, now: string, base: string, arg?: string]> = {
@@ -103,3 +105,5 @@ const WEB_ERROR_TEXT: Record<string, string> = {
 }
 
 export const webErrorText = (error: string) => WEB_ERROR_TEXT[error] ?? `It stopped because ${errorText(error)}.`
+
+export const roleInPreset = (role: LlmRole, presetName: string) => `${LLM_ROLE_LABELS[role]} in “${presetName}”`

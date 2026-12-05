@@ -1,6 +1,7 @@
 import { expect, test } from "vitest"
 
 import type { LlmCall } from "../src/daemon/llm/index.ts"
+import { activeModels } from "../src/daemon/llm/presets.ts"
 import { engineWorld, say } from "./engine-helpers.ts"
 
 const WINDOW = 10_000
@@ -8,7 +9,7 @@ const estimate = (call: LlmCall) => Math.ceil(JSON.stringify({ system: call.syst
 
 test("after a rollback, earlier long messages replayed as the Plan seed can't leave the session permanently over the context window", async () => {
   const w = engineWorld([])
-  w.ctx.config.models.agent.context_tokens = WINDOW
+  activeModels(w.ctx).agent.context_tokens = WINDOW
   w.ctx.llm = async (call) => {
     if (call.role === "pi_detector") return say("CLEAN", { usd: 0 })
     if (call.role !== "agent") return say("no", { usd: 0 })

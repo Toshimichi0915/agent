@@ -3,7 +3,12 @@ import * as React from "react"
 const heirs = new WeakMap<Element, HTMLElement>()
 
 export function focusOrHeir(el: HTMLElement | null | undefined) {
-  while (el && !el.isConnected) el = heirs.get(el)
+  const seen = new Set<HTMLElement>()
+  while (el && !el.isConnected && !seen.has(el)) {
+    seen.add(el)
+    el = heirs.get(el)
+  }
+  if (el && !el.isConnected) el = document.getElementById("main")
   if (!el) return
   if (el.tabIndex < 0) el.tabIndex = -1
   el.focus()

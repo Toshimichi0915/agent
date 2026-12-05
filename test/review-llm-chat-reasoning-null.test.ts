@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test } from "vitest"
 
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
+import { activeModels } from "../src/daemon/llm/presets.ts"
 import { world } from "./helpers.ts"
 
 const dataSse = (chunks: (object | string)[]) => chunks.map((chunk) => `data: ${typeof chunk === "string" ? chunk : JSON.stringify(chunk)}\n\n`).join("")
@@ -76,7 +77,7 @@ test("OpenAI Chat Completions preserves accumulated reasoning_details text when 
 
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   setProvider(ctx, "openrouter", { api: "openai_chat", apiKey: "sk-or", baseUrl: url })
-  ctx.config.models.agent = { provider: "openrouter", model: "anthropic/claude-opus-5-5" }
+  activeModels(ctx).agent = { provider: "openrouter", model: "anthropic/claude-opus-5-5" }
 
   const reply = await createLlm(ctx)({ role: "agent", system: "s", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })
   expect(reply.content[0]).toEqual({

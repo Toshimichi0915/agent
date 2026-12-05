@@ -163,6 +163,7 @@ export type ModelSettings = {
   contextTokens: number | null
   usdPerMtok: { input: number; output: number } | null
 }
+export type ModelPreset = { id: ID; name: string; description: string; models: Record<LlmRole, ModelSettings> }
 export type ProviderModelOption = { id: string; contextTokens?: number; usdPerMtok?: { input: number; output: number } }
 export type AdminSettings = {
   network: NetworkSettings
@@ -170,7 +171,8 @@ export type AdminSettings = {
   spentTodayUsd: number
   paused: boolean
   providers: ProviderInfo[]
-  models: Record<LlmRole, ModelSettings>
+  modelPresets: ModelPreset[]
+  activeModelPreset: ID
 }
 export type Integration = { id: ID; name: string; platform: Platform; config: Record<string, string | null>; created: string; updated: string }
 

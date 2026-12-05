@@ -124,8 +124,8 @@ try {
     await form.getByRole("button", { name: "Save model", exact: true }).click()
     await toast("Agent model updated")
     await form.waitFor({ state: "hidden" })
-    await A.getByText("openrouter / custom/demo-model").waitFor()
-    assert((await snapshot()).admin.models.agent.model === "custom/demo-model", "Agent model was not saved")
+    await A.getByText("openrouter / custom/demo-model", { exact: true }).waitFor()
+    assert((await snapshot()).admin.modelPresets[0].models.agent.model === "custom/demo-model", "Agent model was not saved")
 
     // Deleting a provider still used by Agent is blocked
     await rowMenu("openrouter", "Delete")
@@ -168,7 +168,7 @@ try {
     await form.getByRole("button", { name: "Save model", exact: true }).click()
     await toast("Agent model updated")
     await form.waitFor({ state: "hidden" })
-    const agentAfter = (await snapshot()).admin.models.agent
+    const agentAfter = (await snapshot()).admin.modelPresets[0].models.agent
     assert(agentAfter.usdPerMtok === null && agentAfter.contextTokens === null, `stale price or context carried over: ${JSON.stringify(agentAfter)}`)
     assert((await A.getByText("Model provider API key missing").count()) === 0, "missing-key banner should disappear once all roles have keys")
 

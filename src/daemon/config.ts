@@ -2,7 +2,7 @@ import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, w
 import ipaddr from "ipaddr.js"
 import { z } from "zod"
 
-import { LLM_EFFORTS } from "../shared/llm.ts"
+import { hasControlChar, LLM_EFFORTS } from "../shared/llm.ts"
 import { normalCidr, parseEndpoint, settingIp, zoneName } from "./net/firewall.ts"
 import type { Paths } from "./paths.ts"
 
@@ -14,6 +14,29 @@ const model = z.object({
   max_tokens: z.number().int().positive().optional(),
   context_tokens: z.number().int().positive().optional(),
   usd_per_mtok: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
+})
+
+const models = z
+  .object({
+    agent: model.default({ provider: "anthropic", model: "claude-opus-5-5", effort: "high" }),
+    classifier_stage1: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false, max_tokens: 8 }),
+    classifier_stage2: model.default({ provider: "anthropic", model: "claude-sonnet-5-5", reasoning: true }),
+    pi_detector: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false }),
+  })
+  .prefault({})
+
+const MODEL_PRESET_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+
+const modelPreset = z.object({
+  id: z.string().regex(MODEL_PRESET_ID, "A model preset id uses 1–64 letters, digits, - or _."),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(48)
+    .refine((name) => !hasControlChar(name), "A model preset name can't contain line breaks or control characters."),
+  description: z.string().trim().max(200).default(""),
+  models,
 })
 
 const cidr = z.string().refine((value) => normalCidr(value) !== null, "Write a CIDR range in full, such as 10.0.0.0/8 or 203.0.113.7/32.")
@@ -54,6 +77,12 @@ export const cidrRule = z.object({
     .refine((ports) => !ports.includes(53), "Port 53 can't be opened: DNS always goes through hortus's own resolver.")
     .optional(),
 })
+
+export const withLegacyModels = (raw: unknown) => {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !("models" in raw) || "model_presets" in raw) return raw
+  const { models: legacy, ...rest } = raw as Record<string, unknown>
+  return { ...rest, model_presets: [{ id: "default", name: "Default", models: legacy }], active_model_preset: "default" }
+}
 
 export const configSchema = z
   .object({
@@ -121,14 +150,11 @@ export const configSchema = z
           .default(60),
       })
       .prefault({}),
-    models: z
-      .object({
-        agent: model.default({ provider: "anthropic", model: "claude-opus-5-5", effort: "high" }),
-        classifier_stage1: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false, max_tokens: 8 }),
-        classifier_stage2: model.default({ provider: "anthropic", model: "claude-sonnet-5-5", reasoning: true }),
-        pi_detector: model.default({ provider: "anthropic", model: "claude-haiku-5-5", reasoning: false }),
-      })
-      .prefault({}),
+    model_presets: z
+      .array(modelPreset)
+      .min(1, "model_presets needs at least one preset.")
+      .prefault([{ id: "default", name: "Default" }]),
+    active_model_preset: z.string().default("default"),
     search: z
       .object({
         max_results: z.number().int().positive().default(10),
@@ -219,6 +245,18 @@ export const configSchema = z
       "console.base_url can't be under web.base_domain, because web apps would then share the Console's address. Use a sibling domain, such as hortus.example.net for the Console and apps.example.net for web apps.",
     path: ["web", "base_domain"],
   })
+  .refine((config) => new Set(config.model_presets.map((preset) => preset.id)).size === config.model_presets.length, {
+    message: "Each model preset needs its own id.",
+    path: ["model_presets"],
+  })
+  .refine((config) => new Set(config.model_presets.map((preset) => preset.name.toLowerCase())).size === config.model_presets.length, {
+    message: "Each model preset needs its own name.",
+    path: ["model_presets"],
+  })
+  .refine((config) => config.model_presets.some((preset) => preset.id === config.active_model_preset), {
+    message: "active_model_preset must be the id of one of the model_presets.",
+    path: ["active_model_preset"],
+  })
 
 export type Config = z.infer<typeof configSchema>
 
@@ -229,7 +267,7 @@ export function loadConfig(paths: Paths): Config {
     return config
   }
   try {
-    return configSchema.parse(JSON.parse(readFileSync(paths.config, "utf8")))
+    return configSchema.parse(withLegacyModels(JSON.parse(readFileSync(paths.config, "utf8"))))
   } catch (error) {
     throw new Error(`${paths.config} can't be used:\n${error instanceof z.ZodError ? z.prettifyError(error) : (error as Error).message}`, { cause: error })
   }

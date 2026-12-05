@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { LLM_APIS, LLM_EFFORTS, parseBaseUrl } from "./llm.ts"
+import { hasControlChar, LLM_APIS, LLM_EFFORTS, parseBaseUrl } from "./llm.ts"
 import { MAX_SESSION_TITLE } from "./model.ts"
 
 const principal = z.object({ kind: z.enum(["user", "group"]), id: z.string().min(1) })
@@ -111,6 +111,19 @@ export const modelRoleBody = z.object({
   contextTokens: z.number().int().positive().max(10_000_000).nullable().optional(),
   usdPerMtok: usdPerMtok.nullable().optional(),
 })
+
+const presetName = z
+  .string()
+  .trim()
+  .min(1, "Enter a name for the preset.")
+  .max(48, "Use at most 48 characters for the preset name.")
+  .refine((name) => !hasControlChar(name), "The preset name can't contain line breaks or control characters.")
+export const modelPresetBody = z.object({
+  name: presetName,
+  description: z.string().trim().max(200, "Use at most 200 characters for the description.").optional(),
+})
+export const createModelPresetBody = modelPresetBody.extend({ copyFrom: z.string().min(1).max(64) })
+export const activeModelPresetBody = z.object({ id: z.string().min(1).max(64) })
 
 const scoped = {
   name: z.string().min(1).max(64),
@@ -286,3 +299,5 @@ export type InviteBody = z.input<typeof inviteBody>
 export type ProviderBody = z.input<typeof providerBody>
 export type CreateProviderBody = z.input<typeof createProviderBody>
 export type ModelRoleBody = z.input<typeof modelRoleBody>
+export type ModelPresetBody = z.input<typeof modelPresetBody>
+export type CreateModelPresetBody = z.input<typeof createModelPresetBody>

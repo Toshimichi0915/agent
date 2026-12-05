@@ -1,27 +1,20 @@
 import Anthropic from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 import { fetch } from "undici"
-import type { z } from "zod"
 
-import type { modelRoleBody } from "../../shared/api.ts"
 import {
   DEFAULT_BASE_URL,
   defaultApiForProvider,
   effectiveBaseUrl,
   isSearchProvider,
-  isValidLlmProviderName,
   isValidProviderName,
   knownModelPrice,
-  LLM_ROLE_LABELS,
-  LLM_ROLES,
   parseBaseUrl,
   type LlmApi,
-  type LlmRole,
   type ModelPrice,
 } from "../../shared/llm.ts"
-import type { ModelSettings, ProviderInfo, ProviderModelOption } from "../../shared/model.ts"
+import type { ProviderInfo, ProviderModelOption } from "../../shared/model.ts"
 import { keyIsOptional, WEB_SERVICES, webServiceOf } from "../../shared/search.ts"
-import { saveConfig } from "../config.ts"
 import type { Ctx } from "../context.ts"
 import { requireSysAdmin } from "../core/acl.ts"
 import { nowIso, openJson, sealJson } from "../crypto.ts"
@@ -31,6 +24,7 @@ import { readCapped } from "../net/http.ts"
 import { callAnthropic } from "./anthropic.ts"
 import { callOpenAiChat } from "./openai-chat.ts"
 import { callOpenAiResponses } from "./openai-responses.ts"
+import { activeModels, providerUses } from "./presets.ts"
 import { REDIRECT_STATUSES, type Llm, type ModelConfig, type ProviderConfig } from "./types.ts"
 
 export type {
@@ -183,7 +177,7 @@ export function deleteProvider(ctx: Ctx, actor: UserRow, rawName: string): void 
   ctx.db.tx(() => {
     requireSysAdmin(ctx, actor)
     if (!ctx.db.get("SELECT 1 FROM llm_providers WHERE name = ?", name)) throw notFound("Provider")
-    const blockers = LLM_ROLES.filter((role) => ctx.config.models[role].provider === name).map((role) => LLM_ROLE_LABELS[role])
+    const blockers = providerUses(ctx, name)
     if (blockers.length) throw conflict(`This provider is still used by ${blockers.join(", ")}. Switch those roles to another provider first.`, { blockers })
     ctx.db.run("DELETE FROM llm_providers WHERE name = ?", name)
   })
@@ -208,48 +202,6 @@ export function listProviders(ctx: Ctx): ProviderInfo[] {
         updated: row.updated,
       }
     })
-}
-
-export function modelsView(ctx: Ctx): Record<LlmRole, ModelSettings> {
-  const view = {} as Record<LlmRole, ModelSettings>
-  for (const role of LLM_ROLES) {
-    const m = ctx.config.models[role]
-    view[role] = {
-      provider: m.provider,
-      model: m.model,
-      effort: m.effort ?? null,
-      reasoning: m.reasoning ?? null,
-      maxTokens: m.max_tokens ?? null,
-      contextTokens: m.context_tokens ?? null,
-      usdPerMtok: m.usd_per_mtok ? { input: m.usd_per_mtok.input, output: m.usd_per_mtok.output } : null,
-    }
-  }
-  return view
-}
-
-export function updateModelRole(ctx: Ctx, actor: UserRow, rawRole: string, entry: z.output<typeof modelRoleBody>): void {
-  ctx.db.tx(() => {
-    requireSysAdmin(ctx, actor)
-    if (!(LLM_ROLES as readonly string[]).includes(rawRole)) throw notFound("Model role")
-    const role = rawRole as LlmRole
-    if (!isValidLlmProviderName(entry.provider)) throw invalid(`"${entry.provider}" is not a valid model provider name.`)
-    const hasProvider = !!ctx.db.get("SELECT 1 FROM llm_providers WHERE name = ?", entry.provider)
-    if (!hasProvider && entry.provider !== ctx.config.models[role].provider) {
-      throw invalid(`Provider "${entry.provider}" has no API key configured. Add it first.`)
-    }
-    if (!entry.usdPerMtok && !knownModelPrice(entry.model)) {
-      throw invalid(`No built-in price is known for "${entry.model}". Enter input and output prices per million tokens so budgets can be enforced.`)
-    }
-    const cfg: ModelConfig = { provider: entry.provider, model: entry.model }
-    if (entry.effort) cfg.effort = entry.effort
-    if (entry.reasoning !== undefined && entry.reasoning !== null) cfg.reasoning = entry.reasoning
-    if (entry.maxTokens) cfg.max_tokens = entry.maxTokens
-    if (entry.contextTokens) cfg.context_tokens = entry.contextTokens
-    if (entry.usdPerMtok) cfg.usd_per_mtok = { input: entry.usdPerMtok.input, output: entry.usdPerMtok.output }
-    const next = { ...ctx.config.models, [role]: cfg }
-    saveConfig(ctx.paths, { ...ctx.config, models: next })
-    ctx.config.models = next
-  })
 }
 
 function roundUsd(value: number): number {
@@ -339,7 +291,7 @@ export async function listProviderModels(ctx: Ctx, actor: UserRow, rawName: stri
 
 export function createLlm(ctx: Ctx): Llm {
   return async (call) => {
-    const settings = ctx.config.models[call.role]
+    const settings = activeModels(ctx)[call.role]
     const price = priceFor(settings)
     const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", settings.provider)
     if (isSearchProvider(settings.provider) || !row) {

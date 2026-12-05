@@ -35,7 +35,8 @@ import type { ApprovalRow, CredentialRow, McpServerRow, ScheduleRow, SessionRow,
 import { safetyReasons } from "../engine/classifier.ts"
 import { scheduleView } from "../engine/schedules.ts"
 import { approvalView, sessionView } from "../engine/views.ts"
-import { listProviders, modelsView } from "../llm/index.ts"
+import { listProviders } from "../llm/index.ts"
+import { presetsView } from "../llm/presets.ts"
 import { sshServerView } from "../ssh/server.ts"
 import { shellViews } from "../ssh/shells.ts"
 import { webSandboxViews } from "../web/sandbox.ts"
@@ -409,7 +410,7 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
           spentTodayUsd: spentToday(ctx, "global"),
           paused: existsSync(ctx.paths.paused),
           providers: listProviders(ctx),
-          models: modelsView(ctx),
+          ...presetsView(ctx),
         }
       : null,
   }

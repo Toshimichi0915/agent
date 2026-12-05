@@ -37,7 +37,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 250))
 
     assert(await form.isVisible(), "pressing Enter in the loaded-models filter must not submit and close the dialog")
-    const agent = (await t.api(page, "GET", "/api/snapshot")).body.admin.models.agent
+    const agent = (await t.api(page, "GET", "/api/snapshot")).body.admin.modelPresets[0].models.agent
     assert(agent.provider === "anthropic", `Enter in filter unexpectedly saved provider=${agent.provider} model=${agent.model}`)
   })
 } finally {

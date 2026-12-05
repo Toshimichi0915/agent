@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test } from "vitest"
 
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
+import { activeModels } from "../src/daemon/llm/presets.ts"
 import { world } from "./helpers.ts"
 
 const dataSse = (chunks: (object | string)[]) => chunks.map((chunk) => `data: ${typeof chunk === "string" ? chunk : JSON.stringify(chunk)}\n\n`).join("")
@@ -43,7 +44,7 @@ test("OpenAI Chat Completions keeps parallel tool calls separate when tool_calls
 
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   setProvider(ctx, "gateway", { api: "openai_chat", apiKey: "sk-local", baseUrl: url })
-  ctx.config.models.agent = { provider: "gateway", model: "gpt-4o-mini" }
+  activeModels(ctx).agent = { provider: "gateway", model: "gpt-4o-mini" }
 
   const reply = await createLlm(ctx)({ role: "agent", system: "s", messages: [{ role: "user", content: [{ type: "text", text: "read both" }] }] })
   expect(reply.content).toEqual([

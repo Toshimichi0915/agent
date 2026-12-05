@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test } from "vitest"
 
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
+import { activeModels } from "../src/daemon/llm/presets.ts"
 import { cannotDisableReasoning } from "../src/shared/llm.ts"
 import { world } from "./helpers.ts"
 
@@ -36,12 +37,12 @@ test("OpenAI adapters send low effort rather than none when reasoning=false on m
   setProvider(ctx, "openrouter", { api: "openai_chat", apiKey: "sk-or", baseUrl: url })
   const llm = createLlm(ctx)
 
-  ctx.config.models.classifier_stage1 = { provider: "openrouter", model: "anthropic/claude-opus-5-5", reasoning: false, max_tokens: 512 }
+  activeModels(ctx).classifier_stage1 = { provider: "openrouter", model: "anthropic/claude-opus-5-5", reasoning: false, max_tokens: 512 }
   await llm({ role: "classifier_stage1", system: "s", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })
   expect(bodies[0]!.reasoning_effort).toBe("low")
 
   expect(cannotDisableReasoning("openai/o3:nitro")).toBe(true)
-  ctx.config.models.classifier_stage1 = { provider: "openrouter", model: "openai/o3:nitro", reasoning: false, max_tokens: 512 }
+  activeModels(ctx).classifier_stage1 = { provider: "openrouter", model: "openai/o3:nitro", reasoning: false, max_tokens: 512 }
   await llm({ role: "classifier_stage1", system: "s", messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }] })
   expect(bodies[1]!.reasoning_effort).toBe("low")
 })

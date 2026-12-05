@@ -12,6 +12,7 @@ import type {
   CreateDofBody,
   CreateIntegrationBody,
   CreateMcpServerBody,
+  CreateModelPresetBody,
   CreateNotificationChannelBody,
   CreateProviderBody,
   CreateSessionBody,
@@ -30,6 +31,7 @@ import type {
   LoginVmSaveBody,
   McpServerBody,
   MessageBody,
+  ModelPresetBody,
   ModelRoleBody,
   NotificationChannelBody,
   Platform,
@@ -145,7 +147,12 @@ export async function listProviderModels(name: string, signal?: AbortSignal): Pr
   const r = await api<{ models: ProviderModelOption[] }>("GET", `/api/admin/providers/${encodeURIComponent(name)}/models`, undefined, signal)
   return r.ok ? { ok: true, value: r.value.models } : r
 }
-export const updateModelRole = (role: LlmRole, body: ModelRoleBody) => call("PUT", `/api/admin/models/${encodeURIComponent(role)}`, body)
+export const updateModelRole = (presetId: ID, role: LlmRole, body: ModelRoleBody) =>
+  call("PUT", `/api/admin/model-presets/${encodeURIComponent(presetId)}/models/${encodeURIComponent(role)}`, body)
+export const createModelPreset = (body: CreateModelPresetBody) => field(call<{ id: ID }>("POST", "/api/admin/model-presets", body), "id")
+export const updateModelPreset = (id: ID, body: ModelPresetBody) => call("PUT", `/api/admin/model-presets/${encodeURIComponent(id)}`, body)
+export const deleteModelPreset = (id: ID) => call("DELETE", `/api/admin/model-presets/${encodeURIComponent(id)}`)
+export const setActiveModelPreset = (id: ID) => call("PUT", "/api/admin/active-model-preset", { id })
 
 export const createWorkspace = (input: WorkspaceBody) => field(call<{ id: ID }>("POST", "/api/workspaces", input), "id")
 export const updateWorkspace = (id: ID, patch: WorkspacePatchBody) => call("PATCH", `/api/workspaces/${id}`, patch)

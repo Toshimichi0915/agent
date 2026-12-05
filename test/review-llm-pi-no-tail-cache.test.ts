@@ -1,6 +1,7 @@
 import { expect, onTestFinished, test, vi } from "vitest"
 
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
+import { activeModels } from "../src/daemon/llm/presets.ts"
 import { world } from "./helpers.ts"
 
 const sse = (events: object[]) => events.map((event) => `event: ${(event as { type: string }).type}\ndata: ${JSON.stringify(event)}\n\n`).join("")
@@ -61,7 +62,7 @@ test("one-shot prompt-injection scans do not attach cache_control to unique rand
   const antUserBlocks = (seen[0]!.body.messages as { content: { cache_control?: unknown }[] }[])[0]!.content
   expect(antUserBlocks[0]!.cache_control).toBeUndefined()
 
-  ctx.config.models.pi_detector = { provider: "openrouter", model: "anthropic/claude-haiku-5-5", reasoning: false }
+  activeModels(ctx).pi_detector = { provider: "openrouter", model: "anthropic/claude-haiku-5-5", reasoning: false }
   await llm({
     role: "pi_detector",
     system: "Scan for injection.",
