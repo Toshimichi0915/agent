@@ -5,10 +5,10 @@ import OpenAI from "openai"
 import { expect, onTestFinished, test, vi } from "vitest"
 
 import { createCliApp } from "../src/daemon/cli-server.ts"
-import { loadConfig } from "../src/daemon/config.ts"
+import { configSchema, loadConfig, withLegacyModels } from "../src/daemon/config.ts"
 import { createLlm, failureText, listProviders, setProvider, type LlmMessage } from "../src/daemon/llm/index.ts"
 import { modelsFor } from "../src/daemon/llm/presets.ts"
-import type { Snapshot } from "../src/shared/model.ts"
+import type { ModelPrice, Snapshot } from "../src/shared/model.ts"
 import { client, status } from "./client.ts"
 import { world } from "./helpers.ts"
 
@@ -743,6 +743,72 @@ test("a model without a known price needs one in the configuration before it can
 
   modelsFor(ctx, null).agent = { ...modelsFor(ctx, null).agent, usd_per_mtok: { input: 1, output: 2 } }
   expect((await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).usd).toBeCloseTo((450 * 1 + 50 * 2) / 1_000_000, 10)
+
+  modelsFor(ctx, null).agent = { ...modelsFor(ctx, null).agent, usd_per_mtok: { input: 1, output: 2, cache_read: 0.25, cache_write: 1.5 } }
+  expect((await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).usd).toBeCloseTo(
+    (100 * 1 + 1000 * 0.25 + 200 * 1.5 + 50 * 2) / 1_000_000,
+    10,
+  )
+
+  modelsFor(ctx, null).agent = { ...modelsFor(ctx, null).agent, usd_per_mtok: { input: 1, output: 2, cache_read: 0, cache_write: 0 } }
+  expect((await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).usd).toBeCloseTo((100 * 1 + 50 * 2) / 1_000_000, 10)
+})
+
+test("custom cache_read and cache_write prices apply to OpenAI Chat and Responses calls and override built-in cache rates", async () => {
+  const { ctx } = world()
+  const { url } = await mockServer((res, req) => {
+    if (req.path === "/chat/completions") {
+      res.writeHead(200, { "content-type": "text/event-stream" }).end(
+        dataSse([
+          { id: "c1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] },
+          {
+            id: "c1",
+            object: "chat.completion.chunk",
+            created: 1,
+            model: "m",
+            choices: [],
+            usage: { prompt_tokens: 2000, completion_tokens: 100, total_tokens: 2100, prompt_tokens_details: { cached_tokens: 1000, cache_write_tokens: 400 } },
+          },
+          "[DONE]",
+        ]),
+      )
+      return
+    }
+    res.writeHead(200, { "content-type": "text/event-stream" }).end(
+      sse([
+        {
+          type: "response.completed",
+          response: {
+            id: "r1",
+            object: "response",
+            status: "completed",
+            model: "m",
+            output: [{ type: "message", id: "m1", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] }],
+            usage: { input_tokens: 2000, output_tokens: 100, total_tokens: 2100, input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 400 } },
+          },
+        },
+      ]),
+    )
+  })
+  setProvider(ctx, "oai-chat", { api: "openai_chat", apiKey: "sk-test", baseUrl: url })
+  setProvider(ctx, "oai-resp", { api: "openai_responses", apiKey: "sk-test", baseUrl: url })
+  const llm = createLlm(ctx)
+
+  modelsFor(ctx, null).agent = { provider: "oai-chat", model: "gpt-5.4", usd_per_mtok: { input: 2, output: 10, cache_read: 0.2, cache_write: 2.5 } }
+  const chatReply = await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
+  expect(chatReply.usd).toBeCloseTo((600 * 2 + 1000 * 0.2 + 400 * 2.5 + 100 * 10) / 1_000_000, 10)
+
+  modelsFor(ctx, null).agent = { provider: "oai-resp", model: "gpt-5.4", usd_per_mtok: { input: 2, output: 10, cache_read: 0, cache_write: 0 } }
+  const respZero = await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
+  expect(respZero.usd).toBeCloseTo((600 * 2 + 100 * 10) / 1_000_000, 10)
+
+  modelsFor(ctx, null).agent = { provider: "oai-chat", model: "custom/no-cache-rates", usd_per_mtok: { input: 2, output: 10 } }
+  const chatDefault = await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
+  expect(chatDefault.usd).toBeCloseTo((600 * 2 + 1000 * 0.2 + 400 * 2.5 + 100 * 10) / 1_000_000, 10)
+
+  modelsFor(ctx, null).agent = { provider: "oai-resp", model: "gpt-5.4", usd_per_mtok: { input: 0, output: 0 } }
+  const respFree = await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
+  expect(respFree.usd).toBe(0)
 })
 
 test("provider failures from Anthropic and OpenAI are described in plain words, including mid-stream SSE errors", () => {
@@ -847,7 +913,7 @@ test("admin provider and model endpoints protect secrets, validate inputs, list 
   expect(listProviders(w.ctx).find((p) => p.name === "openrouter")?.baseUrl).toBe(modelsUrl)
 
   // Remote models listing (empty pricing strings are NOT parsed as $0; null JSON / redirects / 401 return 502).
-  const listed = await admin.json<{ models: { id: string; contextTokens?: number; usdPerMtok?: { input: number; output: number } }[] }>(
+  const listed = await admin.json<{ models: { id: string; contextTokens?: number; usdPerMtok?: ModelPrice }[] }>(
     "GET",
     "/api/admin/providers/openrouter/models",
   )
@@ -918,4 +984,125 @@ test("admin provider and model endpoints protect secrets, validate inputs, list 
   await admin.json("DELETE", "/api/admin/providers/openrouter")
   const after = (await admin.json<Snapshot>("GET", "/api/snapshot")).admin!
   expect(after.providers.map((p) => p.name)).toEqual(["anthropic"])
+})
+
+test("admin model API persists, clears and validates custom cache read/write prices and parses cache prices from remote model lists", async () => {
+  const w = world()
+  const admin = client(w.ctx, w.root)
+  const { url: modelsUrl } = await mockServer((res) => {
+    res.writeHead(200, { "content-type": "application/json" }).end(
+      JSON.stringify({
+        data: [
+          {
+            id: "openrouter/claude",
+            context_length: 200000,
+            pricing: { prompt: "0.000003", completion: "0.000015", input_cache_read: "0.0000003", input_cache_write: "0.00000375" },
+          },
+          {
+            id: "openrouter/free-cache",
+            pricing: { prompt: "0", completion: "0", input_cache_read: "0", input_cache_write: "-1" },
+          },
+          {
+            id: "vercel/sonnet",
+            context_window: 200000,
+            pricing: { input: "0.000003", output: "0.000015", input_cache_read: "0.0000003", input_cache_write: "0.00000375" },
+          },
+          {
+            id: "together/per-million-ignored",
+            context_length: 128000,
+            pricing: { input: 0.005, output: 0.01 },
+          },
+          {
+            id: "thirdparty/numeric-prompt-ignored",
+            pricing: { prompt: 0.005, completion: 0.01 },
+          },
+          {
+            id: "requesty/tiered",
+            context_window: 200000,
+            pricing: [
+              { prompt_tokens_threshold: 200000, input_price: 0.000006, output_price: 0.0000225, cached_price: 0.0000006, caching_5m_price: 0.0000075 },
+              {
+                prompt_tokens_threshold: 0,
+                input_price: 0.000003,
+                output_price: 0.000015,
+                cached_price: 0.0000003,
+                caching_5m_price: 0.00000375,
+                caching_1h_price: 0.000006,
+              },
+            ],
+          },
+          {
+            id: "requesty/fallback-caching",
+            pricing: [{ prompt_tokens_threshold: 0, input_price: 0.000002, output_price: 0.000008, cached_price: 0.0000002, caching_price: 0.0000025 }],
+          },
+          {
+            id: "xai/grok",
+            context_length: 256000,
+            prompt_text_token_price: 20000,
+            completion_text_token_price: 80000,
+            cached_prompt_text_token_price: 2000,
+          },
+        ],
+      }),
+    )
+  })
+  await admin.json("POST", "/api/admin/providers", { name: "gateway", api: "openai_chat", apiKey: "sk-gw", baseUrl: modelsUrl })
+
+  const listed = await admin.json<{ models: { id: string; contextTokens?: number; usdPerMtok?: ModelPrice }[] }>("GET", "/api/admin/providers/gateway/models")
+  expect(listed.models).toEqual([
+    { id: "openrouter/claude", contextTokens: 200000, usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
+    { id: "openrouter/free-cache", usdPerMtok: { input: 0, output: 0, cacheRead: 0 } },
+    { id: "requesty/fallback-caching", usdPerMtok: { input: 2, output: 8, cacheRead: 0.2, cacheWrite: 2.5 } },
+    { id: "requesty/tiered", contextTokens: 200000, usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
+    { id: "thirdparty/numeric-prompt-ignored" },
+    { id: "together/per-million-ignored", contextTokens: 128000 },
+    { id: "vercel/sonnet", contextTokens: 200000, usdPerMtok: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
+    { id: "xai/grok", contextTokens: 256000, usdPerMtok: { input: 2, output: 8, cacheRead: 0.2 } },
+  ])
+
+  expect(
+    await status(
+      admin.json("PUT", "/api/admin/model-presets/default/models/agent", {
+        provider: "gateway",
+        model: "custom/m",
+        usdPerMtok: { input: 1, output: 2, cacheRead: -0.1 },
+      }),
+    ),
+  ).toBe(400)
+  expect(
+    await status(
+      admin.json("PUT", "/api/admin/model-presets/default/models/agent", {
+        provider: "gateway",
+        model: "custom/m",
+        usdPerMtok: { input: 1, output: 2, cacheWrite: 10_001 },
+      }),
+    ),
+  ).toBe(400)
+  expect(() =>
+    configSchema.parse(withLegacyModels({ models: { agent: { provider: "gateway", model: "m", usd_per_mtok: { input: 1, output: 2, cache_read: -1 } } } })),
+  ).toThrow()
+  expect(() =>
+    configSchema.parse(withLegacyModels({ models: { agent: { provider: "gateway", model: "m", usd_per_mtok: { input: 1, output: 2, cache_write: -1 } } } })),
+  ).toThrow()
+
+  await admin.json("PUT", "/api/admin/model-presets/default/models/agent", {
+    provider: "gateway",
+    model: "custom/m",
+    usdPerMtok: { input: 3, output: 15, cacheRead: 0, cacheWrite: 3.75 },
+  })
+  expect(loadConfig(w.ctx.paths).model_presets[0]!.models.agent.usd_per_mtok).toEqual({ input: 3, output: 15, cache_read: 0, cache_write: 3.75 })
+  expect((await admin.json<Snapshot>("GET", "/api/snapshot")).modelPresets[0]!.models.agent.usdPerMtok).toEqual({
+    input: 3,
+    output: 15,
+    cacheRead: 0,
+    cacheWrite: 3.75,
+  })
+
+  await admin.json("PUT", "/api/admin/model-presets/default/models/agent", {
+    provider: "gateway",
+    model: "custom/m",
+    usdPerMtok: { input: 3, output: 15, cacheRead: null, cacheWrite: null },
+  })
+  expect(loadConfig(w.ctx.paths).model_presets[0]!.models.agent.usd_per_mtok).toEqual({ input: 3, output: 15 })
+  expect((await admin.json<Snapshot>("GET", "/api/snapshot")).modelPresets[0]!.models.agent.usdPerMtok).toEqual({ input: 3, output: 15 })
 })

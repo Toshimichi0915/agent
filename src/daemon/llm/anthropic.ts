@@ -5,6 +5,7 @@ import {
   noRedirectFetch,
   opaqueSource,
   resolveMaxTokens,
+  tokenCost,
   type LlmBlock,
   type LlmCall,
   type LlmMessage,
@@ -128,9 +129,7 @@ export async function callAnthropic(provider: ProviderConfig, settings: ModelCon
   const cacheRead = usage.cache_read_input_tokens ?? 0
   const cacheWrite = usage.cache_creation_input_tokens ?? 0
   const tokensIn = usage.input_tokens + cacheRead + cacheWrite
-  const readRate = price.cacheRead ?? price.input * 0.1
-  const writeRate = price.cacheWrite ?? price.input * 1.25
-  const usd = (usage.input_tokens * price.input + cacheRead * readRate + cacheWrite * writeRate + usage.output_tokens * price.output) / 1_000_000
+  const usd = tokenCost(usage.input_tokens, usage.output_tokens, cacheRead, cacheWrite, price)
   const content: LlmBlock[] = []
   for (const block of message.content) {
     if (block.type === "text") content.push({ type: "text", text: block.text })

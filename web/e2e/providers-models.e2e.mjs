@@ -14,7 +14,16 @@ const fakeProvider = createServer((req, res) => {
         JSON.stringify({
           data: [
             { id: "openai/gpt-5.4", context_length: 400000, pricing: { prompt: "0.0000025", completion: "0.00001" } },
-            { id: "custom/demo-model", context_length: 64000, pricing: { prompt: "0.0000005", completion: "0.000002" } },
+            {
+              id: "anthropic/claude-sonnet-4",
+              context_length: 200000,
+              pricing: { prompt: "0.000003", completion: "0.000015", input_cache_read: "0.0000006", input_cache_write: "0.00000375" },
+            },
+            {
+              id: "custom/demo-model",
+              context_length: 64000,
+              pricing: { prompt: "0.0000005", completion: "0.000002", input_cache_read: "0.00000005", input_cache_write: "0.000000625" },
+            },
           ],
         }),
       )
@@ -99,17 +108,44 @@ try {
 
     await form.getByLabel("Provider").selectOption("openrouter")
     await form.getByRole("button", { name: "Load models" }).click()
-    await form.getByText("Loaded 2 models from openrouter").waitFor()
+    await form.getByText("Loaded 3 models from openrouter").waitFor()
 
-    // Picking openai/gpt-5.4 honors OpenRouter's differing price ($2.5 / $10) instead of discarding it
+    // Picking openai/gpt-5.4 honors OpenRouter's differing price ($2.5 / $10) instead of discarding it, with dynamic fallback placeholders
     await form.getByLabel("Choose a loaded model").selectOption("openai/gpt-5.4")
-    assert((await form.getByLabel("Input $/1M tokens (optional)").inputValue()) === "2.5", "differing remote provider price must be applied")
-    assert((await form.getByLabel("Output $/1M tokens (optional)").inputValue()) === "10", "differing remote provider price must be applied")
+    assert((await form.getByLabel("Input $/1M tokens", { exact: true }).inputValue()) === "2.5", "differing remote provider price must be applied")
+    assert((await form.getByLabel("Output $/1M tokens", { exact: true }).inputValue()) === "10", "differing remote provider price must be applied")
+    assert((await form.getByLabel("Cache read $/1M tokens (optional)").inputValue()) === "", "absent remote cache read must stay empty")
+    assert(
+      (await form.getByLabel("Cache read $/1M tokens (optional)").getAttribute("placeholder")) === "0.25",
+      "cache read placeholder should reflect 10% of custom input price",
+    )
+    assert(
+      (await form.getByLabel("Cache write $/1M tokens (optional)").getAttribute("placeholder")) === "3.125",
+      "cache write placeholder should reflect 125% of custom input price",
+    )
+
+    // Picking anthropic/claude-sonnet-4 honors differing remote cache read price ($0.6 vs built-in $0.3)
+    await form.getByLabel("Choose a loaded model").selectOption("anthropic/claude-sonnet-4")
+    assert((await form.getByLabel("Input $/1M tokens", { exact: true }).inputValue()) === "3", "matching input must still fill when remote cache read differs")
+    assert(
+      (await form.getByLabel("Output $/1M tokens", { exact: true }).inputValue()) === "15",
+      "matching output must still fill when remote cache read differs",
+    )
+    assert((await form.getByLabel("Cache read $/1M tokens (optional)").inputValue()) === "0.6", "differing remote cache read price must be applied")
+    assert((await form.getByLabel("Cache write $/1M tokens (optional)").inputValue()) === "3.75", "remote cache write price must be applied")
 
     await form.getByLabel("Choose a loaded model").selectOption("custom/demo-model")
     assert((await modelInput.inputValue()) === "custom/demo-model", "picking a loaded model should fill Model ID")
     assert((await form.getByLabel("Input $/1M tokens").inputValue()) === "0.5", "picking a loaded model with pricing should auto-fill input price")
     assert((await form.getByLabel("Output $/1M tokens").inputValue()) === "2", "picking a loaded model with pricing should auto-fill output price")
+    assert(
+      (await form.getByLabel("Cache read $/1M tokens (optional)").inputValue()) === "0.05",
+      "picking a loaded model with cache read pricing should auto-fill cache read price",
+    )
+    assert(
+      (await form.getByLabel("Cache write $/1M tokens (optional)").inputValue()) === "0.625",
+      "picking a loaded model with cache write pricing should auto-fill cache write price",
+    )
     assert(
       (await form.getByLabel("Context window (optional)").inputValue()) === "64000",
       "picking a loaded model with context_length should auto-fill context window",
@@ -125,7 +161,27 @@ try {
     await toast("Agent model updated")
     await form.waitFor({ state: "hidden" })
     await A.getByText("openrouter / custom/demo-model", { exact: true }).waitFor()
-    assert((await snapshot()).modelPresets[0].models.agent.model === "custom/demo-model", "Agent model was not saved")
+    await A.getByText("cache: $0.05 read / $0.625 write, custom").waitFor()
+    const savedAgent = (await snapshot()).modelPresets[0].models.agent
+    assert(
+      savedAgent.model === "custom/demo-model" && savedAgent.usdPerMtok?.cacheRead === 0.05 && savedAgent.usdPerMtok?.cacheWrite === 0.625,
+      `Agent cache prices were not saved: ${JSON.stringify(savedAgent)}`,
+    )
+
+    // Re-open Agent model: cache prices pre-fill, 0 is kept, and cleared cache write is removed
+    await A.getByRole("button", { name: "Edit Agent model" }).click()
+    assert((await form.getByLabel("Cache read $/1M tokens (optional)").inputValue()) === "0.05", "saved cache read price must pre-fill")
+    assert((await form.getByLabel("Cache write $/1M tokens (optional)").inputValue()) === "0.625", "saved cache write price must pre-fill")
+    await form.getByLabel("Cache read $/1M tokens (optional)").fill("0")
+    await form.getByLabel("Cache write $/1M tokens (optional)").fill("")
+    await form.getByRole("button", { name: "Save model", exact: true }).click()
+    await toast("Agent model updated")
+    await form.waitFor({ state: "hidden" })
+    const editedAgent = (await snapshot()).modelPresets[0].models.agent
+    assert(
+      editedAgent.usdPerMtok?.cacheRead === 0 && editedAgent.usdPerMtok?.cacheWrite === undefined,
+      `edited cache prices were not persisted cleanly: ${JSON.stringify(editedAgent)}`,
+    )
 
     // Deleting a provider still used by Agent is blocked
     await rowMenu("openrouter", "Delete")
@@ -165,6 +221,18 @@ try {
 
     // Picking a Common model clears stale custom prices & context window automatically
     await form.getByLabel("Common models").selectOption("claude-opus-5-5")
+    assert((await form.getByLabel("Cache read $/1M tokens (optional)").inputValue()) === "", "common model should clear stale cache read price")
+    assert((await form.getByLabel("Cache write $/1M tokens (optional)").inputValue()) === "", "common model should clear stale cache write price")
+
+    // Entering only a cache price on a built-in model switches Input/Output to required and shows inline errors; "Use built-in prices" resets all fields
+    await form.getByLabel("Cache read $/1M tokens (optional)").fill("0.2")
+    await form.getByRole("button", { name: "Save model", exact: true }).click()
+    assert((await form.getByLabel("Input $/1M tokens", { exact: true }).getAttribute("aria-invalid")) === "true", "input price must be marked invalid")
+    assert((await form.getByLabel("Output $/1M tokens", { exact: true }).getAttribute("aria-invalid")) === "true", "output price must be marked invalid")
+    await form.getByRole("button", { name: "Use built-in prices" }).click()
+    assert((await form.getByLabel("Cache read $/1M tokens (optional)").inputValue()) === "", "Use built-in prices must clear cache read")
+    assert((await form.getByLabel("Input $/1M tokens (optional)").getAttribute("aria-invalid")) === null, "Use built-in prices must clear price errors")
+
     await form.getByRole("button", { name: "Save model", exact: true }).click()
     await toast("Agent model updated")
     await form.waitFor({ state: "hidden" })

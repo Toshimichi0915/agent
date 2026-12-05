@@ -1,6 +1,6 @@
-import type { LlmApi, LlmEffort, LlmRole } from "./llm.ts"
+import type { LlmApi, LlmEffort, LlmRole, ModelPrice } from "./llm.ts"
 
-export type { LlmApi, LlmEffort, LlmRole }
+export type { LlmApi, LlmEffort, LlmRole, ModelPrice }
 export type ID = string
 export type Confidentiality = "PUBLIC" | "PRIVATE"
 export type SafetyReason = "always" | "workspace_network" | "server_network" | "credentials" | "connectors" | "private_data" | "earlier_access"
@@ -162,7 +162,7 @@ export type ModelSettings = {
   reasoning: boolean | null
   maxTokens: number | null
   contextTokens: number | null
-  usdPerMtok: { input: number; output: number } | null
+  usdPerMtok: ModelPrice | null
 }
 export type ModelPreset = {
   id: ID
@@ -172,7 +172,7 @@ export type ModelPreset = {
   needsSetup: boolean
   models: Record<LlmRole, ModelSettings>
 }
-export type ProviderModelOption = { id: string; contextTokens?: number; usdPerMtok?: { input: number; output: number } }
+export type ProviderModelOption = { id: string; contextTokens?: number; usdPerMtok?: ModelPrice }
 export type AdminSettings = {
   network: NetworkSettings
   globalDailyUsd: number

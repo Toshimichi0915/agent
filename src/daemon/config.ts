@@ -2,9 +2,11 @@ import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, w
 import ipaddr from "ipaddr.js"
 import { z } from "zod"
 
-import { hasControlChar, LLM_EFFORTS } from "../shared/llm.ts"
+import { hasControlChar, LLM_EFFORTS, MAX_MODEL_PRICE } from "../shared/llm.ts"
 import { normalCidr, parseEndpoint, settingIp, zoneName } from "./net/firewall.ts"
 import type { Paths } from "./paths.ts"
+
+const pricePerMtok = z.number().finite().nonnegative().max(MAX_MODEL_PRICE)
 
 const model = z.object({
   provider: z.string(),
@@ -13,7 +15,14 @@ const model = z.object({
   reasoning: z.boolean().optional(),
   max_tokens: z.number().int().positive().optional(),
   context_tokens: z.number().int().positive().optional(),
-  usd_per_mtok: z.object({ input: z.number().nonnegative(), output: z.number().nonnegative() }).optional(),
+  usd_per_mtok: z
+    .object({
+      input: pricePerMtok,
+      output: pricePerMtok,
+      cache_read: pricePerMtok.optional(),
+      cache_write: pricePerMtok.optional(),
+    })
+    .optional(),
 })
 
 const models = z

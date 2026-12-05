@@ -10,7 +10,7 @@ import { getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, requireActive, re
 import { newId } from "../crypto.ts"
 import type { UserRow } from "../db/rows.ts"
 import { conflict, forbidden, invalid, notFound } from "../errors.ts"
-import type { ModelConfig } from "./types.ts"
+import { configPrice, normZero, type ModelConfig } from "./types.ts"
 
 type StoredPreset = Config["model_presets"][number]
 
@@ -38,7 +38,7 @@ function settingsView(m: ModelConfig): ModelSettings {
     reasoning: m.reasoning ?? null,
     maxTokens: m.max_tokens ?? null,
     contextTokens: m.context_tokens ?? null,
-    usdPerMtok: m.usd_per_mtok ? { input: m.usd_per_mtok.input, output: m.usd_per_mtok.output } : null,
+    usdPerMtok: m.usd_per_mtok ? configPrice(m.usd_per_mtok) : null,
   }
 }
 
@@ -188,7 +188,15 @@ export function updateModelRole(ctx: Ctx, actor: UserRow, presetId: string, rawR
     if (entry.reasoning !== undefined && entry.reasoning !== null) cfg.reasoning = entry.reasoning
     if (entry.maxTokens) cfg.max_tokens = entry.maxTokens
     if (entry.contextTokens) cfg.context_tokens = entry.contextTokens
-    if (entry.usdPerMtok) cfg.usd_per_mtok = { input: entry.usdPerMtok.input, output: entry.usdPerMtok.output }
+    if (entry.usdPerMtok) {
+      const { input, output, cacheRead, cacheWrite } = entry.usdPerMtok
+      cfg.usd_per_mtok = {
+        input: normZero(input),
+        output: normZero(output),
+        ...(cacheRead != null ? { cache_read: normZero(cacheRead) } : {}),
+        ...(cacheWrite != null ? { cache_write: normZero(cacheWrite) } : {}),
+      }
+    }
     savePresets(ctx, {
       model_presets: ctx.config.model_presets.map((p) => (p.id === presetId ? { ...p, models: { ...p.models, [role]: cfg } } : p)),
     })

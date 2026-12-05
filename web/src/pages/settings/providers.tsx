@@ -17,6 +17,8 @@ import * as React from "react"
 import {
   cannotDisableReasoning,
   DEFAULT_BASE_URL,
+  DEFAULT_CACHE_READ_FACTOR,
+  DEFAULT_CACHE_WRITE_FACTOR,
   defaultApiForProvider,
   effectiveBaseUrl,
   isLegacyNonReasoningOpenAi,
@@ -27,12 +29,15 @@ import {
   LLM_ROLE_DESCRIPTIONS,
   LLM_ROLE_LABELS,
   LLM_ROLES,
+  MAX_MODEL_PRICE,
   modelSetupProblem,
   parseBaseUrl,
+  roundUsd,
   SUGGESTED_MODELS,
   type LlmApi,
   type LlmEffort,
   type LlmRole,
+  type ModelPrice,
 } from "@shared/llm"
 import { keyIsOptional, SEARCH_PREFIX, SERVICE_GROUPS, serviceGroup, WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf, type WebServiceId } from "@shared/search"
 import { roleInPreset } from "@shared/wording"
@@ -135,12 +140,50 @@ function toReasoningChoice(model: ModelSettings): ReasoningChoice {
   return "default"
 }
 
+function priceDiffersFromKnown(remote: ModelPrice, known: ModelPrice): boolean {
+  if (remote.input !== known.input || remote.output !== known.output) return true
+  const knownRead = known.cacheRead ?? roundUsd(known.input * DEFAULT_CACHE_READ_FACTOR)
+  const knownWrite = known.cacheWrite ?? roundUsd(known.input * DEFAULT_CACHE_WRITE_FACTOR)
+  if (remote.cacheRead !== undefined && remote.cacheRead !== knownRead) return true
+  if (remote.cacheWrite !== undefined && remote.cacheWrite !== knownWrite) return true
+  return false
+}
+
+function formatCacheParts(price: ModelPrice): string | null {
+  const parts = [
+    price.cacheRead !== undefined ? `$${price.cacheRead} read` : null,
+    price.cacheWrite !== undefined ? `$${price.cacheWrite} write` : null,
+  ].filter(Boolean)
+  return parts.length ? parts.join(" / ") : null
+}
+
 function formatPrice(model: ModelSettings): string {
   const custom = model.usdPerMtok
-  if (custom) return `$${custom.input} / $${custom.output} per 1M tokens (custom)`
-  const builtIn = knownModelPrice(model.model)
-  if (builtIn) return `$${builtIn.input} / $${builtIn.output} per 1M tokens`
-  return "No price configured"
+  const price = custom ?? knownModelPrice(model.model)
+  if (!price) return "No price configured"
+  const cache = formatCacheParts(price)
+  const notes = [cache ? `cache: ${cache}` : null, custom ? "custom" : null].filter(Boolean)
+  return `$${price.input} / $${price.output} per 1M tokens${notes.length ? ` (${notes.join(", ")})` : ""}`
+}
+
+function formatOptionPrice(price: ModelPrice): string {
+  const cache = formatCacheParts(price)
+  return cache ? `$${price.input} / $${price.output}, cache ${cache}` : `$${price.input} / $${price.output}`
+}
+
+function formatBuiltInPrice(price: ModelPrice): string {
+  const read = price.cacheRead ?? roundUsd(price.input * DEFAULT_CACHE_READ_FACTOR)
+  const write = price.cacheWrite ?? roundUsd(price.input * DEFAULT_CACHE_WRITE_FACTOR)
+  return `$${price.input} input / $${price.output} output / $${read} cache read / $${write} cache write`
+}
+
+function parseOptionalInt(raw: string, max: number): { ok: true; value: number | null } | { ok: false; error: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { ok: true, value: null }
+  if (!/^\d+$/.test(trimmed)) return { ok: false, error: `Enter a whole number from 1 to ${max.toLocaleString()}.` }
+  const n = Number(trimmed)
+  if (!Number.isSafeInteger(n) || n < 1 || n > max) return { ok: false, error: `Enter a whole number from 1 to ${max.toLocaleString()}.` }
+  return { ok: true, value: n }
 }
 
 function formatReasoning(model: ModelSettings): string {
@@ -462,8 +505,12 @@ function ModelRoleForm({
   const [contextTokens, setContextTokens] = React.useState(current.contextTokens !== null ? String(current.contextTokens) : "")
   const [inputUsd, setInputUsd] = React.useState(current.usdPerMtok !== null ? String(current.usdPerMtok.input) : "")
   const [outputUsd, setOutputUsd] = React.useState(current.usdPerMtok !== null ? String(current.usdPerMtok.output) : "")
+  const [cacheReadUsd, setCacheReadUsd] = React.useState(current.usdPerMtok?.cacheRead !== undefined ? String(current.usdPerMtok.cacheRead) : "")
+  const [cacheWriteUsd, setCacheWriteUsd] = React.useState(current.usdPerMtok?.cacheWrite !== undefined ? String(current.usdPerMtok.cacheWrite) : "")
   const [inputPriceError, setInputPriceError] = React.useState<string | null>(null)
   const [outputPriceError, setOutputPriceError] = React.useState<string | null>(null)
+  const [cacheReadError, setCacheReadError] = React.useState<string | null>(null)
+  const [cacheWriteError, setCacheWriteError] = React.useState<string | null>(null)
   const [maxTokensError, setMaxTokensError] = React.useState<string | null>(null)
   const [contextError, setContextError] = React.useState<string | null>(null)
   const [remote, setRemote] = React.useState<ProviderModelOption[] | null>(null)
@@ -472,6 +519,7 @@ function ModelRoleForm({
   const [loadError, setLoadError] = React.useState<string | null>(null)
   const loadAbort = React.useRef<AbortController | null>(null)
   const loadSeq = React.useRef(0)
+  const inputPriceRef = React.useRef<HTMLInputElement>(null)
   const priceHintId = React.useId()
 
   React.useEffect(() => () => loadAbort.current?.abort(), [])
@@ -479,15 +527,11 @@ function ModelRoleForm({
   const selectedProvider = providers.find((p) => p.name === provider) ?? null
   const api: LlmApi = selectedProvider?.api ?? defaultApiForProvider(provider) ?? "openai_responses"
   const builtIn = knownModelPrice(model)
-  const effectiveMax = maxTokens.trim() ? Number(maxTokens) : info.defaultMaxTokens
+  const parsedMaxPreview = parseOptionalInt(maxTokens, 1_000_000)
+  const effectiveMax = parsedMaxPreview.ok ? (parsedMaxPreview.value ?? info.defaultMaxTokens) : null
   const reasoningAlwaysOn = cannotDisableReasoning(model)
   const lowBudgetWithReasoning =
-    info.preferNoReasoning &&
-    !isLegacyNonReasoningOpenAi(model) &&
-    (reasoningAlwaysOn || reasoning !== "off") &&
-    Number.isFinite(effectiveMax) &&
-    effectiveMax > 0 &&
-    effectiveMax < 256
+    info.preferNoReasoning && !isLegacyNonReasoningOpenAi(model) && (reasoningAlwaysOn || reasoning !== "off") && effectiveMax !== null && effectiveMax < 256
   const filtered = React.useMemo(() => {
     if (!remote) return []
     const q = filter.trim().toLowerCase()
@@ -517,6 +561,41 @@ function ModelRoleForm({
   const clearPriceErrors = () => {
     setInputPriceError(null)
     setOutputPriceError(null)
+    setCacheReadError(null)
+    setCacheWriteError(null)
+  }
+
+  const clearCustomPrices = () => {
+    setInputUsd("")
+    setOutputUsd("")
+    setCacheReadUsd("")
+    setCacheWriteUsd("")
+    clearPriceErrors()
+  }
+
+  const onPriceChange = (field: "input" | "output" | "cacheRead" | "cacheWrite", value: string) => {
+    const next = {
+      input: field === "input" ? value : inputUsd,
+      output: field === "output" ? value : outputUsd,
+      cacheRead: field === "cacheRead" ? value : cacheReadUsd,
+      cacheWrite: field === "cacheWrite" ? value : cacheWriteUsd,
+    }
+    if (field === "input") {
+      setInputUsd(value)
+      setInputPriceError(null)
+    } else if (field === "output") {
+      setOutputUsd(value)
+      setOutputPriceError(null)
+    } else if (field === "cacheRead") {
+      setCacheReadUsd(value)
+      setCacheReadError(null)
+    } else {
+      setCacheWriteUsd(value)
+      setCacheWriteError(null)
+    }
+    if (builtIn && !next.input.trim() && !next.output.trim() && !next.cacheRead.trim() && !next.cacheWrite.trim()) {
+      clearPriceErrors()
+    }
   }
 
   const pickRemote = (id: string) => {
@@ -527,32 +606,64 @@ function ModelRoleForm({
     const entry = remote?.find((m) => m.id === id)
     setContextTokens(entry?.contextTokens ? String(entry.contextTokens) : "")
     const known = knownModelPrice(id)
-    if (entry?.usdPerMtok && (!known || entry.usdPerMtok.input !== known.input || entry.usdPerMtok.output !== known.output)) {
+    if (entry?.usdPerMtok && (!known || priceDiffersFromKnown(entry.usdPerMtok, known))) {
+      const sameInput = !!known && entry.usdPerMtok.input === known.input
+      const cacheRead = entry.usdPerMtok.cacheRead ?? (sameInput ? known.cacheRead : undefined)
+      const cacheWrite = entry.usdPerMtok.cacheWrite ?? (sameInput ? known.cacheWrite : undefined)
       setInputUsd(String(entry.usdPerMtok.input))
       setOutputUsd(String(entry.usdPerMtok.output))
+      setCacheReadUsd(cacheRead !== undefined ? String(cacheRead) : "")
+      setCacheWriteUsd(cacheWrite !== undefined ? String(cacheWrite) : "")
     } else {
       setInputUsd("")
       setOutputUsd("")
+      setCacheReadUsd("")
+      setCacheWriteUsd("")
     }
   }
 
   const pickSuggested = (id: string) => {
     if (!id) return
     setModel(id)
-    clearPriceErrors()
+    clearCustomPrices()
     setContextError(null)
-    setInputUsd("")
-    setOutputUsd("")
     setContextTokens("")
   }
 
-  const parseOptionalInt = (raw: string, max: number): { ok: true; value: number | null } | { ok: false; error: string } => {
+  const parsePriceField = (raw: string): { ok: true; value: number } | { ok: false; error: string } => {
     const trimmed = raw.trim()
-    if (!trimmed) return { ok: true, value: null }
+    if (!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(trimmed)) {
+      return { ok: false, error: `Enter a number from 0 to ${MAX_MODEL_PRICE.toLocaleString()}.` }
+    }
     const n = Number(trimmed)
-    if (!Number.isInteger(n) || n < 1 || n > max) return { ok: false, error: `Enter a whole number from 1 to ${max.toLocaleString()}.` }
-    return { ok: true, value: n }
+    if (!Number.isFinite(n) || n < 0 || n > MAX_MODEL_PRICE) {
+      return { ok: false, error: `Enter a number from 0 to ${MAX_MODEL_PRICE.toLocaleString()}.` }
+    }
+    return { ok: true, value: n === 0 ? 0 : n }
   }
+
+  const defaultReadPct = Math.round(DEFAULT_CACHE_READ_FACTOR * 100)
+  const defaultWritePct = Math.round(DEFAULT_CACHE_WRITE_FACTOR * 100)
+  const hasCustomPrice = inputUsd.trim() !== "" || outputUsd.trim() !== "" || cacheReadUsd.trim() !== "" || cacheWriteUsd.trim() !== ""
+  const basePriceOptional = !!builtIn && !hasCustomPrice
+  const parsedInput = inputUsd.trim() !== "" ? parsePriceField(inputUsd) : null
+  const validCustomInput = parsedInput?.ok ? parsedInput.value : null
+  const cacheReadPlaceholder = basePriceOptional
+    ? String(builtIn.cacheRead ?? roundUsd(builtIn.input * DEFAULT_CACHE_READ_FACTOR))
+    : validCustomInput !== null
+      ? String(roundUsd(validCustomInput * DEFAULT_CACHE_READ_FACTOR))
+      : `${defaultReadPct}% of input`
+  const cacheWritePlaceholder = basePriceOptional
+    ? String(builtIn.cacheWrite ?? roundUsd(builtIn.input * DEFAULT_CACHE_WRITE_FACTOR))
+    : validCustomInput !== null
+      ? String(roundUsd(validCustomInput * DEFAULT_CACHE_WRITE_FACTOR))
+      : `${defaultWritePct}% of input`
+  const defaultCacheHint = `Leaving cache read or cache write empty defaults to ${defaultReadPct}% and ${defaultWritePct}% of the input price.`
+  const priceHint = builtIn
+    ? hasCustomPrice
+      ? `Built-in price: ${formatBuiltInPrice(builtIn)} per 1M tokens. Clear all price fields to use it. ${defaultCacheHint}`
+      : `Built-in price: ${formatBuiltInPrice(builtIn)} per 1M tokens. Leave all price fields empty to use it.`
+    : `No built-in price is known for this model. Enter input and output prices (use 0 for local or free models) so spending limits work. ${defaultCacheHint}`
 
   return (
     <DialogForm
@@ -564,31 +675,57 @@ function ModelRoleForm({
       }
       submitLabel="Save model"
       canSubmit={!!provider.trim() && !!model.trim()}
+      noValidate
       save={() => {
         let valid = true
         const hasIn = inputUsd.trim() !== ""
         const hasOut = outputUsd.trim() !== ""
-        let usdPerMtok: { input: number; output: number } | null = null
+        const hasCacheRead = cacheReadUsd.trim() !== ""
+        const hasCacheWrite = cacheWriteUsd.trim() !== ""
+        const hasAny = hasIn || hasOut || hasCacheRead || hasCacheWrite
+        let usdPerMtok: ModelPrice | null = null
         clearPriceErrors()
-        if (hasIn && !hasOut) {
-          setOutputPriceError("Enter an output price too, or clear both prices.")
-          valid = false
-        } else if (!hasIn && hasOut) {
-          setInputPriceError("Enter an input price too, or clear both prices.")
-          valid = false
-        } else if (!hasIn && !builtIn) {
-          setInputPriceError("Enter an input price (0 for local or free models).")
-          setOutputPriceError("Enter an output price (0 for local or free models).")
-          valid = false
-        } else if (hasIn) {
-          const input = Number(inputUsd)
-          const output = Number(outputUsd)
-          const badIn = !Number.isFinite(input) || input < 0 || input > 10_000
-          const badOut = !Number.isFinite(output) || output < 0 || output > 10_000
-          if (badIn) setInputPriceError("Enter a number from 0 to 10,000.")
-          if (badOut) setOutputPriceError("Enter a number from 0 to 10,000.")
-          if (badIn || badOut) valid = false
-          else usdPerMtok = { input, output }
+        if (!hasAny) {
+          if (!builtIn) {
+            setInputPriceError("Enter an input price (0 for local or free models).")
+            setOutputPriceError("Enter an output price (0 for local or free models).")
+            valid = false
+          }
+        } else {
+          const inRes = hasIn ? parsePriceField(inputUsd) : null
+          const outRes = hasOut ? parsePriceField(outputUsd) : null
+          const readRes = hasCacheRead ? parsePriceField(cacheReadUsd) : null
+          const writeRes = hasCacheWrite ? parsePriceField(cacheWriteUsd) : null
+          if (!inRes) {
+            setInputPriceError(builtIn ? "Enter an input price too, or clear all custom prices." : "Enter an input price (0 for local or free models).")
+            valid = false
+          } else if (!inRes.ok) {
+            setInputPriceError(inRes.error)
+            valid = false
+          }
+          if (!outRes) {
+            setOutputPriceError(builtIn ? "Enter an output price too, or clear all custom prices." : "Enter an output price (0 for local or free models).")
+            valid = false
+          } else if (!outRes.ok) {
+            setOutputPriceError(outRes.error)
+            valid = false
+          }
+          if (readRes && !readRes.ok) {
+            setCacheReadError(readRes.error)
+            valid = false
+          }
+          if (writeRes && !writeRes.ok) {
+            setCacheWriteError(writeRes.error)
+            valid = false
+          }
+          if (valid && inRes?.ok && outRes?.ok) {
+            usdPerMtok = {
+              input: inRes.value,
+              output: outRes.value,
+              ...(readRes?.ok ? { cacheRead: readRes.value } : {}),
+              ...(writeRes?.ok ? { cacheWrite: writeRes.value } : {}),
+            }
+          }
         }
 
         const parsedMax = parseOptionalInt(maxTokens, 1_000_000)
@@ -711,7 +848,7 @@ function ModelRoleForm({
             {filtered.map((m) => (
               <NativeSelectOption key={m.id} value={m.id}>
                 {m.id}
-                {m.usdPerMtok ? ` ($${m.usdPerMtok.input} / $${m.usdPerMtok.output})` : ""}
+                {m.usdPerMtok ? ` (${formatOptionPrice(m.usdPerMtok)})` : ""}
               </NativeSelectOption>
             ))}
           </NativeSelect>
@@ -730,7 +867,7 @@ function ModelRoleForm({
               return (
                 <NativeSelectOption key={id} value={id}>
                   {id}
-                  {p ? ` ($${p.input} / $${p.output} per 1M)` : ""}
+                  {p ? ` (${formatOptionPrice(p)})` : ""}
                 </NativeSelectOption>
               )
             })}
@@ -766,49 +903,82 @@ function ModelRoleForm({
         </Callout>
       )}
 
-      <div className="space-y-1.5">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <FieldBlock label={builtIn ? "Input $/1M tokens (optional)" : "Input $/1M tokens"} htmlFor="mr-in-usd" error={inputPriceError}>
-            <Input
-              id="mr-in-usd"
-              type="number"
-              min={0}
-              max={10000}
-              step="any"
-              value={inputUsd}
-              placeholder={builtIn ? String(builtIn.input) : "e.g. 0"}
-              aria-describedby={!inputPriceError && !outputPriceError ? priceHintId : undefined}
-              onChange={(e) => {
-                setInputUsd(e.target.value)
-                clearPriceErrors()
+      <fieldset className="min-w-0 space-y-2">
+        <legend className="sr-only">Pricing per million tokens</legend>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span aria-hidden="true" className="text-sm font-medium">
+            Pricing
+          </span>
+          {builtIn && hasCustomPrice && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-auto px-2 py-0.5 text-xs"
+              onClick={() => {
+                inputPriceRef.current?.focus()
+                clearCustomPrices()
               }}
+            >
+              Use built-in prices
+            </Button>
+          )}
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <FieldBlock label={basePriceOptional ? "Input $/1M tokens (optional)" : "Input $/1M tokens"} htmlFor="mr-in-usd" error={inputPriceError}>
+            <Input
+              ref={inputPriceRef}
+              id="mr-in-usd"
+              type="text"
+              inputMode="decimal"
+              value={inputUsd}
+              placeholder={basePriceOptional ? String(builtIn.input) : "e.g. 0"}
+              aria-describedby={priceHintId}
+              autoComplete="off"
+              onChange={(e) => onPriceChange("input", e.target.value)}
             />
           </FieldBlock>
-          <FieldBlock label={builtIn ? "Output $/1M tokens (optional)" : "Output $/1M tokens"} htmlFor="mr-out-usd" error={outputPriceError}>
+          <FieldBlock label={basePriceOptional ? "Output $/1M tokens (optional)" : "Output $/1M tokens"} htmlFor="mr-out-usd" error={outputPriceError}>
             <Input
               id="mr-out-usd"
-              type="number"
-              min={0}
-              max={10000}
-              step="any"
+              type="text"
+              inputMode="decimal"
               value={outputUsd}
-              placeholder={builtIn ? String(builtIn.output) : "e.g. 0"}
-              aria-describedby={!inputPriceError && !outputPriceError ? priceHintId : undefined}
-              onChange={(e) => {
-                setOutputUsd(e.target.value)
-                clearPriceErrors()
-              }}
+              placeholder={basePriceOptional ? String(builtIn.output) : "e.g. 0"}
+              aria-describedby={priceHintId}
+              autoComplete="off"
+              onChange={(e) => onPriceChange("output", e.target.value)}
+            />
+          </FieldBlock>
+          <FieldBlock label="Cache read $/1M tokens (optional)" htmlFor="mr-cache-read-usd" error={cacheReadError}>
+            <Input
+              id="mr-cache-read-usd"
+              type="text"
+              inputMode="decimal"
+              value={cacheReadUsd}
+              placeholder={cacheReadPlaceholder}
+              aria-describedby={priceHintId}
+              autoComplete="off"
+              onChange={(e) => onPriceChange("cacheRead", e.target.value)}
+            />
+          </FieldBlock>
+          <FieldBlock label="Cache write $/1M tokens (optional)" htmlFor="mr-cache-write-usd" error={cacheWriteError}>
+            <Input
+              id="mr-cache-write-usd"
+              type="text"
+              inputMode="decimal"
+              value={cacheWriteUsd}
+              placeholder={cacheWritePlaceholder}
+              aria-describedby={priceHintId}
+              autoComplete="off"
+              onChange={(e) => onPriceChange("cacheWrite", e.target.value)}
             />
           </FieldBlock>
         </div>
-        {!inputPriceError && !outputPriceError && (
-          <p id={priceHintId} className="text-xs text-muted-foreground">
-            {builtIn
-              ? `Built-in price: $${builtIn.input} input / $${builtIn.output} output per 1M tokens. Leave both empty to use it.`
-              : "No built-in price is known for this model. Enter input and output prices (use 0 for local or free models) so spending limits work."}
-          </p>
-        )}
-      </div>
+        <p id={priceHintId} className="text-xs text-muted-foreground">
+          {priceHint}
+        </p>
+      </fieldset>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <FieldBlock
@@ -823,12 +993,11 @@ function ModelRoleForm({
         >
           <Input
             id="mr-max-tok"
-            type="number"
-            min={1}
-            max={1000000}
-            step={1}
+            type="text"
+            inputMode="numeric"
             value={maxTokens}
             placeholder={String(info.defaultMaxTokens)}
+            autoComplete="off"
             onChange={(e) => {
               setMaxTokens(e.target.value)
               setMaxTokensError(null)
@@ -838,12 +1007,11 @@ function ModelRoleForm({
         <FieldBlock label="Context window (optional)" htmlFor="mr-ctx-tok" hint="Tokens; leave empty for 1,000,000." error={contextError}>
           <Input
             id="mr-ctx-tok"
-            type="number"
-            min={1}
-            max={10000000}
-            step={1}
+            type="text"
+            inputMode="numeric"
             value={contextTokens}
             placeholder="1000000"
+            autoComplete="off"
             onChange={(e) => {
               setContextTokens(e.target.value)
               setContextError(null)

@@ -436,7 +436,8 @@ export function FieldBlock({
 }) {
   const id = React.useId()
   const formError = React.useContext(FormError)
-  const describedBy = [error ? `${id}-error` : hint ? `${id}-hint` : undefined, formError].filter(Boolean).join(" ")
+  const existingDescribedBy = React.isValidElement<{ "aria-describedby"?: string }>(children) ? children.props["aria-describedby"] : undefined
+  const describedBy = [error ? `${id}-error` : hint ? `${id}-hint` : undefined, existingDescribedBy, formError].filter(Boolean).join(" ")
   const field = {
     ...(!htmlFor && { "aria-labelledby": `${id}-label` }),
     ...(describedBy && { "aria-describedby": describedBy }),
@@ -552,6 +553,7 @@ export function DialogForm<T>({
   canSubmit = true,
   errorTitle = "Could not save",
   destructive,
+  noValidate,
   save,
   onSaved,
   onCancel,
@@ -563,6 +565,7 @@ export function DialogForm<T>({
   canSubmit?: boolean
   errorTitle?: string
   destructive?: boolean
+  noValidate?: boolean
   save: () => Promise<Result<T> | null> | null
   onSaved: (value: T) => void
   onCancel: () => void
@@ -586,7 +589,7 @@ export function DialogForm<T>({
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
-      <form onSubmit={submit} onChange={() => setError(null)} className="flex min-h-0 flex-1 flex-col">
+      <form onSubmit={submit} onChange={() => setError(null)} noValidate={noValidate} className="flex min-h-0 flex-1 flex-col">
         <FormError value={error ? errorId : undefined}>
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">{children}</div>
         </FormError>

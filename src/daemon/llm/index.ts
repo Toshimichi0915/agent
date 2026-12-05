@@ -9,7 +9,9 @@ import {
   isSearchProvider,
   isValidProviderName,
   knownModelPrice,
+  MAX_MODEL_PRICE,
   parseBaseUrl,
+  roundUsd,
   type LlmApi,
   type ModelPrice,
 } from "../../shared/llm.ts"
@@ -25,7 +27,7 @@ import { callAnthropic } from "./anthropic.ts"
 import { callOpenAiChat } from "./openai-chat.ts"
 import { callOpenAiResponses } from "./openai-responses.ts"
 import { modelsFor, providerUses } from "./presets.ts"
-import { REDIRECT_STATUSES, type Llm, type ModelConfig, type ProviderConfig } from "./types.ts"
+import { configPrice, REDIRECT_STATUSES, type Llm, type ModelConfig, type ProviderConfig } from "./types.ts"
 
 export type {
   Llm,
@@ -74,7 +76,7 @@ export function failureText(error: unknown): string {
 }
 
 export function priceFor(settings: ModelConfig): ModelPrice {
-  const price = settings.usd_per_mtok ?? knownModelPrice(settings.model)
+  const price = settings.usd_per_mtok ? configPrice(settings.usd_per_mtok) : knownModelPrice(settings.model)
   if (!price) {
     throw new ApiError(
       500,
@@ -204,17 +206,77 @@ export function listProviders(ctx: Ctx): ProviderInfo[] {
     })
 }
 
-function roundUsd(value: number): number {
-  return Math.round(value * 1_000_000) / 1_000_000
-}
-
 function parsePerTokenPrice(raw: unknown): number | null {
   if (typeof raw === "string" && !raw.trim()) return null
   if (typeof raw !== "string" && typeof raw !== "number") return null
   const n = Number(raw)
   if (!Number.isFinite(n) || n < 0) return null
   const perMtok = roundUsd(n * 1_000_000)
-  return perMtok <= 10_000 ? perMtok : null
+  return perMtok <= MAX_MODEL_PRICE ? perMtok : null
+}
+
+function parseXaiPrice(raw: unknown): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) return null
+  const perMtok = roundUsd(raw / 10_000)
+  return perMtok <= MAX_MODEL_PRICE ? perMtok : null
+}
+
+function buildModelPrice(input: number | null, output: number | null, cacheRead: number | null, cacheWrite: number | null): ModelPrice | null {
+  if (input === null || output === null) return null
+  return {
+    input,
+    output,
+    ...(cacheRead !== null ? { cacheRead } : {}),
+    ...(cacheWrite !== null ? { cacheWrite } : {}),
+  }
+}
+
+function parseContextTokens(raw: unknown): number | undefined {
+  return typeof raw === "number" && Number.isInteger(raw) && raw > 0 && raw <= 10_000_000 ? raw : undefined
+}
+
+function extractRemotePrice(entry: Record<string, unknown>): ModelPrice | null {
+  const pricing = entry.pricing
+  if (pricing && typeof pricing === "object" && !Array.isArray(pricing)) {
+    const p = pricing as Record<string, unknown>
+    for (const [inKey, outKey] of [
+      ["prompt", "completion"],
+      ["input", "output"],
+    ] as const) {
+      if (typeof p[inKey] === "string" && typeof p[outKey] === "string") {
+        const parsed = buildModelPrice(
+          parsePerTokenPrice(p[inKey]),
+          parsePerTokenPrice(p[outKey]),
+          parsePerTokenPrice(p.input_cache_read),
+          parsePerTokenPrice(p.input_cache_write),
+        )
+        if (parsed) return parsed
+      }
+    }
+  } else if (Array.isArray(pricing)) {
+    const baseTiers = pricing.filter(
+      (tier): tier is Record<string, unknown> =>
+        !!tier &&
+        typeof tier === "object" &&
+        !Array.isArray(tier) &&
+        ((tier as Record<string, unknown>).prompt_tokens_threshold === 0 || (tier as Record<string, unknown>).prompt_tokens_threshold == null),
+    )
+    for (const tier of baseTiers) {
+      const tiered = buildModelPrice(
+        parsePerTokenPrice(tier.input_price),
+        parsePerTokenPrice(tier.output_price),
+        parsePerTokenPrice(tier.cached_price),
+        parsePerTokenPrice(tier.caching_5m_price) ?? parsePerTokenPrice(tier.caching_price),
+      )
+      if (tiered) return tiered
+    }
+  }
+  return buildModelPrice(
+    parseXaiPrice(entry.prompt_text_token_price),
+    parseXaiPrice(entry.completion_text_token_price),
+    parseXaiPrice(entry.cached_prompt_text_token_price),
+    null,
+  )
 }
 
 export async function listProviderModels(ctx: Ctx, actor: UserRow, rawName: string, signal?: AbortSignal): Promise<ProviderModelOption[]> {
@@ -272,18 +334,16 @@ export async function listProviderModels(ctx: Ctx, actor: UserRow, rawName: stri
 
   const byId = new Map<string, ProviderModelOption>()
   for (const item of (parsed as { data: unknown[] }).data) {
-    if (!item || typeof item !== "object") continue
-    const entry = item as { id?: unknown; context_length?: unknown; pricing?: { prompt?: unknown; completion?: unknown } }
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue
+    const entry = item as Record<string, unknown>
     if (typeof entry.id !== "string") continue
     const id = entry.id.trim()
     if (!id || id.length > 200) continue
     const option: ProviderModelOption = { id }
-    if (typeof entry.context_length === "number" && Number.isInteger(entry.context_length) && entry.context_length > 0 && entry.context_length <= 10_000_000) {
-      option.contextTokens = entry.context_length
-    }
-    const input = parsePerTokenPrice(entry.pricing?.prompt)
-    const output = parsePerTokenPrice(entry.pricing?.completion)
-    if (input !== null && output !== null) option.usdPerMtok = { input, output }
+    const contextTokens = parseContextTokens(entry.context_length) ?? parseContextTokens(entry.context_window)
+    if (contextTokens !== undefined) option.contextTokens = contextTokens
+    const usdPerMtok = extractRemotePrice(entry)
+    if (usdPerMtok) option.usdPerMtok = usdPerMtok
     byId.set(id, option)
   }
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))

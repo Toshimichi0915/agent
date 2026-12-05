@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-import { hasControlChar, LLM_APIS, LLM_EFFORTS, parseBaseUrl } from "./llm.ts"
+import { hasControlChar, LLM_APIS, LLM_EFFORTS, MAX_MODEL_PRICE, parseBaseUrl } from "./llm.ts"
 import { MAX_SESSION_TITLE } from "./model.ts"
 
 const principal = z.object({ kind: z.enum(["user", "group"]), id: z.string().min(1) })
@@ -102,9 +102,13 @@ export const providerBody = z.object({
 
 export const createProviderBody = providerBody.extend({ name: z.string().trim().min(1).max(64) })
 
+const pricePerMtok = z.number().finite().nonnegative().max(MAX_MODEL_PRICE)
+
 const usdPerMtok = z.object({
-  input: z.number().finite().nonnegative().max(10_000),
-  output: z.number().finite().nonnegative().max(10_000),
+  input: pricePerMtok,
+  output: pricePerMtok,
+  cacheRead: pricePerMtok.nullable().optional(),
+  cacheWrite: pricePerMtok.nullable().optional(),
 })
 
 export const modelRoleBody = z.object({

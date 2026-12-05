@@ -11,6 +11,15 @@ export type LlmEffort = (typeof LLM_EFFORTS)[number]
 
 export type ModelPrice = { input: number; output: number; cacheRead?: number; cacheWrite?: number }
 
+export const MAX_MODEL_PRICE = 10_000
+export const DEFAULT_CACHE_READ_FACTOR = 0.1
+export const DEFAULT_CACHE_WRITE_FACTOR = 1.25
+
+export function roundUsd(value: number): number {
+  const rounded = Math.round(value * 1_000_000) / 1_000_000
+  return rounded === 0 ? 0 : rounded
+}
+
 export const LLM_ROLE_LABELS: Record<LlmRole, string> = {
   agent: "Agent",
   classifier_stage1: "Safety check (fast screen)",
