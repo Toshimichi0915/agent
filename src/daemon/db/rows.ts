@@ -31,6 +31,7 @@ export type WorkspaceRow = {
   ssh_allow_internal_egress: number
   web_allow_internal_egress: number
   created: string
+  model_preset_id: string | null
 }
 
 export type WebSiteRow = {

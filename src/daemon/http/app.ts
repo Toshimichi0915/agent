@@ -595,8 +595,12 @@ export function createApp(ctx: Ctx, webDist?: string) {
     presets.updateModelRole(ctx, c.var.user, c.req.param("id"), c.req.param("role"), c.req.valid("json"))
     return c.json({ ok: true })
   })
-  app.put("/api/admin/active-model-preset", body(schema.activeModelPresetBody), (c) => {
-    presets.setActiveModelPreset(ctx, c.var.user, c.req.valid("json").id)
+  app.put("/api/admin/default-model-preset", body(schema.defaultModelPresetBody), (c) => {
+    presets.setDefaultModelPreset(ctx, c.var.user, c.req.valid("json").id)
+    return c.json({ ok: true })
+  })
+  app.put("/api/workspaces/:id/model-preset", body(schema.workspaceModelPresetBody), (c) => {
+    presets.setWorkspaceModelPreset(ctx, c.var.user, c.req.param("id"), c.req.valid("json").presetId)
     return c.json({ ok: true })
   })
 

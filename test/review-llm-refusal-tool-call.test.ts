@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test } from "vitest"
 
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
-import { activeModels } from "../src/daemon/llm/presets.ts"
+import { modelsFor } from "../src/daemon/llm/presets.ts"
 import { engineWorld } from "./engine-helpers.ts"
 
 const dataSse = (chunks: (object | string)[]) => chunks.map((chunk) => `data: ${typeof chunk === "string" ? chunk : JSON.stringify(chunk)}\n\n`).join("")
@@ -64,7 +64,7 @@ test("a content-filtered OpenAI Chat reply that already streamed a tool call sto
 
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   setProvider(w.ctx, "openai-chat", { api: "openai_chat", apiKey: "sk-test", baseUrl: url })
-  activeModels(w.ctx).agent = { provider: "openai-chat", model: "gpt-4o-mini" }
+  modelsFor(w.ctx, null).agent = { provider: "openai-chat", model: "gpt-4o-mini" }
   w.ctx.llm = createLlm(w.ctx)
 
   const id = await w.start({ text: "list files" })

@@ -13,7 +13,7 @@ import { moneyCap, spend } from "../core/usage.ts"
 import { openJson } from "../crypto.ts"
 import type { SessionRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
-import { activeModels } from "../llm/presets.ts"
+import { modelsFor } from "../llm/presets.ts"
 import type { ProviderConfig } from "../llm/types.ts"
 import { resolveHost } from "../net/dns.ts"
 import { permits } from "../net/firewall.ts"
@@ -237,7 +237,7 @@ export async function extractFromPage(
   const scrubbed = scrubber.scrub(text)
   const scrubbedUrl = scrubber.scrub(url)
   const scrubbedPrompt = scrubber.scrub(prompt)
-  const modelWindow = activeModels(ctx).pi_detector.context_tokens ?? DEFAULT_CONTEXT_TOKENS
+  const modelWindow = modelsFor(ctx, session.workspace_id).pi_detector.context_tokens ?? DEFAULT_CONTEXT_TOKENS
   const maxBytes = Math.min(EXTRACT_MAX_INPUT_BYTES, Math.max(8 * 1024, Math.floor(modelWindow * 0.5 * 3)))
   const rawBytes = Buffer.from(scrubbed)
   const truncatedInput = rawBytes.length > maxBytes
@@ -249,6 +249,7 @@ export async function extractFromPage(
   try {
     const reply = await ctx.llm({
       role: "pi_detector",
+      workspaceId: session.workspace_id,
       system: EXTRACT_SYSTEM,
       maxTokens: EXTRACT_MAX_OUTPUT_TOKENS,
       minMaxTokens: EXTRACT_MAX_OUTPUT_TOKENS,

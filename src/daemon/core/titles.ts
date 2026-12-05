@@ -30,6 +30,7 @@ export async function nameSession(ctx: Ctx, sessionId: string, prompt: string): 
   try {
     const reply = await ctx.llm({
       role: "pi_detector",
+      workspaceId: session.workspace_id,
       system: SYSTEM,
       maxTokens: MAX_OUTPUT_TOKENS,
       minMaxTokens: MAX_OUTPUT_TOKENS,

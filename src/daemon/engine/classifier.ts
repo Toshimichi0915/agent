@@ -9,7 +9,7 @@ import { moneyCap, type Cost } from "../core/usage.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, McpServerRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { failureText, type LlmMessage, type LlmReply } from "../llm/index.ts"
-import { activeModels } from "../llm/presets.ts"
+import { modelsFor } from "../llm/presets.ts"
 import { DEFAULT_CONTEXT_TOKENS, TOO_LONG } from "./transcript.ts"
 
 export const DENIAL = "Blocked by safety classifier: action deviates from approved scope"
@@ -253,10 +253,8 @@ function promptBuilder(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Can
   const entries = history(ctx, session, gate, candidate)
   const fixed = header(ctx, session)
   const final = `<candidate>\n${callText(candidate.name, candidate.args, true)}\n</candidate>`
-  const window = Math.min(
-    activeModels(ctx).classifier_stage1.context_tokens ?? DEFAULT_CONTEXT_TOKENS,
-    activeModels(ctx).classifier_stage2.context_tokens ?? DEFAULT_CONTEXT_TOKENS,
-  )
+  const models = modelsFor(ctx, session.workspace_id)
+  const window = Math.min(models.classifier_stage1.context_tokens ?? DEFAULT_CONTEXT_TOKENS, models.classifier_stage2.context_tokens ?? DEFAULT_CONTEXT_TOKENS)
   const budget = window * 0.8 * BYTES_PER_TOKEN
   const size = () => Buffer.byteLength(fixed) + Buffer.byteLength(final) + entries.reduce((sum, entry) => sum + Buffer.byteLength(entry.text) + 1, 0)
   while (size() > budget) {
@@ -304,10 +302,10 @@ export async function classify(ctx: Ctx, session: SessionRow, gate: Gate, candid
   try {
     const built = promptBuilder(ctx, session, gate, candidate)
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
-    const ask = async (call: Omit<Parameters<Ctx["llm"]>[0], "messages">): Promise<LlmReply> => {
+    const ask = async (call: Omit<Parameters<Ctx["llm"]>[0], "messages" | "workspaceId">): Promise<LlmReply> => {
       for (let attempt = 0; attempt < 16; attempt++) {
         try {
-          return await ctx.llm({ ...call, messages: built.messages() })
+          return await ctx.llm({ ...call, workspaceId: session.workspace_id, messages: built.messages() })
         } catch (error) {
           if (!(error instanceof Error) || !TOO_LONG.test(error.message)) throw error
           if (attempt === 15 || !built.shrink(attempt === 14)) throw new Overflow()
@@ -381,6 +379,7 @@ export async function prescan(
   try {
     const reply = await ctx.llm({
       role: "classifier_stage2",
+      workspaceId: session.workspace_id,
       system: PRESCAN,
       messages: [{ role: "user", content: [{ type: "text", text: body }] }],
       cacheKey: `hortus:prescan:${session.id}`,

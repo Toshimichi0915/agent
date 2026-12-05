@@ -6,15 +6,24 @@ import type { ModelPreset, ModelSettings } from "../../shared/model.ts"
 import { roleInPreset } from "../../shared/wording.ts"
 import { saveConfig, type Config } from "../config.ts"
 import type { Ctx } from "../context.ts"
-import { requireSysAdmin } from "../core/acl.ts"
+import { getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, requireActive, requireSysAdmin } from "../core/acl.ts"
 import { newId } from "../crypto.ts"
 import type { UserRow } from "../db/rows.ts"
-import { conflict, invalid, notFound } from "../errors.ts"
+import { conflict, forbidden, invalid, notFound } from "../errors.ts"
 import type { ModelConfig } from "./types.ts"
 
 type StoredPreset = Config["model_presets"][number]
 
-export const activeModels = (ctx: Ctx) => ctx.config.model_presets.find((preset) => preset.id === ctx.config.active_model_preset)!.models
+const defaultPreset = (ctx: Ctx) => ctx.config.model_presets.find((preset) => preset.id === ctx.config.default_model_preset)!
+
+export function presetFor(ctx: Ctx, workspaceId: string | null): StoredPreset {
+  const chosen = workspaceId
+    ? ctx.db.get<{ model_preset_id: string | null }>("SELECT model_preset_id FROM workspaces WHERE id = ?", workspaceId)?.model_preset_id
+    : null
+  return (chosen && ctx.config.model_presets.find((preset) => preset.id === chosen)) || defaultPreset(ctx)
+}
+
+export const modelsFor = (ctx: Ctx, workspaceId: string | null) => presetFor(ctx, workspaceId).models
 
 export const providerUses = (ctx: Ctx, provider: string): string[] =>
   ctx.config.model_presets.flatMap((preset) =>
@@ -33,15 +42,18 @@ function settingsView(m: ModelConfig): ModelSettings {
   }
 }
 
-export function presetsView(ctx: Ctx): { modelPresets: ModelPreset[]; activeModelPreset: string } {
+export function presetsView(ctx: Ctx): { modelPresets: ModelPreset[]; defaultModelPreset: string } {
+  const keyed = keyedProviders(ctx)
   return {
     modelPresets: ctx.config.model_presets.map((preset) => ({
       id: preset.id,
       name: preset.name,
       description: preset.description,
+      systemAdminsOnly: preset.system_admins_only,
+      needsSetup: setupProblems(preset, keyed).length > 0,
       models: Object.fromEntries(LLM_ROLES.map((role) => [role, settingsView(preset.models[role])])) as Record<LlmRole, ModelSettings>,
     })),
-    activeModelPreset: ctx.config.active_model_preset,
+    defaultModelPreset: ctx.config.default_model_preset,
   }
 }
 
@@ -57,10 +69,50 @@ function checkName(ctx: Ctx, name: string, exceptId: string | null): void {
   }
 }
 
-function savePresets(ctx: Ctx, next: Pick<Config, "model_presets" | "active_model_preset">): void {
-  saveConfig(ctx.paths, { ...ctx.config, ...next })
-  ctx.config.model_presets = next.model_presets
-  ctx.config.active_model_preset = next.active_model_preset
+function savePresets(ctx: Ctx, next: Partial<Pick<Config, "model_presets" | "default_model_preset">>): void {
+  const merged = { ...ctx.config, ...next }
+  saveConfig(ctx.paths, merged)
+  ctx.config.model_presets = merged.model_presets
+  ctx.config.default_model_preset = merged.default_model_preset
+}
+
+const keyedProviders = (ctx: Ctx) => new Set(ctx.db.all<{ name: string }>("SELECT name FROM llm_providers").map((row) => row.name))
+
+function setupProblems(preset: StoredPreset, keyed: ReadonlySet<string>): string[] {
+  return LLM_ROLES.flatMap((role) => {
+    const m = preset.models[role]
+    const problem = modelSetupProblem({ provider: m.provider, model: m.model, hasCustomPrice: !!m.usd_per_mtok }, keyed)
+    if (problem === "no API key") return [`${LLM_ROLE_LABELS[role]} uses “${m.provider}”, which has no API key`]
+    if (problem === "no price") return [`${LLM_ROLE_LABELS[role]} has no price for “${m.model}”`]
+    return []
+  })
+}
+
+function requireReady(ctx: Ctx, preset: StoredPreset, actor: UserRow): void {
+  const problems = setupProblems(preset, keyedProviders(ctx))
+  if (problems.length) {
+    const next = isSysAdmin(actor) ? "Fix those roles under Admin → AI & models first." : "Ask a System Admin to fix those roles first."
+    throw invalid(`“${preset.name}” can't be used yet: ${problems.join("; ")}. ${next}`)
+  }
+}
+
+export function checkPresetChoice(ctx: Ctx, actor: UserRow, presetId: string, current: string | null): void {
+  const preset = ctx.config.model_presets.find((p) => p.id === presetId)
+  if (!preset) throw invalid("That model preset no longer exists. Reload the page and choose another one.")
+  if (preset.system_admins_only && !isSysAdmin(actor) && current !== presetId)
+    throw forbidden(`Only a System Admin can choose “${preset.name}” for a workspace.`)
+  if (current !== presetId) requireReady(ctx, preset, actor)
+}
+
+export function setWorkspaceModelPreset(ctx: Ctx, actor: UserRow, workspaceId: string, presetId: string | null): void {
+  ctx.db.tx(() => {
+    const live = requireActive(ctx, actor.id)
+    const w = getWorkspace(ctx, workspaceId)
+    if (!w || (!isSysAdmin(live) && !isMember(ctx, live.id, w))) throw notFound("Workspace")
+    if (!isSysAdmin(live) && !isWorkspaceAdmin(ctx, live.id, w)) throw forbidden("Only a Workspace Admin can choose the AI models for this workspace.")
+    if (presetId) checkPresetChoice(ctx, live, presetId, w.model_preset_id)
+    ctx.db.run("UPDATE workspaces SET model_preset_id = ? WHERE id = ?", presetId, workspaceId)
+  })
 }
 
 export function createModelPreset(ctx: Ctx, actor: UserRow, input: z.output<typeof createModelPresetBody>): string {
@@ -71,8 +123,14 @@ export function createModelPreset(ctx: Ctx, actor: UserRow, input: z.output<type
     if (!source) throw invalid("The preset to copy models from no longer exists. Reload the page and choose another one.")
     checkName(ctx, input.name, null)
     id = newId("mp")
-    const preset: StoredPreset = { id, name: input.name, description: input.description ?? "", models: structuredClone(source.models) }
-    savePresets(ctx, { model_presets: [...ctx.config.model_presets, preset], active_model_preset: ctx.config.active_model_preset })
+    const preset: StoredPreset = {
+      id,
+      name: input.name,
+      description: input.description ?? "",
+      system_admins_only: input.systemAdminsOnly ?? false,
+      models: structuredClone(source.models),
+    }
+    savePresets(ctx, { model_presets: [...ctx.config.model_presets, preset] })
   })
   return id
 }
@@ -83,28 +141,20 @@ export function updateModelPreset(ctx: Ctx, actor: UserRow, id: string, input: z
     findPreset(ctx, id)
     checkName(ctx, input.name, id)
     savePresets(ctx, {
-      model_presets: ctx.config.model_presets.map((p) => (p.id === id ? { ...p, name: input.name, description: input.description ?? p.description } : p)),
-      active_model_preset: ctx.config.active_model_preset,
+      model_presets: ctx.config.model_presets.map((p) =>
+        p.id === id
+          ? { ...p, name: input.name, description: input.description ?? p.description, system_admins_only: input.systemAdminsOnly ?? p.system_admins_only }
+          : p,
+      ),
     })
   })
 }
 
-export function setActiveModelPreset(ctx: Ctx, actor: UserRow, id: string): void {
+export function setDefaultModelPreset(ctx: Ctx, actor: UserRow, id: string): void {
   ctx.db.tx(() => {
     requireSysAdmin(ctx, actor)
-    const preset = findPreset(ctx, id)
-    const keyed = new Set(ctx.db.all<{ name: string }>("SELECT name FROM llm_providers").map((row) => row.name))
-    const problems = LLM_ROLES.flatMap((role) => {
-      const m = preset.models[role]
-      const problem = modelSetupProblem({ provider: m.provider, model: m.model, hasCustomPrice: !!m.usd_per_mtok }, keyed)
-      if (problem === "no API key") return [`${LLM_ROLE_LABELS[role]} uses “${m.provider}”, which has no API key`]
-      if (problem === "no price") return [`${LLM_ROLE_LABELS[role]} has no price for “${m.model}”`]
-      return []
-    })
-    if (problems.length) {
-      throw invalid(`“${preset.name}” can't be used yet: ${problems.join("; ")}. Fix those roles first.`)
-    }
-    savePresets(ctx, { model_presets: ctx.config.model_presets, active_model_preset: id })
+    requireReady(ctx, findPreset(ctx, id), actor)
+    savePresets(ctx, { default_model_preset: id })
   })
 }
 
@@ -112,8 +162,10 @@ export function deleteModelPreset(ctx: Ctx, actor: UserRow, id: string): void {
   ctx.db.tx(() => {
     requireSysAdmin(ctx, actor)
     const preset = findPreset(ctx, id)
-    if (ctx.config.active_model_preset === id) throw conflict(`“${preset.name}” is in use, so it can't be deleted. Use another preset first.`)
-    savePresets(ctx, { model_presets: ctx.config.model_presets.filter((p) => p.id !== id), active_model_preset: ctx.config.active_model_preset })
+    if (ctx.config.default_model_preset === id)
+      throw conflict(`“${preset.name}” is the default preset, so it can't be deleted. Make another preset the default first.`)
+    ctx.db.run("UPDATE workspaces SET model_preset_id = NULL WHERE model_preset_id = ?", id)
+    savePresets(ctx, { model_presets: ctx.config.model_presets.filter((p) => p.id !== id) })
   })
 }
 
@@ -139,7 +191,6 @@ export function updateModelRole(ctx: Ctx, actor: UserRow, presetId: string, rawR
     if (entry.usdPerMtok) cfg.usd_per_mtok = { input: entry.usdPerMtok.input, output: entry.usdPerMtok.output }
     savePresets(ctx, {
       model_presets: ctx.config.model_presets.map((p) => (p.id === presetId ? { ...p, models: { ...p.models, [role]: cfg } } : p)),
-      active_model_preset: ctx.config.active_model_preset,
     })
   })
 }

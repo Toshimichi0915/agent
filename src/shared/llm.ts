@@ -18,6 +18,14 @@ export const LLM_ROLE_LABELS: Record<LlmRole, string> = {
   pi_detector: "Prompt-injection check",
 }
 
+export const LLM_ROLE_DESCRIPTIONS: Record<LlmRole, string> = {
+  agent: "Plans work, answers questions and runs tools in sessions.",
+  classifier_stage1: "Quickly decides whether a tool call needs a full safety review.",
+  classifier_stage2: "Reviews flagged tool calls, plans and scheduled tasks.",
+  pi_detector:
+    "Scans untrusted files, web pages and messages for hidden instructions, summarizes web pages on request, and reads the first message of each new session to give it a short title.",
+}
+
 export const DEFAULT_BASE_URL: Record<LlmApi, string> = {
   anthropic: "https://api.anthropic.com",
   openai_responses: "https://api.openai.com/v1",

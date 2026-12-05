@@ -48,6 +48,7 @@ export type Workspace = {
   sshEnabled: boolean
   sshAllowInternalEgress: boolean
   webAllowInternalEgress: boolean
+  modelPresetId: ID | null
   webAppsOn: number
   publicWebApps: number
   created: string
@@ -163,7 +164,14 @@ export type ModelSettings = {
   contextTokens: number | null
   usdPerMtok: { input: number; output: number } | null
 }
-export type ModelPreset = { id: ID; name: string; description: string; models: Record<LlmRole, ModelSettings> }
+export type ModelPreset = {
+  id: ID
+  name: string
+  description: string
+  systemAdminsOnly: boolean
+  needsSetup: boolean
+  models: Record<LlmRole, ModelSettings>
+}
 export type ProviderModelOption = { id: string; contextTokens?: number; usdPerMtok?: { input: number; output: number } }
 export type AdminSettings = {
   network: NetworkSettings
@@ -171,8 +179,6 @@ export type AdminSettings = {
   spentTodayUsd: number
   paused: boolean
   providers: ProviderInfo[]
-  modelPresets: ModelPreset[]
-  activeModelPreset: ID
 }
 export type Integration = { id: ID; name: string; platform: Platform; config: Record<string, string | null>; created: string; updated: string }
 
@@ -474,6 +480,8 @@ export type Snapshot = {
   webSandboxes: WebSandbox[]
   limits: Limits
   serverBlock: "paused" | "global_daily_usd" | null
+  modelPresets: ModelPreset[]
+  defaultModelPreset: ID
   admin: AdminSettings | null
 }
 

@@ -8,7 +8,7 @@ import type { EventKind } from "../core/sessions.ts"
 import type { UploadRow } from "../core/uploads.ts"
 import { NOT_SHOWN, type VisionImage } from "../core/vision.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
-import { activeModels } from "../llm/presets.ts"
+import { modelsFor } from "../llm/presets.ts"
 import type { LlmBlock, LlmImageBlock, LlmMessage, LlmTextBlock, LlmToolResultBlock } from "../llm/types.ts"
 
 type Piece = { role: "user" | "assistant"; block: LlmBlock }
@@ -129,7 +129,7 @@ function seed(ctx: Ctx, session: SessionRow, w: WorkspaceRow, reset: EventRow | 
     reset.seq,
   )
   const recent: EventRow[] = []
-  let room = SEED_SHARE * contextWindow(ctx) * BYTES_PER_TOKEN
+  let room = SEED_SHARE * contextWindow(ctx, session.workspace_id) * BYTES_PER_TOKEN
   for (const event of earlier.toReversed()) {
     const size = Buffer.byteLength(event.payload)
     if (size > room && recent.length) break
@@ -198,7 +198,7 @@ const SEED_SHARE = 0.25
 export const DEFAULT_CONTEXT_TOKENS = 1_000_000
 export const TOO_LONG = /prompt is too long|context (limit|window|length)|context_length_exceeded|maximum context|too many tokens|exceeds the context/i
 
-export const contextWindow = (ctx: Ctx) => activeModels(ctx).agent.context_tokens ?? DEFAULT_CONTEXT_TOKENS
+export const contextWindow = (ctx: Ctx, workspaceId: string | null) => modelsFor(ctx, workspaceId).agent.context_tokens ?? DEFAULT_CONTEXT_TOKENS
 
 export function stripOpaque(messages: LlmMessage[]): boolean {
   let removed = false

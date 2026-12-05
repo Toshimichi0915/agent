@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 
 import type { LlmCall } from "../src/daemon/llm/index.ts"
-import { activeModels } from "../src/daemon/llm/presets.ts"
+import { modelsFor } from "../src/daemon/llm/presets.ts"
 import { status } from "./client.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
 
@@ -21,7 +21,7 @@ test("one turn of large tool results that overflows the context window does not 
       read: () => ({ content: page, totalLines: 1, uploads: [] }),
     },
   )
-  activeModels(w.ctx).agent.context_tokens = WINDOW
+  modelsFor(w.ctx, null).agent.context_tokens = WINDOW
   const scripted = w.ctx.llm
   w.ctx.llm = async (call) => {
     if (call.role === "agent" && estimate(call) > WINDOW) throw new Error(`400 prompt is too long: ${estimate(call)} tokens > ${WINDOW} maximum`)

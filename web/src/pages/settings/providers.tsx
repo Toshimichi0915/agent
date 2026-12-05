@@ -24,6 +24,7 @@ import {
   knownModelPrice,
   LLM_APIS,
   LLM_EFFORTS,
+  LLM_ROLE_DESCRIPTIONS,
   LLM_ROLE_LABELS,
   LLM_ROLES,
   modelSetupProblem,
@@ -56,6 +57,7 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdow
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOptGroup, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useBusy } from "@/hooks/use-busy"
 import {
@@ -65,14 +67,15 @@ import {
   deleteProvider,
   listProviderModels,
   saveProvider,
-  setActiveModelPreset,
+  setDefaultModelPreset,
   updateModelPreset,
   updateModelRole,
 } from "@/lib/actions"
-import { fullTime, relTime } from "@/lib/format"
+import { fullTime, plural, relTime } from "@/lib/format"
+import { defaultPreset, workspacesUsing } from "@/lib/presets"
 import { confirm, useDb } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { ID, ModelPreset, ModelSettings, ProviderInfo, ProviderModelOption } from "@/lib/types"
+import type { ID, ModelPreset, ModelSettings, ProviderInfo, ProviderModelOption, Workspace } from "@/lib/types"
 
 const API_LABEL: Record<LlmApi, string> = {
   anthropic: "Anthropic Messages API",
@@ -99,19 +102,18 @@ const API_BASE_HINT: Record<LlmApi, string> = {
 }
 
 const ROLE_INFO: Record<LlmRole, { description: string; defaultMaxTokens: number; preferNoReasoning?: boolean }> = {
-  agent: { description: "Plans work, answers questions and runs tools in sessions.", defaultMaxTokens: 16000 },
+  agent: { description: LLM_ROLE_DESCRIPTIONS.agent, defaultMaxTokens: 16000 },
   classifier_stage1: {
-    description: "Quickly decides whether a tool call needs a full safety review.",
+    description: LLM_ROLE_DESCRIPTIONS.classifier_stage1,
     defaultMaxTokens: 8,
     preferNoReasoning: true,
   },
   classifier_stage2: {
-    description: "Reviews flagged tool calls, plans and scheduled tasks.",
+    description: LLM_ROLE_DESCRIPTIONS.classifier_stage2,
     defaultMaxTokens: 16000,
   },
   pi_detector: {
-    description:
-      "Scans untrusted files, web pages and messages for hidden instructions, summarizes web pages on request, and reads the first message of each new session to give it a short title.",
+    description: LLM_ROLE_DESCRIPTIONS.pi_detector,
     defaultMaxTokens: 16,
     preferNoReasoning: true,
   },
@@ -439,13 +441,13 @@ function SearchServiceForm({ item, configured, onDone }: { item: ProviderInfo | 
 
 function ModelRoleForm({
   preset,
-  inUse,
+  usedBy,
   role,
   providers,
   onDone,
 }: {
   preset: ModelPreset
-  inUse: boolean
+  usedBy: Workspace[]
   role: LlmRole
   providers: ProviderInfo[]
   onDone: () => void
@@ -556,7 +558,9 @@ function ModelRoleForm({
     <DialogForm
       title={`Configure ${label} in “${preset.name}”`}
       description={
-        inUse ? `${info.description} “${preset.name}” is in use, so a change applies right away, including in sessions already running.` : info.description
+        usedBy.length
+          ? `${info.description} “${preset.name}” is used by ${plural(usedBy.length, "workspace")}, so a change applies to their new requests right away, including in sessions already running.`
+          : info.description
       }
       submitLabel="Save model"
       canSubmit={!!provider.trim() && !!model.trim()}
@@ -876,34 +880,35 @@ function copyName(presets: ModelPreset[], name: string): string {
   }
 }
 
-type PresetDraft = { item: ModelPreset | null; copyFrom: ID; name: string; description?: string; duplicate?: boolean }
+type PresetDraft = { item: ModelPreset | null; copyFrom: ID; name: string; description?: string; systemAdminsOnly?: boolean; duplicate?: boolean }
 
 function PresetForm({ draft, presets, onDone }: { draft: PresetDraft; presets: ModelPreset[]; onDone: (createdId?: ID) => void }) {
   const { item } = draft
   const [name, setName] = React.useState(item?.name ?? draft.name)
   const [description, setDescription] = React.useState(item?.description ?? draft.description ?? "")
   const [source, setSource] = React.useState(draft.copyFrom)
+  const [systemAdminsOnly, setSystemAdminsOnly] = React.useState(item?.systemAdminsOnly ?? draft.systemAdminsOnly ?? false)
   const trimmed = name.trim()
   const duplicate = !!trimmed && presets.some((p) => p.id !== item?.id && p.name.toLowerCase() === trimmed.toLowerCase())
   const sourceName = presets.find((p) => p.id === draft.copyFrom)?.name ?? ""
   return (
     <DialogForm<ID | undefined>
-      title={item ? `Rename preset “${item.name}”` : draft.duplicate ? `Duplicate preset “${sourceName}”` : "New model preset"}
+      title={item ? `Edit preset “${item.name}”` : draft.duplicate ? `Duplicate preset “${sourceName}”` : "New model preset"}
       description={
         item
-          ? "Change the preset's name and description. Its models stay the same."
+          ? "Change the preset's name, description and who can choose it. Its models stay the same, and workspaces using it keep it."
           : draft.duplicate
-            ? `The new preset starts with the same models and description as “${sourceName}”; change them after creating it.`
+            ? `The new preset starts with the same models and settings as “${sourceName}”; change them after creating it.`
             : "A preset saves a model for each role under one name. It starts as a copy of another preset; change its models after creating it."
       }
       submitLabel={item ? "Save changes" : "Create preset"}
       canSubmit={!!trimmed && !duplicate}
       save={async () => {
         if (item) {
-          const r = await updateModelPreset(item.id, { name: trimmed, description })
+          const r = await updateModelPreset(item.id, { name: trimmed, description, systemAdminsOnly })
           return r.ok ? { ok: true, value: undefined } : r
         }
-        return createModelPreset({ name: trimmed, description, copyFrom: source })
+        return createModelPreset({ name: trimmed, description, systemAdminsOnly, copyFrom: source })
       }}
       onSaved={(createdId) => {
         toast.success(item ? `Preset “${trimmed}” saved` : `Preset “${trimmed}” created`)
@@ -919,9 +924,21 @@ function PresetForm({ draft, presets, onDone }: { draft: PresetDraft; presets: M
       >
         <Input id="mp-name" value={name} maxLength={48} autoComplete="off" required onChange={(e) => setName(e.target.value)} />
       </FieldBlock>
-      <FieldBlock label="Description (optional)" htmlFor="mp-desc" hint="What this preset is for.">
+      <FieldBlock label="Description (optional)" htmlFor="mp-desc" hint="Shown to Workspace Admins when they choose a preset.">
         <Textarea id="mp-desc" value={description} maxLength={200} rows={2} onChange={(e) => setDescription(e.target.value)} />
       </FieldBlock>
+      <div className="flex items-start justify-between gap-4 rounded-lg border px-3.5 py-3">
+        <div className="min-w-0 space-y-0.5">
+          <label htmlFor="mp-ws-admins" className="text-sm font-medium">
+            Workspace Admins can choose this preset
+          </label>
+          <p id="mp-ws-admins-hint" className="text-xs text-muted-foreground">
+            Turn off to keep it for workspaces a System Admin sets, for example a preset with expensive models. Workspaces already using it keep it, and every
+            workspace can still use it through the default if it is the default.
+          </p>
+        </div>
+        <Switch id="mp-ws-admins" aria-describedby="mp-ws-admins-hint" checked={!systemAdminsOnly} onCheckedChange={(v) => setSystemAdminsOnly(!v)} />
+      </div>
       {!item && !draft.duplicate && (
         <FieldBlock label="Copy models from" htmlFor="mp-source" hint="The new preset starts with the same model for every role.">
           <NativeSelect id="mp-source" className="w-full" value={source} onChange={(e) => setSource(e.target.value)}>
@@ -937,29 +954,49 @@ function PresetForm({ draft, presets, onDone }: { draft: PresetDraft; presets: M
   )
 }
 
+function WorkspaceNames({ items }: { items: Workspace[] }) {
+  const shown = items.slice(0, 8)
+  return (
+    <ul className="list-disc space-y-0.5 pl-5">
+      {shown.map((w) => (
+        <li key={w.id}>{w.name}</li>
+      ))}
+      {items.length > shown.length && <li>and {plural(items.length - shown.length, "more workspace")}</li>}
+    </ul>
+  )
+}
+
 function PresetItem({
   preset: p,
-  inUse,
+  isDefault,
+  usedBy,
   providerNames,
   expanded,
   onToggle,
   onEditRole,
   onEdit,
   onDuplicate,
-  onUse,
+  onMakeDefault,
   onDelete,
 }: {
   preset: ModelPreset
-  inUse: boolean
+  isDefault: boolean
+  usedBy: Workspace[]
   providerNames: ReadonlySet<string>
   expanded: boolean
   onToggle: () => void
   onEditRole: (role: LlmRole) => void
   onEdit: () => void
   onDuplicate: () => void
-  onUse: () => void
+  onMakeDefault: () => void
   onDelete: () => void
 }) {
+  const usage =
+    usedBy.length === 0
+      ? "Not used by any workspace"
+      : usedBy.length <= 3
+        ? `Used by ${usedBy.map((w) => w.name).join(", ")}`
+        : `Used by ${plural(usedBy.length, "workspace")}`
   const problems = LLM_ROLES.filter((role) => roleProblem(p.models[role], providerNames)).length
   const agent = p.models.agent
   const rolesId = `preset-${p.id}-roles`
@@ -977,11 +1014,12 @@ function PresetItem({
           <span className="min-w-0 flex-1 space-y-0.5">
             <span className="flex flex-wrap items-center gap-1.5">
               <span className="text-sm font-medium break-all">{p.name}</span>
-              {inUse && (
+              {isDefault && (
                 <Pill tone="emerald" icon={<CircleCheckIcon />}>
-                  In use
+                  Default
                 </Pill>
               )}
+              {p.systemAdminsOnly && <Pill>Only System Admins can choose</Pill>}
               {problems > 0 && (
                 <Pill tone="amber" icon={<TriangleAlertIcon />}>
                   {problems === 1 ? "1 role needs setup" : `${problems} roles need setup`}
@@ -992,28 +1030,29 @@ function PresetItem({
             <span className="block font-mono text-xs break-all text-muted-foreground">
               Agent: {agent.provider} / {agent.model}
             </span>
+            <span className="block text-xs [overflow-wrap:anywhere] text-muted-foreground">{usage}</span>
           </span>
         </button>
         <RowMenu label={`Actions for preset ${p.name}`}>
-          {!inUse &&
+          {!isDefault &&
             (problems > 0 ? (
               <UnavailableMenuItem why="Fix the roles that need setup first">
-                <CircleCheckIcon /> Use this preset
+                <CircleCheckIcon /> Make default
               </UnavailableMenuItem>
             ) : (
-              <DropdownMenuItem onSelect={onUse}>
-                <CircleCheckIcon /> Use this preset
+              <DropdownMenuItem onSelect={onMakeDefault}>
+                <CircleCheckIcon /> Make default
               </DropdownMenuItem>
             ))}
           <DropdownMenuItem onSelect={onEdit}>
-            <PencilIcon /> Rename
+            <PencilIcon /> Edit details
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={onDuplicate}>
             <CopyIcon /> Duplicate
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          {inUse ? (
-            <UnavailableMenuItem why="Use another preset first">
+          {isDefault ? (
+            <UnavailableMenuItem why="Make another preset the default first">
               <Trash2Icon /> Delete
             </UnavailableMenuItem>
           ) : (
@@ -1078,7 +1117,7 @@ export function AiModels() {
   const editRole = useEdit<{ presetId: ID; role: LlmRole }>()
   const editPreset = useEdit<PresetDraft>()
   const editSearch = useEdit<ProviderInfo>()
-  const [expanded, setExpanded] = React.useState<ReadonlySet<ID>>(() => new Set(admin ? [admin.activeModelPreset] : []))
+  const [expanded, setExpanded] = React.useState<ReadonlySet<ID>>(() => new Set([db.defaultModelPreset]))
   const [blocked, setBlocked] = React.useState(NOT_BLOCKED)
   const [, run] = useBusy()
 
@@ -1092,9 +1131,13 @@ export function AiModels() {
       return id ? [{ ...p, id }] : []
     })
     .sort((a, b) => WEB_SERVICE_IDS.indexOf(a.id) - WEB_SERVICE_IDS.indexOf(b.id))
-  const presets = admin.modelPresets
-  const inUse = presets.find((p) => p.id === admin.activeModelPreset)!
-  const missingRoles = LLM_ROLES.filter((role) => !providerNames.has(inUse.models[role].provider))
+  const presets = db.modelPresets
+  const fallback = defaultPreset(db)
+  const usedPresets = presets.filter((p) => p.id === fallback.id || workspacesUsing(db, p.id).length > 0)
+  const missing = usedPresets.flatMap((p) => {
+    const roles = LLM_ROLES.filter((role) => !providerNames.has(p.models[role].provider)).map((role) => LLM_ROLE_LABELS[role])
+    return roles.length ? [{ preset: p, roles }] : []
+  })
   const rolePreset = editRole.item ? presets.find((p) => p.id === editRole.item!.presetId) : undefined
 
   const usedBy = (name: string) =>
@@ -1108,21 +1151,41 @@ export function AiModels() {
       return next
     })
 
-  const switchToPreset = (p: ModelPreset) =>
+  const makeDefault = (p: ModelPreset) =>
     run(async () => {
+      const following = db.workspaces.filter((w) => !w.modelPresetId || !presets.some((x) => x.id === w.modelPresetId))
       const okd = await confirm({
-        title: `Use “${p.name}”?`,
-        description: `Every role switches from “${inUse.name}” to the models in “${p.name}”. This applies to new requests right away, including in sessions already running.`,
-        confirmText: "Use preset",
+        title: `Make “${p.name}” the default preset?`,
+        description: following.length ? (
+          <>
+            <p>
+              These workspaces use the default and will switch from “{fallback.name}” to “{p.name}” for new requests, including in sessions already running:
+            </p>
+            <WorkspaceNames items={following} />
+            <p>New workspaces will also use “{p.name}”.</p>
+          </>
+        ) : (
+          `No workspace uses the default right now. New workspaces will use “${p.name}”.`
+        ),
+        confirmText: "Make default",
       })
-      if (okd) toastResult(await setActiveModelPreset(p.id), `Now using “${p.name}”`)
+      if (okd) toastResult(await setDefaultModelPreset(p.id), `“${p.name}” is now the default preset`)
     })
 
   const removePreset = (p: ModelPreset) =>
     run(async () => {
+      const pinned = db.workspaces.filter((w) => w.modelPresetId === p.id)
       const okd = await confirm({
         title: `Delete preset “${p.name}”?`,
-        description: "Its saved models are removed. This can't be undone.",
+        description: pinned.length ? (
+          <>
+            <p>These workspaces use it and will switch to the default preset “{fallback.name}” for new requests, including in sessions already running:</p>
+            <WorkspaceNames items={pinned} />
+            <p>This can't be undone.</p>
+          </>
+        ) : (
+          "No workspace uses it. This can't be undone."
+        ),
         confirmText: "Delete preset",
         destructive: true,
       })
@@ -1136,7 +1199,7 @@ export function AiModels() {
         open: true,
         title: `“${p.name}” can't be deleted yet`,
         description:
-          "These roles still use it. Switch them to another provider, then delete it. A role in a preset that isn't in use also goes away when you delete that preset.",
+          "These roles still use it. Switch them to another provider, then delete it. Deleting a preset that isn't the default also removes its roles.",
         items: uses,
       })
     }
@@ -1154,8 +1217,7 @@ export function AiModels() {
         setBlocked({
           open: true,
           title: `“${p.name}” can't be deleted yet`,
-          description:
-            "These roles still use it. Switch them to another provider first. A role in a preset that isn't in use also goes away when you delete that preset.",
+          description: "These roles still use it. Switch them to another provider first. Deleting a preset that isn't the default also removes its roles.",
           items: blockers,
         })
       else toastResult(r, `Provider “${p.name}” deleted`)
@@ -1188,11 +1250,17 @@ export function AiModels() {
         }
       />
 
-      {missingRoles.length > 0 && (
+      {missing.length > 0 && (
         <div className="mb-6">
           <Callout tone="amber" title="Model provider API key missing">
-            The preset in use (“{inUse.name}”) has {missingRoles.length === 1 ? "a role" : "roles"} with no API key:{" "}
-            {missingRoles.map((role) => LLM_ROLE_LABELS[role]).join(", ")}. Add a provider key below or switch those roles to a configured provider.
+            <p>Some presets that workspaces use have roles with no API key. Add a provider key below or switch those roles to a configured provider.</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              {missing.map(({ preset: p, roles }) => (
+                <li key={p.id}>
+                  {p.name}: {roles.join(", ")}
+                </li>
+              ))}
+            </ul>
           </Callout>
         </div>
       )}
@@ -1244,9 +1312,9 @@ export function AiModels() {
 
       <Section
         title="Model presets"
-        description="A preset saves a model for each role under one name. hortus uses the preset marked “In use”; switch presets to change every role at once. Changes are saved to hortusd.json and apply to new requests immediately."
+        description="A preset saves a model for each role under one name. Workspaces use the default preset unless a Workspace Admin picks another one in the workspace's AI models settings. Changes are saved to hortusd.json and apply to new requests immediately."
         actions={
-          <Button variant="outline" size="sm" onClick={() => editPreset.open({ item: null, copyFrom: inUse.id, name: "" })}>
+          <Button variant="outline" size="sm" onClick={() => editPreset.open({ item: null, copyFrom: fallback.id, name: "" })}>
             <PlusIcon /> New preset
           </Button>
         }
@@ -1256,14 +1324,24 @@ export function AiModels() {
             <PresetItem
               key={p.id}
               preset={p}
-              inUse={p.id === inUse.id}
+              isDefault={p.id === fallback.id}
+              usedBy={workspacesUsing(db, p.id)}
               providerNames={providerNames}
               expanded={expanded.has(p.id)}
               onToggle={() => toggle(p.id)}
               onEditRole={(role) => editRole.open({ presetId: p.id, role })}
               onEdit={() => editPreset.open({ item: p, copyFrom: p.id, name: p.name })}
-              onDuplicate={() => editPreset.open({ item: null, copyFrom: p.id, name: copyName(presets, p.name), description: p.description, duplicate: true })}
-              onUse={() => void switchToPreset(p)}
+              onDuplicate={() =>
+                editPreset.open({
+                  item: null,
+                  copyFrom: p.id,
+                  name: copyName(presets, p.name),
+                  description: p.description,
+                  systemAdminsOnly: p.systemAdminsOnly,
+                  duplicate: true,
+                })
+              }
+              onMakeDefault={() => void makeDefault(p)}
               onDelete={() => void removePreset(p)}
             />
           ))}
@@ -1341,7 +1419,7 @@ export function AiModels() {
           <ModelRoleForm
             key={`${rolePreset.id}:${editRole.item.role}`}
             preset={rolePreset}
-            inUse={rolePreset.id === inUse.id}
+            usedBy={workspacesUsing(db, rolePreset.id)}
             role={editRole.item.role}
             providers={llmProviders}
             onDone={editRole.close}

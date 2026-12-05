@@ -7,6 +7,7 @@ import { newId, nowIso } from "../crypto.ts"
 import type { UserRow } from "../db/rows.ts"
 import { conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { now, paced, removeTree } from "../fs-safe.ts"
+import { checkPresetChoice } from "../llm/presets.ts"
 import { normalCidr } from "../net/firewall.ts"
 import { removeHomes, SAY, stopShells } from "../ssh/shells.ts"
 import { forgetLogs, stopWebVm } from "../web/sandbox.ts"
@@ -28,7 +29,11 @@ export function createWorkspaceDirs(fsPath: string): void {
   for (const dir of ["workspace", "uploads", ...CACHE_DIRS.map((d) => join("cache", d))]) mkdirSync(join(fsPath, dir), { recursive: true, mode: 0o700 })
 }
 
-export function createWorkspace(ctx: Ctx, actor: UserRow, input: { name: string; ownerKind: "user" | "group"; ownerId: string }): string {
+export function createWorkspace(
+  ctx: Ctx,
+  actor: UserRow,
+  input: { name: string; ownerKind: "user" | "group"; ownerId: string; modelPresetId?: string | null },
+): string {
   const id = newId("w")
   const fsPath = join(ctx.workspacesRoot(), id)
   createWorkspaceDirs(fsPath)
@@ -44,10 +49,11 @@ export function createWorkspace(ctx: Ctx, actor: UserRow, input: { name: string;
         if (owned >= max) throw conflict(`You can have up to ${max} personal workspaces. Delete one first.`)
       }
       const name = workspaceName(ctx, input.name, { kind: input.ownerKind, id: input.ownerId })
+      if (input.modelPresetId) checkPresetChoice(ctx, live, input.modelPresetId, null)
       const daily = ctx.config.limits.default_workspace_daily_usd
       const now = nowIso()
       ctx.db.run(
-        "INSERT INTO workspaces (id, name, owner_kind, owner_id, fs_path, quota_mb, max_daily_usd, daily_usd, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO workspaces (id, name, owner_kind, owner_id, fs_path, quota_mb, max_daily_usd, daily_usd, created, model_preset_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         id,
         name,
         input.ownerKind,
@@ -57,6 +63,7 @@ export function createWorkspace(ctx: Ctx, actor: UserRow, input: { name: string;
         daily,
         daily,
         now,
+        input.modelPresetId ?? null,
       )
       const dofId = newId("dof")
       ctx.db.run(

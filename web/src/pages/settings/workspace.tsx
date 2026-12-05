@@ -3,6 +3,7 @@ import { DatabaseIcon, KeyRoundIcon, PlugIcon, ShieldCheckIcon, Trash2Icon, User
 import * as React from "react"
 import { Link, useNavigate } from "react-router"
 
+import { knownModelPrice, LLM_ROLE_DESCRIPTIONS, LLM_ROLE_LABELS, LLM_ROLES } from "@shared/llm"
 import { ChannelsManager } from "@/components/channels"
 import { RadioCards } from "@/components/editors"
 import { CredentialsManager, McpManager } from "@/components/resources"
@@ -28,14 +29,16 @@ import {
 } from "@/components/shared"
 import { HomesList, ShellsList } from "@/components/ssh"
 import { Button } from "@/components/ui/button"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Switch } from "@/components/ui/switch"
 import { WebSandboxPanel, WebSitesList } from "@/components/web"
 import { useBusy } from "@/hooks/use-busy"
-import { setResourceEnabled, updateWorkspace } from "@/lib/actions"
+import { setResourceEnabled, setWorkspaceModelPreset, updateWorkspace } from "@/lib/actions"
 import { fullTime, plural, relTime, resetTime, usd } from "@/lib/format"
 import { activeAdmins, isMember, isSysAdmin, isWorkspaceAdmin, ownerLabel, scopeOk, whyIneligible, workspaceMembers } from "@/lib/perms"
+import { defaultPreset, workspacePreset } from "@/lib/presets"
 import { confirm, useDb, useMe } from "@/lib/store"
-import type { ResourceKind, Scope, Workspace } from "@/lib/types"
+import type { ModelPreset, ModelSettings, ResourceKind, Scope, Workspace } from "@/lib/types"
 import { hostingOn } from "@/lib/web"
 import { HostingOffNote } from "@/pages/web"
 import { confirmDeleteWorkspace } from "./account"
@@ -91,6 +94,131 @@ function General({ w, admin }: { w: Workspace; admin: boolean }) {
               {relTime(w.created)}
             </span>
           </Row>
+        </Rows>
+      </Section>
+    </>
+  )
+}
+
+const FOLLOW_DEFAULT = "__default"
+
+function PresetSummary({ preset }: { preset: ModelPreset }) {
+  const agent = preset.models.agent
+  const price = agent.usdPerMtok ?? knownModelPrice(agent.model)
+  return (
+    <span className="mt-0.5 block text-xs text-muted-foreground">
+      Agent: <span className="font-mono break-all">{`${agent.provider} / ${agent.model}`}</span>
+      {price && <span className="whitespace-nowrap">{` · $${price.input} / $${price.output} per 1M tokens`}</span>}
+    </span>
+  )
+}
+
+const modelLine = (m: ModelSettings) => `${m.provider} / ${m.model}${m.reasoning === false ? " · reasoning off" : m.effort ? ` · reasoning ${m.effort}` : ""}`
+
+function Models({ w, admin, sys }: { w: Workspace; admin: boolean; sys: boolean }) {
+  const db = useDb()
+  const [busy, run] = useBusy()
+  const canEdit = admin || sys
+  const fallback = defaultPreset(db)
+  const active = workspacePreset(db, w)
+  const pinned = db.modelPresets.find((p) => p.id === w.modelPresetId)
+  const value = pinned ? pinned.id : FOLLOW_DEFAULT
+  const why = (p: ModelPreset) => {
+    if (p.id === pinned?.id) return null
+    if (p.needsSetup) return "Some of its models need setup by a System Admin before it can be used."
+    if (p.systemAdminsOnly && !sys)
+      return p.id === fallback.id
+        ? "Only a System Admin can choose this preset by name. You can still use it through the default."
+        : "Only a System Admin can choose this preset."
+    return null
+  }
+  const options = [
+    {
+      value: FOLLOW_DEFAULT,
+      label: `Use the default (now “${fallback.name}”)`,
+      description: "Switches along when a System Admin changes the default.",
+      preset: fallback,
+      why: null,
+    },
+    ...db.modelPresets.map((p) => ({ value: p.id, label: p.name, description: p.description, preset: p, why: why(p) })),
+  ]
+  const choose = (v: string) =>
+    run(async () => {
+      const next = v === FOLLOW_DEFAULT ? null : v
+      const keepsModels = next === null && pinned?.id === fallback.id
+      if (!sys && pinned?.systemAdminsOnly && next !== pinned.id && !keepsModels) {
+        const okd = await confirm({
+          title: `Switch away from “${pinned.name}”?`,
+          description: `Only a System Admin can choose “${pinned.name}”, so you won't be able to switch back yourself.`,
+          confirmText: "Switch preset",
+        })
+        if (!okd) return
+      }
+      const name = next ? db.modelPresets.find((p) => p.id === next)?.name : fallback.name
+      toastResult(await setWorkspaceModelPreset(w.id, next), next ? `This workspace now uses “${name}”` : `This workspace now uses the default (“${name}”)`)
+    })
+  return (
+    <>
+      <PageHeader title="AI models" description="Choose which set of AI models this workspace's sessions and scheduled runs use." />
+      <ReadOnlyNote admin={canEdit} />
+      <Section
+        title="Model preset"
+        description={
+          sys ? (
+            <>
+              Presets are managed under{" "}
+              <Link to="/settings/admin/providers" className="underline underline-offset-2">
+                Admin → AI &amp; models
+              </Link>
+              . “Use the default” follows whichever preset is the default; a preset chosen by name stays even when the default changes. A change applies to new
+              requests right away, including in sessions already running.
+            </>
+          ) : (
+            "System Admins manage the presets. “Use the default” follows whichever preset is the default; a preset chosen by name stays even when the default changes. A change applies to new requests right away, including in sessions already running."
+          )
+        }
+      >
+        <RadioGroup
+          value={value}
+          disabled={!canEdit}
+          aria-disabled={busy || undefined}
+          onValueChange={(v) => void choose(v)}
+          className="grid gap-2"
+          aria-label="Model preset"
+        >
+          {options.map((o) => (
+            <div
+              key={o.value}
+              onClick={(e) => {
+                if (canEdit && !o.why && o.value !== value && !(e.target as HTMLElement).closest("button, label")) void choose(o.value)
+              }}
+              className={cn(
+                "flex items-start gap-2.5 rounded-lg border bg-card p-3 text-sm has-data-[state=checked]:border-foreground/40 has-data-[state=checked]:bg-muted/50",
+                canEdit && !o.why && "cursor-pointer",
+              )}
+            >
+              <RadioGroupItem id={`mp-${o.value}`} value={o.value} disabled={!!o.why} aria-describedby={`mp-${o.value}-desc`} className="mt-0.5" />
+              <div className="min-w-0">
+                <label htmlFor={`mp-${o.value}`} className={cn("cursor-pointer font-medium break-all", o.why && "cursor-not-allowed opacity-70")}>
+                  {o.label}
+                </label>
+                <div id={`mp-${o.value}-desc`}>
+                  {o.description && <span className="block text-xs [overflow-wrap:anywhere] text-muted-foreground">{o.description}</span>}
+                  <PresetSummary preset={o.preset} />
+                  {o.why && <span className="mt-1 block text-xs text-muted-foreground">{o.why}</span>}
+                </div>
+              </div>
+            </div>
+          ))}
+        </RadioGroup>
+      </Section>
+      <Section title="Models in use" description={`From the “${active.name}” preset${pinned ? "" : ", the default"}.`}>
+        <Rows>
+          {LLM_ROLES.map((role) => (
+            <Row key={role} label={LLM_ROLE_LABELS[role]} description={LLM_ROLE_DESCRIPTIONS[role]}>
+              <span className="font-mono text-xs break-all text-muted-foreground">{modelLine(active.models[role])}</span>
+            </Row>
+          ))}
         </Rows>
       </Section>
     </>
@@ -752,6 +880,8 @@ export function WorkspaceSection({ workspace: w, section }: { workspace: Workspa
     switch (section) {
       case "general":
         return <General w={w} admin={admin} />
+      case "models":
+        return <Models w={w} admin={admin} sys={sys} />
       case "resources":
         return <Resources w={w} admin={admin} />
       case "shared":
@@ -794,7 +924,7 @@ export function WorkspaceSection({ workspace: w, section }: { workspace: Workspa
         <div className="mb-5">
           <Callout title="You're viewing this workspace as a System Admin">
             You aren't a member, so you can't change its workspace-level settings. You can set its quota, daily ceiling and network rules in Admin → Workspaces,
-            let its SSH sandboxes and web apps reach internal networks, stop or restart its web sandbox, and delete it.
+            choose its AI model preset, let its SSH sandboxes and web apps reach internal networks, stop or restart its web sandbox, and delete it.
           </Callout>
         </div>
       )}

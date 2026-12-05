@@ -119,7 +119,7 @@ export type Compaction = {
 export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, opts: Compaction): Promise<boolean> {
   const historyBase = opts.messages ? structuredClone(opts.messages) : buildMessages(ctx, session, w, opts.names)
   const requestTokens = estimateTokens(COMPACTION_REQUEST)
-  const window = contextWindow(ctx)
+  const window = contextWindow(ctx, w.id)
   const overhead = estimateTokens([opts.system, opts.schema])
   const fullTokens = estimateTokens(historyBase) + requestTokens
   const est = opts.estimatedTokens ?? overhead + fullTokens
@@ -156,6 +156,7 @@ export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, op
       try {
         return await ctx.llm({
           role: "agent",
+          workspaceId: w.id,
           system: opts.system,
           messages,
           cacheKey: `hortus:agent:${session.id}`,
@@ -238,7 +239,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
   const schema = toolSchema(tools)
   const system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain)
   const guest = guestFor(ctx, id, w, slot, signal)
-  const limit = COMPACT_AT * contextWindow(ctx)
+  const limit = COMPACT_AT * contextWindow(ctx, w.id)
   const overhead = estimateTokens([system, schema])
   const execute = async (live: SessionRow, call: GatedCall, checked: boolean): Promise<ToolResult | null> => {
     const tool = tools.find((candidate) => candidate.name === call.name)
@@ -307,7 +308,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
           estimatedTokens: est,
           overflowed,
         })
-      : ctx.llm({ role: "agent", system, messages, tools: schema, cacheKey: `hortus:agent:${id}`, signal })
+      : ctx.llm({ role: "agent", workspaceId: w.id, system, messages, tools: schema, cacheKey: `hortus:agent:${id}`, signal })
     const reply = await request.catch((error: Error) => {
       if (!compacted && !compacting && !signal.aborted && TOO_LONG.test(error.message)) return "overflow" as const
       if (!signal.aborted) console.error(`hortusd: model request failed for session ${id}`, error)

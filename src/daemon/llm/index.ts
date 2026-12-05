@@ -24,7 +24,7 @@ import { readCapped } from "../net/http.ts"
 import { callAnthropic } from "./anthropic.ts"
 import { callOpenAiChat } from "./openai-chat.ts"
 import { callOpenAiResponses } from "./openai-responses.ts"
-import { activeModels, providerUses } from "./presets.ts"
+import { modelsFor, providerUses } from "./presets.ts"
 import { REDIRECT_STATUSES, type Llm, type ModelConfig, type ProviderConfig } from "./types.ts"
 
 export type {
@@ -291,7 +291,7 @@ export async function listProviderModels(ctx: Ctx, actor: UserRow, rawName: stri
 
 export function createLlm(ctx: Ctx): Llm {
   return async (call) => {
-    const settings = activeModels(ctx)[call.role]
+    const settings = modelsFor(ctx, call.workspaceId)[call.role]
     const price = priceFor(settings)
     const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", settings.provider)
     if (isSearchProvider(settings.provider) || !row) {

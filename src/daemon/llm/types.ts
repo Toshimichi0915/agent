@@ -25,6 +25,7 @@ export type LlmStopReason = "end_turn" | "tool_use" | "max_tokens" | "refusal"
 
 export type LlmCall = {
   role: LlmRole
+  workspaceId: string | null
   system: string
   messages: LlmMessage[]
   tools?: LlmTool[]

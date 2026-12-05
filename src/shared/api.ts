@@ -42,7 +42,12 @@ export const groupMemberBody = z.object({ isAdmin: z.boolean() })
 const port = z.number().refine((n) => Number.isInteger(n) && n >= 1 && n <= 65535, "Ports must be whole numbers from 1 to 65535.")
 const cidrRules = z.array(z.object({ cidr: z.string(), ports: z.array(port).optional() }))
 
-export const workspaceBody = z.object({ name: z.string(), ownerKind: z.enum(["user", "group"]), ownerId: z.string().min(1) })
+export const workspaceBody = z.object({
+  name: z.string(),
+  ownerKind: z.enum(["user", "group"]),
+  ownerId: z.string().min(1),
+  modelPresetId: z.string().min(1).max(64).nullable().optional(),
+})
 export const workspacePatchBody = z.object({
   name: z.string().optional(),
   alwaysEnableSafetyChecks: z.boolean().optional(),
@@ -121,9 +126,11 @@ const presetName = z
 export const modelPresetBody = z.object({
   name: presetName,
   description: z.string().trim().max(200, "Use at most 200 characters for the description.").optional(),
+  systemAdminsOnly: z.boolean().optional(),
 })
 export const createModelPresetBody = modelPresetBody.extend({ copyFrom: z.string().min(1).max(64) })
-export const activeModelPresetBody = z.object({ id: z.string().min(1).max(64) })
+export const defaultModelPresetBody = z.object({ id: z.string().min(1).max(64) })
+export const workspaceModelPresetBody = z.object({ presetId: z.string().min(1).max(64).nullable() })
 
 const scoped = {
   name: z.string().min(1).max(64),

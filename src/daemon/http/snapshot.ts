@@ -122,6 +122,7 @@ function workspaceView(ctx: Ctx, w: WorkspaceRow): Workspace {
     sshEnabled: !!w.ssh_enabled,
     sshAllowInternalEgress: !!w.ssh_allow_internal_egress,
     webAllowInternalEgress: !!w.web_allow_internal_egress,
+    modelPresetId: w.model_preset_id,
     ...ctx.db.get<{ webAppsOn: number; publicWebApps: number }>(
       "SELECT COUNT(*) AS webAppsOn, COUNT(*) FILTER (WHERE visibility = 'public') AS publicWebApps FROM workspace_web_sites WHERE workspace_id = ? AND enabled = 1",
       w.id,
@@ -398,6 +399,7 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
       .all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id IN (SELECT value FROM json_each(?)) ORDER BY name", JSON.stringify([...mineIds]))
       .map(scheduleView),
     serverBlock: spendBlocked(ctx, null) as Snapshot["serverBlock"],
+    ...presetsView(ctx),
     admin: isSysAdmin(me)
       ? {
           network: {
@@ -410,7 +412,6 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
           spentTodayUsd: spentToday(ctx, "global"),
           paused: existsSync(ctx.paths.paused),
           providers: listProviders(ctx),
-          ...presetsView(ctx),
         }
       : null,
   }

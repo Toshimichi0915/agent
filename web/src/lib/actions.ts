@@ -152,7 +152,8 @@ export const updateModelRole = (presetId: ID, role: LlmRole, body: ModelRoleBody
 export const createModelPreset = (body: CreateModelPresetBody) => field(call<{ id: ID }>("POST", "/api/admin/model-presets", body), "id")
 export const updateModelPreset = (id: ID, body: ModelPresetBody) => call("PUT", `/api/admin/model-presets/${encodeURIComponent(id)}`, body)
 export const deleteModelPreset = (id: ID) => call("DELETE", `/api/admin/model-presets/${encodeURIComponent(id)}`)
-export const setActiveModelPreset = (id: ID) => call("PUT", "/api/admin/active-model-preset", { id })
+export const setDefaultModelPreset = (id: ID) => call("PUT", "/api/admin/default-model-preset", { id })
+export const setWorkspaceModelPreset = (workspaceId: ID, presetId: ID | null) => call("PUT", `/api/workspaces/${workspaceId}/model-preset`, { presetId })
 
 export const createWorkspace = (input: WorkspaceBody) => field(call<{ id: ID }>("POST", "/api/workspaces", input), "id")
 export const updateWorkspace = (id: ID, patch: WorkspacePatchBody) => call("PATCH", `/api/workspaces/${id}`, patch)

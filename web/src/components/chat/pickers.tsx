@@ -1,6 +1,8 @@
 import { cn } from "cn"
-import { ChevronDownIcon, KeyRoundIcon, MapIcon, ZapIcon } from "lucide-react"
+import { ChevronDownIcon, CpuIcon, KeyRoundIcon, MapIcon, ZapIcon } from "lucide-react"
+import { Link } from "react-router"
 
+import { LLM_ROLE_LABELS, LLM_ROLES } from "@shared/llm"
 import { ACCESS_NOTE, ResourceChecklist } from "@/components/sessions"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { usableConnectors, usableCredentials } from "@/lib/perms"
+import { workspacePreset } from "@/lib/presets"
 import { useDb } from "@/lib/store"
 import type { CreateSessionBody, ID, Workspace } from "@/lib/types"
 
@@ -108,6 +111,50 @@ export function ResourcePicker({
           mcpServerIds={mcpServerIds}
           onChange={onChange}
         />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function ModelsChip({ workspace, canChange }: { workspace: Workspace; canChange: boolean }) {
+  const db = useDb()
+  const preset = workspacePreset(db, workspace)
+  const agent = preset.models.agent.model
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          className="max-w-48 rounded-full px-2.5 text-muted-foreground hover:text-foreground"
+          aria-label={`AI models: ${preset.name} preset, agent ${agent}`}
+        >
+          <CpuIcon /> <span className="truncate">{agent}</span> <ChevronDownIcon className="opacity-60" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" aria-labelledby="models-chip-title" className="w-[min(20rem,calc(100vw-2rem))] p-0">
+        <div className="border-b px-3 py-2.5">
+          <p id="models-chip-title" className="text-sm font-medium break-all">
+            {preset.name}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {preset.id === workspace.modelPresetId ? "Model preset chosen for this workspace" : "This workspace uses the default model preset"}
+          </p>
+        </div>
+        <dl className="space-y-1.5 px-3 py-2.5 text-xs">
+          {LLM_ROLES.map((role) => (
+            <div key={role} className="flex justify-between gap-3">
+              <dt className="shrink-0 text-muted-foreground">{LLM_ROLE_LABELS[role]}</dt>
+              <dd className="min-w-0 truncate font-mono" title={`${preset.models[role].provider} / ${preset.models[role].model}`}>
+                {preset.models[role].model}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <div className="border-t px-3 py-2">
+          <Link to={`/settings/workspace/${workspace.id}/models`} className="text-xs font-medium underline-offset-2 hover:underline">
+            {canChange ? "Change in workspace settings" : "See workspace AI model settings"}
+          </Link>
+        </div>
       </PopoverContent>
     </Popover>
   )

@@ -36,6 +36,7 @@ const modelPreset = z.object({
     .max(48)
     .refine((name) => !hasControlChar(name), "A model preset name can't contain line breaks or control characters."),
   description: z.string().trim().max(200).default(""),
+  system_admins_only: z.boolean().default(false),
   models,
 })
 
@@ -79,9 +80,13 @@ export const cidrRule = z.object({
 })
 
 export const withLegacyModels = (raw: unknown) => {
+  if (raw && typeof raw === "object" && "active_model_preset" in raw && !("default_model_preset" in raw)) {
+    const { active_model_preset: active, ...rest } = raw as Record<string, unknown>
+    raw = { ...rest, default_model_preset: active }
+  }
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || !("models" in raw) || "model_presets" in raw) return raw
   const { models: legacy, ...rest } = raw as Record<string, unknown>
-  return { ...rest, model_presets: [{ id: "default", name: "Default", models: legacy }], active_model_preset: "default" }
+  return { ...rest, model_presets: [{ id: "default", name: "Default", models: legacy }], default_model_preset: "default" }
 }
 
 export const configSchema = z
@@ -154,7 +159,7 @@ export const configSchema = z
       .array(modelPreset)
       .min(1, "model_presets needs at least one preset.")
       .prefault([{ id: "default", name: "Default" }]),
-    active_model_preset: z.string().default("default"),
+    default_model_preset: z.string().default("default"),
     search: z
       .object({
         max_results: z.number().int().positive().default(10),
@@ -253,9 +258,9 @@ export const configSchema = z
     message: "Each model preset needs its own name.",
     path: ["model_presets"],
   })
-  .refine((config) => config.model_presets.some((preset) => preset.id === config.active_model_preset), {
-    message: "active_model_preset must be the id of one of the model_presets.",
-    path: ["active_model_preset"],
+  .refine((config) => config.model_presets.some((preset) => preset.id === config.default_model_preset), {
+    message: "default_model_preset must be the id of one of the model_presets.",
+    path: ["default_model_preset"],
   })
 
 export type Config = z.infer<typeof configSchema>

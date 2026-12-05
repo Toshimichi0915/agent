@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test, vi } from "vitest"
 
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
-import { activeModels } from "../src/daemon/llm/presets.ts"
+import { modelsFor } from "../src/daemon/llm/presets.ts"
 import { world } from "./helpers.ts"
 
 const sse = (events: object[]) => events.map((event) => `event: ${(event as { type: string }).type}\ndata: ${JSON.stringify(event)}\n\n`).join("")
@@ -99,19 +99,19 @@ test("LLM clients ignore ambient ANTHROPIC_BASE_URL, OPENAI_BASE_URL, OPENAI_ORG
   const llm = createLlm(ctx)
   const messages = [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }]
 
-  activeModels(ctx).agent = { provider: "anthropic", model: "claude-haiku-5-5" }
-  await llm({ role: "agent", system: "s", messages })
-  activeModels(ctx).agent = { provider: "openai", model: "gpt-4o-mini" }
-  await llm({ role: "agent", system: "s", messages })
-  activeModels(ctx).agent = { provider: "openai-chat", model: "gpt-4o-mini" }
-  await llm({ role: "agent", system: "s", messages })
+  modelsFor(ctx, null).agent = { provider: "anthropic", model: "claude-haiku-5-5" }
+  await llm({ role: "agent", workspaceId: null, system: "s", messages })
+  modelsFor(ctx, null).agent = { provider: "openai", model: "gpt-4o-mini" }
+  await llm({ role: "agent", workspaceId: null, system: "s", messages })
+  modelsFor(ctx, null).agent = { provider: "openai-chat", model: "gpt-4o-mini" }
+  await llm({ role: "agent", workspaceId: null, system: "s", messages })
 
   expect(seenUrls).toEqual(["https://api.anthropic.com/v1/messages", "https://api.openai.com/v1/responses", "https://api.openai.com/v1/chat/completions"])
 
-  activeModels(ctx).agent = { provider: "openrouter", model: "gpt-4o-mini" }
-  await llm({ role: "agent", system: "s", messages })
-  activeModels(ctx).agent = { provider: "openrouter-resp", model: "gpt-4o-mini" }
-  await llm({ role: "agent", system: "s", messages })
+  modelsFor(ctx, null).agent = { provider: "openrouter", model: "gpt-4o-mini" }
+  await llm({ role: "agent", workspaceId: null, system: "s", messages })
+  modelsFor(ctx, null).agent = { provider: "openrouter-resp", model: "gpt-4o-mini" }
+  await llm({ role: "agent", workspaceId: null, system: "s", messages })
   expect(thirdPartyHeaders).toHaveLength(2)
   for (const headers of thirdPartyHeaders) {
     expect(headers["openai-organization"]).toBeUndefined()

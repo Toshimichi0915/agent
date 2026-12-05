@@ -114,6 +114,7 @@ CREATE TABLE workspaces (
   ssh_allow_internal_egress INTEGER NOT NULL DEFAULT 0 CHECK (ssh_allow_internal_egress IN (0, 1)), -- System Admin only
   web_allow_internal_egress INTEGER NOT NULL DEFAULT 0 CHECK (web_allow_internal_egress IN (0, 1)), -- System Admin only
   created TEXT NOT NULL,
+  model_preset_id TEXT, -- a model preset id from hortusd.json; NULL follows the default preset
   CHECK (daily_usd > 0 AND daily_usd <= max_daily_usd),
   CHECK (default_session_usd IS NULL OR (default_session_usd > 0 AND default_session_usd <= daily_usd)),
   CHECK (default_max_turns IS NULL OR default_max_turns > 0),

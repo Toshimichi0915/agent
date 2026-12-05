@@ -1,5 +1,6 @@
 import { cn } from "cn"
 import {
+  CpuIcon,
   GlobeIcon,
   KeyRoundIcon,
   PencilIcon,
@@ -71,6 +72,7 @@ import {
 } from "@/lib/actions"
 import { fullTime, isPast, mb, plural, relTime, resetTime, usd } from "@/lib/format"
 import { activeAdmins, isOnlyAdmin, ownerLabel, uncoveredFor, userName } from "@/lib/perms"
+import { defaultPreset, workspacePreset } from "@/lib/presets"
 import { startBlocked } from "@/lib/sessions"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
@@ -741,6 +743,7 @@ function WorkspaceForm({ onDone }: { onDone: () => void }) {
   const [kind, setKind] = React.useState<"group" | "user">(db.groups.length ? "group" : "user")
   const [owner, setOwner] = React.useState("")
   const [missing, setMissing] = React.useState(false)
+  const [preset, setPreset] = React.useState("")
   const owners =
     kind === "group" ? db.groups.map((g) => ({ id: g.id, label: g.name })) : db.users.filter((u) => !u.disabled).map((u) => ({ id: u.id, label: u.username }))
   return (
@@ -751,7 +754,7 @@ function WorkspaceForm({ onDone }: { onDone: () => void }) {
       canSubmit={!!name.trim()}
       save={() => {
         setMissing(!owner)
-        return owner ? createWorkspace({ name, ownerKind: kind, ownerId: owner }) : null
+        return owner ? createWorkspace({ name, ownerKind: kind, ownerId: owner, modelPresetId: preset || null }) : null
       }}
       onSaved={() => {
         toast.success(`Workspace “${name.trim()}” created`)
@@ -792,6 +795,21 @@ function WorkspaceForm({ onDone }: { onDone: () => void }) {
           ))}
         </NativeSelect>
       </FieldBlock>
+      <FieldBlock
+        label="AI models"
+        htmlFor="aws-preset"
+        hint="The model preset this workspace uses. Its Workspace Admins can change it later, except to presets only System Admins can choose."
+      >
+        <NativeSelect id="aws-preset" className="w-full" value={preset} onChange={(e) => setPreset(e.target.value)}>
+          <NativeSelectOption value="">Use the default (now “{defaultPreset(db).name}”)</NativeSelectOption>
+          {db.modelPresets.map((p) => (
+            <NativeSelectOption key={p.id} value={p.id} disabled={p.needsSetup}>
+              {p.name}
+              {p.needsSetup ? " (needs setup)" : ""}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </FieldBlock>
     </DialogForm>
   )
 }
@@ -805,7 +823,7 @@ function AdminWorkspaces() {
     <>
       <PageHeader
         title="Workspaces"
-        description="Every workspace on this instance. You can create and delete them and set their quota, daily ceiling, network, SSH and web app rules; workspace-level settings belong to each workspace's admins."
+        description="Every workspace on this instance. You can create and delete them and set their AI model preset, quota, daily ceiling, network, SSH and web app rules; workspace-level settings belong to each workspace's admins."
         actions={
           <Button onClick={() => setOpen(true)}>
             <PlusIcon /> New workspace
@@ -842,7 +860,8 @@ function AdminWorkspaces() {
                       {w.webAllowInternalEgress && <Pill>Web apps reach internal network</Pill>}
                     </div>
                     <p className="truncate text-xs text-muted-foreground">
-                      {w.ownerKind === "group" ? `Group · ${ownerLabel(db, w)}` : `Personal · ${ownerLabel(db, w)}`}
+                      {w.ownerKind === "group" ? `Group · ${ownerLabel(db, w)}` : `Personal · ${ownerLabel(db, w)}`} · Models: {workspacePreset(db, w).name}
+                      {workspacePreset(db, w).id === w.modelPresetId ? "" : " (default)"}
                     </p>
                   </TableCell>
                   <TableCell className="hidden text-[0.8125rem] tabular-nums sm:table-cell">{mb(w.quotaMb)}</TableCell>
@@ -853,6 +872,11 @@ function AdminWorkspaces() {
                     <RowMenu label={`Actions for ${w.name}`}>
                       <DropdownMenuItem onSelect={() => limits.open(w)}>
                         <SlidersHorizontalIcon /> Quota, ceiling & network
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <Link to={`/settings/workspace/${w.id}/models`}>
+                          <CpuIcon /> AI models
+                        </Link>
                       </DropdownMenuItem>
                       <DropdownMenuItem asChild>
                         <Link to={`/settings/workspace/${w.id}/ssh`}>

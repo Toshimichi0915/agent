@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net"
 import { expect, onTestFinished, test } from "vitest"
 
 import { createLlm, setProvider } from "../src/daemon/llm/index.ts"
-import { activeModels } from "../src/daemon/llm/presets.ts"
+import { modelsFor } from "../src/daemon/llm/presets.ts"
 import { world } from "./helpers.ts"
 
 const dataSse = (chunks: (object | string)[]) => chunks.map((chunk) => `data: ${typeof chunk === "string" ? chunk : JSON.stringify(chunk)}\n\n`).join("")
@@ -56,8 +56,13 @@ test("OpenAI Chat Completions does not duplicate tool name when a server repeats
 
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   setProvider(ctx, "gateway", { api: "openai_chat", apiKey: "sk-local", baseUrl: url })
-  activeModels(ctx).agent = { provider: "gateway", model: "gpt-4o-mini" }
+  modelsFor(ctx, null).agent = { provider: "gateway", model: "gpt-4o-mini" }
 
-  const reply = await createLlm(ctx)({ role: "agent", system: "s", messages: [{ role: "user", content: [{ type: "text", text: "read a.txt" }] }] })
+  const reply = await createLlm(ctx)({
+    role: "agent",
+    workspaceId: null,
+    system: "s",
+    messages: [{ role: "user", content: [{ type: "text", text: "read a.txt" }] }],
+  })
   expect(reply.content).toEqual([{ type: "tool_use", id: "call_1", name: "Read", input: { path: "a.txt" } }])
 })

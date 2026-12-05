@@ -39,6 +39,7 @@ export async function piScan(
   try {
     const reply = await ctx.llm({
       role: "pi_detector",
+      workspaceId: input.workspaceId,
       system: SYSTEM,
       maxTokens: 16,
       cacheKey: "hortus:pi",

@@ -3,7 +3,7 @@ import { ADMIN_PW, assert, run } from "./lib.mjs"
 run("model-presets", async (t) => {
   const A = await t.page()
   await t.login(A, "admin", ADMIN_PW)
-  const snapshot = async () => (await t.api(A, "GET", "/api/snapshot")).body.admin
+  const snapshot = async () => (await t.api(A, "GET", "/api/snapshot")).body
   const form = A.getByRole("dialog").first()
   const toast = (text) => A.locator("li[data-swipe-direction]", { hasText: text }).first().waitFor()
   const rowMenu = async (name, item) => {
@@ -19,33 +19,33 @@ run("model-presets", async (t) => {
 
   await A.goto(`${t.BASE}/settings/admin/providers`)
   await A.getByRole("heading", { name: "Model presets" }).waitFor()
-  const defaultToggle = A.getByRole("button", { name: /^Default/, expanded: true })
-  await defaultToggle.waitFor()
+  await A.getByRole("button", { name: /^Default.*Default/, expanded: true }).waitFor()
   await A.getByRole("button", { name: "Edit Agent model in Default", exact: true }).waitFor()
 
-  // A preset whose provider has no API key can't be put in use
+  // A preset whose provider has no API key can't be made the default
   await t.api(A, "POST", "/api/admin/model-presets", { name: "Spare", copyFrom: "default" })
   await A.getByRole("button", { name: /^Spare.*4 roles need setup/ }).waitFor()
   await A.getByRole("button", { name: "Actions for preset Spare", exact: true }).click()
-  await A.getByRole("menuitem", { name: /Use this preset/ })
+  await A.getByRole("menuitem", { name: /Make default/ })
     .getByText("Fix the roles that need setup first")
     .waitFor()
   await A.keyboard.press("Escape")
   await t.api(A, "POST", "/api/admin/providers", { name: "anthropic", api: "anthropic", apiKey: "sk-ant-e2e" })
   await A.getByText("Model provider API key missing").waitFor({ state: "detached" })
 
-  // Save the current models as a new preset
+  // Save the current models as a new preset, kept for System Admins
   await A.getByRole("button", { name: "New preset" }).click()
   await form.getByLabel("Name", { exact: true }).fill("default")
   await form.getByText("A preset named “default” already exists.").waitFor()
   assert(await form.getByRole("button", { name: "Create preset", exact: true }).isDisabled(), "a duplicate preset name must not be submittable")
   await form.getByLabel("Name", { exact: true }).fill("Economy")
   await form.getByLabel("Description (optional)").fill("Cheaper models for experiments")
-  assert((await form.getByLabel("Copy models from").inputValue()) === "default", "a new preset should start from the preset in use")
+  assert((await form.getByLabel("Copy models from").inputValue()) === "default", "a new preset should start from the default preset")
+  await form.getByRole("switch", { name: "Workspace Admins can choose this preset" }).click()
   await form.getByRole("button", { name: "Create preset", exact: true }).click()
   await toast("Preset “Economy” created")
   await form.waitFor({ state: "hidden" })
-  await A.getByRole("button", { name: /^Economy/, expanded: true }).waitFor()
+  await A.getByRole("button", { name: /^Economy.*Only System Admins can choose/, expanded: true }).waitFor()
   await A.getByText("Cheaper models for experiments").waitFor()
 
   // Change a role in the new preset only
@@ -55,52 +55,94 @@ run("model-presets", async (t) => {
   await form.getByRole("button", { name: "Save model", exact: true }).click()
   await toast("Agent model updated in “Economy”")
   await form.waitFor({ state: "hidden" })
-  let admin = await snapshot()
-  const economy = admin.modelPresets.find((p) => p.name === "Economy")
-  assert(economy.models.agent.model === "claude-sonnet-5-5", "the Economy agent model was not saved")
-  assert(admin.modelPresets.find((p) => p.id === "default").models.agent.model === "claude-opus-5-5", "editing Economy must not change Default")
+  let db = await snapshot()
+  const economy = db.modelPresets.find((p) => p.name === "Economy")
+  assert(economy.models.agent.model === "claude-sonnet-5-5" && economy.systemAdminsOnly, "the Economy preset was not saved as set")
+  assert(db.modelPresets.find((p) => p.id === "default").models.agent.model === "claude-opus-5-5", "editing Economy must not change Default")
 
-  // The preset in use can't be deleted
+  // The default preset can't be deleted
   await A.getByRole("button", { name: "Actions for preset Default", exact: true }).click()
   await A.getByRole("menuitem", { name: /Delete/ })
-    .getByText("Use another preset first")
+    .getByText("Make another preset the default first")
     .waitFor()
   await A.keyboard.press("Escape")
 
-  // Switch to the new preset
-  await rowMenu("Economy", "Use this preset")
-  await confirm("Use “Economy”?", "Use preset")
-  await toast("Now using “Economy”")
-  admin = await snapshot()
-  assert(admin.activeModelPreset === economy.id, "Economy should be in use")
-  await A.getByRole("button", { name: /^Economy.*In use/ }).waitFor()
+  // A new workspace can start with a preset
+  await A.goto(`${t.BASE}/settings/admin/workspaces`)
+  await A.getByRole("button", { name: "New workspace" }).click()
+  await form.getByLabel("Name", { exact: true }).fill("presets-ws")
+  await form.getByText("A single user").click()
+  await form.getByLabel("User", { exact: true }).selectOption({ label: "admin" })
+  await form.getByLabel("AI models").selectOption({ label: "Economy" })
+  await form.getByRole("button", { name: "Create workspace", exact: true }).click()
+  await toast("Workspace “presets-ws” created")
+  await A.getByText("Models: Economy").first().waitFor()
+  db = await snapshot()
+  const ws = db.workspaces.find((w) => w.name === "presets-ws")
+  assert(ws.modelPresetId === economy.id, "the new workspace should use Economy")
 
-  // Duplicate and rename
+  // The new-session composer shows the workspace's models
+  await A.goto(`${t.BASE}/w/${ws.id}/new`)
+  await A.getByRole("button", { name: "AI models: Economy preset, agent claude-sonnet-5-5" }).click()
+  await A.getByRole("dialog", { name: "Economy" }).getByText("Model preset chosen for this workspace").waitFor()
+  await A.keyboard.press("Escape")
+
+  // The workspace switches back to the default from its settings
+  await A.goto(`${t.BASE}/settings/workspace/${ws.id}/models`)
+  await A.getByRole("heading", { name: "AI models", level: 1 }).waitFor()
+  assert(await A.getByRole("radio", { name: /^Economy/ }).isChecked(), "Economy should be selected")
+  await A.getByRole("radio", { name: /^Use the default/ }).click()
+  await toast("This workspace now uses the default (“Default”)")
+  assert((await snapshot()).workspaces.find((w) => w.id === ws.id).modelPresetId === null, "the workspace should follow the default")
+  await A.getByText("From the “Default” preset, the default.").waitFor()
+  await A.getByRole("radio", { name: /^Economy/ }).click()
+  await toast("This workspace now uses “Economy”")
+
+  // Make Economy the default
+  await A.goto(`${t.BASE}/settings/admin/providers`)
+  await A.getByRole("button", { name: /^Economy.*Used by presets-ws/ }).waitFor()
+  await rowMenu("Economy", "Make default")
+  await confirm("Make “Economy” the default preset?", "Make default")
+  await toast("“Economy” is now the default preset")
+  assert((await snapshot()).defaultModelPreset === economy.id, "Economy should be the default")
+  await A.getByRole("button", { name: /^Economy.*Default/ }).waitFor()
+
+  // Duplicate and edit
   await rowMenu("Economy", "Duplicate")
   assert((await form.getByLabel("Name", { exact: true }).inputValue()) === "Economy (copy)", "a duplicate should get a free name")
   assert((await form.getByLabel("Copy models from").count()) === 0, "a duplicate copies the preset it was made from, so it shouldn't ask again")
   await form.getByRole("button", { name: "Create preset", exact: true }).click()
   await toast("Preset “Economy (copy)” created")
   await form.waitFor({ state: "hidden" })
-  await rowMenu("Economy (copy)", "Rename")
+  await rowMenu("Economy (copy)", "Edit details")
   await form.getByLabel("Name", { exact: true }).fill("Budget")
   await form.getByRole("button", { name: "Save changes", exact: true }).click()
   await toast("Preset “Budget” saved")
   await form.waitFor({ state: "hidden" })
-  admin = await snapshot()
-  assert(admin.modelPresets.find((p) => p.name === "Budget")?.models.agent.model === "claude-sonnet-5-5", "a duplicate should copy the models")
+  db = await snapshot()
+  assert(db.modelPresets.find((p) => p.name === "Budget")?.models.agent.model === "claude-sonnet-5-5", "a duplicate should copy the models")
 
-  // Delete a preset that isn't in use; focus stays on the page
+  // Delete a preset a workspace uses; the workspace falls back to the default; focus stays on the page
+  const pin = await t.api(A, "PUT", `/api/workspaces/${ws.id}/model-preset`, { presetId: db.modelPresets.find((p) => p.name === "Budget").id })
+  assert(pin.status === 200, `pinning Budget failed: ${JSON.stringify(pin)}`)
+  await A.getByRole("button", { name: /^Budget.*Used by presets-ws/ }).waitFor()
   await rowMenu("Budget", "Delete")
+  const d = A.getByRole("alertdialog")
+  await d.getByText("presets-ws").waitFor()
   await confirm("Delete preset “Budget”?", "Delete preset")
   await toast("Preset “Budget” deleted")
-  assert(!(await snapshot()).modelPresets.some((p) => p.name === "Budget"), "Budget was not deleted")
+  db = await snapshot()
+  assert(!db.modelPresets.some((p) => p.name === "Budget"), "Budget was not deleted")
+  assert(db.workspaces.find((w) => w.id === ws.id).modelPresetId === null, "the workspace should fall back to the default")
   assert((await A.evaluate(() => document.activeElement?.tagName)) !== "BODY", "focus should stay in the page after deleting a preset")
 
   const mobile = await t.page("dark", { width: 380, height: 800 })
   await t.login(mobile, "admin", ADMIN_PW)
-  await mobile.goto(`${t.BASE}/settings/admin/providers`)
-  await mobile.getByRole("button", { name: "Edit Agent model in Economy", exact: true }).waitFor()
-  const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
-  assert(!overflow, "AI & models page overflows horizontally at 380px with presets")
+  for (const path of ["/settings/admin/providers", `/settings/workspace/${ws.id}/models`, `/w/${ws.id}/new`]) {
+    await mobile.goto(`${t.BASE}${path}`)
+    await mobile.getByRole("main").waitFor()
+    await mobile.waitForTimeout(300)
+    const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
+    assert(!overflow, `${path} overflows horizontally at 380px`)
+  }
 })

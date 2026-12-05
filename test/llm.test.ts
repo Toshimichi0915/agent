@@ -7,7 +7,7 @@ import { expect, onTestFinished, test, vi } from "vitest"
 import { createCliApp } from "../src/daemon/cli-server.ts"
 import { loadConfig } from "../src/daemon/config.ts"
 import { createLlm, failureText, listProviders, setProvider, type LlmMessage } from "../src/daemon/llm/index.ts"
-import { activeModels } from "../src/daemon/llm/presets.ts"
+import { modelsFor } from "../src/daemon/llm/presets.ts"
 import type { Snapshot } from "../src/shared/model.ts"
 import { client, status } from "./client.ts"
 import { world } from "./helpers.ts"
@@ -86,7 +86,7 @@ test("Anthropic streams from the provider, caches the prompt tail, preserves opa
   const { llm, seen } = await provider(anthropicStream)
   const tools = [{ name: "Bash", description: "Run a command.", inputSchema: { type: "object", properties: { command: { type: "string" } } } }]
 
-  const reply = await llm({ role: "agent", system: "You are helpful.", messages: msg("list the files"), tools })
+  const reply = await llm({ role: "agent", workspaceId: null, system: "You are helpful.", messages: msg("list the files"), tools })
 
   expect(reply.content).toMatchObject([
     { type: "opaque", source: "anthropic:anthropic:claude-opus-5-5", data: { type: "thinking", thinking: "hmm", signature: "sig_1" } },
@@ -111,6 +111,7 @@ test("Anthropic streams from the provider, caches the prompt tail, preserves opa
 
   await llm({
     role: "agent",
+    workspaceId: null,
     system: "You are helpful.",
     messages: [
       ...msg("list the files"),
@@ -138,6 +139,7 @@ test("Anthropic strips trailing /v1 from baseUrl, avoids adaptive thinking on ha
   setProvider(ctx, "anthropic", { api: "anthropic", apiKey: "sk-test", baseUrl: `${url}/v1` })
   await llm({
     role: "classifier_stage1",
+    workspaceId: null,
     system: "Answer yes or no.",
     messages: [
       {
@@ -168,8 +170,8 @@ test("Anthropic strips trailing /v1 from baseUrl, avoids adaptive thinking on ha
   })
   expect(seen[0]!.body!.tools).toBeUndefined()
 
-  activeModels(ctx).agent = { provider: "anthropic", model: "anthropic/claude-haiku-4.5", effort: "high" }
-  await llm({ role: "agent", system: "s", messages: msg("hi") })
+  modelsFor(ctx, null).agent = { provider: "anthropic", model: "anthropic/claude-haiku-4.5", effort: "high" }
+  await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
   expect(seen[1]!.body!.thinking).toBeUndefined()
   expect(seen[1]!.body!.output_config).toBeUndefined()
 })
@@ -182,7 +184,7 @@ test("Anthropic honors cacheUpTo to preserve an earlier cache prefix or skip mes
     { role: "user", content: [{ type: "text", text: "compact now" }] },
   ]
 
-  await llm({ role: "agent", system: "You are helpful.", messages: three, cacheUpTo: 1 })
+  await llm({ role: "agent", workspaceId: null, system: "You are helpful.", messages: three, cacheUpTo: 1 })
   expect(seen[0]!.body!.system).toMatchObject([{ type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } }])
   expect(seen[0]!.body!.messages).toEqual([
     { role: "user", content: [{ type: "text", text: "first", cache_control: { type: "ephemeral" } }] },
@@ -190,7 +192,7 @@ test("Anthropic honors cacheUpTo to preserve an earlier cache prefix or skip mes
     { role: "user", content: [{ type: "text", text: "compact now" }] },
   ])
 
-  await llm({ role: "agent", system: "You are helpful.", messages: three, cacheUpTo: 0 })
+  await llm({ role: "agent", workspaceId: null, system: "You are helpful.", messages: three, cacheUpTo: 0 })
   expect(seen[1]!.body!.system).toMatchObject([{ type: "text", text: "You are helpful.", cache_control: { type: "ephemeral" } }])
   expect(seen[1]!.body!.messages).toEqual([
     { role: "user", content: [{ type: "text", text: "first" }] },
@@ -279,11 +281,12 @@ test("OpenAI Chat Completions streams text, merged reasoning_details, tool calls
     )
   })
   setProvider(ctx, "openai-gw", { api: "openai_chat", apiKey: "sk-openai-test", baseUrl: url })
-  activeModels(ctx).agent = { provider: "openai-gw", model: "gpt-5.4", effort: "high" }
+  modelsFor(ctx, null).agent = { provider: "openai-gw", model: "gpt-5.4", effort: "high" }
   const llm = createLlm(ctx)
 
   const reply = await llm({
     role: "agent",
+    workspaceId: null,
     system: "You are hortus.",
     cacheKey: "hortus:agent:s_1",
     tools: [{ name: "Bash", description: "Run shell.", inputSchema: { type: "object", properties: { command: { type: "string" } } } }],
@@ -343,6 +346,7 @@ test("OpenAI Chat Completions streams text, merged reasoning_details, tool calls
 
   await llm({
     role: "agent",
+    workspaceId: null,
     system: "You are hortus.",
     messages: [
       ...msg("go"),
@@ -413,23 +417,23 @@ test("OpenAI Chat Completions rejects mid-stream abort, premature EOF and finish
     )
   })
   setProvider(ctx, "openai-chat", { api: "openai_chat", apiKey: "sk-test", baseUrl: url })
-  activeModels(ctx).agent = { provider: "openai-chat", model: "gpt-4o-mini" }
+  modelsFor(ctx, null).agent = { provider: "openai-chat", model: "gpt-4o-mini" }
   const llm = createLlm(ctx)
 
   const abort = new AbortController()
-  const pending = llm({ role: "agent", system: "s", messages: msg("hi"), signal: abort.signal })
+  const pending = llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi"), signal: abort.signal })
   setTimeout(() => abort.abort(), 40)
   await expect(pending).rejects.toThrow()
 
   mode = "eof"
-  await expect(llm({ role: "agent", system: "s", messages: msg("hi") })).rejects.toThrow(/before finishing/)
+  await expect(llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })).rejects.toThrow(/before finishing/)
 
   mode = "error"
-  await expect(llm({ role: "agent", system: "s", messages: msg("hi") })).rejects.toThrow(/failed while streaming/)
+  await expect(llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })).rejects.toThrow(/failed while streaming/)
 
   mode = "no_id"
-  const a = await llm({ role: "agent", system: "s", messages: msg("hi") })
-  const b = await llm({ role: "agent", system: "s", messages: msg("hi") })
+  const a = await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
+  const b = await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })
   const idA = a.content.find((block) => block.type === "tool_use")?.id
   const idB = b.content.find((block) => block.type === "tool_use")?.id
   expect(idA).toBeTruthy()
@@ -455,23 +459,23 @@ test("OpenAI Chat Completions picks model-appropriate reasoning_effort when reas
   setProvider(ctx, "openai-chat", { api: "openai_chat", apiKey: "sk-test", baseUrl: url })
   const llm = createLlm(ctx)
 
-  activeModels(ctx).classifier_stage1 = { provider: "openai-chat", model: "gpt-4o-mini", reasoning: false, max_tokens: 8 }
-  const cut = await llm({ role: "classifier_stage1", system: "s", messages: msg("hi") })
+  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "gpt-4o-mini", reasoning: false, max_tokens: 8 }
+  const cut = await llm({ role: "classifier_stage1", workspaceId: null, system: "s", messages: msg("hi") })
   expect(cut.stopReason).toBe("max_tokens")
   expect(seen[0]!.body!.reasoning_effort).toBeUndefined()
   expect(seen[0]!.body!.max_completion_tokens).toBe(8)
 
-  activeModels(ctx).classifier_stage1 = { provider: "openai-chat", model: "gpt-5-nano", reasoning: false, max_tokens: 8 }
-  await llm({ role: "classifier_stage1", system: "s", messages: msg("hi") })
+  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "gpt-5-nano", reasoning: false, max_tokens: 8 }
+  await llm({ role: "classifier_stage1", workspaceId: null, system: "s", messages: msg("hi") })
   expect(seen[1]!.body!.reasoning_effort).toBe("minimal")
 
-  activeModels(ctx).classifier_stage1 = { provider: "openai-chat", model: "o4-mini", reasoning: false, max_tokens: 8 }
-  await llm({ role: "classifier_stage1", system: "s", messages: msg("hi") })
+  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "o4-mini", reasoning: false, max_tokens: 8 }
+  await llm({ role: "classifier_stage1", workspaceId: null, system: "s", messages: msg("hi") })
   expect(seen[2]!.body!.reasoning_effort).toBe("low")
 
   mode = "refusal"
-  activeModels(ctx).classifier_stage1 = { provider: "openai-chat", model: "gpt-5.4", reasoning: false, max_tokens: 8 }
-  const refused = await llm({ role: "classifier_stage1", system: "s", messages: msg("hi") })
+  modelsFor(ctx, null).classifier_stage1 = { provider: "openai-chat", model: "gpt-5.4", reasoning: false, max_tokens: 8 }
+  const refused = await llm({ role: "classifier_stage1", workspaceId: null, system: "s", messages: msg("hi") })
   expect(refused.stopReason).toBe("refusal")
   expect(seen[3]!.body!.reasoning_effort).toBe("none")
 })
@@ -518,12 +522,12 @@ test("OpenAI Responses API streams responses, sends store=false, preserves encry
       .end(sse([{ type: index === 0 ? "response.completed" : "response.incomplete", response: completed }]))
   })
   setProvider(ctx, "openai", { api: "openai_responses", apiKey: "sk-resp-test", baseUrl: url })
-  activeModels(ctx).agent = { provider: "openai", model: "gpt-5.4", effort: "medium" }
-  activeModels(ctx).classifier_stage1 = { provider: "openai", model: "gpt-5-nano", reasoning: false, max_tokens: 8 }
+  modelsFor(ctx, null).agent = { provider: "openai", model: "gpt-5.4", effort: "medium" }
+  modelsFor(ctx, null).classifier_stage1 = { provider: "openai", model: "gpt-5-nano", reasoning: false, max_tokens: 8 }
   const llm = createLlm(ctx)
   const tools = [{ name: "browser_screenshot", description: "Screenshot.", inputSchema: { type: "object", properties: {} } }]
 
-  const first = await llm({ role: "agent", system: "You are hortus.", messages: msg("take a shot"), tools, cacheKey: "hortus:agent:s_2" })
+  const first = await llm({ role: "agent", workspaceId: null, system: "You are hortus.", messages: msg("take a shot"), tools, cacheKey: "hortus:agent:s_2" })
   expect(seen[0]!.path).toBe("/responses")
   expect(seen[0]!.body).toMatchObject({
     model: "gpt-5.4",
@@ -550,6 +554,7 @@ test("OpenAI Responses API streams responses, sends store=false, preserves encry
   // Replay to same model preserves encrypted reasoning; switching to gpt-5-nano strips incompatible opaque reasoning and uses minimal effort.
   const second = await llm({
     role: "classifier_stage1",
+    workspaceId: null,
     system: "Check.",
     messages: [
       ...msg("take a shot"),
@@ -592,7 +597,7 @@ test("OpenAI Responses API streams responses, sends store=false, preserves encry
 test("LLM clients reject HTTP redirects instead of forwarding API keys to another host", async () => {
   const { url: targetUrl, seen: targetSeen } = await mockServer(anthropicStream)
   const { llm } = await provider((res) => res.writeHead(307, { location: `${targetUrl}/v1/messages` }).end())
-  await expect(llm({ role: "agent", system: "s", messages: msg("hi") })).rejects.toThrow(/redirect/i)
+  await expect(llm({ role: "agent", workspaceId: null, system: "s", messages: msg("hi") })).rejects.toThrow(/redirect/i)
   expect(targetSeen).toEqual([])
 })
 
@@ -637,15 +642,16 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
   const llm = createLlm(ctx)
 
   // OpenRouter Chat multi-turn -> top-level cache_control + prompt_cache_key
-  activeModels(ctx).agent = { provider: "or-chat", model: "anthropic/claude-haiku-5.5" }
-  await llm({ role: "agent", system: "sys", messages: msg("hi"), cacheKey: "k1" })
+  modelsFor(ctx, null).agent = { provider: "or-chat", model: "anthropic/claude-haiku-5.5" }
+  await llm({ role: "agent", workspaceId: null, system: "sys", messages: msg("hi"), cacheKey: "k1" })
   expect(seen[0]!.body.cache_control).toEqual({ type: "ephemeral" })
   expect(seen[0]!.body.prompt_cache_key).toBe("k1")
 
   // OpenRouter Chat classifier (explicit cache: true) -> block-level cache_control on system + past, NOT top-level or candidate
-  activeModels(ctx).classifier_stage1 = { provider: "or-chat", model: "anthropic/claude-haiku-5.5", reasoning: false, max_tokens: 8 }
+  modelsFor(ctx, null).classifier_stage1 = { provider: "or-chat", model: "anthropic/claude-haiku-5.5", reasoning: false, max_tokens: 8 }
   await llm({
     role: "classifier_stage1",
+    workspaceId: null,
     system: "sys",
     messages: [
       {
@@ -671,14 +677,15 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
   ])
 
   // OpenRouter Responses multi-turn -> top-level cache_control; classifier -> omitted
-  activeModels(ctx).agent = { provider: "or-resp", model: "openai/gpt-5.4" }
-  await llm({ role: "agent", system: "sys", messages: msg("hi"), cacheKey: "k3" })
+  modelsFor(ctx, null).agent = { provider: "or-resp", model: "openai/gpt-5.4" }
+  await llm({ role: "agent", workspaceId: null, system: "sys", messages: msg("hi"), cacheKey: "k3" })
   expect(seen[2]!.body.cache_control).toEqual({ type: "ephemeral" })
   expect(seen[2]!.body.prompt_cache_key).toBe("k3")
 
-  activeModels(ctx).classifier_stage1 = { provider: "or-resp", model: "openai/gpt-5.4", reasoning: false, max_tokens: 8 }
+  modelsFor(ctx, null).classifier_stage1 = { provider: "or-resp", model: "openai/gpt-5.4", reasoning: false, max_tokens: 8 }
   await llm({
     role: "classifier_stage1",
+    workspaceId: null,
     system: "sys",
     messages: [
       {
@@ -694,16 +701,16 @@ test("OpenRouter caching and strict third-party OpenAI-compatible hosts send the
   expect(seen[3]!.body.cache_control).toBeUndefined()
 
   // Strict third-party host -> neither prompt_cache_key nor cache_control
-  activeModels(ctx).agent = { provider: "thirdparty", model: "gpt-4o-mini" }
-  await llm({ role: "agent", system: "sys", messages: msg("hi"), cacheKey: "k5" })
+  modelsFor(ctx, null).agent = { provider: "thirdparty", model: "gpt-4o-mini" }
+  await llm({ role: "agent", workspaceId: null, system: "sys", messages: msg("hi"), cacheKey: "k5" })
   expect(seen[4]!.body.prompt_cache_key).toBeUndefined()
   expect(seen[4]!.body.cache_control).toBeUndefined()
 
-  activeModels(ctx).agent = { provider: "or-chat", model: "anthropic/claude-haiku-5.5" }
-  await llm({ role: "agent", system: "sys", messages: msg("hi"), cacheKey: "k6", cacheUpTo: 0 })
+  modelsFor(ctx, null).agent = { provider: "or-chat", model: "anthropic/claude-haiku-5.5" }
+  await llm({ role: "agent", workspaceId: null, system: "sys", messages: msg("hi"), cacheKey: "k6", cacheUpTo: 0 })
   expect(seen[5]!.body.cache_control).toBeUndefined()
-  activeModels(ctx).agent = { provider: "or-resp", model: "openai/gpt-5.4" }
-  await llm({ role: "agent", system: "sys", messages: msg("hi"), cacheKey: "k7", cacheUpTo: 0 })
+  modelsFor(ctx, null).agent = { provider: "or-resp", model: "openai/gpt-5.4" }
+  await llm({ role: "agent", workspaceId: null, system: "sys", messages: msg("hi"), cacheKey: "k7", cacheUpTo: 0 })
   expect(seen[6]!.body.cache_control).toBeUndefined()
 })
 
@@ -713,16 +720,16 @@ test("a provider error surfaces with the provider's message, and a missing key s
       .writeHead(400, { "content-type": "application/json" })
       .end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "max_tokens is too large" } })),
   )
-  await expect(llm({ role: "agent", system: "s", messages: msg("x") })).rejects.toThrow(/max_tokens is too large/)
+  await expect(llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).rejects.toThrow(/max_tokens is too large/)
 
   ctx.db.run("DELETE FROM llm_providers")
-  await expect(llm({ role: "agent", system: "s", messages: msg("x") })).rejects.toThrow('Run "hortus provider set anthropic"')
+  await expect(llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).rejects.toThrow('Run "hortus provider set anthropic"')
 })
 
 test("an interrupted call stops waiting for the provider", async () => {
   const { llm } = await provider(() => {})
   const abort = new AbortController()
-  const pending = llm({ role: "agent", system: "s", messages: msg("x"), signal: abort.signal })
+  const pending = llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x"), signal: abort.signal })
   setTimeout(() => abort.abort(), 50)
   await expect(pending).rejects.toThrow()
   expect(abort.signal.aborted).toBe(true)
@@ -730,12 +737,12 @@ test("an interrupted call stops waiting for the provider", async () => {
 
 test("a model without a known price needs one in the configuration before it can be used", async () => {
   const { llm, ctx, seen } = await provider(anthropicStream)
-  activeModels(ctx).agent = { ...activeModels(ctx).agent, model: "some-future-model" }
-  await expect(llm({ role: "agent", system: "s", messages: msg("x") })).rejects.toThrow(/usd_per_mtok/)
+  modelsFor(ctx, null).agent = { ...modelsFor(ctx, null).agent, model: "some-future-model" }
+  await expect(llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).rejects.toThrow(/usd_per_mtok/)
   expect(seen).toEqual([])
 
-  activeModels(ctx).agent = { ...activeModels(ctx).agent, usd_per_mtok: { input: 1, output: 2 } }
-  expect((await llm({ role: "agent", system: "s", messages: msg("x") })).usd).toBeCloseTo((450 * 1 + 50 * 2) / 1_000_000, 10)
+  modelsFor(ctx, null).agent = { ...modelsFor(ctx, null).agent, usd_per_mtok: { input: 1, output: 2 } }
+  expect((await llm({ role: "agent", workspaceId: null, system: "s", messages: msg("x") })).usd).toBeCloseTo((450 * 1 + 50 * 2) / 1_000_000, 10)
 })
 
 test("provider failures from Anthropic and OpenAI are described in plain words, including mid-stream SSE errors", () => {
@@ -863,12 +870,13 @@ test("admin provider and model endpoints protect secrets, validate inputs, list 
   expect(antSeen[0]!.headers["x-api-key"]).toBe("sk-ant-secret")
 
   const before = (await admin.json<Snapshot>("GET", "/api/snapshot")).admin!
+  const presetsBefore = (await admin.json<Snapshot>("GET", "/api/snapshot")).modelPresets
   expect(before.providers.find((p) => p.name === "openrouter")).toMatchObject({ name: "openrouter", kind: "llm", api: "openai_chat", baseUrl: modelsUrl })
   expect(JSON.stringify(before)).not.toContain("sk-or-key")
   expect(JSON.stringify(before)).not.toContain("sk-ant-secret")
 
   // Per-role update succeeds even if an unrelated role has an unpriced model in config.
-  activeModels(w.ctx).pi_detector = { provider: "anthropic", model: "unpriced-other-role" }
+  modelsFor(w.ctx, null).pi_detector = { provider: "anthropic", model: "unpriced-other-role" }
   expect(
     await status(
       admin.json("PUT", "/api/admin/model-presets/default/models/agent", {
@@ -906,7 +914,7 @@ test("admin provider and model endpoints protect secrets, validate inputs, list 
   expect(await status(admin.json("DELETE", "/api/admin/providers/openrouter"))).toBe(409)
 
   // Once switched away, deletion succeeds.
-  await admin.json("PUT", "/api/admin/model-presets/default/models/agent", before.modelPresets[0]!.models.agent)
+  await admin.json("PUT", "/api/admin/model-presets/default/models/agent", presetsBefore[0]!.models.agent)
   await admin.json("DELETE", "/api/admin/providers/openrouter")
   const after = (await admin.json<Snapshot>("GET", "/api/snapshot")).admin!
   expect(after.providers.map((p) => p.name)).toEqual(["anthropic"])

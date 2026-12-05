@@ -69,7 +69,7 @@ export async function connectorTools(ctx: Ctx, session: SessionRow, w: Workspace
   const tools: Tool[] = []
   const problems: string[] = []
   const names = new Set<string>()
-  let room = TOOLS_SHARE * contextWindow(ctx)
+  let room = TOOLS_SHARE * contextWindow(ctx, w.id)
   bindConnectors(ctx, session, w)
   for (const id of json<string[]>(session.approved_mcp_server_ids)) {
     const row = ctx.db.get<McpServerRow>("SELECT * FROM mcp_servers WHERE id = ?", id)

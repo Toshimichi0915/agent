@@ -1,13 +1,13 @@
 import { Link, useNavigate, useParams } from "react-router"
 
 import { Composer, ComposerNote } from "@/components/chat/composer"
-import { EntrySelect, ResourcePicker, type Entry } from "@/components/chat/pickers"
+import { EntrySelect, ModelsChip, ResourcePicker, type Entry } from "@/components/chat/pickers"
 import { TopBar } from "@/components/layout/app-shell"
 import { BlockedNotice, envClashes } from "@/components/sessions"
 import { NeedsSetup } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { createSession } from "@/lib/actions"
-import { isMember, isWorkspaceAdmin, usableConnectors, usableCredentials } from "@/lib/perms"
+import { isMember, isSysAdmin, isWorkspaceAdmin, usableConnectors, usableCredentials } from "@/lib/perms"
 import { startBlocked } from "@/lib/sessions"
 import { setDraft, useDb, useDraft, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
@@ -79,6 +79,7 @@ function NewSession() {
                     disabled={!!blocked}
                   />
                 )}
+                <ModelsChip workspace={w} canChange={isWorkspaceAdmin(db, me, w) || isSysAdmin(me)} />
               </>
             }
             onSubmit={async (text, attachmentIds) => {
