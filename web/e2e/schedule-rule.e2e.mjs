@@ -285,7 +285,9 @@ await run("ss-rule", async (t) => {
     .getByText("A follow-up starts a new Plan session that begins with a summary of this run. If you already have one open, the button takes you back to it.")
     .waitFor()
   await A.getByRole("button", { name: "Details" }).click()
-  await A.getByRole("dialog").getByText("A scheduled run ends as failed when either limit is reached. Its limits can't be raised.").waitFor()
+  await A.getByRole("dialog")
+    .getByText("A scheduled run ends as failed when any limit is reached. A Workspace Admin can add budget while it runs; its time limit can't be changed.")
+    .waitFor()
   await A.goto(`${t.BASE}/w/${wid}/schedules`)
   await card.waitFor()
   t.db((db) =>

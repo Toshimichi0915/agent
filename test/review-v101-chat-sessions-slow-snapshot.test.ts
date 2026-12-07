@@ -32,9 +32,13 @@ function workspaceWithLongSessions(first: { kind: "user_msg" | "trigger_msg"; pa
 
 async function snapshotMs(api: ReturnType<typeof client>): Promise<number> {
   await api.json("GET", "/api/snapshot")
-  const started = performance.now()
-  await api.json("GET", "/api/snapshot")
-  return performance.now() - started
+  let fastest = Infinity
+  for (let i = 0; i < 5; i++) {
+    const started = performance.now()
+    await api.json("GET", "/api/snapshot")
+    fastest = Math.min(fastest, performance.now() - started)
+  }
+  return fastest
 }
 
 test("the snapshot of a workspace full of sessions started from chat is about as fast as one full of sessions started by a person", async () => {

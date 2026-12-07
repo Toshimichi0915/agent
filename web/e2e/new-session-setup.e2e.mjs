@@ -123,7 +123,7 @@ await run("ss-setup", async (t) => {
   )
 
   t.db((db) =>
-    db.prepare("INSERT INTO usage_daily (day, bucket, tokens, usd) VALUES (?, ?, 0, 20)").run(new Date().toISOString().slice(0, 10), `workspace:${two}`),
+    db.prepare("INSERT INTO usage_daily (day, bucket, tokens, usd) VALUES (?, ?, 0, 100)").run(new Date().toISOString().slice(0, 10), `workspace:${two}`),
   )
   await A.reload()
   const spent = (

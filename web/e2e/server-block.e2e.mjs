@@ -215,7 +215,7 @@ await run(
     await theirs.waitFor()
     const budgets = theirs.getByRole("link", { name: "Open Budgets & limits" })
     assert((await budgets.getAttribute("href")) === `/settings/workspace/${wid}/budgets`, "a System Admin should get a link to the workspace's budgets")
-    await t.api(A, "PATCH", `/api/workspaces/${wid}`, { maxDailyUsd: 50 })
+    await t.api(A, "PATCH", `/api/workspaces/${wid}`, { maxDailyUsd: 500 })
     await runs.getByText(/a Workspace Admin can raise it/).waitFor()
     assert(
       WORKSPACE.test((await text(runs)).replace("Scheduled runs can't go ahead right now ", "")) && (await runs.getByRole("link").count()) === 0,

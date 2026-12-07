@@ -61,7 +61,7 @@ await run(
     await main.getByRole("button", { name: /Ran rm -rf build Allowed once by admin/ }).waitFor()
     await main.getByText(/Paused by a safety check\s*· Allowed once by admin/).waitFor()
 
-    t.model.push({ ...say("That was an expensive answer."), inputTokens: 2_000_000 })
+    t.model.push({ ...say("That was an expensive answer."), inputTokens: 6_000_000 })
     await composer.fill("Summarize everything")
     await composer.press("Enter")
     await reply("That was an expensive answer.")
