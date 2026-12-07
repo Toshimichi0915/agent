@@ -318,6 +318,7 @@ export type EventPayload = {
   override?: "allow_once"
   followUpOf?: ID
   forModel?: string
+  limit?: "budget_usd"
 }
 
 export type SessionEvent = {

@@ -523,7 +523,11 @@ test("spending limits stop a turn before the next model call", async () => {
   const id = await w.start({ text: "hi" })
   expect(w.row(id)).toMatchObject({ status: "waiting" })
   expect(w.llm.calls.filter((call) => call.role === "agent")).toHaveLength(1)
-  expect((await w.events(id)).at(-1)).toMatchObject({ kind: "system_notice", text: "This session has used up its budget." })
+  expect((await w.events(id)).at(-1)).toMatchObject({
+    kind: "system_notice",
+    text: "This session has used up its budget. Add budget to continue.",
+    limit: "budget_usd",
+  })
   expect(notificationsOf(w.ctx, w.alice.id).map((n) => n.event_type)).toEqual(["budget_or_timeout_reached"])
   expect(await status(w.api.json("POST", `/api/sessions/${id}/messages`, { text: "more" }))).toBe(409)
 })

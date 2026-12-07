@@ -11,11 +11,13 @@ import {
   MessageSquareOffIcon,
   PencilIcon,
   PlayIcon,
+  PlusIcon,
   ScissorsIcon,
   SquarePenIcon,
   TimerIcon,
   TriangleAlertIcon,
   Undo2Icon,
+  XIcon,
 } from "lucide-react"
 import * as React from "react"
 import { Link, Navigate, useParams } from "react-router"
@@ -43,6 +45,7 @@ import {
 } from "@/components/sessions"
 import { Callout, EmptyState, Pill, RowButton, RowMenu, toastResult, UnavailableMenuItem } from "@/components/shared"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -62,16 +65,16 @@ import {
   sendMessage,
   setSessionTimeLimit,
 } from "@/lib/actions"
-import type { Result } from "@/lib/api"
+import type { Failure, Result } from "@/lib/api"
 import { duration, fullTime, plural, resetTime, truncate, usd } from "@/lib/format"
-import { isMember, usableConnectors, usableCredentials, userName } from "@/lib/perms"
+import { isMember, isWorkspaceAdmin, usableConnectors, usableCredentials, userName } from "@/lib/perms"
 import { budgetUsedUp, endedText, isTerminal, queueText, startBlocked, statusLabel, useSessionDetail, wasRead, type Detail } from "@/lib/sessions"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { ID, Session, Workspace } from "@/lib/types"
 import { WorkspaceUnavailable } from "@/pages/workspace"
 
-type DialogKind = "rename" | "execute" | "access" | "extend" | "time"
+type DialogKind = "rename" | "execute" | "access" | "budget" | "time"
 
 function EnterExecutionForm({ session, workspace, onDone }: { session: Session; workspace: Workspace; onDone: () => void }) {
   const db = useDb()
@@ -169,35 +172,120 @@ function AddAccessForm({ session, workspace, onDone }: { session: Session; works
   )
 }
 
-function ExtendForm({ session, workspace, onDone }: { session: Session; workspace: Workspace; onDone: () => void }) {
+const QUICK_AMOUNTS = [1, 5, 10, 25]
+
+function addBlocker(s: Session, w: Workspace, admin: boolean): string | null {
+  if (isTerminal(s)) return "This session has ended."
+  if (s.isScheduled && !admin) return "Only a Workspace Admin can add budget to a scheduled run."
+  const headroom = addableCents(w)
+  const reset = `It resets at ${resetTime()}, or an admin can raise it.`
+  if (!headroom) return `Today's spending limit is used up. ${reset}`
+  if (headroom < minTopUpCents(s))
+    return `Only ${usd(headroom / 100)} is left of today's spending limit, less than this session has spent over its budget. ${reset}`
+  return null
+}
+
+function AddBudgetForm({
+  session: s,
+  workspace: w,
+  stoppedByLimit,
+  onDone,
+}: {
+  session: Session
+  workspace: Workspace
+  stoppedByLimit: boolean
+  onDone: () => void
+}) {
   const db = useDb()
-  const addable = Math.floor(workspace.budgetAddableTodayUsd * 100) / 100
-  const [budget, setBudget] = React.useState(String(Math.min(workspace.defaultSessionUsd ?? db.limits.defaultSessionUsd, addable)))
-  const budgetUsd = Number(budget) || 0
+  const me = useMe()
+  const headroomCents = addableCents(w)
+  const need = minTopUpCents(s)
+  const blocker = addBlocker(s, w, isWorkspaceAdmin(db, me, w))
+  const [budget, setBudget] = React.useState(() => (blocker ? "" : centsText(Math.min(headroomCents, Math.max(need, 500)))))
+  const [offerContinue] = React.useState(stoppedByLimit && s.status === "waiting")
+  const [continueNow, setContinueNow] = React.useState(true)
+  const budgetUsd = Number(budget || 0)
+  const cents = Math.round(budgetUsd * 100)
+  const working = s.status === "running" || s.status === "queued"
+  const continuing = offerContinue && continueNow && !blocker
+  const fail = (error: string): Failure => ({ ok: false, error })
+  const save = async (): Promise<Result<unknown>> => {
+    if (!Number.isFinite(budgetUsd) || budgetUsd < 0) return fail("Enter a dollar amount, such as 5.")
+    if (need && cents < need)
+      return fail(`Add at least ${usd(need / 100)}. This session has already spent ${usd(s.usageUsd)}, more than its budget of ${usd(s.budgetUsd)}.`)
+    if (cents <= 0) return fail("Enter an amount of at least $0.01.")
+    if (cents > headroomCents) return fail(`At most ${usd(headroomCents / 100)} can be added today.`)
+    return extendSession(s.id, cents / 100)
+  }
   return (
     <DialogForm
       title="Add budget"
-      description={`This session has used ${usd(session.usageUsd)} of ${usd(session.budgetUsd)}.`}
-      submitLabel="Add"
-      canSubmit={budgetUsd > 0}
-      save={() => extendSession(session.id, budgetUsd)}
-      onSaved={() => {
-        toast.success("Budget raised. Send a message to continue.")
+      description={
+        working
+          ? "The agent is working. It keeps going with the new budget, so there's no need to stop it."
+          : offerContinue
+            ? "The agent stopped when it ran out of budget. Add more to let it continue."
+            : budgetUsedUp(s)
+              ? "This session has used up its budget. Add more to send another message."
+              : "Raise this session's budget before it runs out."
+      }
+      errorTitle="Could not add"
+      submitLabel={continuing ? "Add and continue" : "Add"}
+      canSubmit={!blocker}
+      noValidate
+      save={save}
+      onSaved={async () => {
         onDone()
+        if (continuing) {
+          const sent = await sendMessage(s.id, { text: "Continue where you left off.", attachmentIds: [] })
+          return sent.ok ? toast.success("Budget added. Continuing…") : toast.error(`Budget added, but the agent could not continue: ${sent.error}`)
+        }
+        toast.success(working ? "Budget added. The agent keeps working." : budgetUsedUp(s) ? "Budget added. Send a message to continue." : "Budget added.")
       }}
       onCancel={onDone}
     >
-      <FieldBlock
-        label="Budget to add (USD)"
-        htmlFor="extend-budget"
-        hint={
-          addable > 0
-            ? `Up to ${usd(addable)} can be added today without going over today's spending limits.`
-            : `Today's spending limit has been reached. More can be added after the reset at ${resetTime()}, or once an admin raises the limit.`
-        }
-      >
-        <Input id="extend-budget" type="number" inputMode="decimal" min="0" step="0.01" value={budget} onChange={(e) => setBudget(e.target.value)} />
-      </FieldBlock>
+      <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm tabular-nums">
+        Used {usd(s.usageUsd)} of {usd(s.budgetUsd)}
+      </p>
+      {blocker ? (
+        <Callout tone="amber" title="No budget can be added now">
+          {blocker}
+        </Callout>
+      ) : (
+        <div className="space-y-2">
+          <FieldBlock
+            label="Budget to add (USD)"
+            htmlFor="add-budget"
+            hint={`New budget: ${usd((Math.round(s.budgetUsd * 100) + (Number.isFinite(cents) && cents > 0 ? cents : 0)) / 100)}. You can add up to ${usd(headroomCents / 100)} today: that's what is left of today's spending limits.`}
+          >
+            <Input id="add-budget" type="number" inputMode="decimal" min="0" step="0.01" value={budget} onChange={(e) => setBudget(e.target.value)} />
+          </FieldBlock>
+          {quickAmounts(headroomCents, need).length > 0 && (
+            <div role="group" aria-label="Quick amounts" className="flex flex-wrap gap-1.5">
+              {quickAmounts(headroomCents, need).map((v) => (
+                <Button
+                  key={v}
+                  type="button"
+                  size="sm"
+                  variant={cents === v * 100 ? "secondary" : "outline"}
+                  aria-pressed={cents === v * 100}
+                  aria-label={`Add $${v}`}
+                  className="rounded-full tabular-nums"
+                  onClick={() => setBudget(centsText(v * 100))}
+                >
+                  +${v}
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {offerContinue && !blocker && (
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={continueNow} onCheckedChange={(v) => setContinueNow(v === true)} />
+          Let the agent continue right away
+        </label>
+      )}
     </DialogForm>
   )
 }
@@ -272,6 +360,72 @@ function TimeUsage({ s }: { s: Session }) {
   )
 }
 
+const centsText = (cents: number) => (cents / 100).toFixed(2)
+const addableCents = (w: Workspace) => Math.round(w.budgetAddableTodayUsd * 100)
+const minTopUpCents = (s: Session) => (s.usageUsd >= s.budgetUsd ? Math.floor((s.usageUsd - s.budgetUsd) * 100 + 1e-6) + 1 : 0)
+const quickAmounts = (headroomCents: number, need: number) => QUICK_AMOUNTS.filter((v) => v * 100 <= headroomCents && v * 100 >= need)
+
+function budgetLevel(s: Session): 0 | 80 | 95 | 100 {
+  const pct = s.budgetUsd > 0 ? (s.usageUsd / s.budgetUsd) * 100 : 100
+  return pct >= 100 ? 100 : pct >= 95 ? 95 : pct >= 80 ? 80 : 0
+}
+
+type Warning = { level: number; limit: number }
+
+function nearLimit(s: Session, dismissed: Warning | null): Warning | null {
+  if (isTerminal(s) || budgetUsedUp(s)) return null
+  const level = budgetLevel(s)
+  if (!level || (dismissed?.limit === s.budgetUsd && level <= dismissed.level)) return null
+  return { level, limit: s.budgetUsd }
+}
+
+function NearLimitBanner({
+  session: s,
+  warning,
+  blocked,
+  onAdd,
+  onDismiss,
+}: {
+  session: Session
+  warning: Warning
+  blocked: string | null
+  onAdd: () => void
+  onDismiss: () => void
+}) {
+  const out = warning.level >= 100
+  const working = s.status === "running" || s.status === "queued" || s.status === "awaiting_approval" || s.status === "classifier_halted"
+  const then = s.isScheduled
+    ? out
+      ? "The run stops at its next step and is marked as failed."
+      : "The run stops and is marked as failed when it runs out."
+    : out
+      ? "The agent stops before its next step."
+      : working
+        ? "The agent stops when it runs out."
+        : "Your next turn stops when it runs out."
+  return (
+    <div className="flex items-center gap-2 rounded-xl border border-amber-600/30 bg-amber-500/10 py-1.5 pr-1.5 pl-3 text-sm text-amber-900 dark:text-amber-200">
+      <CoinsIcon className="size-4 shrink-0" aria-hidden />
+      <p className="min-w-0 flex-1">
+        <span className="font-medium">{out ? "Budget used up" : "Budget almost used up"}:</span>{" "}
+        <span className="tabular-nums">
+          {usd(s.usageUsd)} of {usd(s.budgetUsd)} used.
+        </span>{" "}
+        {then}
+        {blocked && ` ${blocked}`}
+      </p>
+      {!blocked && (
+        <RowButton heir="conversation" size="xs" variant="outline" className="shrink-0 bg-background" onClick={onAdd}>
+          <PlusIcon /> Add budget
+        </RowButton>
+      )}
+      <RowButton heir="conversation" size="icon-xs" variant="ghost" aria-label="Dismiss warning" className="shrink-0" onClick={onDismiss}>
+        <XIcon />
+      </RowButton>
+    </div>
+  )
+}
+
 function Meter({ label, used, max, text }: { label: string; used: number; max: number; text: string }) {
   const ratio = max > 0 ? Math.min(1, used / max) : 0
   return (
@@ -307,7 +461,7 @@ function DetailsBlock({ title, children }: { title: string; children: React.Reac
   )
 }
 
-function SessionDetails({ detail, workspace }: { detail: Detail; workspace: Workspace }) {
+function SessionDetails({ detail, workspace, onAddBudget }: { detail: Detail; workspace: Workspace; onAddBudget: (() => void) | null }) {
   const db = useDb()
   const s = detail.session
   const schedule = db.schedules.find((x) => x.id === s.scheduleId)
@@ -350,9 +504,14 @@ function SessionDetails({ detail, workspace }: { detail: Detail; workspace: Work
         <TimeUsage s={s} />
         <p className="text-xs text-muted-foreground">
           {s.isScheduled
-            ? "A scheduled run ends as failed when any limit is reached. Its limits can't be raised."
-            : "The agent stops and waits for you when any limit is reached. You can then add budget or change the time limit. The time limit starts again each time the agent starts working, after a message or an approval."}
+            ? "A scheduled run ends as failed when any limit is reached. A Workspace Admin can add budget while it runs; its time limit can't be changed."
+            : "The agent stops and waits for you when any limit is reached. You can add budget at any time, even while it works, or change the time limit. The time limit starts again each time the agent starts working, after a message or an approval."}
         </p>
+        {onAddBudget && (
+          <Button variant="outline" size="sm" onClick={onAddBudget}>
+            <PlusIcon /> Add budget
+          </Button>
+        )}
       </DetailsBlock>
       <DetailsBlock title="Safety checks">
         <p className="text-sm">{safetyText(s)}</p>
@@ -410,13 +569,15 @@ const SAFETY_CHANGED: Record<Session["safety"], string> = {
 
 function useAnnouncements(detail: Detail | undefined): string {
   const [message, setMessage] = React.useState("")
-  const seen = React.useRef<{ id: ID; seq: number; status: string; safety: Session["safety"] } | null>(null)
+  const seen = React.useRef<{ id: ID; seq: number; status: string; safety: Session["safety"]; level: number } | null>(null)
   React.useEffect(() => {
     if (!detail?.loaded) return
     const { session, events } = detail
     const previous = seen.current
-    seen.current = { id: session.id, seq: events.at(-1)?.seq ?? 0, status: session.status, safety: session.safety }
+    const level = budgetLevel(session)
+    seen.current = { id: session.id, seq: events.at(-1)?.seq ?? 0, status: session.status, safety: session.safety, level }
     if (previous?.id !== session.id) return
+    const warn = !isTerminal(session) && !budgetUsedUp(session) && level > previous.level
     const reply = events.findLast((e) => e.seq > previous.seq && e.kind === "assistant_msg" && e.payload.text?.trim())
     const parts = [
       reply ? `hortus replied: ${truncate((reply.payload.text ?? "").replace(/[*_`#>|]+/g, ""), 300)}` : "",
@@ -426,6 +587,7 @@ function useAnnouncements(detail: Detail | undefined): string {
         : previous.safety === "web_restricted" && session.safety === "off"
           ? "Web access is no longer restricted."
           : SAFETY_CHANGED[session.safety],
+      warn ? `${level}% of the session's budget used.` : "",
     ].filter(Boolean)
     if (parts.length) setMessage(parts.join(" "))
   }, [detail])
@@ -434,6 +596,7 @@ function useAnnouncements(detail: Detail | undefined): string {
 
 function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Workspace }) {
   const db = useDb()
+  const me = useMe()
   const s = detail.session
   const followUp = useFollowUp()
   const [dialog, setDialog] = React.useState<DialogKind | null>(null)
@@ -483,6 +646,13 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
   const waiting = s.status === "waiting" && !s.isScheduled && !summarizing
   const working = s.status === "running" || s.status === "queued"
   const outOfBudget = budgetUsedUp(s)
+  const addBlocked = addBlocker(s, w, isWorkspaceAdmin(db, me, w))
+  const lastEvent = detail.events.at(-1)
+  const stoppedByLimit = lastEvent?.kind === "system_notice" && !!lastEvent.payload.limit
+  const openAdd = () => setDialog("budget")
+  const [dismissed, setDismissed] = React.useState<Warning | null>(null)
+  const warning = nearLimit(s, dismissed)
+  const banner = warning && <NearLimitBanner session={s} warning={warning} blocked={addBlocked} onAdd={openAdd} onDismiss={() => setDismissed(warning)} />
   const blocked = startBlocked(db, w)
   const tainted = detail.accesses.some((a) => a.integrity === "TAINTED")
   const confidential = detail.accesses.some((a) => wasRead(a) && a.confidentiality === "PRIVATE")
@@ -552,9 +722,15 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
               <WaitingItem ready={waiting} why={notWaiting} onSelect={() => void summarize()}>
                 <ScissorsIcon /> Summarize earlier conversation
               </WaitingItem>
-              <WaitingItem ready={waiting} why={notWaiting} onSelect={() => setDialog("extend")}>
-                <CoinsIcon /> Add budget
-              </WaitingItem>
+              {!addBlocked ? (
+                <DropdownMenuItem onSelect={openAdd}>
+                  <CoinsIcon /> Add budget
+                </DropdownMenuItem>
+              ) : (
+                <UnavailableMenuItem why={addBlocked}>
+                  <CoinsIcon /> Add budget
+                </UnavailableMenuItem>
+              )}
               {s.isScheduled || ended ? (
                 <UnavailableMenuItem why={ended ? "This session has already ended." : "A scheduled run keeps the time limit of its schedule."}>
                   <TimerIcon /> Change time limit
@@ -685,18 +861,21 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
             )}
           </EndBar>
         ) : s.isScheduled ? (
-          <EndBar
-            icon={working ? <Spinner decorative className="size-4" /> : <CalendarClockIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-            action={
-              s.status !== "awaiting_approval" && (
-                <RowButton heir="conversation" size="sm" variant="outline" onClick={() => void confirmAbort(s)}>
-                  <BanIcon /> Abort run
-                </RowButton>
-              )
-            }
-          >
-            {s.status === "queued" ? queueText(s) : note}
-          </EndBar>
+          <>
+            {banner}
+            <EndBar
+              icon={working ? <Spinner decorative className="size-4" /> : <CalendarClockIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+              action={
+                s.status !== "awaiting_approval" && (
+                  <RowButton heir="conversation" size="sm" variant="outline" onClick={() => void confirmAbort(s)}>
+                    <BanIcon /> Abort run
+                  </RowButton>
+                )
+              }
+            >
+              {s.status === "queued" ? queueText(s) : note}
+            </EndBar>
+          </>
         ) : (
           <>
             {outOfBudget && (
@@ -704,14 +883,17 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
                 tone="amber"
                 title="This session used up its budget"
                 action={
-                  <RowButton heir="conversation" size="sm" onClick={() => setDialog("extend")}>
-                    <CoinsIcon /> Add budget
-                  </RowButton>
+                  !addBlocked && (
+                    <RowButton heir="conversation" size="sm" onClick={openAdd}>
+                      <PlusIcon /> Add budget
+                    </RowButton>
+                  )
                 }
               >
-                The agent stopped and is waiting. Add budget to let it continue.
+                Spent {usd(s.usageUsd)} of {usd(s.budgetUsd)}. {addBlocked ?? "Add budget to let the agent continue."}
               </Callout>
             )}
+            {banner}
             {waiting && !outOfBudget && <BlockedNotice block={blocked} title="The agent can't continue right now" id="session-blocked" />}
             {waiting && !outOfBudget && (s.mode === "execution" || s.clean) && (
               <div className="flex flex-wrap gap-1.5">
@@ -771,14 +953,14 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
             <SheetTitle>Session details</SheetTitle>
             <SheetDescription>Usage, access and what this session has read.</SheetDescription>
           </SheetHeader>
-          <SessionDetails detail={detail} workspace={w} />
+          <SessionDetails detail={detail} workspace={w} onAddBudget={addBlocked ? null : openAdd} />
         </SheetContent>
       </Sheet>
       <FormDialog className="sm:max-w-lg" open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
         {dialog === "rename" && <RenameSessionForm session={s} onDone={() => setDialog(null)} />}
         {dialog === "execute" && <EnterExecutionForm session={s} workspace={w} onDone={() => setDialog(null)} />}
         {dialog === "access" && <AddAccessForm session={s} workspace={w} onDone={() => setDialog(null)} />}
-        {dialog === "extend" && <ExtendForm session={s} workspace={w} onDone={() => setDialog(null)} />}
+        {dialog === "budget" && <AddBudgetForm session={s} workspace={w} stoppedByLimit={stoppedByLimit} onDone={() => setDialog(null)} />}
         {dialog === "time" && <TimeLimitForm session={s} workspace={w} onDone={() => setDialog(null)} />}
       </FormDialog>
     </>

@@ -80,7 +80,8 @@ function halt(ctx: Ctx, id: string, turn: Turn, outcome: Halt): void {
       return
     }
     closeUnanswered(ctx, session, outcome.unrun ? NOT_STARTED : "interrupted")
-    if (outcome.notice) appendEvent(ctx, session, "system_notice", { text: outcome.notice })
+    const limit = outcome.error === "budget_usd" ? { limit: outcome.error } : {}
+    if (outcome.notice) appendEvent(ctx, session, "system_notice", { text: outcome.notice, ...limit })
     ctx.db.run("UPDATE sessions SET status = 'waiting', updated = ? WHERE id = ?", nowIso(), id)
     upsertWorkspaceLog(ctx, id)
     emit(ctx, outcome.event ?? "turn_completed", target)

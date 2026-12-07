@@ -345,6 +345,7 @@ test("a session that ran out of budget can be extended, but never past today's s
   expect(tooMuch.status).toBe(400)
   expect(((await tooMuch.json()) as { error: { message: string } }).error.message).toBe("At most $14.00 can be added today.")
   expect((await post("extend", {})).status).toBe(400)
+  expect((await post("extend", { budgetUsd: 0.001 })).status).toBe(400)
   expect((await post("extend", { budgetUsd: 2 })).status).toBe(200)
   expect(w.row(id)).toMatchObject({ budget_usd: 7 })
   await w.send(id, "more")
@@ -352,6 +353,50 @@ test("a session that ran out of budget can be extended, but never past today's s
 
   w.ctx.db.run("UPDATE workspaces SET daily_usd = 6.5 WHERE id = ?", w.teamWs)
   expect((await post("extend", { budgetUsd: 1 })).status).toBe(409)
+})
+
+test("what can be added today is rounded down to whole cents, so the amount the error names can be added", async () => {
+  const w = engineWorld([say("one", { usd: 6.004 })], {})
+  w.ctx.db.run("UPDATE workspaces SET daily_usd = 20, default_session_usd = 5 WHERE id = ?", w.teamWs)
+  const id = await w.start({ text: "hello" })
+  const post = (body: object) => client(w.ctx, w.alice)("POST", `/api/sessions/${id}/extend`, body)
+  const tooMuch = await post({ budgetUsd: 14 })
+  expect(((await tooMuch.json()) as { error: { message: string } }).error.message).toBe("At most $13.99 can be added today.")
+  expect((await post({ budgetUsd: 13.99 })).status).toBe(200)
+  expect(w.row(id).budget_usd).toBeCloseTo(18.99, 9)
+})
+
+test("budget added while a turn runs lets that same turn carry on past the old budget", async () => {
+  const w = engineWorld([use(["LS", {}]), say("done")], {
+    ls: async () => {
+      const { id } = w.ctx.db.get<{ id: string }>("SELECT id FROM sessions")!
+      expect((await client(w.ctx, w.bob)("POST", `/api/sessions/${id}/extend`, { budgetUsd: 1 })).status).toBe(200)
+      return { entries: [], truncated: false, uploads: [] }
+    },
+  })
+  w.ctx.db.run("UPDATE workspaces SET default_session_usd = 0.01 WHERE id = ?", w.teamWs)
+  const id = await w.start({ text: "hi" })
+  expect(w.row(id)).toMatchObject({ status: "waiting", budget_usd: 1.01, usage_usd: 0.02 })
+  expect((await w.events(id)).at(-1)).toMatchObject({ kind: "assistant_msg", text: "done" })
+})
+
+test("only a Workspace Admin can add budget to a scheduled run, and nobody can once a session has ended", async () => {
+  const w = engineWorld([use(["submit_plan", { markdown: PLAN }])], {})
+  createSchedule(w.ctx, w.alice, w.teamWs, { ...DAILY, mode: "plan", dtstart: "2020-01-01T03:00:00" })
+  tickSchedules(w.ctx, new Date(Date.now() + 86_400_000))
+  await w.idle()
+  const run = w.ctx.db.get<{ id: string }>("SELECT id FROM sessions WHERE is_scheduled = 1")!
+  expect(w.row(run.id).status).toBe("awaiting_approval")
+  const extend = (as: typeof w.alice) => client(w.ctx, as)("POST", `/api/sessions/${run.id}/extend`, { budgetUsd: 1 })
+  const refused = await extend(w.bob)
+  expect(refused.status).toBe(403)
+  expect(((await refused.json()) as { error: { message: string } }).error.message).toBe("Only a Workspace Admin can add budget to a scheduled run.")
+  const before = w.row(run.id)
+  expect((await extend(w.alice)).status).toBe(200)
+  expect(w.row(run.id)).toMatchObject({ budget_usd: before.budget_usd + 1 })
+
+  await client(w.ctx, w.alice)("POST", `/api/sessions/${run.id}/abort`, {})
+  expect((await extend(w.alice)).status).toBe(409)
 })
 
 test("members see how much budget can still be added today, which the server's daily limit can lower below the workspace's", async () => {

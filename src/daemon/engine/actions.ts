@@ -3,7 +3,7 @@ import { openSync } from "node:fs"
 import { capText } from "../../shared/exec.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
-import { accessibleWorkspace, getLabeled } from "../core/acl.ts"
+import { accessibleWorkspace, getLabeled, isWorkspaceAdmin } from "../core/acl.ts"
 import { admitWorkspaceVm } from "../core/disk.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
 import {
@@ -24,7 +24,7 @@ import { budgetAddableToday, capMessage, capReached } from "../core/usage.ts"
 import { nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
-import { ApiError, conflict, invalid, notFound } from "../errors.ts"
+import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { failureText } from "../llm/index.ts"
 import type { Turn } from "../runtime.ts"
 import { rollbackToPlan } from "./approvals.ts"
@@ -300,16 +300,20 @@ export function setTimeLimit(ctx: Ctx, actor: UserRow, id: string, minutes: numb
 
 export function extendSession(ctx: Ctx, actor: UserRow, id: string, budgetUsd: number): void {
   ctx.db.tx(() => {
-    const { session, w } = waiting(ctx, actor, id)
-    const headroom = budgetAddableToday(ctx, w)
+    const { session, w } = load(ctx, actor, id)
+    if (isTerminal(session.status)) throw conflict("This session has already ended.")
+    if (session.is_scheduled && !isWorkspaceAdmin(ctx, actor.id, w)) throw forbidden("Only a Workspace Admin can add budget to a scheduled run.")
+    const cents = Math.round(budgetUsd * 100)
+    if (!cents) throw invalid("Enter an amount of at least $0.01.")
+    const headroom = Math.round(budgetAddableToday(ctx, w) * 100)
     if (headroom <= 0)
       throw new ApiError(
         409,
         "limit_reached",
-        "Today's spending limit has been reached, so the budget can't be raised until tomorrow (UTC) or until an admin raises the limit.",
+        "Today's spending limit has been reached, so no budget can be added until it resets at 00:00 UTC or an admin raises the limit.",
       )
-    if (budgetUsd > headroom) throw invalid(`At most $${headroom.toFixed(2)} can be added today.`)
-    ctx.db.run("UPDATE sessions SET budget_usd = budget_usd + ?, updated = ? WHERE id = ?", budgetUsd, nowIso(), session.id)
+    if (cents > headroom) throw invalid(`At most $${(headroom / 100).toFixed(2)} can be added today.`)
+    ctx.db.run("UPDATE sessions SET budget_usd = budget_usd + ?, updated = ? WHERE id = ?", cents / 100, nowIso(), session.id)
   })
 }
 

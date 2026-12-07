@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs"
 
 import type { Ctx } from "../context.ts"
-import type { SessionRow } from "../db/rows.ts"
+import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { getWorkspace } from "./acl.ts"
 
 export const utcDay = (date = new Date()) => date.toISOString().slice(0, 10)
@@ -24,8 +24,10 @@ export function spentToday(ctx: Ctx, bucket: string): number {
   return ctx.db.get<{ usd: number }>("SELECT usd FROM usage_daily WHERE day = ? AND bucket = ?", utcDay(), bucket)?.usd ?? 0
 }
 
-export const budgetAddableToday = (ctx: Ctx, w: { id: string; daily_usd: number }) =>
-  Math.max(0, Math.min(w.daily_usd - spentToday(ctx, `workspace:${w.id}`), ctx.config.limits.global_daily_usd - spentToday(ctx, "global")))
+export function budgetAddableToday(ctx: Ctx, w: Pick<WorkspaceRow, "id" | "daily_usd">): number {
+  const left = Math.min(w.daily_usd - spentToday(ctx, `workspace:${w.id}`), ctx.config.limits.global_daily_usd - spentToday(ctx, "global"))
+  return Math.max(0, Math.floor(left * 100 + 1e-6)) / 100
+}
 
 export type SpendBlock = "paused" | "global_daily_usd" | "workspace_daily_usd"
 
@@ -44,7 +46,7 @@ const CAP_TEXT: Record<Cap, string> = {
   global_daily_usd: "Today's spending limit for this server has been reached. It resets at 00:00 UTC, or a System Admin can raise it.",
   workspace_daily_usd:
     "Today's spending limit for this workspace has been reached. It resets at 00:00 UTC, or it can be raised in the workspace's Budgets & limits settings.",
-  budget_usd: "This session has used up its budget.",
+  budget_usd: "This session has used up its budget. Add budget to continue.",
 }
 
 export const capMessage = (cap: Cap) => CAP_TEXT[cap]
