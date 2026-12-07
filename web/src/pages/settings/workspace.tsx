@@ -34,7 +34,7 @@ import { Switch } from "@/components/ui/switch"
 import { WebSandboxPanel, WebSitesList } from "@/components/web"
 import { useBusy } from "@/hooks/use-busy"
 import { setResourceEnabled, setWorkspaceModelPreset, updateWorkspace } from "@/lib/actions"
-import { fullTime, plural, relTime, resetTime, usd } from "@/lib/format"
+import { duration, fullTime, plural, relTime, resetTime, usd } from "@/lib/format"
 import { activeAdmins, isMember, isSysAdmin, isWorkspaceAdmin, ownerLabel, scopeOk, whyIneligible, workspaceMembers } from "@/lib/perms"
 import { defaultPreset, workspacePreset } from "@/lib/presets"
 import { confirm, useDb, useMe } from "@/lib/store"
@@ -626,6 +626,45 @@ function Budgets({ w, admin, sys }: { w: Workspace; admin: boolean; sys: boolean
               value={w.defaultMaxTurns}
               disabled={!admin}
               onCommit={(v) => updateWorkspace(w.id, { defaultMaxTurns: v === "" ? null : Number(v) })}
+            />
+          </Row>
+        </Rows>
+      </Section>
+      <Section
+        title="Time limits"
+        description="How long the agent may keep working each time it starts, after a message or an approval, before it stops and waits. These apply right away to every session without a time limit of its own, including work in progress, so a lower limit stops an agent that has already worked longer. Scheduled runs use the limit set on their schedule."
+      >
+        <Rows>
+          <Row
+            label="Plan mode time limit"
+            htmlFor="b-plan-time"
+            description={`Leave empty to use the system default (${duration(db.limits.defaultPlanTimeLimitMin)}).`}
+          >
+            <CommitInput
+              id="b-plan-time"
+              type="number"
+              allowEmpty
+              suffix="min"
+              placeholder={String(db.limits.defaultPlanTimeLimitMin)}
+              value={w.defaultPlanTimeLimitMin}
+              disabled={!admin}
+              onCommit={(v) => updateWorkspace(w.id, { defaultPlanTimeLimitMin: v === "" ? null : Number(v) })}
+            />
+          </Row>
+          <Row
+            label="Execution mode time limit"
+            htmlFor="b-exec-time"
+            description={`Leave empty to use the system default (${duration(db.limits.defaultExecutionTimeLimitMin)}).`}
+          >
+            <CommitInput
+              id="b-exec-time"
+              type="number"
+              allowEmpty
+              suffix="min"
+              placeholder={String(db.limits.defaultExecutionTimeLimitMin)}
+              value={w.defaultExecutionTimeLimitMin}
+              disabled={!admin}
+              onCommit={(v) => updateWorkspace(w.id, { defaultExecutionTimeLimitMin: v === "" ? null : Number(v) })}
             />
           </Row>
         </Rows>

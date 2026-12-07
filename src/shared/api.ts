@@ -1,7 +1,7 @@
 import { z } from "zod"
 
 import { hasControlChar, LLM_APIS, LLM_EFFORTS, MAX_MODEL_PRICE, parseBaseUrl } from "./llm.ts"
-import { MAX_SESSION_TITLE } from "./model.ts"
+import { MAX_SESSION_TITLE, MAX_TIME_LIMIT_MIN } from "./model.ts"
 
 const principal = z.object({ kind: z.enum(["user", "group"]), id: z.string().min(1) })
 const scope = z.custom<"global" | `group:${string}` | `user:${string}`>(
@@ -55,6 +55,8 @@ export const workspacePatchBody = z.object({
   dailyUsd: z.number().optional(),
   defaultSessionUsd: z.number().nullable().optional(),
   defaultMaxTurns: z.number().nullable().optional(),
+  defaultPlanTimeLimitMin: z.number().nullable().optional(),
+  defaultExecutionTimeLimitMin: z.number().nullable().optional(),
   quotaMb: z.number().optional(),
   maxDailyUsd: z.number().optional(),
   egressAllowCidrs: cidrRules.optional(),
@@ -259,13 +261,10 @@ export const decideApprovalBody = z.object({
   site: webSiteSpec.optional(),
 })
 
+export const sessionTimeLimitBody = z.object({ minutes: z.number().nullable() })
 export const extendSessionBody = z.object({ budgetUsd: z.number().positive().max(10_000).optional(), turns: z.number().int().positive().max(1000).optional() })
 
-const maxRuntimeMin = z
-  .number()
-  .int()
-  .positive()
-  .max(24 * 60)
+const maxRuntimeMin = z.number().int().positive().max(MAX_TIME_LIMIT_MIN)
 export const scheduleUpdateBody = z.object({
   name: z.string().max(200),
   prompt: z.string().max(64 * 1024),

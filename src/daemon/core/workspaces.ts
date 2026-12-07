@@ -12,6 +12,7 @@ import { normalCidr } from "../net/firewall.ts"
 import { removeHomes, SAY, stopShells } from "../ssh/shells.ts"
 import { forgetLogs, stopWebVm } from "../web/sandbox.ts"
 import { getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, requireActive, requireSysAdmin } from "./acl.ts"
+import { checkTimeLimit, rearmTimeLimits } from "./sessions.ts"
 
 export const CACHE_DIRS = ["xdg", "cargo", "gomod", "npm", "pip"]
 const TRASH_PREFIX = ".deleted-"
@@ -89,6 +90,8 @@ export type WorkspacePatch = {
   dailyUsd?: number
   defaultSessionUsd?: number | null
   defaultMaxTurns?: number | null
+  defaultPlanTimeLimitMin?: number | null
+  defaultExecutionTimeLimitMin?: number | null
   quotaMb?: number
   maxDailyUsd?: number
   egressAllowCidrs?: CidrRule[]
@@ -97,7 +100,17 @@ export type WorkspacePatch = {
   webAllowInternalEgress?: boolean
 }
 
-const ADMIN_FIELDS = ["name", "alwaysEnableSafetyChecks", "approvalPolicy", "dailyUsd", "defaultSessionUsd", "defaultMaxTurns", "sshEnabled"] as const
+const ADMIN_FIELDS = [
+  "name",
+  "alwaysEnableSafetyChecks",
+  "approvalPolicy",
+  "dailyUsd",
+  "defaultSessionUsd",
+  "defaultMaxTurns",
+  "defaultPlanTimeLimitMin",
+  "defaultExecutionTimeLimitMin",
+  "sshEnabled",
+] as const
 const SYSADMIN_FIELDS = ["quotaMb", "maxDailyUsd", "egressAllowCidrs", "sshAllowInternalEgress", "webAllowInternalEgress"] as const
 
 export const NOT_A_CIDR = (text: string) => `"${text}" is not a CIDR range. Write it in full, like 10.0.0.0/8 or 203.0.113.7/32.`
@@ -135,6 +148,9 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
     if (sessionUsd != null) sessionUsd = Math.min(sessionUsd, daily)
     const maxTurns = patch.defaultMaxTurns === undefined ? w.default_max_turns : patch.defaultMaxTurns
     if (maxTurns != null && !(Number.isInteger(maxTurns) && maxTurns > 0)) throw invalid("The turn limit must be a whole number greater than zero.")
+    const planMin = patch.defaultPlanTimeLimitMin === undefined ? w.default_plan_time_limit_min : checkTimeLimit(patch.defaultPlanTimeLimitMin)
+    const executionMin =
+      patch.defaultExecutionTimeLimitMin === undefined ? w.default_execution_time_limit_min : checkTimeLimit(patch.defaultExecutionTimeLimitMin)
     const quota = patch.quotaMb === undefined ? w.quota_mb : patch.quotaMb
     if (!(Number.isInteger(quota) && quota > 0)) throw invalid("The disk quota must be a whole number of MB greater than zero.")
     const egress = patch.egressAllowCidrs === undefined ? w.egress_allow_cidrs : JSON.stringify(normalizeCidrs(patch.egressAllowCidrs))
@@ -144,7 +160,7 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
 
     ctx.db.run(
       `UPDATE workspaces SET name = ?, always_enable_safety_checks = ?, approval_policy = ?, max_daily_usd = ?, daily_usd = ?, default_session_usd = ?,
-         default_max_turns = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ?, web_allow_internal_egress = ? WHERE id = ?`,
+         default_max_turns = ?, default_plan_time_limit_min = ?, default_execution_time_limit_min = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ?, web_allow_internal_egress = ? WHERE id = ?`,
       patch.name === undefined ? w.name : workspaceName(ctx, patch.name, { kind: w.owner_kind, id: w.owner_id }, w.id),
       (patch.alwaysEnableSafetyChecks ?? !!w.always_enable_safety_checks) ? 1 : 0,
       patch.approvalPolicy ?? w.approval_policy,
@@ -152,6 +168,8 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
       daily,
       sessionUsd,
       maxTurns,
+      planMin,
+      executionMin,
       quota,
       egress,
       sshEnabled,
@@ -165,6 +183,7 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
         ctx.runtime.clearWebCache()
       })
     }
+    if (planMin !== w.default_plan_time_limit_min || executionMin !== w.default_execution_time_limit_min) ctx.db.after(() => rearmTimeLimits(ctx, id))
     if (!sshEnabled && w.ssh_enabled) ctx.db.after(() => stopShells(ctx, (shell) => shell.workspaceId === id, SAY.sshOff))
   })
 }

@@ -533,6 +533,11 @@ export function createApp(ctx: Ctx, webDist?: string) {
     body(schema.extendSessionBody),
     (c) => (sessions.extendSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
   )
+  app.put(
+    "/api/sessions/:id/time-limit",
+    body(schema.sessionTimeLimitBody),
+    (c) => (sessions.setTimeLimit(ctx, c.var.user, c.req.param("id"), c.req.valid("json").minutes), c.json({ ok: true })),
+  )
   app.post("/api/sessions/:id/follow-up", (c) => c.json({ id: sessions.followUp(ctx, c.var.user, c.req.param("id")) }))
   app.post("/api/workspaces/:id/schedules", body(schema.scheduleBody), (c) =>
     c.json({ id: schedules.createSchedule(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }),

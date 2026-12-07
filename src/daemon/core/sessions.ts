@@ -1,8 +1,8 @@
-import { MAX_SESSION_TITLE, type Mode } from "../../shared/model.ts"
+import { MAX_SESSION_TITLE, MAX_TIME_LIMIT_MIN, type Mode } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso } from "../crypto.ts"
 import type { ApprovalRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
-import { ApiError } from "../errors.ts"
+import { ApiError, invalid } from "../errors.ts"
 import { upsertWorkspaceLog } from "./logs.ts"
 
 export const TERMINAL = ["done", "failed", "aborted"] as const
@@ -34,6 +34,24 @@ export type NewSession = {
   title: string
   trigger?: { channelId: string; threadRef: string }
   status?: "queued" | "waiting"
+}
+
+export function checkTimeLimit(minutes: number | null): number | null {
+  if (minutes != null && !(Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_TIME_LIMIT_MIN))
+    throw invalid(`The time limit must be a whole number of minutes from 1 to ${MAX_TIME_LIMIT_MIN} (24 hours).`)
+  return minutes
+}
+
+export function timeLimitMin(ctx: Ctx, session: Pick<SessionRow, "mode" | "max_runtime_min">, w: WorkspaceRow | undefined): number {
+  if (session.max_runtime_min != null) return session.max_runtime_min
+  const { limits } = ctx.config
+  return session.mode === "plan"
+    ? (w?.default_plan_time_limit_min ?? limits.default_plan_timeout_min)
+    : (w?.default_execution_time_limit_min ?? limits.default_execution_timeout_min)
+}
+
+export function rearmTimeLimits(ctx: Ctx, workspaceId: string): void {
+  for (const [id, turn] of ctx.runtime.turns) if (getSession(ctx, id)?.workspace_id === workspaceId) turn.armTimeLimit?.()
 }
 
 export function createSession(ctx: Ctx, input: NewSession): SessionRow {

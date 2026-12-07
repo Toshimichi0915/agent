@@ -11,7 +11,7 @@ import type { SiteLog, WebStream, WebTicket, WebVm } from "./web/sandbox.ts"
 export type SessionVm = { destroy(): void; bootGen?: number; kind?: Mode; vm?: Vm; exited?: boolean; lastUsed?: number; secrets?: string }
 export type McpBinding = { signature: string; connection: { close(): void } }
 export type SessionMcp = { close(): void; servers?: Map<string, McpBinding> }
-export type Turn = { abort: AbortController; again: boolean; done?: Promise<void> }
+export type Turn = { abort: AbortController; again: boolean; done?: Promise<void>; started?: number; armTimeLimit?: () => void }
 export type Scrubber = { add(label: string, values: string[]): void; scrub<T>(value: T): T; longest(): number }
 export type CachedWebPage = {
   text: string

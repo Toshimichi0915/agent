@@ -13,12 +13,14 @@ import {
   PlayIcon,
   ScissorsIcon,
   SquarePenIcon,
+  TimerIcon,
   TriangleAlertIcon,
   Undo2Icon,
 } from "lucide-react"
 import * as React from "react"
 import { Link, Navigate, useParams } from "react-router"
 
+import { MAX_TIME_LIMIT_MIN } from "@shared/model"
 import { SourcesRead } from "@/components/chat/approval-card"
 import { Composer, ComposerNote, type ComposerHandle } from "@/components/chat/composer"
 import { Markdown } from "@/components/chat/markdown"
@@ -58,9 +60,10 @@ import {
   markSessionNotificationsRead,
   rollbackSession,
   sendMessage,
+  setSessionTimeLimit,
 } from "@/lib/actions"
 import type { Result } from "@/lib/api"
-import { fullTime, plural, truncate, usd } from "@/lib/format"
+import { duration, fullTime, plural, truncate, usd } from "@/lib/format"
 import { isMember, usableConnectors, usableCredentials, userName } from "@/lib/perms"
 import { capHit, endedText, isTerminal, queueText, startBlocked, statusLabel, useSessionDetail, wasRead, type Detail } from "@/lib/sessions"
 import { confirm, useDb, useMe } from "@/lib/store"
@@ -68,7 +71,7 @@ import { toast } from "@/lib/toast"
 import type { ID, Session, Workspace } from "@/lib/types"
 import { WorkspaceUnavailable } from "@/pages/workspace"
 
-type DialogKind = "rename" | "execute" | "access" | "extend"
+type DialogKind = "rename" | "execute" | "access" | "extend" | "time"
 
 function EnterExecutionForm({ session, workspace, onDone }: { session: Session; workspace: Workspace; onDone: () => void }) {
   const db = useDb()
@@ -203,6 +206,76 @@ function ExtendForm({ session, workspace, onDone }: { session: Session; workspac
   )
 }
 
+function TimeLimitForm({ session, workspace, onDone }: { session: Session; workspace: Workspace; onDone: () => void }) {
+  const db = useDb()
+  const plan = workspace.defaultPlanTimeLimitMin ?? db.limits.defaultPlanTimeLimitMin
+  const execution = workspace.defaultExecutionTimeLimitMin ?? db.limits.defaultExecutionTimeLimitMin
+  const [minutes, setMinutes] = React.useState(session.ownTimeLimitMin == null ? "" : String(session.ownTimeLimitMin))
+  const value = minutes.trim() === "" ? null : Number(minutes)
+  const valid = value === null || (Number.isInteger(value) && value >= 1 && value <= MAX_TIME_LIMIT_MIN)
+  return (
+    <DialogForm
+      title="Change time limit"
+      description="How long the agent may keep working each time it starts, after a message or an approval, before it stops and waits for you. The new limit also applies to work already in progress."
+      submitLabel="Save"
+      canSubmit={valid}
+      save={() => setSessionTimeLimit(session.id, value)}
+      onSaved={() => {
+        toast.success(value === null ? "This session now uses the workspace's time limit." : `Time limit set to ${duration(value)}.`)
+        onDone()
+      }}
+      onCancel={onDone}
+    >
+      <FieldBlock
+        label="Minutes each time the agent works"
+        htmlFor="time-limit"
+        hint={`From 1 to ${MAX_TIME_LIMIT_MIN} (24 hours), in both Plan and Execution mode. Leave empty to use the workspace's limits: ${duration(plan)} in Plan mode, ${duration(execution)} in Execution mode.`}
+      >
+        <Input
+          id="time-limit"
+          type="number"
+          inputMode="numeric"
+          min="1"
+          max={MAX_TIME_LIMIT_MIN}
+          step="1"
+          placeholder={String(session.mode === "plan" ? plan : execution)}
+          value={minutes}
+          aria-invalid={!valid}
+          onChange={(e) => setMinutes(e.target.value)}
+        />
+      </FieldBlock>
+    </DialogForm>
+  )
+}
+
+function useNow(ticking: boolean): number {
+  const [now, setNow] = React.useState(Date.now)
+  React.useEffect(() => {
+    if (!ticking) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 5000)
+    return () => clearInterval(timer)
+  }, [ticking])
+  return now
+}
+
+function TimeUsage({ s }: { s: Session }) {
+  const now = useNow(!!s.runStarted)
+  const thisRun = s.runStarted ? Math.max(0, now - Date.parse(s.runStarted)) / 1000 : 0
+  const usedMin = Math.floor((thisRun + (s.isScheduled ? s.activeRuntimeS : 0)) / 60)
+  const limit = duration(s.timeLimitMin)
+  if (s.isScheduled) return <Meter label="Time" used={usedMin} max={s.timeLimitMin} text={`${duration(usedMin)} of ${limit}`} />
+  if (s.runStarted) return <Meter label="Time used since the agent started" used={usedMin} max={s.timeLimitMin} text={`${duration(usedMin)} of ${limit}`} />
+  return (
+    <div className="flex justify-between gap-2 text-sm">
+      <span>Time limit</span>
+      <span className="text-muted-foreground">
+        {limit} each time{s.ownTimeLimitMin == null ? "" : " (set for this session)"}
+      </span>
+    </div>
+  )
+}
+
 function Meter({ label, used, max, text }: { label: string; used: number; max: number; text: string }) {
   const ratio = max > 0 ? Math.min(1, used / max) : 0
   return (
@@ -279,10 +352,11 @@ function SessionDetails({ detail, workspace }: { detail: Detail; workspace: Work
       <DetailsBlock title="Usage and limits">
         <Meter label="Budget" used={s.usageUsd} max={s.budgetUsd} text={`${usd(s.usageUsd)} of ${usd(s.budgetUsd)}`} />
         <Meter label="Turns" used={s.turns} max={s.maxTurns} text={`${s.turns} of ${s.maxTurns}`} />
+        <TimeUsage s={s} />
         <p className="text-xs text-muted-foreground">
           {s.isScheduled
-            ? "A scheduled run ends as failed when either limit is reached. Its limits can't be raised."
-            : "The agent stops and waits for you when either limit is reached. You can then add more."}
+            ? "A scheduled run ends as failed when any limit is reached. Its limits can't be raised."
+            : "The agent stops and waits for you when any limit is reached. You can then add budget or turns. The time limit starts again each time the agent starts working, after a message or an approval."}
         </p>
       </DetailsBlock>
       <DetailsBlock title="Safety checks">
@@ -486,6 +560,15 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
               <WaitingItem ready={waiting} why={notWaiting} onSelect={() => setDialog("extend")}>
                 <CoinsIcon /> Add budget or turns
               </WaitingItem>
+              {s.isScheduled || ended ? (
+                <UnavailableMenuItem why={ended ? "This session has already ended." : "A scheduled run keeps the time limit of its schedule."}>
+                  <TimerIcon /> Change time limit
+                </UnavailableMenuItem>
+              ) : (
+                <DropdownMenuItem onSelect={() => setDialog("time")}>
+                  <TimerIcon /> Change time limit
+                </DropdownMenuItem>
+              )}
               <DropdownMenuSeparator />
               <WaitingItem ready={waiting} why={notWaiting} onSelect={() => void close()}>
                 <CircleCheckIcon /> Close session
@@ -701,6 +784,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
         {dialog === "execute" && <EnterExecutionForm session={s} workspace={w} onDone={() => setDialog(null)} />}
         {dialog === "access" && <AddAccessForm session={s} workspace={w} onDone={() => setDialog(null)} />}
         {dialog === "extend" && <ExtendForm session={s} workspace={w} onDone={() => setDialog(null)} />}
+        {dialog === "time" && <TimeLimitForm session={s} workspace={w} onDone={() => setDialog(null)} />}
       </FormDialog>
     </>
   )

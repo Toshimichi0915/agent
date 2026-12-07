@@ -5,6 +5,7 @@ import { capText } from "../../shared/exec.ts"
 import type { EventType } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { sessionAuthorized } from "../core/access.ts"
+import { getWorkspace } from "../core/acl.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
 import { emit } from "../core/notify.ts"
 import {
@@ -18,6 +19,7 @@ import {
   isTerminal,
   markWorkspaceMutated,
   NOT_STARTED,
+  timeLimitMin,
 } from "../core/sessions.ts"
 import { capMessage, capReached, moneyCap, spend, utcDay } from "../core/usage.ts"
 import { NOT_SHOWN, visionImage } from "../core/vision.ts"
@@ -49,7 +51,8 @@ import {
 import { acquireVm, BootCancelled, guestFor, SecretSyncFailed, sweepIdleVms, type ReadyVm } from "./vms.ts"
 
 const SWEEP_MS = 30_000
-const TIME_LIMIT = "The time limit was reached, so the agent was stopped."
+const TIME_LIMIT =
+  "The time limit was reached, so the agent was stopped. Send a message to let it continue, or give the session more time with Change time limit in the Session actions menu."
 const COMPACT_AT = 0.8
 const SLOT_WAIT = "waiting for VM slot"
 const SKIPPED =
@@ -423,16 +426,22 @@ async function runTurn(ctx: Ctx, id: string, turn: Turn): Promise<void> {
   }
   runtime.queueReasons.delete(id)
   ctx.db.tx(() => ctx.db.run("UPDATE sessions SET status = 'running', updated = ? WHERE id = ?", nowIso(), id))
-  const { limits } = ctx.config
-  const minutes = queued.max_runtime_min ?? (queued.mode === "plan" ? limits.default_plan_timeout_min : limits.default_execution_timeout_min)
   const started = Date.now()
-  const timer = setTimeout(
-    () => {
-      halt(ctx, id, turn, { error: "max_runtime", notice: TIME_LIMIT, event: "budget_or_timeout_reached" })
-      turn.abort.abort()
-    },
-    Math.min(MAX_TIMER_MS, Math.max(0, minutes * 60_000 - (queued.is_scheduled ? queued.active_runtime_s * 1000 : 0))),
-  )
+  let timer: NodeJS.Timeout | undefined
+  turn.started = started
+  turn.armTimeLimit = () => {
+    clearTimeout(timer)
+    const session = getSession(ctx, id) ?? queued
+    const used = Date.now() - started + (queued.is_scheduled ? queued.active_runtime_s * 1000 : 0)
+    timer = setTimeout(
+      () => {
+        halt(ctx, id, turn, { error: "max_runtime", notice: TIME_LIMIT, event: "budget_or_timeout_reached" })
+        turn.abort.abort()
+      },
+      Math.min(MAX_TIMER_MS, Math.max(0, timeLimitMin(ctx, session, getWorkspace(ctx, w.id) ?? w) * 60_000 - used)),
+    )
+  }
+  turn.armTimeLimit()
   try {
     await converse(ctx, id, turn, w, slot)
   } catch (error) {
@@ -441,6 +450,7 @@ async function runTurn(ctx: Ctx, id: string, turn: Turn): Promise<void> {
     halt(ctx, id, turn, { error: "secret_sync_failed", notice: SYNC_FAILED })
   } finally {
     clearTimeout(timer)
+    turn.started = turn.armTimeLimit = undefined
     ctx.db.tx(() => ctx.db.run("UPDATE sessions SET active_runtime_s = active_runtime_s + ? WHERE id = ?", Math.round((Date.now() - started) / 1000), id))
     const after = getSession(ctx, id)
     const vm = runtime.sessionVms.get(id)

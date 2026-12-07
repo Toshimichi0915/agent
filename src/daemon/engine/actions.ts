@@ -9,6 +9,7 @@ import { upsertWorkspaceLog } from "../core/logs.ts"
 import {
   abortSession,
   appendEvent,
+  checkTimeLimit,
   closeUnanswered,
   completeSession,
   createSession,
@@ -285,6 +286,16 @@ export async function compactByUser(ctx: Ctx, actor: UserRow, id: string): Promi
     if (turn.again) dispatch(ctx, id)
     if (ctx.runtime.queueReasons.size) ctx.runtime.slotFreed()
   }
+}
+
+export function setTimeLimit(ctx: Ctx, actor: UserRow, id: string, minutes: number | null): void {
+  ctx.db.tx(() => {
+    const { session } = load(ctx, actor, id)
+    if (isTerminal(session.status)) throw conflict("This session has ended.")
+    if (session.is_scheduled) throw conflict("A scheduled run keeps the time limit of its schedule. Change it on the schedule for the next run.")
+    ctx.db.run("UPDATE sessions SET max_runtime_min = ?, updated = ? WHERE id = ?", checkTimeLimit(minutes), nowIso(), id)
+    ctx.db.after(() => ctx.runtime.turns.get(id)?.armTimeLimit?.())
+  })
 }
 
 export function extendSession(ctx: Ctx, actor: UserRow, id: string, extra: { budgetUsd?: number; turns?: number }): void {

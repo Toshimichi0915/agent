@@ -43,6 +43,8 @@ export type Workspace = {
   dailyUsd: number
   defaultSessionUsd: number | null
   defaultMaxTurns: number | null
+  defaultPlanTimeLimitMin: number | null
+  defaultExecutionTimeLimitMin: number | null
   configInvalid: boolean
   configInvalidReason: string | null
   sshEnabled: boolean
@@ -187,6 +189,8 @@ export type Limits = {
   defaultWorkspaceDailyUsd: number
   defaultSessionUsd: number
   defaultMaxTurns: number
+  defaultPlanTimeLimitMin: number
+  defaultExecutionTimeLimitMin: number
   defaultQuotaMb: number
   maxUploadMb: number
   sshIdleMin: number
@@ -259,6 +263,10 @@ export type Session = {
   usageUsd: number
   turns: number
   maxTurns: number
+  ownTimeLimitMin: number | null
+  timeLimitMin: number
+  activeRuntimeS: number
+  runStarted: string | null
   error: string | null
   created: string
   updated: string
@@ -408,6 +416,7 @@ export type SessionDetail = { session: Session; events: SessionEvent[]; hasMore:
 
 export const MAX_SSH_KEYS = 25
 export const MAX_SESSION_TITLE = 80
+export const MAX_TIME_LIMIT_MIN = 24 * 60
 export const FRESH_SIGN_IN_MIN = 10
 
 export type SshKey = { id: ID; userId: ID; name: string; type: string; fingerprint: string; created: string; lastUse: string | null }

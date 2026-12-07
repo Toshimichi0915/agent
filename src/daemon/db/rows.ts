@@ -32,6 +32,8 @@ export type WorkspaceRow = {
   web_allow_internal_egress: number
   created: string
   model_preset_id: string | null
+  default_plan_time_limit_min: number | null
+  default_execution_time_limit_min: number | null
 }
 
 export type WebSiteRow = {

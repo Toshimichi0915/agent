@@ -223,6 +223,7 @@ export const enterExecution = (id: ID, body: EnterExecutionBody) => session(id, 
 export const addSessionCredential = (id: ID, credentialId: ID) => session(id, "credentials", { credentialId })
 export const addSessionConnector = (id: ID, mcpServerId: ID) => session(id, "mcp-servers", { mcpServerId })
 export const extendSession = (id: ID, body: { budgetUsd?: number; turns?: number }) => session(id, "extend", body)
+export const setSessionTimeLimit = (id: ID, minutes: number | null) => call("PUT", `/api/sessions/${id}/time-limit`, { minutes })
 export const followUpSession = (id: ID) => field(call<{ id: ID }>("POST", `/api/sessions/${id}/follow-up`), "id")
 export const decideApproval = (id: ID, body: DecideApprovalBody) => call("POST", `/api/approvals/${id}/decide`, body)
 

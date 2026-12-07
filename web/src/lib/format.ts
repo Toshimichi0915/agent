@@ -73,6 +73,12 @@ export function initials(name: string): string {
   return name.slice(0, 2).toUpperCase()
 }
 
+export function duration(minutes: number): string {
+  const h = Math.floor(minutes / 60)
+  const m = minutes % 60
+  return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`
+}
+
 export function plural(n: number, word: string, many = `${word}s`): string {
   return `${n} ${n === 1 ? word : many}`
 }

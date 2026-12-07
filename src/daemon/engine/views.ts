@@ -2,7 +2,7 @@ import type { Approval, ApprovalPayload, EventKind, EventPayload, Session, Sessi
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
 import { eligibleApprovers } from "../core/notify.ts"
-import { getSession } from "../core/sessions.ts"
+import { getSession, timeLimitMin } from "../core/sessions.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { notFound } from "../errors.ts"
@@ -20,6 +20,7 @@ const SOURCE_TABLES: Partial<Record<SessionAccess["kind"], string>> = {
 
 export function sessionView(ctx: Ctx, row: SessionRow): Session {
   const w = getWorkspace(ctx, row.workspace_id)
+  const started = ctx.runtime.turns.get(row.id)?.started
   const dirty = ctx.db.get("SELECT 1 FROM session_accesses WHERE session_id = ? AND (confidentiality = 'PRIVATE' OR integrity = 'TAINTED')", row.id)
   return {
     id: row.id,
@@ -41,6 +42,10 @@ export function sessionView(ctx: Ctx, row: SessionRow): Session {
     usageUsd: row.usage_usd,
     turns: row.turns,
     maxTurns: row.max_turns,
+    ownTimeLimitMin: row.max_runtime_min,
+    timeLimitMin: timeLimitMin(ctx, row, w),
+    activeRuntimeS: row.active_runtime_s,
+    runStarted: started && row.status === "running" ? new Date(started).toISOString() : null,
     error: row.error,
     created: row.created,
     updated: row.updated,
