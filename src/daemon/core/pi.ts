@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 
 import type { Ctx } from "../context.ts"
 import { getSession } from "./sessions.ts"
-import { moneyCap, recordUsage, spendBlocked } from "./usage.ts"
+import { capReached, recordUsage, spendBlocked } from "./usage.ts"
 
 export const PI_SCAN_WINDOW_BYTES = 128 * 1024
 
@@ -33,7 +33,7 @@ export async function piScan(
   if (!text.trim()) return { flagged: false, scanned: true }
   if (deterministicPi(text)) return { flagged: true, scanned: true }
   const session = input.sessionId ? getSession(ctx, input.sessionId) : undefined
-  const blocked = session ? moneyCap(ctx, session) : spendBlocked(ctx, input.workspaceId)
+  const blocked = session ? capReached(ctx, session) : spendBlocked(ctx, input.workspaceId)
   if (Buffer.byteLength(text) > PI_SCAN_WINDOW_BYTES || blocked) return { flagged: true, scanned: false }
   const boundary = `=====${randomBytes(12).toString("hex")}=====`
   try {

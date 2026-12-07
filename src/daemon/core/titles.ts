@@ -4,7 +4,7 @@ import { MAX_SESSION_TITLE } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { failureText } from "../llm/index.ts"
 import { getSession } from "./sessions.ts"
-import { moneyCap, spend } from "./usage.ts"
+import { capReached, spend } from "./usage.ts"
 
 const SHORT_TITLE_CHARS = 40
 const PROMPT_CHARS = 4000
@@ -24,7 +24,7 @@ export async function nameSession(ctx: Ctx, sessionId: string, prompt: string): 
   const text = prompt.trim()
   if (!text || (!text.includes("\n") && text.length <= SHORT_TITLE_CHARS)) return
   const session = getSession(ctx, sessionId)
-  if (!session || moneyCap(ctx, session)) return
+  if (!session || capReached(ctx, session)) return
   const boundary = `=====${randomBytes(12).toString("hex")}=====`
   ctx.runtime.untitled.add(sessionId)
   try {

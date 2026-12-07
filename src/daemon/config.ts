@@ -233,21 +233,20 @@ export const configSchema = z
     limits: z
       .object({
         global_daily_usd: z.number().positive().default(100),
-        default_workspace_daily_usd: z.number().positive().default(20),
-        default_session_usd: z.number().positive().default(5),
-        default_max_turns: z.number().int().positive().default(50),
+        default_workspace_daily_usd: z.number().positive().default(100),
+        default_session_usd: z.number().positive().default(25),
         default_plan_timeout_min: z
           .number()
           .int()
           .positive()
           .max(MAX_TIMER_S / 60)
-          .default(15),
+          .default(60),
         default_execution_timeout_min: z
           .number()
           .int()
           .positive()
           .max(MAX_TIMER_S / 60)
-          .default(30),
+          .default(120),
         min_schedule_interval_min: z.number().int().positive().default(5),
         inactive_session_close_days: z.number().int().positive().default(7),
         max_personal_workspaces_per_user: z.number().int().nonnegative().default(5),

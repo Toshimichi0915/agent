@@ -27,7 +27,7 @@ import { integrationView, type IntegrationRow } from "../core/integrations.ts"
 import { credentialEnv, mcpHeaders, storageSummary, type StorageState } from "../core/resources.ts"
 import type { TriggerRow } from "../core/triggers.ts"
 import type { UploadRow } from "../core/uploads.ts"
-import { spendBlocked, spentToday } from "../core/usage.ts"
+import { budgetAddableToday, spendBlocked, spentToday } from "../core/usage.ts"
 import { inviteId } from "../core/users.ts"
 import { openJson } from "../crypto.ts"
 import { json } from "../db/index.ts"
@@ -116,7 +116,6 @@ function workspaceView(ctx: Ctx, w: WorkspaceRow): Workspace {
     maxDailyUsd: w.max_daily_usd,
     dailyUsd: w.daily_usd,
     defaultSessionUsd: w.default_session_usd,
-    defaultMaxTurns: w.default_max_turns,
     defaultPlanTimeLimitMin: w.default_plan_time_limit_min,
     defaultExecutionTimeLimitMin: w.default_execution_time_limit_min,
     configInvalid: !!w.config_invalid,
@@ -131,6 +130,7 @@ function workspaceView(ctx: Ctx, w: WorkspaceRow): Workspace {
     )!,
     created: w.created,
     spentTodayUsd: spentToday(ctx, `workspace:${w.id}`),
+    budgetAddableTodayUsd: budgetAddableToday(ctx, w),
     enabledDofIds: enabled("dof"),
     enabledCredentialIds: enabled("credential"),
     enabledMcpServerIds: enabled("mcp_server"),
@@ -367,7 +367,6 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
       maxPersonalWorkspacesPerUser: ctx.config.limits.max_personal_workspaces_per_user,
       defaultWorkspaceDailyUsd: ctx.config.limits.default_workspace_daily_usd,
       defaultSessionUsd: ctx.config.limits.default_session_usd,
-      defaultMaxTurns: ctx.config.limits.default_max_turns,
       defaultPlanTimeLimitMin: ctx.config.limits.default_plan_timeout_min,
       defaultExecutionTimeLimitMin: ctx.config.limits.default_execution_timeout_min,
       defaultQuotaMb: ctx.config.workspaces.default_quota_mb,

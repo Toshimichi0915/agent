@@ -18,7 +18,7 @@ test("a workspace admin sets a default time limit per mode; members can't, and l
   for (const bad of [0, 1441, 2.5]) expect((await patch(w.alice, { defaultExecutionTimeLimitMin: bad })).status).toBe(400)
   const snapshot = await w.api.json<Snapshot>("GET", "/api/snapshot")
   expect(snapshot.workspaces.find((x) => x.id === w.teamWs)).toMatchObject({ defaultPlanTimeLimitMin: 5, defaultExecutionTimeLimitMin: 90 })
-  expect(snapshot.limits).toMatchObject({ defaultPlanTimeLimitMin: 15, defaultExecutionTimeLimitMin: 30 })
+  expect(snapshot.limits).toMatchObject({ defaultPlanTimeLimitMin: 60, defaultExecutionTimeLimitMin: 120 })
 
   expect((await patch(w.alice, { defaultPlanTimeLimitMin: null })).status).toBe(200)
   expect(
@@ -32,7 +32,7 @@ test("a workspace admin sets a default time limit per mode; members can't, and l
 test("a session's time limit is its own if set, otherwise the workspace's default for its mode, otherwise the system's", async () => {
   const w = engineWorld([say("hi")])
   const id = await w.start({ text: "hello" })
-  expect(await session(w, id)).toMatchObject({ mode: "plan", ownTimeLimitMin: null, timeLimitMin: 15, runStarted: null })
+  expect(await session(w, id)).toMatchObject({ mode: "plan", ownTimeLimitMin: null, timeLimitMin: 60, runStarted: null })
 
   await w.api.json("PATCH", `/api/workspaces/${w.teamWs}`, { defaultPlanTimeLimitMin: 7 })
   expect((await session(w, id)).timeLimitMin).toBe(7)

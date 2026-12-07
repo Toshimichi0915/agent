@@ -53,7 +53,7 @@ test("a new workspace gets its directories, default ceilings and a pinned log da
   const w = getWorkspace(ctx, aliceWs)!
   for (const dir of ["workspace", "uploads", "cache/xdg", "cache/cargo", "cache/gomod", "cache/npm", "cache/pip"])
     expect(existsSync(join(w.fs_path, dir))).toBe(true)
-  expect(w).toMatchObject({ quota_mb: 10240, max_daily_usd: 20, daily_usd: 20 })
+  expect(w).toMatchObject({ quota_mb: 10240, max_daily_usd: 100, daily_usd: 100 })
   const dof = ctx.db.get<{ id: string; name: string; confidentiality: string; integrity: string }>("SELECT * FROM dofs WHERE owner_workspace_id = ?", aliceWs)!
   expect(dof).toMatchObject({ name: `workspace-logs:${aliceWs}`, confidentiality: "PRIVATE", integrity: "TAINTED" })
   expect(ctx.db.get("SELECT 1 FROM workspace_resources WHERE workspace_id = ? AND resource_id = ?", aliceWs, dof.id)).toBeTruthy()
@@ -69,19 +69,18 @@ test("the workspace-logs data source is pinned to its own workspace", () => {
 
 test("budget ceilings belong to System Admins; Workspace Admins adjust within them", () => {
   const { ctx, root, alice, bob, teamWs } = world()
-  expect(() => updateWorkspace(ctx, alice, teamWs, { maxDailyUsd: 100 })).toThrow(/Only a System Admin/)
+  expect(() => updateWorkspace(ctx, alice, teamWs, { maxDailyUsd: 200 })).toThrow(/Only a System Admin/)
   expect(() => updateWorkspace(ctx, alice, teamWs, { egressAllowCidrs: [{ cidr: "10.0.0.0/8" }] })).toThrow(/Only a System Admin/)
   expect(() => updateWorkspace(ctx, bob, teamWs, { dailyUsd: 5 })).toThrow(/Only a Workspace Admin/)
   expect(() => updateWorkspace(ctx, root, teamWs, { alwaysEnableSafetyChecks: true })).toThrow(/Only a Workspace Admin/)
-  expect(() => updateWorkspace(ctx, alice, teamWs, { dailyUsd: 21 })).toThrow(/can't exceed/)
+  expect(() => updateWorkspace(ctx, alice, teamWs, { dailyUsd: 101 })).toThrow(/can't exceed/)
   expect(() => updateWorkspace(ctx, alice, teamWs, { dailyUsd: 0 })).toThrow(/greater than zero/)
-  expect(() => updateWorkspace(ctx, alice, teamWs, { defaultSessionUsd: 21 })).toThrow(/can't exceed the daily budget/)
+  expect(() => updateWorkspace(ctx, alice, teamWs, { defaultSessionUsd: 101 })).toThrow(/can't exceed the daily budget/)
   expect(() => updateWorkspace(ctx, root, teamWs, { egressAllowCidrs: [{ cidr: "10.0.0.0/33" }] })).toThrow(/not a CIDR range/)
 
   updateWorkspace(ctx, alice, teamWs, {
     dailyUsd: 18,
     defaultSessionUsd: 12,
-    defaultMaxTurns: 80,
     approvalPolicy: "any_member",
     alwaysEnableSafetyChecks: true,
   })
@@ -90,7 +89,6 @@ test("budget ceilings belong to System Admins; Workspace Admins adjust within th
     max_daily_usd: 10,
     daily_usd: 10,
     default_session_usd: 10,
-    default_max_turns: 80,
     approval_policy: "any_member",
     always_enable_safety_checks: 1,
     quota_mb: 2048,

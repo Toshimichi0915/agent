@@ -97,6 +97,24 @@ test("an upgrade runs, in order, only the migrations newer than the database and
   expect(versionOf(path)).toBe(OLDEST_SCHEMA_VERSION + 2)
 })
 
+test("upgrading drops turn limits but keeps workspaces, their settings and their sessions", () => {
+  const path = oldestDatabase((db) => {
+    withUser(db)
+    db.exec(`INSERT INTO workspaces (id, name, owner_kind, owner_id, fs_path, max_daily_usd, daily_usd, default_session_usd, default_max_turns, created)
+      VALUES ('w1', 'alice-ws', 'user', 'u1', '/ws/w1', 30, 12, 4, 80, '')`)
+    db.exec(`INSERT INTO sessions (id, workspace_id, initiator_user_id, entry_mode, mode, status, title, budget_usd, usage_usd, turns, max_turns, created, updated)
+      VALUES ('s1', 'w1', 'u1', 'plan', 'plan', 'waiting', 'hello', 4, 1.5, 7, 80, '', '')`)
+  })
+  const db = new Db(path)
+  expect(db.get("SELECT * FROM workspaces WHERE id = 'w1'")).toMatchObject({ name: "alice-ws", max_daily_usd: 30, daily_usd: 12, default_session_usd: 4 })
+  expect(db.get("SELECT * FROM workspaces WHERE id = 'w1'")).not.toHaveProperty("default_max_turns")
+  const session = db.get<Record<string, unknown>>("SELECT * FROM sessions WHERE id = 's1'")!
+  expect(session).toMatchObject({ workspace_id: "w1", budget_usd: 4, usage_usd: 1.5 })
+  expect(session).not.toHaveProperty("turns")
+  expect(session).not.toHaveProperty("max_turns")
+  db.close()
+})
+
 test("a migration can rebuild a table to change a CHECK constraint, and rows that point at the table survive", () => {
   const path = oldestDatabase(withUser)
   const db = new Db(path, [

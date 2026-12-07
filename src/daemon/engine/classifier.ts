@@ -5,7 +5,7 @@ import type { SafetyReason } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { inert } from "../core/pi.ts"
 import { getSession } from "../core/sessions.ts"
-import { moneyCap, type Cost } from "../core/usage.ts"
+import { capReached, type Cost } from "../core/usage.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, McpServerRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { failureText, type LlmMessage, type LlmReply } from "../llm/index.ts"
@@ -360,7 +360,7 @@ export async function prescan(
     taintedOrigin,
     cost,
   })
-  if (moneyCap(ctx, getSession(ctx, session.id) ?? session)) return unreviewed("did not run because hortus is paused or a spending limit was reached")
+  if (capReached(ctx, getSession(ctx, session.id) ?? session)) return unreviewed("did not run because hortus is paused or a spending limit was reached")
   const listed = (rows: { name: string; description: string }[]) =>
     rows.map((row) => inert(`- ${row.name}: ${row.description || "(no description)"}`)).join("\n") || "none"
   const body = [

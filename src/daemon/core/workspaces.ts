@@ -89,7 +89,6 @@ export type WorkspacePatch = {
   approvalPolicy?: "actor_or_admin" | "any_member"
   dailyUsd?: number
   defaultSessionUsd?: number | null
-  defaultMaxTurns?: number | null
   defaultPlanTimeLimitMin?: number | null
   defaultExecutionTimeLimitMin?: number | null
   quotaMb?: number
@@ -106,7 +105,6 @@ const ADMIN_FIELDS = [
   "approvalPolicy",
   "dailyUsd",
   "defaultSessionUsd",
-  "defaultMaxTurns",
   "defaultPlanTimeLimitMin",
   "defaultExecutionTimeLimitMin",
   "sshEnabled",
@@ -146,8 +144,6 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
       if (positive(patch.defaultSessionUsd, "The per-session budget") > daily) throw invalid("The per-session budget can't exceed the daily budget.")
     }
     if (sessionUsd != null) sessionUsd = Math.min(sessionUsd, daily)
-    const maxTurns = patch.defaultMaxTurns === undefined ? w.default_max_turns : patch.defaultMaxTurns
-    if (maxTurns != null && !(Number.isInteger(maxTurns) && maxTurns > 0)) throw invalid("The turn limit must be a whole number greater than zero.")
     const planMin = patch.defaultPlanTimeLimitMin === undefined ? w.default_plan_time_limit_min : checkTimeLimit(patch.defaultPlanTimeLimitMin)
     const executionMin =
       patch.defaultExecutionTimeLimitMin === undefined ? w.default_execution_time_limit_min : checkTimeLimit(patch.defaultExecutionTimeLimitMin)
@@ -160,14 +156,13 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
 
     ctx.db.run(
       `UPDATE workspaces SET name = ?, always_enable_safety_checks = ?, approval_policy = ?, max_daily_usd = ?, daily_usd = ?, default_session_usd = ?,
-         default_max_turns = ?, default_plan_time_limit_min = ?, default_execution_time_limit_min = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ?, web_allow_internal_egress = ? WHERE id = ?`,
+         default_plan_time_limit_min = ?, default_execution_time_limit_min = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ?, web_allow_internal_egress = ? WHERE id = ?`,
       patch.name === undefined ? w.name : workspaceName(ctx, patch.name, { kind: w.owner_kind, id: w.owner_id }, w.id),
       (patch.alwaysEnableSafetyChecks ?? !!w.always_enable_safety_checks) ? 1 : 0,
       patch.approvalPolicy ?? w.approval_policy,
       maxDaily,
       daily,
       sessionUsd,
-      maxTurns,
       planMin,
       executionMin,
       quota,

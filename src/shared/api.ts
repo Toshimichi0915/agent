@@ -54,7 +54,6 @@ export const workspacePatchBody = z.object({
   approvalPolicy: z.enum(["actor_or_admin", "any_member"]).optional(),
   dailyUsd: z.number().optional(),
   defaultSessionUsd: z.number().nullable().optional(),
-  defaultMaxTurns: z.number().nullable().optional(),
   defaultPlanTimeLimitMin: z.number().nullable().optional(),
   defaultExecutionTimeLimitMin: z.number().nullable().optional(),
   quotaMb: z.number().optional(),
@@ -262,7 +261,7 @@ export const decideApprovalBody = z.object({
 })
 
 export const sessionTimeLimitBody = z.object({ minutes: z.number().nullable() })
-export const extendSessionBody = z.object({ budgetUsd: z.number().positive().max(10_000).optional(), turns: z.number().int().positive().max(1000).optional() })
+export const extendSessionBody = z.object({ budgetUsd: z.number().positive().max(10_000) })
 
 const maxRuntimeMin = z.number().int().positive().max(MAX_TIME_LIMIT_MIN)
 export const scheduleUpdateBody = z.object({

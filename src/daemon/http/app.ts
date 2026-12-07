@@ -531,7 +531,7 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.post(
     "/api/sessions/:id/extend",
     body(schema.extendSessionBody),
-    (c) => (sessions.extendSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+    (c) => (sessions.extendSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json").budgetUsd), c.json({ ok: true })),
   )
   app.put(
     "/api/sessions/:id/time-limit",

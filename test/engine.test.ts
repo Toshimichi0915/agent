@@ -19,7 +19,6 @@ test("a question in Plan mode boots a Plan VM, answers once and waits for the ne
     status: "waiting",
     mode: "plan",
     title: "What is the answer?",
-    turns: 1,
     usage_usd: 0.01,
     current_actor_user_id: w.alice.id,
   })
@@ -58,7 +57,7 @@ test("tool calls run one after another in the guest and their results go back to
   const second = w.llm.calls[1]!.messages
   expect(second.map((m) => m.role)).toEqual(["user", "assistant", "user"])
   expect(toolResults(second[2]!).map((r) => r.content![0]!.text)).toEqual(["1\tconst a = 1", "a.ts (12 bytes)"])
-  expect(w.row(id)).toMatchObject({ status: "waiting", workspace_read: 1, turns: 2 })
+  expect(w.row(id)).toMatchObject({ status: "waiting", workspace_read: 1 })
 })
 
 test("a failing or unknown tool becomes an error result instead of ending the turn", async () => {
@@ -430,7 +429,7 @@ test("the context is compacted automatically near the 1M default limit while pre
   expect(after).toHaveLength(1)
   expect(JSON.stringify(after)).toContain("SUMMARY: listed files")
   expect(JSON.stringify(after)).not.toContain("a very long story")
-  expect(w.row(id)).toMatchObject({ turns: 2, usage_usd: 0.03 })
+  expect(w.row(id)).toMatchObject({ usage_usd: 0.03 })
 
   const smaller = engineWorld([use(["LS", {}]), say("No compaction needed.")], { ls: () => ({ entries: [], truncated: false, uploads: [] }) })
   const scriptedSmaller = smaller.ctx.llm
@@ -522,7 +521,8 @@ test("spending limits stop a turn before the next model call", async () => {
   const w = engineWorld([use(["LS", {}]), say("never")], { ls: () => ({ entries: [], truncated: false, uploads: [] }) })
   w.ctx.db.run("UPDATE workspaces SET default_session_usd = 0.01 WHERE id = ?", w.teamWs)
   const id = await w.start({ text: "hi" })
-  expect(w.row(id)).toMatchObject({ status: "waiting", turns: 1 })
+  expect(w.row(id)).toMatchObject({ status: "waiting" })
+  expect(w.llm.calls.filter((call) => call.role === "agent")).toHaveLength(1)
   expect((await w.events(id)).at(-1)).toMatchObject({ kind: "system_notice", text: "This session has used up its budget." })
   expect(notificationsOf(w.ctx, w.alice.id).map((n) => n.event_type)).toEqual(["budget_or_timeout_reached"])
   expect(await status(w.api.json("POST", `/api/sessions/${id}/messages`, { text: "more" }))).toBe(409)

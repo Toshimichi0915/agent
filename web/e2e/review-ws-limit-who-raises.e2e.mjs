@@ -8,7 +8,7 @@ await run("r24-wslimit", async (t) => {
   await t.login(B, "alice", USER_PW)
   const wid = (await t.api(B, "POST", "/api/workspaces", { name: "alice-ws", ownerKind: "user", ownerId: alice })).body.id
   const day = new Date().toISOString().slice(0, 10)
-  t.db((db) => db.prepare("INSERT INTO usage_daily (day, bucket, tokens, usd) VALUES (?, ?, 0, 20)").run(day, `workspace:${wid}`))
+  t.db((db) => db.prepare("INSERT INTO usage_daily (day, bucket, tokens, usd) VALUES (?, ?, 0, 100)").run(day, `workspace:${wid}`))
 
   await B.goto(`${t.BASE}/w/${wid}/new`)
   const notice = B.locator("#main div", { has: B.getByText("New sessions can't start right now", { exact: true }) }).last()
@@ -18,7 +18,7 @@ await run("r24-wslimit", async (t) => {
 
   await B.goto(`${t.BASE}/settings/workspace/${wid}/budgets`)
   const daily = B.getByLabel("Daily budget")
-  await daily.fill("30")
+  await daily.fill("130")
   await daily.press("Enter")
   const refusal = B.getByRole("alert").first()
   await refusal.waitFor()

@@ -40,8 +40,6 @@ export function sessionView(ctx: Ctx, row: SessionRow): Session {
     approvedMcpServerIds: json<string[]>(row.approved_mcp_server_ids),
     budgetUsd: row.budget_usd,
     usageUsd: row.usage_usd,
-    turns: row.turns,
-    maxTurns: row.max_turns,
     ownTimeLimitMin: row.max_runtime_min,
     timeLimitMin: timeLimitMin(ctx, row, w),
     activeRuntimeS: row.active_runtime_s,

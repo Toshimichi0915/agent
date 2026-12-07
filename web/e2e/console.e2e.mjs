@@ -396,8 +396,6 @@ try {
     await B.getByLabel("Budget per session").fill("2")
     await B.getByLabel("Budget per session").blur()
     await toast(B, "Saved")
-    await B.getByLabel("Max turns per session").fill("40")
-    await B.getByLabel("Max turns per session").blur()
   })
 
   await step("safety settings", async () => {

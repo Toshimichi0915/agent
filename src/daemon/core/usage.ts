@@ -24,6 +24,9 @@ export function spentToday(ctx: Ctx, bucket: string): number {
   return ctx.db.get<{ usd: number }>("SELECT usd FROM usage_daily WHERE day = ? AND bucket = ?", utcDay(), bucket)?.usd ?? 0
 }
 
+export const budgetAddableToday = (ctx: Ctx, w: { id: string; daily_usd: number }) =>
+  Math.max(0, Math.min(w.daily_usd - spentToday(ctx, `workspace:${w.id}`), ctx.config.limits.global_daily_usd - spentToday(ctx, "global")))
+
 export type SpendBlock = "paused" | "global_daily_usd" | "workspace_daily_usd"
 
 export function spendBlocked(ctx: Ctx, workspaceId: string | null): SpendBlock | null {
@@ -34,7 +37,7 @@ export function spendBlocked(ctx: Ctx, workspaceId: string | null): SpendBlock |
   return null
 }
 
-export type Cap = SpendBlock | "budget_usd" | "max_turns"
+export type Cap = SpendBlock | "budget_usd"
 
 const CAP_TEXT: Record<Cap, string> = {
   paused: "hortus is paused by a System Admin. Nothing can start until it is resumed.",
@@ -42,28 +45,19 @@ const CAP_TEXT: Record<Cap, string> = {
   workspace_daily_usd:
     "Today's spending limit for this workspace has been reached. It resets at 00:00 UTC, or it can be raised in the workspace's Budgets & limits settings.",
   budget_usd: "This session has used up its budget.",
-  max_turns: "This session has reached its turn limit.",
 }
 
 export const capMessage = (cap: Cap) => CAP_TEXT[cap]
 
-export function capReached(ctx: Ctx, session: Pick<SessionRow, "workspace_id" | "usage_usd" | "budget_usd" | "turns" | "max_turns">): Cap | null {
-  return (
-    spendBlocked(ctx, session.workspace_id) ??
-    (session.usage_usd >= session.budget_usd ? "budget_usd" : session.turns >= session.max_turns ? "max_turns" : null)
-  )
+export function capReached(ctx: Ctx, session: Pick<SessionRow, "workspace_id" | "usage_usd" | "budget_usd">): Cap | null {
+  return spendBlocked(ctx, session.workspace_id) ?? (session.usage_usd >= session.budget_usd ? "budget_usd" : null)
 }
 
 export type Cost = { tokensIn: number; tokensOut: number; usd: number }
 
-export function moneyCap(ctx: Ctx, session: Parameters<typeof capReached>[1]): Exclude<Cap, "max_turns"> | null {
-  const cap = capReached(ctx, session)
-  return cap === "max_turns" ? null : cap
-}
-
-export function spend(ctx: Ctx, session: Pick<SessionRow, "id" | "workspace_id">, cost: Cost, turns = 0): void {
+export function spend(ctx: Ctx, session: Pick<SessionRow, "id" | "workspace_id">, cost: Cost): void {
   ctx.db.tx(() => {
-    ctx.db.run("UPDATE sessions SET usage_usd = usage_usd + ?, turns = turns + ? WHERE id = ?", cost.usd, turns, session.id)
+    ctx.db.run("UPDATE sessions SET usage_usd = usage_usd + ? WHERE id = ?", cost.usd, session.id)
     recordUsage(ctx, session.workspace_id, cost.tokensIn + cost.tokensOut, cost.usd)
   })
 }

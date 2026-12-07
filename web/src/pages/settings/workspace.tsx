@@ -569,7 +569,7 @@ function Budgets({ w, admin, sys }: { w: Workspace; admin: boolean; sys: boolean
           <Row
             label="Daily budget"
             htmlFor="b-daily"
-            description={`When it's used up, running turns pause until the reset. ${admin ? `Can be anything up to the ceiling of ${usd(w.maxDailyUsd)}.` : ADMIN_ONLY}`}
+            description={`When it's used up, agents stop and wait until the reset. ${admin ? `Can be anything up to the ceiling of ${usd(w.maxDailyUsd)}.` : ADMIN_ONLY}`}
           >
             <CommitInput
               id="b-daily"
@@ -614,18 +614,6 @@ function Budgets({ w, admin, sys }: { w: Workspace; admin: boolean; sys: boolean
               value={w.defaultSessionUsd}
               disabled={!admin}
               onCommit={(v) => updateWorkspace(w.id, { defaultSessionUsd: v === "" ? null : Number(v) })}
-            />
-          </Row>
-          <Row label="Max turns per session" htmlFor="b-turns" description={`Leave empty to use the system default (${db.limits.defaultMaxTurns}).`}>
-            <CommitInput
-              id="b-turns"
-              type="number"
-              allowEmpty
-              suffix="turns"
-              placeholder={String(db.limits.defaultMaxTurns)}
-              value={w.defaultMaxTurns}
-              disabled={!admin}
-              onCommit={(v) => updateWorkspace(w.id, { defaultMaxTurns: v === "" ? null : Number(v) })}
             />
           </Row>
         </Rows>

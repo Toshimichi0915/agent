@@ -8,7 +8,10 @@ await run(
     await t.login(A, "admin", ADMIN_PW)
     const me = (await t.api(A, "GET", "/api/snapshot")).body.me
     const wid = (await t.api(A, "POST", "/api/workspaces", { name: "safety-e2e", ownerKind: "user", ownerId: me.id })).body.id
-    assert((await t.api(A, "PATCH", `/api/workspaces/${wid}`, { alwaysEnableSafetyChecks: true })).status === 200, "could not turn on safety checks")
+    assert(
+      (await t.api(A, "PATCH", `/api/workspaces/${wid}`, { alwaysEnableSafetyChecks: true, defaultSessionUsd: 5 })).status === 200,
+      "could not turn on safety checks",
+    )
     const main = A.locator("#main")
     const composer = A.getByLabel("Message to hortus")
     const reply = (text) => A.locator(".md").getByText(text).first().waitFor({ timeout: 60000 })
@@ -63,13 +66,12 @@ await run(
     await composer.press("Enter")
     await reply("That was an expensive answer.")
     await main.getByText("This session used up its budget").waitFor()
-    await main.getByRole("button", { name: "Add budget or turns" }).click()
+    await main.getByRole("button", { name: "Add budget" }).click()
     const dialog = A.getByRole("dialog")
     assert((await dialog.getByLabel("Budget to add (USD)").inputValue()) === "5", "the budget field should suggest the default budget")
-    await dialog.getByLabel("Turns to add").fill("10")
     await dialog.getByRole("button", { name: "Add", exact: true }).click()
     await dialog.waitFor({ state: "hidden" })
-    await main.getByText(/of \$10\.00 · \d+ of 60 turns/).waitFor()
+    await main.getByText(/^\$\d+\.\d\d of \$10\.00 budget$/).waitFor()
     assert((await main.getByText("This session used up its budget").count()) === 0, "the cap notice should go away after extending")
     t.model.push(say("Continuing after the top-up."))
     await composer.fill("Go on")

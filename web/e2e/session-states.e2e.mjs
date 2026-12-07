@@ -49,7 +49,6 @@ await run("ss-states", async (t) => {
       events: long,
       workspace_read: 1,
       usage_usd: 4.2,
-      turns: 41,
       accesses: [
         { source_kind: "web", source_ref: "https://example.com/page", confidentiality: "PUBLIC", integrity: "TAINTED", pi_flagged: 1 },
         { source_kind: "upload", source_ref: "u_missing", confidentiality: "PUBLIC", integrity: "TAINTED" },
@@ -121,7 +120,7 @@ await run("ss-states", async (t) => {
   await A.goto(`${t.BASE}/w/${wid}/s/s_long`)
   await main.locator(".md").getByText("Final answer of the long session.").waitFor()
   await main.getByText("Untrusted content read").waitFor()
-  await main.getByText("$4.20 of $5.00 · 41 of 50 turns").waitFor()
+  await main.getByText("$4.20 of $5.00 budget", { exact: true }).waitFor()
   await main.getByText("The time limit was reached, so the agent was stopped.").waitFor()
   await main.getByText("Earlier conversation was summarized to make room").waitFor()
   const shot = main.getByRole("img", { name: /Screenshot the agent took/ })

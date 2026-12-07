@@ -15,7 +15,6 @@ test("screenshots that each pass the image checks never add up to a model reques
   expect(png.length).toBeLessThanOrEqual(VISION_MAX_BYTES)
   const shots = Array.from({ length: 8 }, () => use(["browser_screenshot", {}]))
   const w = engineWorld([...shots, say("Done.")], { browser: () => ({ text: "page", url: "https://example.com/", png: png.toString("base64") }) })
-  w.ctx.db.run("UPDATE workspaces SET default_max_turns = 100 WHERE id = ?", w.teamWs)
   await w.start({ text: "take screenshots of this noisy page", entryMode: "direct_execution" })
 
   expect(w.llm.calls.length).toBe(9)

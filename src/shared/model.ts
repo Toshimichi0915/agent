@@ -42,7 +42,6 @@ export type Workspace = {
   maxDailyUsd: number
   dailyUsd: number
   defaultSessionUsd: number | null
-  defaultMaxTurns: number | null
   defaultPlanTimeLimitMin: number | null
   defaultExecutionTimeLimitMin: number | null
   configInvalid: boolean
@@ -55,6 +54,7 @@ export type Workspace = {
   publicWebApps: number
   created: string
   spentTodayUsd: number
+  budgetAddableTodayUsd: number
   enabledDofIds: ID[]
   enabledCredentialIds: ID[]
   enabledMcpServerIds: ID[]
@@ -188,7 +188,6 @@ export type Limits = {
   maxPersonalWorkspacesPerUser: number
   defaultWorkspaceDailyUsd: number
   defaultSessionUsd: number
-  defaultMaxTurns: number
   defaultPlanTimeLimitMin: number
   defaultExecutionTimeLimitMin: number
   defaultQuotaMb: number
@@ -261,8 +260,6 @@ export type Session = {
   approvedMcpServerIds: ID[]
   budgetUsd: number
   usageUsd: number
-  turns: number
-  maxTurns: number
   ownTimeLimitMin: number | null
   timeLimitMin: number
   activeRuntimeS: number

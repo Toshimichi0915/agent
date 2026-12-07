@@ -107,7 +107,6 @@ CREATE TABLE workspaces (
   max_daily_usd REAL NOT NULL DEFAULT 20 CHECK (max_daily_usd > 0), -- System Admin ceiling
   daily_usd REAL NOT NULL DEFAULT 20,      -- Workspace Admin adjusts freely (<= max_daily_usd)
   default_session_usd REAL,                -- Optional Workspace Admin per-session default (<= daily_usd)
-  default_max_turns INTEGER,               -- Optional Workspace Admin per-session default
   config_invalid INTEGER NOT NULL DEFAULT 0,
   config_invalid_reason TEXT,
   ssh_enabled INTEGER NOT NULL DEFAULT 1 CHECK (ssh_enabled IN (0, 1)),
@@ -119,7 +118,6 @@ CREATE TABLE workspaces (
   default_execution_time_limit_min INTEGER CHECK (default_execution_time_limit_min IS NULL OR default_execution_time_limit_min BETWEEN 1 AND 1440),
   CHECK (daily_usd > 0 AND daily_usd <= max_daily_usd),
   CHECK (default_session_usd IS NULL OR (default_session_usd > 0 AND default_session_usd <= daily_usd)),
-  CHECK (default_max_turns IS NULL OR default_max_turns > 0),
   UNIQUE(owner_kind, owner_id, name)
 );
 CREATE TABLE workspace_uploads (
@@ -334,8 +332,6 @@ CREATE TABLE sessions (
   scrub_sources TEXT NOT NULL DEFAULT '[]',
   budget_usd REAL NOT NULL DEFAULT 5,
   usage_usd REAL NOT NULL DEFAULT 0,
-  turns INTEGER NOT NULL DEFAULT 0,
-  max_turns INTEGER NOT NULL DEFAULT 50,
   max_runtime_min INTEGER,          -- NULL resolves per current mode when is_scheduled = 0; copied from schedules.max_runtime_min when is_scheduled = 1
   active_runtime_s INTEGER NOT NULL DEFAULT 0 CHECK (active_runtime_s >= 0), -- accumulated across active running spans (preserves scheduled total active runtime across awaiting_approval & daemon restarts)
   error TEXT,                       -- e.g., 'quota_exceeded', 'host_disk_low', 'credential_revoked', 'resource_revoked', 'user_disabled', 'access_revoked', 'schedule_unauthorized', 'schedule_deleted', 'daemon_restarted', 'classifier_halted', 'secret_sync_failed'

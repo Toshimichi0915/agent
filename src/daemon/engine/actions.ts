@@ -20,7 +20,7 @@ import {
 } from "../core/sessions.ts"
 import { nameSession } from "../core/titles.ts"
 import type { UploadRow } from "../core/uploads.ts"
-import { capMessage, capReached, moneyCap, spentToday } from "../core/usage.ts"
+import { budgetAddableToday, capMessage, capReached } from "../core/usage.ts"
 import { nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
@@ -265,7 +265,7 @@ export async function compactByUser(ctx: Ctx, actor: UserRow, id: string): Promi
     })
     if (!done) {
       if (turn.abort.signal.aborted) throw conflict("The session was stopped while the earlier conversation was being summarized.")
-      const cap = moneyCap(ctx, getSession(ctx, id) ?? session)
+      const cap = capReached(ctx, getSession(ctx, id) ?? session)
       if (cap) throw new ApiError(409, "limit_reached", `The earlier conversation could not be summarized. ${capMessage(cap)}`)
       if (!still()) throw conflict("The earlier conversation could not be summarized because the session changed. Try again.")
       throw new ApiError(502, "llm_error", "The model did not return a summary of the earlier conversation. Try again.")
@@ -298,27 +298,18 @@ export function setTimeLimit(ctx: Ctx, actor: UserRow, id: string, minutes: numb
   })
 }
 
-export function extendSession(ctx: Ctx, actor: UserRow, id: string, extra: { budgetUsd?: number; turns?: number }): void {
+export function extendSession(ctx: Ctx, actor: UserRow, id: string, budgetUsd: number): void {
   ctx.db.tx(() => {
     const { session, w } = waiting(ctx, actor, id)
-    if (extra.budgetUsd) {
-      const headroom = Math.min(w.daily_usd - spentToday(ctx, `workspace:${w.id}`), ctx.config.limits.global_daily_usd - spentToday(ctx, "global"))
-      if (headroom <= 0)
-        throw new ApiError(
-          409,
-          "limit_reached",
-          "Today's spending limit has been reached, so the budget can't be raised until tomorrow (UTC) or until an admin raises the limit.",
-        )
-      if (extra.budgetUsd > headroom) throw invalid(`At most $${headroom.toFixed(2)} can be added today.`)
-    }
-    if (!extra.budgetUsd && !extra.turns) throw invalid("Nothing to add.")
-    ctx.db.run(
-      "UPDATE sessions SET budget_usd = budget_usd + ?, max_turns = max_turns + ?, updated = ? WHERE id = ?",
-      extra.budgetUsd ?? 0,
-      extra.turns ?? 0,
-      nowIso(),
-      session.id,
-    )
+    const headroom = budgetAddableToday(ctx, w)
+    if (headroom <= 0)
+      throw new ApiError(
+        409,
+        "limit_reached",
+        "Today's spending limit has been reached, so the budget can't be raised until tomorrow (UTC) or until an admin raises the limit.",
+      )
+    if (budgetUsd > headroom) throw invalid(`At most $${headroom.toFixed(2)} can be added today.`)
+    ctx.db.run("UPDATE sessions SET budget_usd = budget_usd + ?, updated = ? WHERE id = ?", budgetUsd, nowIso(), session.id)
   })
 }
 

@@ -62,8 +62,8 @@ export function createSession(ctx: Ctx, input: NewSession): SessionRow {
     const now = nowIso()
     ctx.db.run(
       `INSERT INTO sessions (id, workspace_id, initiator_user_id, current_actor_user_id, trigger_channel_id, trigger_thread_ref, entry_mode, mode, status, title,
-         budget_usd, max_turns, created, updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         budget_usd, created, updated)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       w.id,
       input.actor.id,
@@ -75,7 +75,6 @@ export function createSession(ctx: Ctx, input: NewSession): SessionRow {
       input.status ?? "queued",
       Array.from(input.title.trim().split("\n")[0]!).slice(0, MAX_SESSION_TITLE).join("") || "New session",
       Math.min(w.default_session_usd ?? ctx.config.limits.default_session_usd, w.daily_usd),
-      w.default_max_turns ?? ctx.config.limits.default_max_turns,
       now,
       now,
     )

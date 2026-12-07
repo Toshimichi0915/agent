@@ -14,7 +14,6 @@ const thinkingThen = (reply: LlmReply): LlmReply => ({
 test("within one run the history sent before a replayed thinking block is never edited (preserved thinking's history-editing check)", async () => {
   const shots = Array.from({ length: 21 }, () => thinkingThen(use(["browser_screenshot", {}])))
   const w = engineWorld([...shots, say("Done.")], { browser: () => ({ text: "page", url: "https://example.com/", png: PNG }) })
-  w.ctx.db.run("UPDATE workspaces SET default_max_turns = 100 WHERE id = ?", w.teamWs)
   await w.start({ text: "take many screenshots", entryMode: "direct_execution" })
   expect(w.llm.calls).toHaveLength(22)
 

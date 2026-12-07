@@ -250,8 +250,8 @@ function fire(ctx: Ctx, id: string, now: Date): void {
     const stamp = now.toISOString()
     ctx.db.run(
       `INSERT INTO sessions (id, workspace_id, schedule_id, is_scheduled, schedule_prompt, entry_mode, mode, status, title, approved_credential_ids, approved_mcp_server_ids,
-         budget_usd, max_turns, max_runtime_min, created, updated)
-       VALUES (?, ?, ?, 1, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)`,
+         budget_usd, max_runtime_min, created, updated)
+       VALUES (?, ?, ?, 1, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`,
       sessionId,
       w.id,
       row.id,
@@ -262,7 +262,6 @@ function fire(ctx: Ctx, id: string, now: Date): void {
       row.credential_ids,
       row.mcp_server_ids,
       Math.min(w.default_session_usd ?? ctx.config.limits.default_session_usd, w.daily_usd),
-      w.default_max_turns ?? ctx.config.limits.default_max_turns,
       row.max_runtime_min,
       stamp,
       stamp,

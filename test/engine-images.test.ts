@@ -7,7 +7,6 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwA
 test("only the most recent screenshots stay visible to the model, and older ones are retired in batches", async () => {
   const shots = Array.from({ length: 21 }, () => use(["browser_screenshot", {}]))
   const w = engineWorld([...shots, say("Done.")], { browser: () => ({ text: "page", url: "https://example.com/", png: PNG }) })
-  w.ctx.db.run("UPDATE workspaces SET default_max_turns = 100 WHERE id = ?", w.teamWs)
   await w.start({ text: "take many screenshots", entryMode: "direct_execution" })
 
   const count = (index: number, needle: string) => JSON.stringify(w.llm.calls[index]!.messages).split(needle).length - 1

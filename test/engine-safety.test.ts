@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import { expect, test } from "vitest"
 
 import { appendEvent } from "../src/daemon/core/sessions.ts"
+import { recordUsage } from "../src/daemon/core/usage.ts"
 import { DENIAL } from "../src/daemon/engine/classifier.ts"
 import { createSchedule, tickSchedules } from "../src/daemon/engine/schedules.ts"
 import type { Schedule, Snapshot } from "../src/shared/model.ts"
@@ -333,8 +334,9 @@ test("a turn that runs past its time limit is stopped like an interrupt; a sched
   expect(notified(w, w.alice.id).filter((event) => event === "budget_or_timeout_reached")).toHaveLength(2)
 })
 
-test("a session that ran out of budget or turns can be extended, but never past today's spending limit", async () => {
+test("a session that ran out of budget can be extended, but never past today's spending limit", async () => {
   const w = engineWorld([say("one", { usd: 6 }), say("two", { usd: 0.5 })], {})
+  w.ctx.db.run("UPDATE workspaces SET daily_usd = 20, default_session_usd = 5 WHERE id = ?", w.teamWs)
   const id = await w.start({ text: "hello" })
   const post = (path: string, body: object) => client(w.ctx, w.alice)("POST", `/api/sessions/${id}/${path}`, body)
   expect((await post("messages", { text: "more" })).status).toBe(409)
@@ -343,13 +345,26 @@ test("a session that ran out of budget or turns can be extended, but never past 
   expect(tooMuch.status).toBe(400)
   expect(((await tooMuch.json()) as { error: { message: string } }).error.message).toBe("At most $14.00 can be added today.")
   expect((await post("extend", {})).status).toBe(400)
-  expect((await post("extend", { budgetUsd: 2, turns: 10 })).status).toBe(200)
-  expect(w.row(id)).toMatchObject({ budget_usd: 7, max_turns: 60 })
+  expect((await post("extend", { budgetUsd: 2 })).status).toBe(200)
+  expect(w.row(id)).toMatchObject({ budget_usd: 7 })
   await w.send(id, "more")
   expect(w.row(id)).toMatchObject({ status: "waiting", usage_usd: 6.5 })
 
   w.ctx.db.run("UPDATE workspaces SET daily_usd = 6.5 WHERE id = ?", w.teamWs)
   expect((await post("extend", { budgetUsd: 1 })).status).toBe(409)
+})
+
+test("members see how much budget can still be added today, which the server's daily limit can lower below the workspace's", async () => {
+  const w = engineWorld([], {})
+  const addable = async () =>
+    (await client(w.ctx, w.alice).json<Snapshot>("GET", "/api/snapshot")).workspaces.find((x) => x.id === w.teamWs)!.budgetAddableTodayUsd
+  w.ctx.db.run("UPDATE workspaces SET daily_usd = 50 WHERE id = ?", w.teamWs)
+  recordUsage(w.ctx, w.teamWs, 0, 20)
+  expect(await addable()).toBe(30)
+  recordUsage(w.ctx, null, 0, w.ctx.config.limits.global_daily_usd - 20 - 5)
+  expect(await addable()).toBe(5)
+  recordUsage(w.ctx, null, 0, 10)
+  expect(await addable()).toBe(0)
 })
 
 test("following up on a finished scheduled run opens a waiting Plan session that treats the run's record as untrusted", async () => {

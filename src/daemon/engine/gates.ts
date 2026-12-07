@@ -2,7 +2,7 @@ import type { Ctx } from "../context.ts"
 import { getWorkspace } from "../core/acl.ts"
 import { emit } from "../core/notify.ts"
 import { abortSession, appendEvent, getSession } from "../core/sessions.ts"
-import { moneyCap, spend, type Cap } from "../core/usage.ts"
+import { capReached, spend, type Cap } from "../core/usage.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { restartNeedsCheck } from "../web/sites.ts"
 import { openApproval } from "./approvals.ts"
@@ -36,7 +36,7 @@ export async function gate(
     if (!personWrote) return refuse(call.name === "web_fetch" ? NO_INTENT_FETCH : NO_INTENT_SEARCH)
   } else if (call.name === "web_restart" ? !needed() && !restartNeedsCheck(ctx, w.id, call.input) : !needed()) return "run"
 
-  const cap = moneyCap(ctx, getSession(ctx, session.id) ?? session)
+  const cap = capReached(ctx, getSession(ctx, session.id) ?? session)
   if (cap) return { cap }
   const verdict = await classify(ctx, session, kind, { callId: call.id, name: call.name, args: call.input }, signal)
   spend(ctx, session, verdict.cost)

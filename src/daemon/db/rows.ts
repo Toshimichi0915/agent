@@ -24,7 +24,6 @@ export type WorkspaceRow = {
   max_daily_usd: number
   daily_usd: number
   default_session_usd: number | null
-  default_max_turns: number | null
   config_invalid: number
   config_invalid_reason: string | null
   ssh_enabled: number
@@ -105,8 +104,6 @@ export type SessionRow = {
   scrub_sources: string
   budget_usd: number
   usage_usd: number
-  turns: number
-  max_turns: number
   max_runtime_min: number | null
   active_runtime_s: number
   error: string | null

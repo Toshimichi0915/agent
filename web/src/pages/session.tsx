@@ -63,9 +63,9 @@ import {
   setSessionTimeLimit,
 } from "@/lib/actions"
 import type { Result } from "@/lib/api"
-import { duration, fullTime, plural, truncate, usd } from "@/lib/format"
+import { duration, fullTime, plural, resetTime, truncate, usd } from "@/lib/format"
 import { isMember, usableConnectors, usableCredentials, userName } from "@/lib/perms"
-import { capHit, endedText, isTerminal, queueText, startBlocked, statusLabel, useSessionDetail, wasRead, type Detail } from "@/lib/sessions"
+import { budgetUsedUp, endedText, isTerminal, queueText, startBlocked, statusLabel, useSessionDetail, wasRead, type Detail } from "@/lib/sessions"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { ID, Session, Workspace } from "@/lib/types"
@@ -171,23 +171,18 @@ function AddAccessForm({ session, workspace, onDone }: { session: Session; works
 
 function ExtendForm({ session, workspace, onDone }: { session: Session; workspace: Workspace; onDone: () => void }) {
   const db = useDb()
-  const cap = capHit(session)
-  const headroom = Math.max(0, workspace.dailyUsd - workspace.spentTodayUsd)
-  const [budget, setBudget] = React.useState(
-    cap === "turns" ? "" : String(Math.min(workspace.defaultSessionUsd ?? db.limits.defaultSessionUsd, Math.floor(headroom * 100) / 100)),
-  )
-  const [turns, setTurns] = React.useState(cap === "budget" ? "" : String(workspace.defaultMaxTurns ?? db.limits.defaultMaxTurns))
+  const addable = Math.floor(workspace.budgetAddableTodayUsd * 100) / 100
+  const [budget, setBudget] = React.useState(String(Math.min(workspace.defaultSessionUsd ?? db.limits.defaultSessionUsd, addable)))
   const budgetUsd = Number(budget) || 0
-  const extraTurns = Math.floor(Number(turns)) || 0
   return (
     <DialogForm
-      title="Add budget or turns"
-      description={`This session has used ${usd(session.usageUsd)} of ${usd(session.budgetUsd)} and ${session.turns} of ${plural(session.maxTurns, "turn")}. A turn is one reply from the model.`}
+      title="Add budget"
+      description={`This session has used ${usd(session.usageUsd)} of ${usd(session.budgetUsd)}.`}
       submitLabel="Add"
-      canSubmit={budgetUsd > 0 || extraTurns > 0}
-      save={() => extendSession(session.id, { budgetUsd: budgetUsd > 0 ? budgetUsd : undefined, turns: extraTurns > 0 ? extraTurns : undefined })}
+      canSubmit={budgetUsd > 0}
+      save={() => extendSession(session.id, budgetUsd)}
       onSaved={() => {
-        toast.success("Limits raised. Send a message to continue.")
+        toast.success("Budget raised. Send a message to continue.")
         onDone()
       }}
       onCancel={onDone}
@@ -195,12 +190,13 @@ function ExtendForm({ session, workspace, onDone }: { session: Session; workspac
       <FieldBlock
         label="Budget to add (USD)"
         htmlFor="extend-budget"
-        hint={`This workspace has ${usd(headroom)} left of today's ${usd(workspace.dailyUsd)} spending limit.`}
+        hint={
+          addable > 0
+            ? `Up to ${usd(addable)} can be added today without going over today's spending limits.`
+            : `Today's spending limit has been reached. More can be added after the reset at ${resetTime()}, or once an admin raises the limit.`
+        }
       >
         <Input id="extend-budget" type="number" inputMode="decimal" min="0" step="0.01" value={budget} onChange={(e) => setBudget(e.target.value)} />
-      </FieldBlock>
-      <FieldBlock label="Turns to add" htmlFor="extend-turns">
-        <Input id="extend-turns" type="number" inputMode="numeric" min="0" step="1" value={turns} onChange={(e) => setTurns(e.target.value)} />
       </FieldBlock>
     </DialogForm>
   )
@@ -351,12 +347,11 @@ function SessionDetails({ detail, workspace }: { detail: Detail; workspace: Work
       </DetailsBlock>
       <DetailsBlock title="Usage and limits">
         <Meter label="Budget" used={s.usageUsd} max={s.budgetUsd} text={`${usd(s.usageUsd)} of ${usd(s.budgetUsd)}`} />
-        <Meter label="Turns" used={s.turns} max={s.maxTurns} text={`${s.turns} of ${s.maxTurns}`} />
         <TimeUsage s={s} />
         <p className="text-xs text-muted-foreground">
           {s.isScheduled
             ? "A scheduled run ends as failed when any limit is reached. Its limits can't be raised."
-            : "The agent stops and waits for you when any limit is reached. You can then add budget or turns. The time limit starts again each time the agent starts working, after a message or an approval."}
+            : "The agent stops and waits for you when any limit is reached. You can then add budget or change the time limit. The time limit starts again each time the agent starts working, after a message or an approval."}
         </p>
       </DetailsBlock>
       <DetailsBlock title="Safety checks">
@@ -487,7 +482,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
   const [summarizing, setSummarizing] = React.useState(false)
   const waiting = s.status === "waiting" && !s.isScheduled && !summarizing
   const working = s.status === "running" || s.status === "queued"
-  const cap = capHit(s)
+  const outOfBudget = budgetUsedUp(s)
   const blocked = startBlocked(db, w)
   const tainted = detail.accesses.some((a) => a.integrity === "TAINTED")
   const confidential = detail.accesses.some((a) => wasRead(a) && a.confidentiality === "PRIVATE")
@@ -535,8 +530,8 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
             ? queueText(s)
             : s.status === "running"
               ? "The agent is working. Stop it to send another message."
-              : cap
-                ? "Add budget or turns to continue."
+              : outOfBudget
+                ? "Add budget to continue."
                 : s.mode === "plan"
                   ? "Plan mode: the agent reads and researches, then asks you to approve a plan."
                   : "Execution mode: the agent can change files and use the internet."
@@ -558,7 +553,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
                 <ScissorsIcon /> Summarize earlier conversation
               </WaitingItem>
               <WaitingItem ready={waiting} why={notWaiting} onSelect={() => setDialog("extend")}>
-                <CoinsIcon /> Add budget or turns
+                <CoinsIcon /> Add budget
               </WaitingItem>
               {s.isScheduled || ended ? (
                 <UnavailableMenuItem why={ended ? "This session has already ended." : "A scheduled run keeps the time limit of its schedule."}>
@@ -625,7 +620,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
           </Pill>
         )}
         <span className="ml-auto tabular-nums">
-          {usd(s.usageUsd)} of {usd(s.budgetUsd)} · {s.turns} of {plural(s.maxTurns, "turn")}
+          {usd(s.usageUsd)} of {usd(s.budgetUsd)} budget
         </span>
       </div>
       <p role="status" aria-live="polite" className="sr-only">
@@ -704,21 +699,21 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
           </EndBar>
         ) : (
           <>
-            {cap && (
+            {outOfBudget && (
               <Callout
                 tone="amber"
-                title={cap === "budget" ? "This session used up its budget" : "This session reached its turn limit"}
+                title="This session used up its budget"
                 action={
                   <RowButton heir="conversation" size="sm" onClick={() => setDialog("extend")}>
-                    <CoinsIcon /> Add budget or turns
+                    <CoinsIcon /> Add budget
                   </RowButton>
                 }
               >
-                The agent stopped and is waiting. Add more to let it continue.
+                The agent stopped and is waiting. Add budget to let it continue.
               </Callout>
             )}
-            {waiting && !cap && <BlockedNotice block={blocked} title="The agent can't continue right now" id="session-blocked" />}
-            {waiting && !cap && (s.mode === "execution" || s.clean) && (
+            {waiting && !outOfBudget && <BlockedNotice block={blocked} title="The agent can't continue right now" id="session-blocked" />}
+            {waiting && !outOfBudget && (s.mode === "execution" || s.clean) && (
               <div className="flex flex-wrap gap-1.5">
                 {s.mode === "plan" ? (
                   <RowButton

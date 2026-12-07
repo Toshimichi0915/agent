@@ -100,10 +100,7 @@ export function endedText(s: Session): string {
   return s.error ? `${what} was stopped because ${errorText(s.error)}.` : `${what} was aborted by a person.`
 }
 
-export function capHit(s: Session): "budget" | "turns" | null {
-  if (s.status !== "waiting") return null
-  return s.usageUsd >= s.budgetUsd ? "budget" : s.turns >= s.maxTurns ? "turns" : null
-}
+export const budgetUsedUp = (s: Session) => s.status === "waiting" && s.usageUsd >= s.budgetUsd
 
 export const queueText = (s: Session) =>
   s.queueReason ? "Queued: every sandbox is busy. This starts by itself as soon as another session finishes." : "Starting…"

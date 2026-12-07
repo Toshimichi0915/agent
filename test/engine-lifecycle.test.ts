@@ -31,7 +31,7 @@ test("a message sent while the agent is working is answered by a follow-up run",
     ["user_msg", "second"],
     ["assistant_msg", "Second answer."],
   ])
-  expect(w.row(id)).toMatchObject({ status: "waiting", turns: 2, usage_usd: 0.02 })
+  expect(w.row(id)).toMatchObject({ status: "waiting", usage_usd: 0.02 })
 })
 
 test("a scheduled run ends as done when the model finishes and as failed when the model can't be reached", async () => {

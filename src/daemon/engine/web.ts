@@ -9,7 +9,7 @@ import type { Ctx } from "../context.ts"
 import { dispatcherFor, egressFor, type EgressTarget } from "../core/egress.ts"
 import { deterministicPi, inert } from "../core/pi.ts"
 import { getSession } from "../core/sessions.ts"
-import { moneyCap, spend } from "../core/usage.ts"
+import { capReached, spend } from "../core/usage.ts"
 import { openJson } from "../crypto.ts"
 import type { SessionRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
@@ -232,7 +232,7 @@ export async function extractFromPage(
   signal: AbortSignal,
 ): Promise<{ text: string; truncatedInput: boolean; truncatedOutput: boolean; sourceFlagged: boolean } | { text: null; reason: string }> {
   const liveSession = getSession(ctx, session.id) ?? session
-  if (moneyCap(ctx, liveSession)) return { text: null, reason: "hortus is paused or a spending limit was reached" }
+  if (capReached(ctx, liveSession)) return { text: null, reason: "hortus is paused or a spending limit was reached" }
   const scrubber = scrubberOf(ctx, session.id)
   const scrubbed = scrubber.scrub(text)
   const scrubbedUrl = scrubber.scrub(url)

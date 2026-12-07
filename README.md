@@ -97,7 +97,7 @@ Settings live in `~/.hortus/hortusd.json`. The file is created with every defaul
 | `network`      | `dns_resolvers` (`1.1.1.1`, `8.8.8.8`), `internal_dns_zones`, `egress_deny_cidrs`, `egress_allow_cidrs`. Write addresses and ranges in full, such as `10.0.0.0/8`.                                              |
 | `integrations` | `sync_interval_s` (`300`), `poll_interval_s` (`15`), `backfill_days` (`30`)                                                                                                                                    |
 | `schedules`    | `tick_s` (`20`): how often due schedules are started and the daily limits roll over |
-| `limits`       | `global_daily_usd` (`100`), `default_workspace_daily_usd` (`20`), `default_session_usd` (`5`), `default_max_turns` (`50`), plan/execution timeouts, `min_schedule_interval_min`, `inactive_session_close_days`, `max_personal_workspaces_per_user` |
+| `limits`       | `global_daily_usd` (`100`), `default_workspace_daily_usd` (`100`), `default_session_usd` (`25`), `default_plan_timeout_min` (`60`), `default_execution_timeout_min` (`120`), `min_schedule_interval_min`, `inactive_session_close_days`, `max_personal_workspaces_per_user` |
 
 Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or with `~/`. The full schema is in [`src/daemon/config.ts`](src/daemon/config.ts).
 

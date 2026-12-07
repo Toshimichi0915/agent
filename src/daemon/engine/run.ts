@@ -21,7 +21,7 @@ import {
   NOT_STARTED,
   timeLimitMin,
 } from "../core/sessions.ts"
-import { capMessage, capReached, moneyCap, spend, utcDay } from "../core/usage.ts"
+import { capMessage, capReached, spend, utcDay } from "../core/usage.ts"
 import { NOT_SHOWN, visionImage } from "../core/vision.ts"
 import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
@@ -196,7 +196,7 @@ export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, op
   const hasToolUse = reply.content.some((block) => block.type === "tool_use")
   if (hasToolUse || !replyText(reply).trim()) {
     const live = opts.still()
-    if (!opts.schema.length || opts.signal?.aborted || !live || moneyCap(ctx, getSession(ctx, session.id) ?? live)) return false
+    if (!opts.schema.length || opts.signal?.aborted || !live || capReached(ctx, getSession(ctx, session.id) ?? live)) return false
     const retry = await ask("none")
     const retryCost = replyCost(retry)
     spend(ctx, session, retryCost)
@@ -342,7 +342,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
       seen = { tokens: overhead, messages: 0, cached: 0 }
       continue
     }
-    spend(ctx, session, replyCost(reply), 1)
+    spend(ctx, session, replyCost(reply))
     if (!(session = running())) return
     compacted = false
     const tokens = reply.tokensIn + reply.tokensOut
