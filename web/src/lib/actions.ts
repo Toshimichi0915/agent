@@ -214,6 +214,8 @@ export const createSession = (workspaceId: ID, body: CreateSessionBody) =>
   field(call<{ id: ID }>("POST", `/api/workspaces/${workspaceId}/sessions`, body), "id")
 export const renameSession = (id: ID, title: string) => call("PATCH", `/api/sessions/${id}`, { title })
 export const sendMessage = (id: ID, body: MessageBody) => session(id, "messages", body)
+export const takePendingMessage = (id: ID, messageId: ID) =>
+  call<{ text: string; attachmentIds: ID[] }>("DELETE", `/api/sessions/${id}/pending-messages/${messageId}`)
 export const interruptSession = (id: ID) => session(id, "interrupt")
 export const closeSession = (id: ID) => session(id, "close")
 export const abortSession = (id: ID) => session(id, "abort")

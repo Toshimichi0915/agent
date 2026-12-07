@@ -1,9 +1,11 @@
 import { MAX_SESSION_TITLE, MAX_TIME_LIMIT_MIN, type Mode } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso } from "../crypto.ts"
-import type { ApprovalRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import { json } from "../db/index.ts"
+import type { ApprovalRow, PendingMessageRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, invalid } from "../errors.ts"
 import { upsertWorkspaceLog } from "./logs.ts"
+import { removeUploads } from "./uploads.ts"
 
 export const TERMINAL = ["done", "failed", "aborted"] as const
 export const isTerminal = (status: string) => (TERMINAL as readonly string[]).includes(status)
@@ -161,6 +163,7 @@ function endSession(ctx: Ctx, sessionId: string, status: "done" | "aborted" | "f
     const now = nowIso()
     ctx.db.run("UPDATE approvals SET status = 'voided', decided_at = ? WHERE session_id = ? AND status = 'pending'", now, sessionId)
     closeUnanswered(ctx, session, "interrupted")
+    dropPendingMessages(ctx, session.workspace_id, ctx.db.all<PendingMessageRow>("SELECT * FROM pending_messages WHERE session_id = ?", sessionId))
     ctx.db.run("UPDATE sessions SET status = ?, error = ?, closed = ?, updated = ? WHERE id = ?", status, error, now, now, sessionId)
     ctx.db.run("UPDATE schedules SET active_session_id = NULL WHERE active_session_id = ?", sessionId)
     upsertWorkspaceLog(ctx, sessionId)
@@ -169,6 +172,17 @@ function endSession(ctx: Ctx, sessionId: string, status: "done" | "aborted" | "f
       if (session.mode === "execution" && session.status === "running") markWorkspaceMutated(ctx, session.workspace_id)
     })
     return true
+  })
+}
+
+export function dropPendingMessages(ctx: Ctx, workspaceId: string, rows: PendingMessageRow[]): void {
+  ctx.db.tx(() => {
+    for (const row of rows) ctx.db.run("DELETE FROM pending_messages WHERE id = ?", row.id)
+    removeUploads(
+      ctx,
+      workspaceId,
+      rows.flatMap((row) => json<string[]>(row.attachment_ids)),
+    )
   })
 }
 

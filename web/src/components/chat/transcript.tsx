@@ -339,12 +339,14 @@ export function Transcript({
   events,
   approvals,
   accesses,
+  waitingMessages,
   scrollerRef,
 }: {
   session: Session
   events: SessionEvent[]
   approvals: Approval[]
   accesses: SessionAccess[]
+  waitingMessages: number
   scrollerRef: React.RefObject<HTMLElement | null>
 }) {
   const items = React.useMemo(() => buildItems(events, approvals), [events, approvals])
@@ -395,7 +397,7 @@ export function Transcript({
             </p>
           )}
           {item.type === "approval" ? (
-            <ApprovalCard approval={item.approval} session={session} accesses={accesses} />
+            <ApprovalCard approval={item.approval} session={session} accesses={accesses} waitingMessages={waitingMessages} />
           ) : item.type === "tools" ? (
             <ToolRows runs={item.runs} session={session} />
           ) : (

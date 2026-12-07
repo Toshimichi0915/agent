@@ -24,7 +24,7 @@ import { Link, Navigate, useParams } from "react-router"
 
 import { MAX_TIME_LIMIT_MIN } from "@shared/model"
 import { SourcesRead } from "@/components/chat/approval-card"
-import { Composer, ComposerNote, type ComposerHandle } from "@/components/chat/composer"
+import { Composer, ComposerNote, PendingMessageList, type ComposerHandle } from "@/components/chat/composer"
 import { Markdown } from "@/components/chat/markdown"
 import { Transcript } from "@/components/chat/transcript"
 import { DialogForm, FieldBlock, FormDialog } from "@/components/editors"
@@ -57,6 +57,7 @@ import {
   addSessionCredential,
   closeSession,
   compactSession,
+  deleteUpload,
   enterExecution,
   extendSession,
   interruptSession,
@@ -64,6 +65,7 @@ import {
   rollbackSession,
   sendMessage,
   setSessionTimeLimit,
+  takePendingMessage,
 } from "@/lib/actions"
 import type { Failure, Result } from "@/lib/api"
 import { duration, fullTime, plural, resetTime, truncate, usd } from "@/lib/format"
@@ -71,7 +73,7 @@ import { isMember, isWorkspaceAdmin, usableConnectors, usableCredentials, userNa
 import { budgetUsedUp, endedText, isTerminal, queueText, startBlocked, statusLabel, useSessionDetail, wasRead, type Detail } from "@/lib/sessions"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { ID, Session, Workspace } from "@/lib/types"
+import type { ID, PendingMessage, Session, Workspace } from "@/lib/types"
 import { WorkspaceUnavailable } from "@/pages/workspace"
 
 type DialogKind = "rename" | "execute" | "access" | "budget" | "time"
@@ -671,6 +673,43 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
     setSummarizing(false)
   }
   const stop = () => act(() => interruptSession(s.id), "Stopped")
+  const returned = detail.pendingMessages.filter((m) => m.returned)
+  const returnedKey = returned.map((m) => m.id).join()
+  const taking = React.useRef(new Set<ID>())
+  const takeReturned = React.useEffectEvent(async () => {
+    const taken = []
+    for (const m of returned.filter((m) => !taking.current.has(m.id))) {
+      taking.current.add(m.id)
+      const r = await takePendingMessage(s.id, m.id)
+      if (r.ok) taken.push(r.value)
+      else taking.current.delete(m.id)
+    }
+    if (!taken.length) return
+    composer.current?.restore(
+      taken.map((m) => m.text).join("\n\n"),
+      taken.flatMap((m) => m.attachmentIds),
+    )
+    toast.message(
+      taken.length === 1
+        ? "The agent stopped before reading your waiting message, so it's back in the message box."
+        : "The agent stopped before reading your waiting messages, so they're back in the message box.",
+    )
+  })
+  React.useEffect(() => {
+    if (returnedKey) void takeReturned()
+  }, [returnedKey])
+  const editPending = async (m: PendingMessage) => {
+    const r = await takePendingMessage(s.id, m.id)
+    if (r.ok) composer.current?.restore(r.value.text, r.value.attachmentIds)
+    else toast.error(r.error)
+  }
+  const removePending = async (m: PendingMessage) => {
+    if (waiting || working) composer.current?.focus()
+    else scroller.current?.focus()
+    const r = await takePendingMessage(s.id, m.id)
+    if (!r.ok) return void toast.error(r.error)
+    for (const id of r.value.attachmentIds) void deleteUpload(w.id, id)
+  }
   const rollback = async () => {
     const confirmed = await confirm({
       title: "Go back to Plan mode?",
@@ -699,7 +738,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
           : s.status === "queued"
             ? queueText(s)
             : s.status === "running"
-              ? "The agent is working. Stop it to send another message."
+              ? "The agent is working. A message you send now waits until its current step is done."
               : outOfBudget
                 ? "Add budget to continue."
                 : s.mode === "plan"
@@ -749,7 +788,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
                   <BanIcon /> Abort session
                 </UnavailableMenuItem>
               ) : (
-                <DropdownMenuItem variant="destructive" onSelect={() => void confirmAbort(s)}>
+                <DropdownMenuItem variant="destructive" onSelect={() => void confirmAbort(s, detail.pendingMessages.length)}>
                   <BanIcon /> {s.isScheduled ? "Abort run" : "Abort session"}
                 </DropdownMenuItem>
               )}
@@ -816,7 +855,14 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
         }}
       >
         <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
-          <Transcript session={s} events={detail.events} approvals={detail.approvals} accesses={detail.accesses} scrollerRef={scroller} />
+          <Transcript
+            session={s}
+            events={detail.events}
+            approvals={detail.approvals}
+            accesses={detail.accesses}
+            waitingMessages={detail.pendingMessages.length}
+            scrollerRef={scroller}
+          />
         </div>
       </div>
       <div className="relative mx-auto w-full max-w-3xl shrink-0 space-y-2 px-4 pt-1 pb-3 sm:px-6">
@@ -867,7 +913,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
               icon={working ? <Spinner decorative className="size-4" /> : <CalendarClockIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
               action={
                 s.status !== "awaiting_approval" && (
-                  <RowButton heir="conversation" size="sm" variant="outline" onClick={() => void confirmAbort(s)}>
+                  <RowButton heir="conversation" size="sm" variant="outline" onClick={() => void confirmAbort(s, detail.pendingMessages.length)}>
                     <BanIcon /> Abort run
                   </RowButton>
                 )
@@ -926,6 +972,18 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
                 <Spinner decorative className="size-3.5" /> Summarizing the earlier conversation…
               </p>
             )}
+            <PendingMessageList
+              messages={detail.pendingMessages.filter((m) => !m.returned)}
+              note={
+                working
+                  ? "The agent reads them when its current step is done."
+                  : s.status === "classifier_halted"
+                    ? "The agent reads them if it continues after the safety check above."
+                    : "The agent reads them if it continues after the request above is decided."
+              }
+              onEdit={waiting || working ? (m) => void editPending(m) : undefined}
+              onRemove={(m) => void removePending(m)}
+            />
             <Composer
               ref={composer}
               workspace={w}
@@ -935,7 +993,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
               running={working}
               onStop={() => void stop()}
               describedBy="composer-note"
-              placeholder={waiting ? "Reply to hortus…" : working ? "The agent is working…" : summarizing ? "Summarizing…" : "Waiting for a decision…"}
+              placeholder={waiting ? "Reply to hortus…" : working ? "Add a message for the agent…" : summarizing ? "Summarizing…" : "Waiting for a decision…"}
               onSubmit={async (text, attachmentIds) => {
                 pinned.current = true
                 const r = await sendMessage(s.id, { text, attachmentIds })

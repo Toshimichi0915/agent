@@ -140,7 +140,17 @@ function whoDecides(a: Approval, session: Session, actor: string, admins: string
   return null
 }
 
-export function ApprovalCard({ approval: a, session, accesses }: { approval: Approval; session: Session; accesses: SessionAccess[] }) {
+export function ApprovalCard({
+  approval: a,
+  session,
+  accesses,
+  waitingMessages,
+}: {
+  approval: Approval
+  session: Session
+  accesses: SessionAccess[]
+  waitingMessages: number
+}) {
   const db = useDb()
   const id = React.useId()
   const root = React.useRef<HTMLElement>(null)
@@ -578,7 +588,7 @@ export function ApprovalCard({ approval: a, session, accesses }: { approval: App
               heir={`${id}-card`}
               variant="ghost"
               className="ml-auto text-muted-foreground hover:text-destructive"
-              onClick={() => void confirmAbort(session)}
+              onClick={() => void confirmAbort(session, waitingMessages)}
             >
               <BanIcon /> {session.isScheduled ? "Abort run" : "Abort session"}
             </RowButton>

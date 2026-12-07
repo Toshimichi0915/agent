@@ -23,6 +23,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { abortSession, followUpSession, renameSession } from "@/lib/actions"
+import { plural } from "@/lib/format"
 import { errorText, statusLabel, type Block } from "@/lib/sessions"
 import { confirm } from "@/lib/store"
 import { toast } from "@/lib/toast"
@@ -194,10 +195,11 @@ export function RenameSessionForm({ session, onDone }: { session: Session; onDon
   )
 }
 
-export async function confirmAbort(s: Session): Promise<void> {
+export async function confirmAbort(s: Session, waitingMessages = 0): Promise<void> {
+  const discarded = waitingMessages ? ` ${plural(waitingMessages, "message")} the agent hasn't read yet will be discarded.` : ""
   const confirmed = await confirm({
     title: s.isScheduled ? "Abort this scheduled run?" : "Abort this session?",
-    description: "The agent stops immediately and the session can't be continued. Files it already changed in the workspace are kept.",
+    description: `The agent stops immediately and the session can't be continued. Files it already changed in the workspace are kept.${discarded}`,
     confirmText: s.isScheduled ? "Abort run" : "Abort session",
     destructive: true,
   })

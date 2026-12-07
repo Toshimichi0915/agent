@@ -4,7 +4,6 @@ import { removeGroupMember } from "../src/daemon/core/groups.ts"
 import { appendEvent, getSession, queueTurn } from "../src/daemon/core/sessions.ts"
 import { sweepIdleVms } from "../src/daemon/engine/vms.ts"
 import type { LlmReply } from "../src/daemon/llm/index.ts"
-import { status } from "./client.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
 import { addSession, notificationsOf } from "./helpers.ts"
 
@@ -14,12 +13,12 @@ function held() {
   return { script: () => reply, release: (r: LlmReply) => release(r) }
 }
 
-test("a message sent while the agent is working is answered by a follow-up run", async () => {
+test("after the agent is stopped, the next message starts a new run and messages that were still waiting are not sent", async () => {
   const first = held()
   const w = engineWorld([first.script, say("Second answer.")])
   const { id } = await w.api.json<{ id: string }>("POST", `/api/workspaces/${w.teamWs}/sessions`, { text: "first" })
   await expect.poll(() => w.llm.calls.length).toBe(1)
-  expect(await status(w.api.json("POST", `/api/sessions/${id}/messages`, { text: "too early" }))).toBe(409)
+  await w.api.json("POST", `/api/sessions/${id}/messages`, { text: "too early" })
 
   await w.api.json("POST", `/api/sessions/${id}/interrupt`)
   await w.api.json("POST", `/api/sessions/${id}/messages`, { text: "second" })

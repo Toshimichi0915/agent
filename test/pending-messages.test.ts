@@ -1,0 +1,137 @@
+import { expect, test } from "vitest"
+
+import type { LlmCall, LlmReply } from "../src/daemon/llm/index.ts"
+import type { PendingMessage } from "../src/shared/model.ts"
+import { client, status } from "./client.ts"
+import { engineWorld, say, use, type GuestHandlers } from "./engine-helpers.ts"
+
+function held() {
+  let release: (reply: LlmReply) => void = () => {}
+  const reply = new Promise<LlmReply>((resolve) => (release = resolve))
+  return { script: () => reply, release: (r: LlmReply) => release(r) }
+}
+
+const lastUserText = (call: LlmCall) =>
+  call.messages.at(-1)!.content.flatMap((block) => (block.type === "text" ? [block.text] : block.type === "tool_result" ? ["[tool result]"] : []))
+
+async function startHeld(script: ((call: LlmCall) => LlmReply | Promise<LlmReply>)[], handlers: GuestHandlers = {}) {
+  const first = held()
+  const w = engineWorld([first.script, ...script], handlers)
+  const { id } = await w.api.json<{ id: string }>("POST", `/api/workspaces/${w.teamWs}/sessions`, { text: "first" })
+  await expect.poll(() => w.llm.calls.length).toBe(1)
+  const pending = async (as = w.alice) => (await client(w.ctx, as).json<{ pendingMessages: PendingMessage[] }>("GET", `/api/sessions/${id}`)).pendingMessages
+  return { w, id, first, pending }
+}
+
+test("a message sent while the agent works waits, then reaches the model in the same run once the current tool calls finish", async () => {
+  const { w, id, first, pending } = await startHeld([() => say("Checked both.")], {
+    ls: () => ({ entries: [], truncated: false, uploads: [] }),
+  })
+  await w.api.json("POST", `/api/sessions/${id}/messages`, { text: "also check the tests" })
+  expect(await pending()).toMatchObject([{ text: "also check the tests", userId: w.alice.id, returned: false }])
+  expect((await w.events(id)).map((e) => e.kind)).toEqual(["user_msg"])
+
+  first.release(use(["LS", {}]))
+  await w.idle()
+
+  expect((await w.events(id)).map((e) => [e.kind, e.text ?? e.name])).toEqual([
+    ["user_msg", "first"],
+    ["assistant_msg", ""],
+    ["tool_call", "LS"],
+    ["tool_result", "LS"],
+    ["user_msg", "also check the tests"],
+    ["assistant_msg", "Checked both."],
+  ])
+  expect(lastUserText(w.llm.calls[1]!)).toEqual(["[tool result]", "also check the tests"])
+  expect(await pending()).toEqual([])
+  expect(w.llm.calls.length).toBe(2)
+  expect(w.row(id)).toMatchObject({ status: "waiting" })
+})
+
+test("a message that arrives while the model writes its final reply makes the agent carry on instead of ending its turn", async () => {
+  const { w, id, first } = await startHeld([() => say("Second answer.")])
+  await w.api.json("POST", `/api/sessions/${id}/messages`, { text: "one more thing" })
+  await client(w.ctx, w.bob).json("POST", `/api/sessions/${id}/messages`, { text: "and from me" })
+  first.release(say("First answer."))
+  await w.idle()
+
+  expect((await w.events(id)).map((e) => [e.kind, e.text])).toEqual([
+    ["user_msg", "first"],
+    ["assistant_msg", "First answer."],
+    ["user_msg", "one more thing"],
+    ["user_msg", "and from me"],
+    ["assistant_msg", "Second answer."],
+  ])
+  const second = w.llm.calls[1]!
+  expect(second.messages.at(-2)).toEqual({ role: "assistant", content: [{ type: "text", text: "First answer." }] })
+  expect(lastUserText(second)).toEqual(["one more thing", "and from me"])
+  expect(w.row(id)).toMatchObject({ status: "waiting", current_actor_user_id: w.bob.id })
+})
+
+test("stopping the agent hands waiting messages back to their authors only, and a later turn does not send them", async () => {
+  const { w, id, first, pending } = await startHeld([() => say("Answer to bob.")])
+  await w.api.json("POST", `/api/sessions/${id}/messages`, { text: "alice's idea" })
+  await w.api.json("POST", `/api/sessions/${id}/interrupt`)
+  first.release(say("Too late."))
+
+  const [mine] = await pending()
+  expect(mine).toMatchObject({ text: "alice's idea", returned: true })
+  expect(await pending(w.bob)).toEqual([])
+
+  await client(w.ctx, w.bob).json("POST", `/api/sessions/${id}/messages`, { text: "bob asks" })
+  await w.idle()
+  expect((await w.events(id)).filter((e) => e.kind === "user_msg").map((e) => e.text)).toEqual(["first", "bob asks"])
+
+  expect(await status(client(w.ctx, w.bob).json("DELETE", `/api/sessions/${id}/pending-messages/${mine!.id}`))).toBe(403)
+  expect(await w.api.json("DELETE", `/api/sessions/${id}/pending-messages/${mine!.id}`)).toEqual({ text: "alice's idea", attachmentIds: [] })
+  expect(await pending()).toEqual([])
+})
+
+test("a waiting message can be taken back until the agent has it", async () => {
+  const { w, id, first, pending } = await startHeld([() => say("Done.")])
+  await w.api.json("POST", `/api/sessions/${id}/messages`, { text: "never mind" })
+  await w.api.json("POST", `/api/sessions/${id}/messages`, { text: "keep this" })
+  const [dropped, kept] = await pending()
+  expect(await status(client(w.ctx, w.bob).json("DELETE", `/api/sessions/${id}/pending-messages/${dropped!.id}`))).toBe(403)
+  await w.api.json("DELETE", `/api/sessions/${id}/pending-messages/${dropped!.id}`)
+
+  first.release(say("First."))
+  await w.idle()
+  expect((await w.events(id)).filter((e) => e.kind === "user_msg").map((e) => e.text)).toEqual(["first", "keep this"])
+  expect(await status(w.api.json("DELETE", `/api/sessions/${id}/pending-messages/${kept!.id}`))).toBe(409)
+})
+
+test("waiting messages are dropped when the session is aborted", async () => {
+  const { w, id, first, pending } = await startHeld([])
+  await w.api.json("POST", `/api/sessions/${id}/messages`, { text: "later" })
+  await w.api.json("POST", `/api/sessions/${id}/abort`)
+  first.release(say("Too late."))
+  await w.idle()
+  expect(await pending()).toEqual([])
+  expect(w.ctx.db.all("SELECT * FROM pending_messages")).toEqual([])
+})
+
+test("a waiting message is refused when its attachment is gone, when the session can't spend more, and in scheduled runs", async () => {
+  const { w, id, first } = await startHeld([])
+  expect(await status(w.api.json("POST", `/api/sessions/${id}/messages`, { text: "see file", attachmentIds: ["up_missing"] }))).toBe(400)
+  w.ctx.db.run("UPDATE sessions SET usage_usd = budget_usd WHERE id = ?", id)
+  expect(await status(w.api.json("POST", `/api/sessions/${id}/messages`, { text: "more" }))).toBe(409)
+  w.ctx.db.run(
+    "UPDATE sessions SET usage_usd = 0, is_scheduled = 1, initiator_user_id = NULL, current_actor_user_id = NULL, schedule_prompt = 'x' WHERE id = ?",
+    id,
+  )
+  expect(await status(w.api.json("POST", `/api/sessions/${id}/messages`, { text: "hi" }))).toBe(409)
+  expect(w.ctx.db.all("SELECT * FROM pending_messages")).toEqual([])
+  first.release(say("Done."))
+  await w.idle()
+})
+
+test("a message from someone who lost access to the workspace while it waited is not given to the agent", async () => {
+  const { w, id, first } = await startHeld([])
+  await client(w.ctx, w.bob).json("POST", `/api/sessions/${id}/messages`, { text: "from bob" })
+  w.ctx.db.run("UPDATE users SET disabled = 1 WHERE id = ?", w.bob.id)
+  first.release(say("Done."))
+  await w.idle()
+  expect((await w.events(id)).filter((e) => e.kind === "user_msg").map((e) => e.text)).toEqual(["first"])
+  expect(w.row(id).status).toBe("waiting")
+})

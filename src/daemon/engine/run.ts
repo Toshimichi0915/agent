@@ -32,6 +32,7 @@ import type { Turn } from "../runtime.ts"
 import { hasShell } from "../ssh/shells.ts"
 import { connectorTools } from "./connectors.ts"
 import { allowedOnce, gate, type GatedCall } from "./gates.ts"
+import { deliverPending, hasPending } from "./messages.ts"
 import { COMPACTION_REQUEST, systemPrompt } from "./prompt.ts"
 import { tickSchedules } from "./schedules.ts"
 import { hideSecretsOf, scrubberOf } from "./scrub.ts"
@@ -307,6 +308,12 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     if (!sessionAuthorized(ctx, session)) return void abortSession(ctx, id, session.is_scheduled ? "schedule_unauthorized" : "access_revoked")
     const cap = capReached(ctx, session)
     if (cap) return halt(ctx, id, turn, { error: cap, notice: capMessage(cap), event: "budget_or_timeout_reached" })
+    const delivered = deliverPending(ctx, session, w)
+    if (delivered.length) {
+      const last = messages.at(-1)
+      if (last?.role === "user") last.content.push(...delivered)
+      else messages.push({ role: "user", content: delivered })
+    }
 
     if (retireOldImages(messages)) seen.cached = 0
     const est = seen.tokens + estimateTokens(messages.slice(seen.messages))
@@ -367,11 +374,11 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
       seen = { tokens, messages: messages.length, cached: 0 }
       continue
     }
-    if (!calls.length) return finish(ctx, id, turn)
-
     const sentCount = messages.length
-    messages.push({ role: "assistant", content: reply.content })
+    if (!calls.length && !hasPending(ctx, session, w)) return finish(ctx, id, turn)
+    if (reply.content.length) messages.push({ role: "assistant", content: reply.content })
     seen = { tokens, messages: messages.length, cached: sentCount }
+    if (!calls.length) continue
     const results: LlmToolResultBlock[] = []
     for (const [index, call] of calls.entries()) {
       const result = await execute(session, call, false)

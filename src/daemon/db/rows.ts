@@ -148,3 +148,5 @@ export type ScheduleRow = {
 }
 
 export type SshKeyRow = { id: string; user_id: string; name: string; public_key: string; fingerprint: string; created: string; last_use: string | null }
+
+export type PendingMessageRow = { id: string; session_id: string; user_id: string; text: string; attachment_ids: string; returned: number; created: string }

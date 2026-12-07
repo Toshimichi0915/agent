@@ -71,6 +71,8 @@ function userMessage(ctx: Ctx, w: WorkspaceRow, payload: Payload): Piece[] {
   return [...pieces, text("user", [payload.text ?? "", ...notes].join("\n").trim())]
 }
 
+export const userMessageBlocks = (ctx: Ctx, w: WorkspaceRow, payload: Payload): LlmBlock[] => userMessage(ctx, w, payload).map((piece) => piece.block)
+
 function triggerMessage(ctx: Ctx, payload: Payload): Piece {
   const channel = ctx.db.get<{ name: string }>("SELECT name FROM trigger_channels WHERE id = ?", String(payload.sourceChannelId))?.name ?? "a chat channel"
   const author = ctx.db.get<{ username: string }>("SELECT username FROM users WHERE id = ?", String(payload.userId))?.username ?? "someone"

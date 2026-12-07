@@ -1,5 +1,5 @@
 import { cn } from "cn"
-import { ArrowUpIcon, FileIcon, PaperclipIcon, SquareIcon, UploadIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, ClockIcon, FileIcon, PaperclipIcon, PencilIcon, SquareIcon, UploadIcon, XIcon } from "lucide-react"
 import * as React from "react"
 
 import { IconBtn, PiBadge } from "@/components/shared"
@@ -8,12 +8,13 @@ import { useLeave } from "@/hooks/use-leave"
 import { touchOnly } from "@/hooks/use-mobile"
 import { deleteUpload, uploadFile } from "@/lib/actions"
 import { focusSibling } from "@/lib/focus"
-import { bytes } from "@/lib/format"
-import { useDb, useDraft } from "@/lib/store"
+import { bytes, plural, truncate } from "@/lib/format"
+import { userName } from "@/lib/perms"
+import { useDb, useDraft, useStore } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { ID, Workspace } from "@/lib/types"
+import type { ID, PendingMessage, Workspace } from "@/lib/types"
 
-export type ComposerHandle = { focus: () => void }
+export type ComposerHandle = { focus: () => void; restore: (text: string, attachmentIds: ID[]) => void }
 
 export function Composer({
   workspace,
@@ -52,6 +53,8 @@ export function Composer({
   const unsent = React.useRef<ID[]>([])
   const seen = React.useRef<ID[]>([])
   const uploads = db.uploads.filter((u) => attached.includes(u.id))
+  const typed = !!text.trim() || attached.length > 0
+  const ready = typed && !disabled && !busy
   const mounted = useLeave(() => {
     for (const id of unsent.current) void deleteUpload(workspace.id, id)
   })
@@ -67,7 +70,19 @@ export function Composer({
     if (gone.length) setAttached((ids) => ids.filter((id) => !gone.includes(id)))
   }, [db.uploads])
 
-  React.useImperativeHandle(ref, () => ({ focus: () => area.current?.focus() }))
+  React.useImperativeHandle(ref, () => ({
+    focus: () => area.current?.focus(),
+    restore: (restored: string, ids: ID[]) => {
+      const current = (useStore.getState().drafts[draftKey] as string | undefined) ?? ""
+      const next = current.trim() ? `${restored}\n\n${current}` : restored
+      setText(next)
+      setAttached((current) => [...ids.filter((id) => !current.includes(id) && db.uploads.some((u) => u.id === id)), ...current])
+      requestAnimationFrame(() => {
+        area.current?.focus()
+        area.current?.setSelectionRange(next.length, next.length)
+      })
+    },
+  }))
 
   React.useEffect(() => {
     const el = area.current
@@ -100,7 +115,7 @@ export function Composer({
   }
 
   const submit = async () => {
-    if ((!text.trim() && !attached.length) || disabled || running || busy) return
+    if (!ready) return
     setBusy("sending")
     unsent.current = []
     if (await onSubmit(text.trim(), attached)) {
@@ -186,7 +201,7 @@ export function Composer({
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return
-          if (e.key === "Escape" && running) return onStop?.()
+          if (e.key === "Escape" && running && !typed) return onStop?.()
           if (e.key !== "Enter" || e.shiftKey || touchOnly()) return
           e.preventDefault()
           void submit()
@@ -222,20 +237,34 @@ export function Composer({
             </span>
           )}
         </div>
-        <IconBtn
-          ref={action}
-          label={running ? "Stop the agent (Esc)" : "Send message"}
-          variant="default"
-          className="rounded-full"
-          disabled={!running && (disabled || !!busy || (!text.trim() && !attached.length))}
-          onClick={() => {
-            area.current?.focus()
-            if (running) onStop?.()
-            else void submit()
-          }}
-        >
-          {running ? <SquareIcon className="size-3 fill-current" /> : <ArrowUpIcon />}
-        </IconBtn>
+        {running && (
+          <IconBtn
+            ref={action}
+            label={typed ? "Stop the agent" : "Stop the agent (Esc)"}
+            variant={ready ? "outline" : "default"}
+            className="rounded-full"
+            onClick={() => {
+              area.current?.focus()
+              onStop?.()
+            }}
+          >
+            <SquareIcon className="size-3 fill-current" />
+          </IconBtn>
+        )}
+        {(!running || ready) && (
+          <IconBtn
+            label={running ? "Send: the agent reads it when its current step is done" : "Send message"}
+            variant="default"
+            className="rounded-full"
+            disabled={!ready}
+            onClick={() => {
+              area.current?.focus()
+              void submit()
+            }}
+          >
+            <ArrowUpIcon />
+          </IconBtn>
+        )}
       </div>
     </div>
   )
@@ -246,5 +275,75 @@ export function ComposerNote({ children, id }: { children: React.ReactNode; id?:
     <p id={id} className="mt-2 px-2 text-center text-xs text-muted-foreground">
       {children}
     </p>
+  )
+}
+
+export function PendingMessageList({
+  messages,
+  note,
+  onEdit,
+  onRemove,
+}: {
+  messages: PendingMessage[]
+  note: string
+  onEdit?: (m: PendingMessage) => void
+  onRemove: (m: PendingMessage) => void
+}) {
+  const db = useDb()
+  return (
+    <>
+      <p role="status" className="sr-only">
+        {messages.length > 0 && `${plural(messages.length, "message")} waiting for the agent.`}
+      </p>
+      {messages.length > 0 && (
+        <section aria-label="Messages waiting for the agent" className="rounded-2xl border bg-muted/30 p-1.5">
+          <p className="flex items-center gap-1.5 px-2 pt-0.5 pb-1.5 text-xs text-muted-foreground">
+            <ClockIcon className="size-3.5 shrink-0" aria-hidden />
+            <span>
+              {plural(messages.length, "message")} waiting. {note}
+            </span>
+          </p>
+          <ul className="space-y-1">
+            {messages.map((m) => {
+              const mine = m.userId === db.me.id
+              const short = truncate(m.text.replace(/\s+/g, " "), 40) || plural(m.attachmentIds.length, "attached file")
+              return (
+                <li key={m.id} className="flex items-start gap-1 rounded-xl border bg-background py-1 pr-1 pl-3 text-sm">
+                  <div className="min-w-0 flex-1 py-1">
+                    {!mine && <p className="text-xs text-muted-foreground">{userName(db, m.userId)}</p>}
+                    {m.text && <p className="line-clamp-3 break-words whitespace-pre-wrap">{m.text}</p>}
+                    {m.attachmentIds.length > 0 && (
+                      <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
+                        <PaperclipIcon className="size-3" aria-hidden /> {plural(m.attachmentIds.length, "attached file")}
+                      </p>
+                    )}
+                  </div>
+                  {mine && (
+                    <>
+                      {onEdit && (
+                        <IconBtn label={`Edit “${short}” in the message box`} size="icon-sm" className="shrink-0" onClick={() => onEdit(m)}>
+                          <PencilIcon />
+                        </IconBtn>
+                      )}
+                      <IconBtn
+                        label={`Remove “${short}”`}
+                        size="icon-sm"
+                        className="shrink-0"
+                        onClick={(e) => {
+                          onRemove(m)
+                          focusSibling(e.currentTarget)
+                        }}
+                      >
+                        <XIcon />
+                      </IconBtn>
+                    </>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+    </>
   )
 }

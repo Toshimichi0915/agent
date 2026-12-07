@@ -19,23 +19,22 @@ import {
   queueTurn,
 } from "../core/sessions.ts"
 import { nameSession } from "../core/titles.ts"
-import type { UploadRow } from "../core/uploads.ts"
 import { budgetAddableToday, capMessage, capReached } from "../core/usage.ts"
 import { nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
-import type { SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import type { PendingMessageRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { failureText } from "../llm/index.ts"
 import type { Turn } from "../runtime.ts"
 import { rollbackToPlan } from "./approvals.ts"
 import { bindConnectors } from "./connectors.ts"
+import { addPendingMessage, addUserMessage, assertUploads, type Message } from "./messages.ts"
 import { assertMountable } from "./mounts.ts"
 import { systemPrompt } from "./prompt.ts"
 import { compact, dispatch, toolSchema } from "./run.ts"
 import { builtinTools, catalog } from "./tools.ts"
 import { blobPath, type ToolResultPayload } from "./transcript.ts"
 
-export type Message = { text: string; attachmentIds: string[] }
 export type Mounts = { credentialIds: string[]; mcpServerIds: string[] }
 
 const STATUS_HINT: Partial<Record<SessionRow["status"], string>> = {
@@ -66,16 +65,6 @@ function assertSpendable(ctx: Ctx, session: SessionRow): void {
   if (cap) throw new ApiError(409, "limit_reached", capMessage(cap))
 }
 
-function addUserMessage(ctx: Ctx, session: SessionRow, actor: UserRow, message: Message): void {
-  const attachmentIds = [...new Set(message.attachmentIds)]
-  for (const id of attachmentIds) {
-    const upload = ctx.db.get<UploadRow>("SELECT * FROM workspace_uploads WHERE id = ? AND workspace_id = ?", id, session.workspace_id)
-    if (!upload) throw invalid("An attached file no longer exists. Remove it and try again.")
-    recordAccess(ctx, session.id, { kind: "upload", ref: upload.id, confidentiality: "PUBLIC", integrity: "TAINTED", piFlagged: !!upload.pi_flagged })
-  }
-  appendEvent(ctx, session, "user_msg", { text: message.text.trim(), userId: actor.id, attachmentIds })
-}
-
 const isEmpty = (message: Message) => !message.text.trim() && !message.attachmentIds.length
 
 export async function startSession(
@@ -99,20 +88,37 @@ export async function startSession(
       JSON.stringify(input.mcpServerIds),
       session.id,
     )
-    addUserMessage(ctx, session, actor, input)
+    assertUploads(ctx, w.id, input.attachmentIds)
+    addUserMessage(ctx, session, actor.id, input)
     ctx.db.after(() => void nameSession(ctx, session.id, input.text))
     return session.id
   })
 }
 
+const isWorking = (session: SessionRow) => !session.is_scheduled && (session.status === "running" || session.status === "queued")
+
 export async function postMessage(ctx: Ctx, actor: UserRow, id: string, message: Message): Promise<void> {
   if (isEmpty(message)) throw invalid("Type a message first.")
-  await admitWorkspaceVm(ctx, waiting(ctx, actor, id).w)
+  if (!isWorking(load(ctx, actor, id).session)) await admitWorkspaceVm(ctx, waiting(ctx, actor, id).w)
   ctx.db.tx(() => {
-    const { session } = waiting(ctx, actor, id)
+    const found = load(ctx, actor, id)
+    const { session } = isWorking(found.session) ? found : waiting(ctx, actor, id)
     assertSpendable(ctx, session)
-    addUserMessage(ctx, session, actor, message)
+    assertUploads(ctx, session.workspace_id, message.attachmentIds)
+    if (isWorking(session)) return addPendingMessage(ctx, session, actor.id, message)
+    addUserMessage(ctx, session, actor.id, message)
     queueTurn(ctx, id, actor.id)
+  })
+}
+
+export function takePendingMessage(ctx: Ctx, actor: UserRow, id: string, messageId: string): Message {
+  return ctx.db.tx(() => {
+    load(ctx, actor, id)
+    const row = ctx.db.get<PendingMessageRow>("SELECT * FROM pending_messages WHERE id = ? AND session_id = ?", messageId, id)
+    if (!row) throw conflict("This message is no longer waiting: the agent already has it, or it was removed.")
+    if (row.user_id !== actor.id) throw forbidden("Only the person who wrote a waiting message can change or remove it.")
+    ctx.db.run("DELETE FROM pending_messages WHERE id = ?", messageId)
+    return { text: row.text, attachmentIds: json<string[]>(row.attachment_ids) }
   })
 }
 
@@ -188,7 +194,7 @@ export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input
     evictSession(ctx, id, { closeMcp: false })
     ctx.db.after(() => ctx.runtime.clearWebCache(id))
     if (prompt) {
-      addUserMessage(ctx, live, actor, { text: prompt, attachmentIds: [] })
+      addUserMessage(ctx, live, actor.id, { text: prompt, attachmentIds: [] })
       queueTurn(ctx, id, actor.id)
     } else {
       ctx.db.after(() => bindConnectors(ctx, live, w))

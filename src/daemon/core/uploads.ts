@@ -7,7 +7,7 @@ import { newId, nowIso, sha256hex } from "../crypto.ts"
 import type { UserRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, invalid, notFound } from "../errors.ts"
 import { childPath, now, openDir, removeEntry } from "../fs-safe.ts"
-import { accessibleWorkspace } from "./acl.ts"
+import { accessibleWorkspace, getWorkspace } from "./acl.ts"
 import { hostDiskError, quotaBytes, requireHostDisk, totalBytes, workspaceUsage } from "./disk.ts"
 import { deterministicPi, piScan } from "./pi.ts"
 import { visionImage } from "./vision.ts"
@@ -151,15 +151,29 @@ export function openUpload(ctx: Ctx, actor: UserRow, workspaceId: string, upload
 }
 
 export function deleteUpload(ctx: Ctx, actor: UserRow, workspaceId: string, uploadId: string): void {
-  const { row, dir } = uploadOf(ctx, actor, workspaceId, uploadId)
-  ctx.db.tx(() => ctx.db.run("DELETE FROM workspace_uploads WHERE id = ?", row.id))
-  const dirFd = openDir(dir)
-  try {
-    now(removeEntry(dirFd, row.stored_name))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-  } finally {
-    closeSync(dirFd)
-  }
-  ctx.runtime.usage.delete(workspaceId)
+  const { row } = uploadOf(ctx, actor, workspaceId, uploadId)
+  removeUploads(ctx, workspaceId, [row.id])
+}
+
+export function removeUploads(ctx: Ctx, workspaceId: string, ids: string[]): void {
+  const w = getWorkspace(ctx, workspaceId)
+  if (!w) return
+  ctx.db.tx(() => {
+    for (const id of ids) {
+      const row = ctx.db.get<UploadRow>("SELECT * FROM workspace_uploads WHERE id = ? AND workspace_id = ?", id, workspaceId)
+      if (!row) continue
+      ctx.db.run("DELETE FROM workspace_uploads WHERE id = ?", row.id)
+      ctx.db.after(() => {
+        const dirFd = openDir(join(w.fs_path, "uploads"))
+        try {
+          now(removeEntry(dirFd, row.stored_name))
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+        } finally {
+          closeSync(dirFd)
+        }
+        ctx.runtime.usage.delete(workspaceId)
+      })
+    }
+  })
 }

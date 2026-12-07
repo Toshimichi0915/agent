@@ -410,7 +410,16 @@ export type Schedule = {
   upcoming: string[]
 }
 
-export type SessionDetail = { session: Session; events: SessionEvent[]; hasMore: boolean; accesses: SessionAccess[]; approvals: Approval[] }
+export type PendingMessage = { id: ID; userId: ID; text: string; attachmentIds: ID[]; created: string; returned: boolean }
+
+export type SessionDetail = {
+  session: Session
+  events: SessionEvent[]
+  hasMore: boolean
+  accesses: SessionAccess[]
+  approvals: Approval[]
+  pendingMessages: PendingMessage[]
+}
 
 export const MAX_SSH_KEYS = 25
 export const MAX_SESSION_TITLE = 80

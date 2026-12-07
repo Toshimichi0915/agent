@@ -4,7 +4,7 @@ import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin } from "../core/acl
 import { eligibleApprovers } from "../core/notify.ts"
 import { getSession, timeLimitMin } from "../core/sessions.ts"
 import { json } from "../db/index.ts"
-import type { ApprovalRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import type { ApprovalRow, PendingMessageRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { notFound } from "../errors.ts"
 import { fromChatOnly, safetyReasons } from "./classifier.ts"
 
@@ -144,5 +144,8 @@ export function sessionDetail(ctx: Ctx, actor: UserRow, id: string, after: numbe
       firstSeen: a.first_seen,
     })),
     approvals: ctx.db.all<ApprovalRow>("SELECT * FROM approvals WHERE session_id = ? ORDER BY created", id).flatMap((a) => approvalView(ctx, a, actor) ?? []),
+    pendingMessages: ctx.db
+      .all<PendingMessageRow>("SELECT * FROM pending_messages WHERE session_id = ? AND (returned = 0 OR user_id = ?) ORDER BY rowid", id, actor.id)
+      .map((m) => ({ id: m.id, userId: m.user_id, text: m.text, attachmentIds: json<string[]>(m.attachment_ids), created: m.created, returned: !!m.returned })),
   }
 }

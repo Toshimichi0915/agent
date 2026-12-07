@@ -511,6 +511,9 @@ export function createApp(ctx: Ctx, webDist?: string) {
     body(schema.messageBody),
     async (c) => (await sessions.postMessage(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
   )
+  app.delete("/api/sessions/:id/pending-messages/:messageId", (c) =>
+    c.json(sessions.takePendingMessage(ctx, c.var.user, c.req.param("id"), c.req.param("messageId"))),
+  )
   app.post("/api/sessions/:id/interrupt", (c) => (sessions.interruptSession(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/sessions/:id/close", (c) => (sessions.closeSession(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/sessions/:id/abort", (c) => (sessions.abortByUser(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
