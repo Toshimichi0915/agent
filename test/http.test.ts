@@ -4,7 +4,7 @@ import { expect, test } from "vitest"
 
 import { contentSecurityPolicy, createApp } from "../src/daemon/http/app.ts"
 import type { Snapshot } from "../src/shared/model.ts"
-import { client, status } from "./client.ts"
+import { client, ORIGIN, status } from "./client.ts"
 import { addGroup, envCredential, mcpServer, world } from "./helpers.ts"
 
 test("the CSP pins connect-src to the Console's own WebSocket origin", () => {
@@ -160,4 +160,11 @@ test("each workspace lists the resources it can't use, without revealing ones th
   expect(JSON.stringify(snapshot)).not.toContain(hidden)
   expect(snapshot.credentials.map((c) => c.id).sort()).toEqual([mixed, shared].sort())
   expect(snapshot.users.find((u) => u.id === bob.id)).toMatchObject({ hasPassword: null, passkeyCount: null })
+})
+
+test("a malformed JSON body is answered with 400, not 500", async () => {
+  const { ctx, root } = world()
+  const headers = { origin: ORIGIN, host: "localhost:7443", "x-hortus": "1", "content-type": "application/json" }
+  const res = await client(ctx, root).raw("/api/groups", { method: "POST", headers, body: "{not json" })
+  expect(res.status).toBe(400)
 })

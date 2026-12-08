@@ -6,7 +6,7 @@ import { sha256hex } from "../src/daemon/crypto.ts"
 import type { Snapshot } from "../src/shared/model.ts"
 import { VirtualAuthenticator } from "./authenticator.ts"
 import { client, ORIGIN, status } from "./client.ts"
-import { testContext } from "./helpers.ts"
+import { addUser, testContext, world } from "./helpers.ts"
 
 const PASSWORD = "correct horse battery"
 
@@ -233,4 +233,32 @@ test("an admin password reset issues a one-time password and revokes sessions", 
   const { password } = await client(ctx, root).json("POST", `/api/users/${id}/reset-password`)
   expect((await dave("GET", "/api/snapshot")).status).toBe(401)
   expect((await dave("POST", "/api/auth/login", { username: "dave", password })).status).toBe(200)
+})
+
+test("resetting the password of an unknown user is a 404", async () => {
+  const { ctx, root } = world()
+  expect((await client(ctx, root)("POST", "/api/users/u_missing/reset-password")).status).toBe(404)
+})
+
+test("a System Admin disabled while their reset-password request is in flight cannot complete it", async () => {
+  const { ctx, root, alice } = world()
+  const other = addUser(ctx, "other-admin", "system_admin")
+  ctx.db.run("UPDATE users SET password_hash = 'before' WHERE id = ?", alice.id)
+  const pending = client(ctx, root)("POST", `/api/users/${alice.id}/reset-password`)
+  setUserDisabled(ctx, other, root.id, true)
+  await pending
+  expect(ctx.db.get<{ password_hash: string }>("SELECT password_hash FROM users WHERE id = ?", alice.id)!.password_hash).toBe("before")
+})
+
+test("enrolling with a passkey ceremony that was started for an existing account is a 400, not a 500", async () => {
+  const ctx = testContext()
+  const root = await initAdmin(ctx, { username: "root", password: PASSWORD })
+  const invite = createInvite(ctx, root, { role: "member", days: 7 })
+  const registration = await client(ctx, root).json("POST", "/api/me/passkeys/options")
+  const res = await client(ctx)("POST", "/api/auth/enroll", {
+    code: invite.code,
+    username: "newcomer",
+    passkey: { ceremonyId: registration.ceremonyId, response: new VirtualAuthenticator(ORIGIN).create(registration.options) },
+  })
+  expect(res.status).toBe(400)
 })

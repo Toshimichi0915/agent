@@ -350,3 +350,20 @@ test("egress rules can't open port 53", async () => {
     await status(client(w.ctx, w.root).json("PATCH", `/api/workspaces/${w.teamWs}`, { egressAllowCidrs: [{ cidr: "10.0.0.0/8", ports: [53, 443] }] })),
   ).toBe(400)
 })
+
+test("pointing an MCP server at another origin requires re-entering its secret headers", async () => {
+  const { ctx, alice } = world()
+  const api = client(ctx, alice)
+  const body = { scope: `user:${alice.id}`, name: "tracker", confidentiality: "PRIVATE" }
+  const { id } = await api.json("POST", "/api/mcp-servers", {
+    ...body,
+    url: "https://mcp.example.com/mcp",
+    headers: [{ name: "Authorization", value: "Bearer hidden", secret: true }],
+  })
+  const res = await api("PUT", `/api/mcp-servers/${id}`, {
+    ...body,
+    url: "https://attacker.example/mcp",
+    headers: [{ name: "Authorization", value: null, secret: true }],
+  })
+  expect(res.status).toBe(400)
+})

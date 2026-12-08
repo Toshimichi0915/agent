@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest"
 
-import { setGroupMember } from "../src/daemon/core/groups.ts"
+import { aclPrincipals } from "../src/daemon/core/acl.ts"
+import { createGroup, deleteGroup, setGroupMember } from "../src/daemon/core/groups.ts"
 import {
   confirmLoginVmSave,
   issueLoginVmTicket,
@@ -261,4 +262,24 @@ test("the storage filter keeps a domain and its subdomains and nothing that mere
   expect(filterStorageState(state, ["b.example.com", "evil.test"]).cookies.map((c) => c.domain)).toEqual(["a.b.example.com", "example.com.evil.test"])
   expect(filterStorageState(state, [])).toEqual({ cookies: [], origins: [] })
   expect(() => filterStorageState(state, ["exa mple.com"])).toThrow(expect.objectContaining({ status: 400 }))
+})
+
+test("Confirm Save with an access list naming a group that no longer exists is a 403 and tears the browser down", () => {
+  const w = world()
+  const { vm, state } = launch(w, w.alice, { targetScope: `group:${w.team}` })
+  expect(() => confirmLoginVmSave(w.ctx, w.alice, vm.id, { ...SAVE, acl: [{ kind: "group", id: "g_deleted" }] }, { cookies: [], origins: [] })).toThrow(
+    expect.objectContaining({ status: 403 }),
+  )
+  expect(state.destroyed).toBe(true)
+})
+
+test("an in-place Login VM refresh preserves the credential's access list", () => {
+  const w = world()
+  const reviewers = createGroup(w.ctx, w.root, "reviewers")
+  const cred = storageCredential(w, w.root, `group:${w.team}`, { acl: [{ kind: "group", id: reviewers }] })
+  deleteGroup(w.ctx, w.root, reviewers)
+  expect(aclPrincipals(w.ctx, "credential", cred)).toEqual([])
+  const { vm } = launch(w, w.root, { targetScope: `group:${w.team}`, targetCredentialId: cred })
+  confirmLoginVmSave(w.ctx, w.root, vm.id, SAVE, STATE)
+  expect(aclPrincipals(w.ctx, "credential", cred)).toEqual([])
 })

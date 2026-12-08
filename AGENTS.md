@@ -101,6 +101,5 @@ run("my-check", async (t) => {
 - `vm: true` uses the image under `.tmp/vmhome`. Scripts that boot VMs compare screen pixels with `watchScreen(canvas)` and are sensitive to load, so don't run other VM work beside the full suite.
 - In a checkout whose path is long (a worktree), the daemon's socket paths don't fit; set `E2E_HOME_ROOT` to a short directory under the main checkout's `.tmp/`.
 - `t.db(fn)` opens the script's database for seeding; `t.model` scripts the fake model's replies. A reply with `until: promise` is held back until the promise settles. `t.setProvider(url)` points the model provider at a server the script started itself.
-- `review-*.e2e.mjs` scripts each pin one issue found in review. Keep them passing; if a fix changes the behaviour one of them clicks through, change as little of the script as possible and say so.
 - Scripts use Playwright's headless Chromium. Install it once with `pnpm --dir web exec playwright-core install --no-remove chromium-headless-shell` (`--no-remove` keeps other Playwright browsers), or set `CHROMIUM_PATH` to another Chromium; a full Chromium makes the suite about 15% slower.
 - `console.e2e.mjs` saves a screenshot of every page to `.tmp/e2e-shots` only with `E2E_SHOTS=1`.
