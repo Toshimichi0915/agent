@@ -251,7 +251,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
   const connectors = session.mode === "execution" ? await connectorTools(ctx, session, w, signal) : { tools: [], problems: [] }
   if (!(session = running())) return
   for (const text of connectors.problems) appendEvent(ctx, session, "system_notice", { text })
-  const tools = [...builtinTools(ctx, session, w), ...connectors.tools]
+  const tools = [...builtinTools(ctx, session), ...connectors.tools]
   const names = new Set(tools.map((tool) => tool.name))
   const schema = toolSchema(tools)
   const system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain)

@@ -4,6 +4,7 @@ import { join } from "node:path"
 import type { FileEntry, FileListing } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import type { UserRow } from "../db/rows.ts"
+import { whileClearingCache } from "../engine/checkvm.ts"
 import { ApiError, conflict, invalid, notFound } from "../errors.ts"
 import {
   childPath,
@@ -142,26 +143,28 @@ export async function clearCache(ctx: Ctx, actor: UserRow, workspaceId: string):
         : "Another member is connected to this workspace over SSH. Ask them to disconnect, then clear the cache.",
     )
   }
-  stopShells(ctx, (shell) => shell.workspaceId === w.id, SAY.stopped)
-  markWorkspaceMutated(ctx, w.id, { evictExecution: true })
-  const rootFd = openDir(w.fs_path)
-  let cacheFd: number | undefined
-  let problem: unknown
-  try {
-    cacheFd = ensureDir(rootFd, "cache")
-    await paced(emptyDir(cacheFd))
-  } catch (error) {
-    problem = (error as NodeJS.ErrnoException).code === "ENOTEMPTY" ? conflict("Something is still writing to the cache. Try again in a moment.") : error
-  }
-  try {
-    if (cacheFd !== undefined) for (const dir of CACHE_DIRS) closeSync(ensureDir(cacheFd, dir))
-  } catch (error) {
-    problem ??= error
-  } finally {
-    if (cacheFd !== undefined) closeSync(cacheFd)
-    closeSync(rootFd)
-    ctx.runtime.usage.delete(w.id)
-    ctx.runtime.broadcast("changed", {})
-  }
-  if (problem) throw problem
+  await whileClearingCache(ctx, w.id, async () => {
+    stopShells(ctx, (shell) => shell.workspaceId === w.id, SAY.stopped)
+    markWorkspaceMutated(ctx, w.id, { evictExecution: true })
+    const rootFd = openDir(w.fs_path)
+    let cacheFd: number | undefined
+    let problem: unknown
+    try {
+      cacheFd = ensureDir(rootFd, "cache")
+      await paced(emptyDir(cacheFd))
+    } catch (error) {
+      problem = (error as NodeJS.ErrnoException).code === "ENOTEMPTY" ? conflict("Something is still writing to the cache. Try again in a moment.") : error
+    }
+    try {
+      if (cacheFd !== undefined) for (const dir of CACHE_DIRS) closeSync(ensureDir(cacheFd, dir))
+    } catch (error) {
+      problem ??= error
+    } finally {
+      if (cacheFd !== undefined) closeSync(cacheFd)
+      closeSync(rootFd)
+      ctx.runtime.usage.delete(w.id)
+      ctx.runtime.broadcast("changed", {})
+    }
+    if (problem) throw problem
+  })
 }

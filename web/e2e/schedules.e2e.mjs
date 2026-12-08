@@ -55,7 +55,7 @@ await run(
     await dialog.getByLabel("Repeats").selectOption("custom")
     await dialog.getByLabel("Rule").fill("FREQ=MINUTELY")
     await dialog.getByRole("button", { name: "Save changes" }).click()
-    await dialog.getByRole("alert").getByText("Schedules can run at most once every 5 minutes.").waitFor()
+    await dialog.getByRole("alert").getByText("Schedules without a check can run at most once every 5 minutes.").waitFor()
     await dialog.getByLabel("Rule").fill("FREQ=HOURLY;INTERVAL=2;BYMINUTE=15")
     await dialog.getByRole("button", { name: "Save changes" }).click()
     await dialog.waitFor({ state: "hidden" })

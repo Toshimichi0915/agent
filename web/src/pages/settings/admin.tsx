@@ -19,6 +19,7 @@ import { Link } from "react-router"
 
 import { CidrEditor, DialogForm, FieldBlock, FormDialog, RadioCards, useEdit, type Pending } from "@/components/editors"
 import { CredentialsManager, McpManager } from "@/components/resources"
+import { CheckSandboxesList } from "@/components/schedule-checks"
 import { BlockedNotice } from "@/components/sessions"
 import {
   BlockedDialog,
@@ -70,7 +71,7 @@ import {
   updateWorkspace,
   type Result,
 } from "@/lib/actions"
-import { fullTime, isPast, mb, plural, relTime, resetTime, usd } from "@/lib/format"
+import { fullTime, isPast, listAnd, mb, plural, relTime, resetTime, usd } from "@/lib/format"
 import { activeAdmins, isOnlyAdmin, ownerLabel, uncoveredFor, userName } from "@/lib/perms"
 import { defaultPreset, workspacePreset } from "@/lib/presets"
 import { startBlocked } from "@/lib/sessions"
@@ -80,8 +81,6 @@ import type { CidrRule, Group, ID, Platform, Role, Snapshot, User, Workspace } f
 import { confirmDeleteWorkspace } from "./account"
 import { AiModels } from "./providers"
 import { ChatTriggers, DataSources, Integrations } from "./sources"
-
-const listAnd = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`)
 
 function onlyAdminNote(db: Snapshot, userId: ID, groups: Group[] = db.groups): string {
   const names = groups.filter((g) => isOnlyAdmin(db, g.id, userId)).map((g) => g.name)
@@ -922,6 +921,12 @@ function AdminWorkspaces() {
       >
         <WebSandboxesList />
       </Section>
+      <Section
+        title="Check sandboxes"
+        description="One per workspace whose schedules run Command checks. Each shuts down by itself when no checks have run for a while. Other kinds of checks run on the hortus server without a sandbox."
+      >
+        <CheckSandboxesList />
+      </Section>
       <FormDialog {...limits.dialog}>{limits.item && <WorkspaceLimitsForm workspace={limits.item} onDone={limits.close} />}</FormDialog>
       <FormDialog className="sm:max-w-md" open={open} onOpenChange={setOpen}>
         <WorkspaceForm onDone={() => setOpen(false)} />
@@ -941,7 +946,7 @@ function Spending() {
       (await confirm({
         title: "Pause hortus?",
         description:
-          "No model requests or new runs start while it is paused. A session someone is working in stops at its next step and can be continued after resuming. A scheduled run in progress ends as failed and can't be continued.",
+          "No model requests or new runs start while it is paused. A session someone is working in stops at its next step and can be continued after resuming. A scheduled run in progress ends as failed and can't be continued. Notify only schedules keep running, since they never use the AI.",
         confirmText: "Pause hortus",
       }))
     if (sure) toastResult(await setPaused(paused), paused ? "hortus is paused" : "hortus is running again")
@@ -974,7 +979,7 @@ function Spending() {
           <Row
             label="Pause hortus"
             htmlFor="g-paused"
-            description="While paused, no model requests or new runs start. A session someone is working in stops at its next step; a scheduled run in progress ends as failed. Turn it off to resume."
+            description="While paused, no model requests or new runs start. A session someone is working in stops at its next step; a scheduled run in progress ends as failed. Notify only schedules keep running. Turn it off to resume."
           >
             <Switch id="g-paused" checked={admin.paused} aria-disabled={busy || undefined} onCheckedChange={(v) => void run(() => pause(v))} />
           </Row>

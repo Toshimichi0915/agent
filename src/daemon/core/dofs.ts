@@ -360,8 +360,36 @@ function snippet(row: HitRow, tokens: string[]): string {
 
 const MAX_SEARCH_WORDS = 16
 
+const searchWords = (q: string) => [...new Set(q.split(/\s+/).filter(Boolean))].slice(0, MAX_SEARCH_WORDS)
+const ftsMatch = (tokens: string[]) => tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ")
+
+function likeFilters(tokens: string[]): { filters: string[]; params: string[] } {
+  const filters: string[] = []
+  const params: string[] = []
+  for (const token of tokens) {
+    const folded = foldsBeyondAscii(token)
+    const patterns = folded ? spellings(token) : [likePattern(token)]
+    const like = (column: string) => `(${patterns.map(() => `${column} LIKE ? ESCAPE '\\'`).join(" OR ")})`
+    const contains = (column: string) => (folded ? `(${like(column)} AND instr(fold(${column}), fold(?)) > 0)` : like(column))
+    filters.push(`(${contains("d.title")} OR ${contains("d.author")} OR ${contains("d.body")})`)
+    params.push(
+      ...Array<string[]>(3)
+        .fill(folded ? [...patterns, token] : patterns)
+        .flat(),
+    )
+  }
+  return { filters, params }
+}
+
+export function documentFilter(q: string): { filters: string[]; params: string[] } {
+  const tokens = searchWords(q)
+  if (!tokens.length) return { filters: [], params: [] }
+  if (tokens.some((token) => [...token].length < 3)) return likeFilters(tokens)
+  return { filters: ["d.id IN (SELECT rowid FROM dof_search_fts WHERE dof_search_fts MATCH ?)"], params: [ftsMatch(tokens)] }
+}
+
 export function searchDocuments(ctx: Ctx, dofIds: string[], query: SearchQuery): SearchHit[] {
-  const tokens = [...new Set(query.q.split(/\s+/).filter(Boolean))].slice(0, MAX_SEARCH_WORDS)
+  const tokens = searchWords(query.q)
   if (!tokens.length || !dofIds.length) return []
   const limit = Math.min(Math.max(Math.trunc(query.limit ?? 20), 1), 100)
   const filters = [`d.dof_id IN (${dofIds.map(() => "?").join(", ")})`]
@@ -377,23 +405,14 @@ export function searchDocuments(ctx: Ctx, dofIds: string[], query: SearchQuery):
 
   let ids: number[]
   if (tokens.some((token) => [...token].length < 3)) {
-    for (const token of tokens) {
-      const folded = foldsBeyondAscii(token)
-      const patterns = folded ? spellings(token) : [likePattern(token)]
-      const like = (column: string) => `(${patterns.map(() => `${column} LIKE ? ESCAPE '\\'`).join(" OR ")})`
-      const contains = (column: string) => (folded ? `(${like(column)} AND instr(fold(${column}), fold(?)) > 0)` : like(column))
-      filters.push(`(${contains("d.title")} OR ${contains("d.author")} OR ${contains("d.body")})`)
-      params.push(
-        ...Array<string[]>(3)
-          .fill(folded ? [...patterns, token] : patterns)
-          .flat(),
-      )
-    }
+    const likes = likeFilters(tokens)
+    filters.push(...likes.filters)
+    params.push(...likes.params)
     ids = ctx.db
       .all<{ id: number }>(`SELECT d.id FROM dof_documents d WHERE ${filters.join(" AND ")} ORDER BY d.ts DESC, d.id DESC LIMIT ?`, ...params, limit)
       .map((row) => row.id)
   } else {
-    const match = tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ")
+    const match = ftsMatch(tokens)
     ids = ctx.db
       .all<{ id: number }>(
         `SELECT d.id FROM dof_search_fts f JOIN dof_documents d ON d.id = f.rowid WHERE dof_search_fts MATCH ? AND ${filters.join(" AND ")} ORDER BY f.rank, d.ts DESC LIMIT ?`,

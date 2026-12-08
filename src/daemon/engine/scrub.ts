@@ -19,6 +19,31 @@ function encodings(value: string): string[] {
   return [value, bytes.toString("base64"), bytes.toString("base64").replace(/=+$/, ""), bytes.toString("base64url"), encodeURIComponent(value), quoted, ascii]
 }
 
+function overlap(left: string, right: string, max: number): number {
+  for (let k = Math.min(left.length, right.length, max); k > 0; k--) {
+    let i = 0
+    while (i < k && left.charCodeAt(left.length - k + i) === right.charCodeAt(i)) i++
+    if (i === k) return k
+  }
+  return 0
+}
+
+function safeEnd(text: string, needles: string[]): number {
+  let end = text.length
+  for (const needle of needles) end = Math.min(end, text.length - overlap(text, needle, needle.length - 1))
+  for (;;) {
+    let next = end
+    for (const needle of needles) {
+      const at = text.indexOf(needle, Math.max(0, end - needle.length + 1))
+      if (at !== -1 && at < next) next = at
+    }
+    if (next === end) return end
+    end = next
+  }
+}
+
+const reversed = (text: string) => text.split("").reverse().join("")
+
 export function createScrubber(): Scrubber {
   const labels = new Map<string, string>()
   let pattern: RegExp | null = null
@@ -54,6 +79,11 @@ export function createScrubber(): Scrubber {
     },
     scrub: scrub as Scrubber["scrub"],
     longest: () => longest,
+    trimCut(head, tail) {
+      const needles = [...labels.keys()]
+      const kept = safeEnd(reversed(tail), needles.map(reversed))
+      return [head.slice(0, safeEnd(head, needles)), tail.slice(tail.length - kept)]
+    },
   }
 }
 
@@ -95,6 +125,12 @@ function secretLabels(ctx: Ctx, id: string): [string, string[]][] {
   if (credential) return [[credential.name, storageSecrets(openJson<StorageState>(ctx.key, credential.encrypted_blob))]]
   const server = ctx.db.get<McpServerRow>("SELECT * FROM mcp_servers WHERE id = ?", id)
   return server ? [[server.name, headerSecrets(mcpHeaders(ctx, server))]] : []
+}
+
+export function scrubberFor(ctx: Ctx, ids: string[]): Scrubber {
+  const scrubber = createScrubber()
+  for (const id of new Set(ids)) for (const [label, values] of secretLabels(ctx, id)) scrubber.add(label, values)
+  return scrubber
 }
 
 export function hideSecretsOf(ctx: Ctx, sessionId: string, ids: string[]): void {

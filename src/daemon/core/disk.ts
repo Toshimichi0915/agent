@@ -2,6 +2,7 @@ import { join } from "node:path"
 
 import type { Ctx } from "../context.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
+import { destroyCheckVm } from "../engine/checkvm.ts"
 import { ApiError } from "../errors.ts"
 import { measure, paced } from "../fs-safe.ts"
 import type { DiskUsage } from "../runtime.ts"
@@ -56,7 +57,8 @@ export async function enforceDisk(ctx: Ctx): Promise<void> {
   const live = ctx.db.all<SessionRow>(`SELECT * FROM sessions WHERE ${NON_TERMINAL_SQL}`).filter((session) => ctx.runtime.sessionVms.has(session.id))
   const shellWorkspaces = [...ctx.runtime.shells.values()].map((shell) => shell.workspaceId)
   const webWorkspaces = [...ctx.runtime.webVms.values()].filter((state) => state.handle).map((state) => state.workspaceId)
-  for (const workspaceId of new Set([...live.map((session) => session.workspace_id), ...shellWorkspaces, ...webWorkspaces])) {
+  const checkWorkspaces = [...ctx.runtime.checkVms.keys()]
+  for (const workspaceId of new Set([...live.map((session) => session.workspace_id), ...shellWorkspaces, ...webWorkspaces, ...checkWorkspaces])) {
     try {
       const w = getWorkspace(ctx, workspaceId)
       if (!w) continue
@@ -66,6 +68,7 @@ export async function enforceDisk(ctx: Ctx): Promise<void> {
       const stopped = stopShells(ctx, (shell) => shell.workspaceId === workspaceId, low ? SAY.hostDiskLow : SAY.overQuota)
       if (ctx.runtime.webVms.get(workspaceId)?.handle)
         void stopWebVm(ctx, workspaceId, low ? "host_disk_low" : "quota_exceeded", { notify: low ? "web_vm_stopped" : "quota_exceeded" })
+      destroyCheckVm(ctx, workspaceId, low ? "host_disk_low" : "quota_exceeded")
       ctx.db.tx(() => {
         for (const session of live.filter((s) => s.workspace_id === workspaceId)) {
           if (!failSession(ctx, session.id, low ? "host_disk_low" : "quota_exceeded")) continue

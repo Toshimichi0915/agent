@@ -16,7 +16,7 @@ import { json } from "../db/index.ts"
 import type { CredentialRow, UserRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
 import { createScrubber, envSecrets } from "../engine/scrub.ts"
 import { ApiError, conflict } from "../errors.ts"
-import type { Scrubber, Stream } from "../runtime.ts"
+import { keyedLock, type Scrubber, type Stream } from "../runtime.ts"
 import { ShellMux } from "../ssh/mux.ts"
 import type { Vm } from "../vm/vm.ts"
 
@@ -60,14 +60,7 @@ export type WebVm = {
   retry: NodeJS.Timeout | null
 }
 
-export function webLock<T>(ctx: Ctx, workspaceId: string, task: () => Promise<T> | T): Promise<T> {
-  const previous = ctx.runtime.webLocks.get(workspaceId) ?? Promise.resolve()
-  const next = previous.then(task)
-  const tail = next.catch(() => {})
-  ctx.runtime.webLocks.set(workspaceId, tail)
-  void tail.then(() => ctx.runtime.webLocks.get(workspaceId) === tail && ctx.runtime.webLocks.delete(workspaceId))
-  return next
-}
+export const webLock = <T>(ctx: Ctx, workspaceId: string, task: () => Promise<T> | T): Promise<T> => keyedLock(ctx.runtime.webLocks, workspaceId, task)
 
 function stateOf(ctx: Ctx, workspaceId: string): WebVm {
   let state = ctx.runtime.webVms.get(workspaceId)
@@ -94,7 +87,7 @@ function stateOf(ctx: Ctx, workspaceId: string): WebVm {
 export const webVmOf = (ctx: Ctx, workspaceId: string): WebVm | undefined => ctx.runtime.webVms.get(workspaceId)
 const isCurrent = (ctx: Ctx, workspaceId: string, handle: Handle) => !handle.cancelled && ctx.runtime.webVms.get(workspaceId)?.handle === handle
 
-function changed(ctx: Ctx, workspaceId: string): void {
+export function changed(ctx: Ctx, workspaceId: string): void {
   const w = ctx.db.get<WorkspaceRow>("SELECT * FROM workspaces WHERE id = ?", workspaceId)
   ctx.runtime.broadcast("changed", {}, (stream: Stream) => {
     const user = getUser(ctx, stream.userId)

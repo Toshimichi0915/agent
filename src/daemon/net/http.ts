@@ -3,7 +3,7 @@ import { Agent, buildConnector, fetch, type Response } from "undici"
 
 import { ApiError } from "../errors.ts"
 import { resolveHost, type DnsTransport } from "./dns.ts"
-import { check, permits, type Policy, type Verdict } from "./firewall.ts"
+import { check, inBlockedDomain, permits, type Policy, type Verdict } from "./firewall.ts"
 
 export type OpenConnection = { ip: string; port: number; policy: () => Policy; reset: () => void }
 
@@ -35,7 +35,7 @@ export type Egress = {
   route?: (ip: string, port: number) => { host: string; port: number }
 }
 
-type Refusal = Exclude<Verdict, "allowed"> | "no_address"
+type Refusal = Exclude<Verdict, "allowed"> | "no_address" | "hosted"
 
 const REFUSALS: Record<Refusal, string> = {
   hard_blocked: "it points at this server, a link-local address or a cloud metadata service, which are always blocked",
@@ -44,6 +44,7 @@ const REFUSALS: Record<Refusal, string> = {
   not_public: "it is a private or internal address, and a System Admin has not added it to the egress allow list",
   invalid: "that is not a valid IP address",
   no_address: "that name does not resolve to an address",
+  hosted: "it is a web app hosted by this hortus server",
 }
 
 export class EgressBlocked extends ApiError {
@@ -59,6 +60,7 @@ export function createDispatcher(egress: Egress): Agent {
     connect: (options, callback) => {
       const hostname = options.hostname.replace(/^\[|\]$/g, "")
       const port = Number(options.port || (options.protocol === "https:" ? 443 : 80))
+      if (inBlockedDomain(egress.policy(), hostname)) return callback(new EgressBlocked(`${hostname}:${port}`, "hosted"), null)
       resolveHost(egress.policy(), hostname, egress.transport).then(
         ({ ips, stripped }) => {
           const ip = ips.find((candidate) => permits(egress.policy(), candidate, port))

@@ -200,6 +200,22 @@ export const configSchema = z
         web_cpus: z.number().int().positive().default(2),
         web_mem_mb: z.number().int().positive().default(2048),
         web_scratch_mb: z.number().int().positive().default(4096),
+        max_check: z.number().int().positive().default(8),
+        check_cpus: z.number().int().positive().default(1),
+        check_mem_mb: z.number().int().positive().default(1024),
+        check_scratch_mb: z.number().int().positive().default(4096),
+        check_idle_timeout_min: z
+          .number()
+          .int()
+          .positive()
+          .max(MAX_TIMER_S / 60)
+          .default(10),
+        check_max_lifetime_hours: z
+          .number()
+          .int()
+          .positive()
+          .max(MAX_TIMER_S / 3600)
+          .default(24),
         boot_timeout_s: z.number().int().positive().max(MAX_TIMER_S).default(60),
         image_dir: z.string().default("~/.hortus/images/current"),
       })
@@ -248,6 +264,7 @@ export const configSchema = z
           .max(MAX_TIMER_S / 60)
           .default(120),
         min_schedule_interval_min: z.number().int().positive().default(5),
+        min_check_interval_min: z.number().int().positive().default(1),
         inactive_session_close_days: z.number().int().positive().default(7),
         max_personal_workspaces_per_user: z.number().int().nonnegative().default(5),
       })

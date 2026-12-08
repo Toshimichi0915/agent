@@ -24,6 +24,7 @@ export type {
   ModelRoleBody,
   NotificationChannelBody,
   ProviderBody,
+  RunCheckBody,
   ScheduleBody,
   SshKeyBody,
   TriggerChannelBody,

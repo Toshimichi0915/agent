@@ -40,7 +40,18 @@ type Handler<M extends keyof ExecMethods> = (
 export type Handlers = { [M in keyof ExecMethods]: Handler<M> }
 export type FileHandlers = Omit<
   Handlers,
-  "secrets" | "browser" | "login_start" | "vnc_connect" | "storage_state" | "web_sites" | "web_restart" | "web_shutdown"
+  | "secrets"
+  | "browser"
+  | "login_start"
+  | "vnc_connect"
+  | "storage_state"
+  | "web_sites"
+  | "web_restart"
+  | "web_shutdown"
+  | "check_secrets"
+  | "check_forget"
+  | "run_check"
+  | "sync"
 >
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024

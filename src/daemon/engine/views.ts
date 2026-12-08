@@ -7,6 +7,7 @@ import { json } from "../db/index.ts"
 import type { ApprovalRow, PendingMessageRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { notFound } from "../errors.ts"
 import { fromChatOnly, safetyReasons } from "./classifier.ts"
+import { CHECK_DEFAULTS } from "./schedules.ts"
 
 const MAX_EVENTS = 500
 const MAX_EVENT_BYTES = 2 * 1024 * 1024
@@ -16,6 +17,23 @@ const SOURCE_TABLES: Partial<Record<SessionAccess["kind"], string>> = {
   mcp: "mcp_servers",
   upload: "workspace_uploads",
   web_logs: "workspace_web_sites",
+  schedule_check: "schedules",
+  schedule_logs: "schedules",
+}
+
+function payloadOf(row: ApprovalRow): ApprovalPayload {
+  const payload = json<ApprovalPayload>(row.payload)
+  if (row.kind !== "schedule_register" || !payload.schedule) return payload
+  const { schedule } = payload
+  return {
+    ...payload,
+    schedule: {
+      ...CHECK_DEFAULTS,
+      ...schedule,
+      credentialIds: schedule.credentialIds ?? payload.credentialIds ?? [],
+      mcpServerIds: schedule.mcpServerIds ?? payload.mcpServerIds ?? [],
+    },
+  }
 }
 
 export function sessionView(ctx: Ctx, row: SessionRow): Session {
@@ -72,7 +90,7 @@ export function approvalView(ctx: Ctx, row: ApprovalRow, me: UserRow): Approval 
     sessionId: row.session_id,
     workspaceId: w.id,
     requestedBy: row.requested_by_user_id,
-    payload: json<ApprovalPayload>(row.payload),
+    payload: payloadOf(row),
     status: row.status,
     decidedBy: row.decided_by_user_id,
     reason: row.reason,

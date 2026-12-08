@@ -27,7 +27,7 @@ import { plural } from "@/lib/format"
 import { errorText, statusLabel, type Block } from "@/lib/sessions"
 import { confirm } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { Credential, ID, McpServer, Mode, SafetyReason, Session, SessionStatus } from "@/lib/types"
+import type { Credential, ID, McpServer, SafetyReason, ScheduleMode, Session, SessionStatus } from "@/lib/types"
 
 export const ACCESS_NOTE =
   "Nothing is selected by default. When a session has access to something, its risky actions get an automatic safety check before they run."
@@ -65,7 +65,13 @@ export function BlockedNotice({
   )
 }
 
-export function ModeBadge({ mode, plain }: { mode: Mode; plain?: boolean }) {
+export function ModeBadge({ mode, plain }: { mode: ScheduleMode; plain?: boolean }) {
+  if (mode === "script")
+    return (
+      <Pill focusable={!plain} title={plain ? undefined : "Notify only: the AI never runs. The Workspace Admins get a notification instead."}>
+        Notify only
+      </Pill>
+    )
   if (plain) return <Pill tone={mode === "plan" ? "sky" : "violet"}>{mode === "plan" ? "Plan" : "Execution"}</Pill>
   return mode === "plan" ? (
     <Pill tone="sky" focusable title="Plan mode: the agent can read and research, but nothing it does changes your files">
@@ -234,6 +240,14 @@ function domainOverlaps(credentials: Credential[]): { names: string[]; domains: 
   )
 }
 
+export function SignInOverlaps({ credentials, hint }: { credentials: Credential[]; hint?: string }) {
+  return domainOverlaps(credentials).map((overlap) => (
+    <Callout key={overlap.names.join()} tone="amber" title={`${overlap.names.join(" and ")} both sign in to ${overlap.domains.join(", ")}`}>
+      Only one of them will be used there.{hint && ` ${hint}`}
+    </Callout>
+  ))
+}
+
 export function ResourceChecklist({
   credentials,
   connectors,
@@ -241,6 +255,7 @@ export function ResourceChecklist({
   mcpServerIds,
   onChange,
   disabled,
+  credentialsLabelledBy,
   empty = "No credentials or connectors are turned on for this workspace. A Workspace Admin can turn them on in Workspace settings.",
 }: {
   credentials: Credential[]
@@ -249,6 +264,7 @@ export function ResourceChecklist({
   mcpServerIds: ID[]
   onChange: (credentialIds: ID[], mcpServerIds: ID[]) => void
   disabled?: boolean
+  credentialsLabelledBy?: string
   empty?: string
 }) {
   if (!credentials.length && !connectors.length) return <p className="text-sm text-muted-foreground">{empty}</p>
@@ -257,7 +273,7 @@ export function ResourceChecklist({
   return (
     <div className="space-y-3">
       {credentials.length > 0 && (
-        <fieldset disabled={disabled}>
+        <fieldset disabled={disabled} aria-labelledby={credentialsLabelledBy}>
           <legend className="mb-1 text-xs font-medium text-muted-foreground">Credentials</legend>
           {credentials.map((c) => (
             <label key={c.id} className={row}>
@@ -303,11 +319,7 @@ export function ResourceChecklist({
           ))}
         </fieldset>
       )}
-      {domainOverlaps(ticked).map((overlap) => (
-        <Callout key={overlap.names.join()} tone="amber" title={`${overlap.names.join(" and ")} both sign in to ${overlap.domains.join(", ")}`}>
-          Only one of them will be used there.{!disabled && " Untick one to choose."}
-        </Callout>
-      ))}
+      <SignInOverlaps credentials={ticked} hint={disabled ? undefined : "Untick one to choose."} />
       {envClashes(ticked).map((clash) => (
         <Callout key={clash.key} tone="rose" title={`${clash.key} is set by ${clash.names.join(" and ")}`}>
           Two credentials used together can't set the same variable.{!disabled && " Untick one of them."}

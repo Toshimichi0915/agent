@@ -1,4 +1,4 @@
-import type { EventType } from "../../shared/model.ts"
+import type { CheckStatus, EventType } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { nowIso } from "../crypto.ts"
 import type { SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
@@ -12,9 +12,18 @@ const APPROVER_EVENTS: EventType[] = [
   "rollback_approval_needed",
   "classifier_halted",
 ]
-const ADMIN_EVENTS: EventType[] = ["schedule_approval_needed", "web_site_approval_needed", "workspace_config_invalid", "web_site_crashed", "web_vm_stopped"]
+const ADMIN_EVENTS: EventType[] = [
+  "schedule_approval_needed",
+  "web_site_approval_needed",
+  "workspace_config_invalid",
+  "web_site_crashed",
+  "web_vm_stopped",
+  "schedule_check_failed",
+  "schedule_check_error",
+]
 const WEB_EVENTS: EventType[] = ["web_site_crashed", "web_vm_stopped"]
 const REVOKED_EVENTS: EventType[] = ["resource_revoked", "credential_revoked"]
+const CHECK_EVENTS: EventType[] = ["schedule_check_failed", "schedule_check_error"]
 
 export function eligibleApprovers(ctx: Ctx, w: WorkspaceRow, session: SessionRow): string[] {
   if (w.approval_policy === "any_member") return activeMemberIds(ctx, w)
@@ -35,7 +44,14 @@ function recipients(ctx: Ctx, type: EventType, w: WorkspaceRow, session: Session
 const consoleBase = (ctx: Ctx) => ctx.config.console.base_url.replace(/\/$/, "")
 export const sessionUrl = (ctx: Ctx, workspaceId: string, sessionId: string) => `${consoleBase(ctx)}/w/${workspaceId}/s/${sessionId}`
 
-export function emit(ctx: Ctx, type: EventType, target: { workspaceId: string; sessionId?: string; alsoUserIds?: string[] }): void {
+export type EmitTarget = {
+  workspaceId: string
+  sessionId?: string
+  alsoUserIds?: string[]
+  schedule?: { id: string; name: string; lastCheckStatus: CheckStatus | null }
+}
+
+export function emit(ctx: Ctx, type: EventType, target: EmitTarget): void {
   ctx.db.tx(() => {
     const w = ctx.db.get<WorkspaceRow>("SELECT * FROM workspaces WHERE id = ?", target.workspaceId)
     if (!w) return
@@ -45,10 +61,20 @@ export function emit(ctx: Ctx, type: EventType, target: { workspaceId: string; s
       ? sessionUrl(ctx, w.id, session.id)
       : WEB_EVENTS.includes(type)
         ? `${consoleBase(ctx)}/w/${w.id}/apps`
-        : `${consoleBase(ctx)}/settings/workspace/${w.id}/general`
+        : target.schedule
+          ? `${consoleBase(ctx)}/w/${w.id}/schedules${CHECK_EVENTS.includes(type) ? `?log=${target.schedule.id}` : ""}`
+          : `${consoleBase(ctx)}/settings/workspace/${w.id}/general`
+    const schedule = target.schedule ? { schedule_name: target.schedule.name, last_check_status: target.schedule.lastCheckStatus } : {}
     const delivered = [...new Set([...recipients(ctx, type, w, session), ...(target.alsoUserIds ?? [])])].filter((userId) => active.has(userId))
     ctx.db.after(
-      () => void dispatchExternal(ctx, w.id, delivered, { event_type: type, workspace_name: w.name, session_title: session?.title ?? null, console_url: url }),
+      () =>
+        void dispatchExternal(ctx, w.id, delivered, {
+          event_type: type,
+          workspace_name: w.name,
+          session_title: session?.title ?? null,
+          console_url: url,
+          ...schedule,
+        }),
     )
     for (const userId of delivered) {
       ctx.db.run(
@@ -57,7 +83,7 @@ export function emit(ctx: Ctx, type: EventType, target: { workspaceId: string; s
         userId,
         session?.id ?? null,
         type,
-        session?.title ?? w.name,
+        session?.title ?? target.schedule?.name ?? w.name,
         url,
         nowIso(),
       )

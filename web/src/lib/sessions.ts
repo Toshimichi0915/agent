@@ -88,6 +88,8 @@ export const SOURCE_LABEL: Record<Exclude<SessionAccess["kind"], "rollback">, st
   trigger_channel: "chat channel",
   mcp: "connector",
   browser: "website",
+  schedule_check: "schedule check result",
+  schedule_logs: "schedule check log",
 }
 
 export const statusLabel = (s: Pick<Session, "status" | "isScheduled">) => (s.status === "done" && s.isScheduled ? "Finished" : STATUS_LABEL[s.status])

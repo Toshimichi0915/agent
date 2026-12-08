@@ -1,27 +1,8 @@
 import { EVENT_TYPES } from "@shared/model"
+import { EVENT_LABELS as EVENT_LABEL } from "@shared/wording"
 import type { EventType } from "./types"
 
-export { EVENT_TYPES }
-
-export const EVENT_LABEL: Record<EventType, string> = {
-  turn_completed: "Turn completed",
-  plan_approval_needed: "Plan approval needed",
-  credential_approval_needed: "Credential approval needed",
-  mcp_approval_needed: "Connector approval needed",
-  rollback_approval_needed: "Rollback approval needed",
-  schedule_approval_needed: "Schedule approval needed",
-  web_site_approval_needed: "Web app approval needed",
-  classifier_halted: "Safety check paused the session",
-  workspace_config_invalid: "Workspace needs attention",
-  resource_revoked: "Connector access revoked",
-  credential_revoked: "Credential access revoked",
-  session_completed: "Scheduled run completed",
-  session_failed: "Session failed",
-  budget_or_timeout_reached: "Budget or time limit reached",
-  quota_exceeded: "Disk quota exceeded",
-  web_site_crashed: "Web app keeps crashing",
-  web_vm_stopped: "Web apps stopped",
-}
+export { EVENT_LABEL, EVENT_TYPES }
 
 export const ALL_EVENTS: string[] = ["*"]
 export const ACTIONABLE_EVENTS: string[] = EVENT_TYPES.filter((e) => e !== "turn_completed")

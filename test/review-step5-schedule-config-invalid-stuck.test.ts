@@ -25,7 +25,7 @@ function setup() {
   setResourceEnabled(ctx, alice, teamWs, "credential", cred, true)
   const id = createSchedule(ctx, alice, teamWs, { ...NIGHTLY, credentialIds: [cred] })
   setResourceEnabled(ctx, alice, teamWs, "credential", cred, false)
-  expect(workspaceOf(ctx, teamWs).config_invalid).toBe(1)
+  expect(ctx.db.get("SELECT enabled, last_error FROM schedules WHERE id = ?", id)).toEqual({ enabled: 0, last_error: "credential_revoked" })
   return { ...w, cred, id }
 }
 

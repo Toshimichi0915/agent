@@ -9,12 +9,16 @@ import { z } from "zod"
 import { createCredentialBody, inviteBody, pausedBody, providerBody } from "../shared/api.ts"
 import { WEB_SERVICES, webServiceOf } from "../shared/search.ts"
 import type { Ctx } from "./context.ts"
+import { getWorkspace } from "./core/acl.ts"
 import { initAdmin, resetPassword } from "./core/auth.ts"
 import { setPaused } from "./core/egress.ts"
 import { createCredential, minimalState, refreshStorageState } from "./core/resources.ts"
 import { createInvite } from "./core/users.ts"
 import { newId } from "./crypto.ts"
-import type { CredentialRow, UserRow } from "./db/rows.ts"
+import type { CredentialRow, ScheduleRow, UserRow } from "./db/rows.ts"
+import { operatorCheck } from "./engine/checks.ts"
+import { checkSandboxViews, restartCheckVm, stopCheckVm } from "./engine/checkvm.ts"
+import { scheduleView } from "./engine/schedules.ts"
 import { ApiError, conflict, notFound } from "./errors.ts"
 import { setProvider } from "./llm/index.ts"
 import type { Paths } from "./paths.ts"
@@ -32,6 +36,7 @@ const namedProviderBody = providerBody
   .refine((body) => body.apiKey || mayBeKeyless(body.name.trim()), { message: "The API key can't be empty.", path: ["apiKey"] })
 const resetBody = z.object({ username: z.string() })
 const workspaceBody = z.object({ workspaceId: z.string() })
+const scheduleCheckBody = z.object({ scheduleId: z.string(), live: z.boolean() })
 const importBody = z.object({
   username: z.string(),
   name: z.string().optional(),
@@ -124,6 +129,35 @@ export function createCliApp(ctx: Ctx) {
   app.post("/web/start", async (c) => (await startWebSandbox(ctx, "operator", workspaceBody.parse(await c.req.json()).workspaceId), c.json({ ok: true })))
   app.post("/web/stop", async (c) => (await stopWebSandbox(ctx, "operator", workspaceBody.parse(await c.req.json()).workspaceId), c.json({ ok: true })))
   app.post("/web/reboot", async (c) => (await rebootWebSandbox(ctx, "operator", workspaceBody.parse(await c.req.json()).workspaceId), c.json({ ok: true })))
+  app.post("/check/status", (c) =>
+    c.json({
+      sandboxes: checkSandboxViews(ctx, "operator").map((view) => ({
+        ...view,
+        name: getWorkspace(ctx, view.workspaceId)?.name ?? "",
+        checks: view.scheduleIds.map((id) => ctx.db.get<{ name: string }>("SELECT name FROM schedules WHERE id = ?", id)?.name ?? id),
+      })),
+    }),
+  )
+  app.post("/check/stop", async (c) => {
+    const { workspaceId } = workspaceBody.parse(await c.req.json())
+    const stopped = await stopCheckVm(ctx, "operator", workspaceId)
+    return c.json({ stopped, name: getWorkspace(ctx, workspaceId)?.name ?? workspaceId })
+  })
+  app.post("/check/restart", async (c) => {
+    const { workspaceId } = workspaceBody.parse(await c.req.json())
+    const stopped = await restartCheckVm(ctx, "operator", workspaceId)
+    return c.json({ stopped, name: getWorkspace(ctx, workspaceId)?.name ?? workspaceId })
+  })
+  app.post("/schedule/list", async (c) => {
+    const { workspaceId } = workspaceBody.parse(await c.req.json())
+    if (!getWorkspace(ctx, workspaceId)) throw notFound("Workspace")
+    const rows = ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? ORDER BY name, id", workspaceId)
+    return c.json({ schedules: rows.map(scheduleView) })
+  })
+  app.post("/schedule/check", async (c) => {
+    const { scheduleId, live } = scheduleCheckBody.parse(await c.req.json())
+    return c.json({ run: await operatorCheck(ctx, scheduleId, !live) })
+  })
   app.post("/ssh/fingerprint", (c) => {
     const fingerprint = ctx.config.ssh.listen ? hostKeyFingerprint(ctx) : null
     if (!fingerprint) throw conflict("SSH is turned off on this server. Set ssh.listen in hortusd.json and restart hortusd to turn it on.")

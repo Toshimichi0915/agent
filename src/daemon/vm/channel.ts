@@ -122,6 +122,10 @@ export class ExecChannel {
     }) as Promise<ExecMethods[M]["result"]>
   }
 
+  isClosed(): boolean {
+    return this.closed !== null
+  }
+
   private send(message: object): void {
     if (!this.closed) this.stream.write(JSON.stringify(message) + "\n")
   }

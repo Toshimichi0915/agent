@@ -23,13 +23,14 @@ export function approvalRefs(approval: Pick<ApprovalRow, "payload">): Ref[] {
     mcpServerIds?: string[]
     credentialId?: string
     mcpServerId?: string
-    schedule?: { credentialIds?: string[]; mcpServerIds?: string[] }
+    schedule?: { credentialIds?: string[]; mcpServerIds?: string[]; checkCredentialIds?: string[] }
     site?: { credentialIds?: string[] }
   }>(approval.payload)
   return [
     ...refs(p.credentialIds, p.mcpServerIds),
     ...refs(p.credentialId ? [p.credentialId] : [], p.mcpServerId ? [p.mcpServerId] : []),
     ...refs(p.schedule?.credentialIds, p.schedule?.mcpServerIds),
+    ...refs(p.schedule?.checkCredentialIds),
     ...refs(p.site?.credentialIds),
   ]
 }
@@ -49,13 +50,6 @@ function configProblems(ctx: Ctx, w: WorkspaceRow): string[] {
   for (const channel of ctx.db.all<{ id: string }>("SELECT id FROM trigger_channels WHERE workspace_id = ?", w.id)) {
     const resource = getLabeled(ctx, "trigger_channel", channel.id)!
     if (!eligible(ctx, w, "trigger_channel", resource)) problems.push(`Chat trigger "${resource.name}" is not available to every member of this workspace.`)
-  }
-  for (const schedule of ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? AND enabled = 1", w.id)) {
-    for (const ref of refs(json(schedule.credential_ids), json(schedule.mcp_server_ids))) {
-      if (!usable(ctx, w, ref.kind, ref.id)) {
-        problems.push(`Schedule "${schedule.name}" uses a ${LABELS[ref.kind].toLowerCase()} that is no longer available.`)
-      }
-    }
   }
   return problems
 }
@@ -77,6 +71,25 @@ function enforceSessionResources(ctx: Ctx): void {
       const after = voidApproval(ctx, approval.id, revokedError(voided.kind))
       if (after?.status === "aborted") emit(ctx, revokedError(voided.kind), { workspaceId: w.id, sessionId: session.id })
     }
+  }
+}
+
+function scheduleRevocation(ctx: Ctx, w: WorkspaceRow, schedule: ScheduleRow): "credential_revoked" | "resource_revoked" | null {
+  const credentials = [...json<string[]>(schedule.credential_ids), ...json<string[]>(schedule.check_credential_ids)]
+  if (credentials.some((id) => !usable(ctx, w, "credential", id))) return "credential_revoked"
+  if (json<string[]>(schedule.mcp_server_ids).some((id) => !usable(ctx, w, "mcp_server", id))) return "resource_revoked"
+  if (schedule.check_kind === "dof" && (!schedule.check_dof_id || !usable(ctx, w, "dof", schedule.check_dof_id))) return "resource_revoked"
+  return null
+}
+
+function revokeSchedules(ctx: Ctx): void {
+  for (const schedule of ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE enabled = 1")) {
+    const w = getWorkspace(ctx, schedule.workspace_id)
+    const error = w && scheduleRevocation(ctx, w, schedule)
+    if (!w || !error) continue
+    ctx.db.run("UPDATE schedules SET enabled = 0, revision = revision + 1, last_error = ? WHERE id = ?", error, schedule.id)
+    emit(ctx, error, { workspaceId: w.id, schedule: { id: schedule.id, name: schedule.name, lastCheckStatus: schedule.last_check_status } })
+    ctx.db.after(() => ctx.runtime.cancelScheduleCheck(schedule.id))
   }
 }
 
@@ -110,5 +123,6 @@ export function revalidate(ctx: Ctx): void {
     enforceSessionResources(ctx)
     enforceLoginVms(ctx)
     revokeSiteCredentials(ctx)
+    revokeSchedules(ctx)
   })
 }

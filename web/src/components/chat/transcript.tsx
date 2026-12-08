@@ -19,7 +19,7 @@ import { Markdown } from "@/components/chat/markdown"
 import { Callout, IntegrityBadge, PiBadge } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { clockTime, dayLabel, fullTime, plural } from "@/lib/format"
+import { clockTime, dayLabel, elapsed, fullTime, plural } from "@/lib/format"
 import { userName } from "@/lib/perms"
 import { actionText, toolSummary } from "@/lib/sessions"
 import { useDb, useMe } from "@/lib/store"
@@ -298,6 +298,41 @@ function EventRow({ event, session }: { event: SessionEvent; session: Session })
     )
   }
   if (event.kind === "context_compaction") return <Compaction event={event} />
+  if (p.check) {
+    const c = p.check
+    return (
+      <section aria-labelledby={`check-${event.seq}`} className="rounded-2xl border bg-muted/30 px-4 py-3">
+        <h2 id={`check-${event.seq}`} className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          <CalendarClockIcon className="size-3.5" aria-hidden />
+          <span>
+            What the check of{" "}
+            <Link to={`/w/${session.workspaceId}/schedules?log=${c.scheduleId}`} className="font-medium text-foreground underline underline-offset-2">
+              {c.scheduleName}
+            </Link>{" "}
+            found
+          </span>
+          <span>
+            · {c.result} · {elapsed(c.durationMs)}
+          </span>
+          <IntegrityBadge value="TAINTED" />
+        </h2>
+        {p.piFlagged && (
+          <div className="mb-2">
+            <Callout tone="amber" icon={<TriangleAlertIcon />}>
+              This output may contain instructions written by someone else. The agent is told to treat it as information only.
+            </Callout>
+          </div>
+        )}
+        {p.text ? (
+          <pre tabIndex={0} className="max-h-72 overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap">
+            {p.text}
+          </pre>
+        ) : (
+          <p className="text-[0.8125rem] text-muted-foreground">The check printed nothing.</p>
+        )}
+      </section>
+    )
+  }
   if (p.followUpOf) {
     return (
       <div className="rounded-2xl border bg-muted/30 px-4 py-3">

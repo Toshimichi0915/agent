@@ -187,7 +187,7 @@ test("an agent can list the workspace's schedules and ask to change one, and app
     max_runtime_min: 45,
   }
   w.llm.script.push(
-    use(["list_schedules", {}]),
+    use(["schedule_list", {}]),
     use(["request_schedule", { ...change, schedule_id: undefined }]),
     use(["request_schedule", { ...change, schedule_id: "sch_missing" }]),
     use(["request_schedule", change]),
@@ -195,7 +195,7 @@ test("an agent can list the workspace's schedules and ask to change one, and app
   )
   const session = await w.start({ text: "make the nightly schedule commit as hortus-bot" })
 
-  expect(toolNames(w.llm.calls[0]!)).toContain("list_schedules")
+  expect(toolNames(w.llm.calls[0]!)).toContain("schedule_list")
   const results = (await w.events(session)).filter((e) => e.kind === "tool_result") as { output: string; isError?: boolean }[]
   expect(JSON.parse(results[0]!.output)).toMatchObject([
     { id, name: "nightly", enabled: true, rrule: "FREQ=DAILY", tzid: "America/New_York", prompt: DAILY.prompt, credentials: [] },

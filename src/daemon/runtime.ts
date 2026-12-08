@@ -1,6 +1,7 @@
 import type { Agent } from "undici"
 
 import type { Mode, Scope } from "../shared/model.ts"
+import type { CheckVm } from "./engine/checkvm.ts"
 import type { ModelCatalogCache } from "./llm/catalog.ts"
 import type { DnsTransport } from "./net/dns.ts"
 import { Connections } from "./net/http.ts"
@@ -12,7 +13,12 @@ export type SessionVm = { destroy(): void; bootGen?: number; kind?: Mode; vm?: V
 export type McpBinding = { signature: string; connection: { close(): void } }
 export type SessionMcp = { close(): void; servers?: Map<string, McpBinding> }
 export type Turn = { abort: AbortController; again: boolean; done?: Promise<void>; started?: number; armTimeLimit?: () => void }
-export type Scrubber = { add(label: string, values: string[]): void; scrub<T>(value: T): T; longest(): number }
+export type Scrubber = {
+  add(label: string, values: string[]): void
+  scrub<T>(value: T): T
+  longest(): number
+  trimCut(head: string, tail: string): [string, string]
+}
 export type CachedWebPage = {
   text: string
   finalUrl: string
@@ -25,6 +31,15 @@ export type CachedWebPage = {
 }
 export type InspectSlot = { vm: Promise<Vm>; booted: Vm | null; lastUsed: number; busy: number; timer: NodeJS.Timeout | null }
 export type DiskUsage = { workspace: number; cache: number; uploads: number; shell: number; shellHomes: Record<string, number> }
+
+export function keyedLock<T>(locks: Map<string, Promise<unknown>>, key: string, task: () => Promise<T> | T): Promise<T> {
+  const previous = locks.get(key) ?? Promise.resolve()
+  const next = previous.then(task)
+  const tail = next.catch(() => {})
+  locks.set(key, tail)
+  void tail.then(() => locks.get(key) === tail && locks.delete(key))
+  return next
+}
 
 export type LoginVm = {
   id: string
@@ -84,7 +99,16 @@ export class Runtime {
   readonly webStreams = new Set<WebStream>()
   readonly webTickets = new Map<string, WebTicket>()
   webSlots = 0
+  readonly scheduleChecks = new Map<string, AbortController>()
+  readonly checkVms = new Map<string, CheckVm>()
+  readonly checkLocks = new Map<string, Promise<unknown>>()
+  readonly clearingCache = new Set<string>()
+  readonly checkQuotaNotices = new Map<string, number>()
   modelCatalog: ModelCatalogCache | null = null
+
+  cancelScheduleCheck(scheduleId: string): void {
+    this.scheduleChecks.get(scheduleId)?.abort()
+  }
 
   evictSessionVm(sessionId: string): void {
     const vm = this.sessionVms.get(sessionId)

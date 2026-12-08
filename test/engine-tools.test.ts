@@ -61,7 +61,7 @@ test("only values that are secret and long enough are scrubbed", () => {
   ).toEqual(["Zx9Qm2Lk8Tn4Vb7Y", "aaaaaaaaaaaa", "eyJhbGciOiJIUzI1NiJ9.payload"])
 })
 
-test("the guest keeps one read-only file per credential and merges them for Bash and the browser", () => {
+test("the guest keeps one read-only file per credential, merges them for Bash and the browser and points Bash at the storage state", () => {
   const dir = mkdtempSync(join(tmpdir(), "hortus-secrets-"))
   let rebuilt = 0
   const secrets = createSecrets(dir, () => rebuilt++)
@@ -76,7 +76,7 @@ test("the guest keeps one read-only file per credential and merges them for Bash
     },
     storage: { cred_s: { cookies: [cookie("sid", "one")], origins: [] }, cred_t: { cookies: [cookie("sid", "two"), cookie("other", "x")], origins: [] } },
   })
-  expect(secrets.env()).toEqual({ TOKEN: "b", ONLY_A: "1" })
+  expect(secrets.env()).toEqual({ TOKEN: "b", ONLY_A: "1", HORTUS_STORAGE_STATE: secrets.storageStatePath })
   expect(readdirSync(join(dir, "env")).sort()).toEqual(["cred_a.json", "cred_b.json"])
   expect(statSync(join(dir, "env", "cred_a.json")).mode & 0o777).toBe(0o400)
   expect(JSON.parse(readFileSync(secrets.storageStatePath, "utf8")).cookies).toEqual([cookie("sid", "two"), cookie("other", "x")])

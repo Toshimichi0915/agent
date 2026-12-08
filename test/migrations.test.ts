@@ -85,6 +85,42 @@ test("upgrading a database from the oldest supported schema gives exactly the sc
   expect(schemaOf(upgraded)).toEqual(schemaOf(fresh))
 })
 
+test("schedules that shared a name in a workspace keep the first name, and the others get their id added", () => {
+  const path = oldestDatabase((db) => {
+    db.prepare("INSERT INTO workspaces (id, name, owner_kind, owner_id, fs_path, created) VALUES ('w1', 'team', 'user', 'u1', '/w1', '')").run()
+    for (const id of ["sch_a", "sch_b"]) {
+      db.prepare(
+        `INSERT INTO schedules (id, workspace_id, name, mode, prompt, rrule, dtstart, tzid, next_fire_at, created)
+         VALUES (?, 'w1', 'nightly', 'plan', 'Report.', 'FREQ=DAILY', '2026-01-01T00:00:00', 'UTC', '2026-01-02T00:00:00Z', '')`,
+      ).run(id)
+    }
+  })
+  const db = new Db(path)
+  expect(db.all("SELECT id, name, check_kind, revision FROM schedules ORDER BY id")).toEqual([
+    { id: "sch_a", name: "nightly", check_kind: "none", revision: 1 },
+    { id: "sch_b", name: "nightly (sch_b)", check_kind: "none", revision: 1 },
+  ])
+  db.close()
+})
+
+test("a long schedule name that had to be renamed still fits the 64-character limit", () => {
+  const name = "n".repeat(64)
+  const path = oldestDatabase((db) => {
+    db.prepare("INSERT INTO workspaces (id, name, owner_kind, owner_id, fs_path, created) VALUES ('w1', 'team', 'user', 'u1', '/w1', '')").run()
+    for (const id of ["sch_a", "sch_b"]) {
+      db.prepare(
+        `INSERT INTO schedules (id, workspace_id, name, mode, prompt, rrule, dtstart, tzid, next_fire_at, created)
+         VALUES (?, 'w1', ?, 'plan', 'Report.', 'FREQ=DAILY', '2026-01-01T00:00:00', 'UTC', '2026-01-02T00:00:00Z', '')`,
+      ).run(id, name)
+    }
+  })
+  const db = new Db(path)
+  const renamed = db.get<{ name: string }>("SELECT name FROM schedules WHERE id = 'sch_b'")!.name
+  expect(renamed).toMatch(/^n+ \(sch_b\)$/)
+  expect(renamed.length).toBeLessThanOrEqual(64)
+  db.close()
+})
+
 test("an upgrade runs, in order, only the migrations newer than the database and keeps its rows", () => {
   const path = oldestDatabase(withUser)
   const addColumn = step(1, "ALTER TABLE users ADD COLUMN nickname TEXT")

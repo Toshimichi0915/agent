@@ -82,6 +82,7 @@ export function RadioCards<T extends string>({
   disabled?: boolean
   "aria-label"?: string
   "aria-labelledby"?: string
+  "aria-describedby"?: string
   "aria-disabled"?: boolean
 }) {
   return (

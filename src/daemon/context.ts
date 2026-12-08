@@ -4,6 +4,7 @@ import { loadConfig, type Config } from "./config.ts"
 import { createAuthState, type AuthState } from "./core/auth.ts"
 import { loadOrCreateMasterKey } from "./crypto.ts"
 import { Db } from "./db/index.ts"
+import { reconcileCheckVms } from "./engine/checkvm.ts"
 import { DEFAULT_MODEL_CATALOG_URL } from "./llm/catalog.ts"
 import { createLlm, type Llm } from "./llm/index.ts"
 import { expandHome, resolvePaths, type Paths } from "./paths.ts"
@@ -54,6 +55,7 @@ export function createContext(home?: string): Ctx {
       ctx.runtime.broadcast("changed", {})
       recheckWebStreams(ctx)
       reconcileWeb(ctx)
+      reconcileCheckVms(ctx)
     })
   }
   return ctx

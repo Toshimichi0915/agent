@@ -47,7 +47,7 @@ export async function acquireVm(ctx: Ctx, session: SessionRow, w: WorkspaceRow):
     return current as ReadyVm
   if (current?.exited) runtime.sessionVms.delete(session.id)
   else if (current) evictSession(ctx, session.id, { closeMcp: false })
-  if (!freeSlot(ctx)) return null
+  if (runtime.clearingCache.has(w.id) || !freeSlot(ctx)) return null
 
   let vm: Vm | undefined
   let destroyed = false
@@ -64,7 +64,7 @@ export async function acquireVm(ctx: Ctx, session: SessionRow, w: WorkspaceRow):
   runtime.sessionVms.set(session.id, slot)
   try {
     await admitWorkspaceVm(ctx, w)
-    if (destroyed) throw new BootCancelled()
+    if (destroyed || runtime.clearingCache.has(w.id)) throw new BootCancelled()
     if (session.mode === "execution") markWorkspaceMutated(ctx, w.id)
     vm = await ctx.bootVm({
       kind: session.mode,

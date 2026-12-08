@@ -142,6 +142,7 @@ function mountedSets(ctx: Ctx, credentialId: string): string[][] {
   const includes = (column: string) => `EXISTS (SELECT 1 FROM json_each(${column}) WHERE value = ?)`
   const sets = [
     ...ctx.db.all<{ ids: string }>(`SELECT credential_ids AS ids FROM schedules WHERE enabled = 1 AND ${includes("credential_ids")}`, credentialId),
+    ...ctx.db.all<{ ids: string }>(`SELECT check_credential_ids AS ids FROM schedules WHERE enabled = 1 AND ${includes("check_credential_ids")}`, credentialId),
     ...ctx.db.all<{ ids: string }>(`SELECT credential_ids AS ids FROM workspace_web_sites WHERE enabled = 1 AND ${includes("credential_ids")}`, credentialId),
     ...ctx.db.all<{ ids: string }>(
       `SELECT approved_credential_ids AS ids FROM sessions WHERE ${NON_TERMINAL_SQL} AND ${includes("approved_credential_ids")}`,
@@ -152,12 +153,15 @@ function mountedSets(ctx: Ctx, credentialId: string): string[][] {
     "SELECT a.*, s.approved_credential_ids AS approved FROM approvals a JOIN sessions s ON s.id = a.session_id WHERE a.status = 'pending'",
   )
   for (const approval of pending) {
-    const p = json<{ credentialIds?: string[]; credentialId?: string; schedule?: { credentialIds?: string[] }; site?: { credentialIds?: string[] } }>(
-      approval.payload,
-    )
+    const p = json<{
+      credentialIds?: string[]
+      credentialId?: string
+      schedule?: { credentialIds?: string[]; checkCredentialIds?: string[] }
+      site?: { credentialIds?: string[] }
+    }>(approval.payload)
     const set =
       p.credentialIds ?? p.schedule?.credentialIds ?? p.site?.credentialIds ?? (p.credentialId ? [...json<string[]>(approval.approved), p.credentialId] : [])
-    if (set.includes(credentialId)) sets.push(set)
+    for (const candidate of [set, p.schedule?.checkCredentialIds ?? []]) if (candidate.includes(credentialId)) sets.push(candidate)
   }
   return sets
 }

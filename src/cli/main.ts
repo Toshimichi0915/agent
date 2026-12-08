@@ -9,8 +9,9 @@ import { Command } from "commander"
 import { loadConfig } from "../daemon/config.ts"
 import { expandHome, resolvePaths } from "../daemon/paths.ts"
 import { buildImage } from "../daemon/vm/image.ts"
+import type { CheckKind, CheckSandbox, Schedule, ScheduleCheckRun, ScheduleMode } from "../shared/model.ts"
 import { WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf } from "../shared/search.ts"
-import { webErrorText } from "../shared/wording.ts"
+import { checkStatusText, scheduleErrorText, webErrorText } from "../shared/wording.ts"
 
 function call<T>(path: string, payload: unknown): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -217,6 +218,67 @@ for (const [action, description, done] of [
       console.log(`${done} the web sandbox of ${workspaceId}.`)
     })
 }
+
+const SANDBOX_STATE: Record<CheckSandbox["status"], string> = { starting: "starting", running: "running", draining: "shutting down" }
+const MODE: Record<ScheduleMode, string> = { plan: "plan", execution: "execution", script: "notify only" }
+const CHECK_KIND: Record<Exclude<CheckKind, "none">, string> = { command: "command", http: "web address", web_site: "web app", dof: "data source" }
+
+const check = program.command("check").description("check sandboxes, which run the command checks of schedules")
+check
+  .command("status")
+  .description("list the check sandboxes that are running and the schedules whose checks are running in them")
+  .action(async () => {
+    const { sandboxes } = await call<{ sandboxes: (CheckSandbox & { name: string; checks: string[] })[] }>("/check/status", {})
+    if (!sandboxes.length) console.log("No check sandbox is running.")
+    for (const s of sandboxes) {
+      const running = s.runningChecks ? `checks running: ${s.checks.join(", ")}` : "no checks running"
+      console.log(`${s.workspaceId}  ${s.name}  ${SANDBOX_STATE[s.status]} since ${s.since}  ${running}  last used ${s.lastUsedAt}`)
+    }
+  })
+for (const [action, description, done, idle] of [
+  [
+    "stop",
+    "stop the check sandbox of a workspace; checks running in it are skipped, and the next check starts a fresh one",
+    "Stopped",
+    "No check sandbox is running in",
+  ],
+  ["restart", "stop the check sandbox of a workspace and start a fresh one", "Restarted", "Started a check sandbox in"],
+] as const) {
+  check
+    .command(`${action} <workspace_id>`)
+    .description(description)
+    .action(async (workspaceId: string) => {
+      const { stopped, name } = await call<{ stopped: boolean; name: string }>(`/check/${action}`, { workspaceId })
+      console.log(stopped ? `${done} the check sandbox of ${name}.` : `${idle} ${name}.`)
+    })
+}
+
+const schedule = program.command("schedule").description("scheduled tasks and their checks")
+schedule
+  .command("list <workspace_id>")
+  .description("list the schedules of a workspace with the result of their latest check")
+  .action(async (workspaceId: string) => {
+    const { schedules } = await call<{ schedules: Schedule[] }>("/schedule/list", { workspaceId })
+    if (!schedules.length) console.log("This workspace has no schedules.")
+    for (const s of schedules) {
+      const check =
+        s.checkKind === "none"
+          ? "no check"
+          : `${CHECK_KIND[s.checkKind]} check: ${s.lastCheckStatus ? checkStatusText(s.lastCheckStatus, { mode: s.mode, kind: s.checkKind }) : "not checked yet"}`
+      const state = s.enabled ? `next ${s.upcoming[0] ?? "never"}` : s.lastError ? `off: ${scheduleErrorText(s.lastError)}` : "off"
+      console.log(`${s.id}  ${s.name}  ${MODE[s.mode]}  ${check}  ${state}`)
+    }
+  })
+schedule
+  .command("check <schedule_id>")
+  .description("run a schedule's check once and print the result; by default a test, which adds to the Check log but doesn't act or change the schedule")
+  .option("--live", "run it for real: record the result and act on a problem as a scheduled check would")
+  .action(async (scheduleId: string, options: { live?: boolean }) => {
+    const { run } = await call<{ run: ScheduleCheckRun }>("/schedule/check", { scheduleId, live: !!options.live })
+    console.log(`${checkStatusText(run.status, { mode: run.mode, kind: run.checkKind })} (${run.durationMs} ms)${run.error ? `: ${run.error}` : ""}`)
+    if (run.output) console.log(`\n${run.output}`)
+    if (run.status === "failed" || run.status === "check_error") process.exitCode = 1
+  })
 
 program
   .command("pause")

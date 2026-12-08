@@ -14,7 +14,7 @@ import { expandHome, type Paths } from "../paths.ts"
 import { ExecChannel } from "./channel.ts"
 import { imageProblem } from "./image.ts"
 
-export type VmKind = "plan" | "execution" | "inspect" | "login" | "shell" | "web"
+export type VmKind = "plan" | "execution" | "inspect" | "login" | "shell" | "web" | "check"
 export type VmSpec = { kind: VmKind; share?: string; home?: string; egress?: Egress; signal?: AbortSignal }
 export type VmHost = { config: Config; paths: Paths; workspacesRoot(): string }
 
@@ -30,8 +30,9 @@ const SHARE_FLAGS: Record<VmKind, string[] | null> = {
   login: null,
   shell: ["--cache=auto"],
   web: ["--cache=auto"],
+  check: ["--cache=auto"],
 }
-const HAS_NETWORK: Record<VmKind, boolean> = { plan: false, execution: true, inspect: false, login: true, shell: true, web: true }
+const HAS_NETWORK: Record<VmKind, boolean> = { plan: false, execution: true, inspect: false, login: true, shell: true, web: true, check: true }
 const SIDE_PORT: Partial<Record<VmKind, string>> = { login: "hortus.vnc", shell: "hortus.ssh", web: "hortus.web" }
 const CONSOLE_TAIL_BYTES = 16 * 1024
 
@@ -142,7 +143,12 @@ function waitFor(path: string, child: ChildProcess, timeoutMs: number): Promise<
 
 export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
   const { vm: config } = host.config
-  const settings = spec.kind === "web" ? { ...config, cpus: config.web_cpus, mem_mb: config.web_mem_mb, scratch_mb: config.web_scratch_mb } : config
+  const settings =
+    spec.kind === "web"
+      ? { ...config, cpus: config.web_cpus, mem_mb: config.web_mem_mb, scratch_mb: config.web_scratch_mb }
+      : spec.kind === "check"
+        ? { ...config, cpus: config.check_cpus, mem_mb: config.check_mem_mb, scratch_mb: config.check_scratch_mb }
+        : config
   const memMb = settings.mem_mb === INITRD_CLASH_MB ? INITRD_CLASH_MB - 1 : settings.mem_mb
   const arch = MACHINES[process.arch]
   if (!arch) throw new ApiError(500, "unsupported_host", `hortus can't run sandboxes on ${process.arch}.`)

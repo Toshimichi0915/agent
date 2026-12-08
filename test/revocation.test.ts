@@ -169,7 +169,7 @@ test("removing a member from a group referenced by an access list re-validates o
   expect(alice).toBeTruthy()
 })
 
-test("an invalid schedule reference marks the workspace invalid", () => {
+test("a schedule whose credential is turned off is switched off, and the workspace stays usable", () => {
   const { ctx, alice, teamWs, cred } = teamWithCredential()
   ctx.db.run(
     `INSERT INTO schedules (id, workspace_id, name, mode, prompt, credential_ids, rrule, dtstart, tzid, next_fire_at, created)
@@ -178,9 +178,15 @@ test("an invalid schedule reference marks the workspace invalid", () => {
     JSON.stringify([cred]),
   )
   setResourceEnabled(ctx, alice, teamWs, "credential", cred, false)
-  expect(workspaceOf(ctx, teamWs)).toMatchObject({
-    config_invalid: 1,
-    config_invalid_reason: 'Schedule "nightly" uses a credential that is no longer available.',
+  expect(ctx.db.get("SELECT enabled, revision, last_error FROM schedules WHERE id = 'sch'")).toEqual({
+    enabled: 0,
+    revision: 2,
+    last_error: "credential_revoked",
+  })
+  expect(workspaceOf(ctx, teamWs)).toMatchObject({ config_invalid: 0, config_invalid_reason: null })
+  expect(ctx.db.all("SELECT event_type, console_url FROM notifications WHERE user_id = ?", alice.id)).toContainEqual({
+    event_type: "credential_revoked",
+    console_url: expect.stringContaining(`/w/${teamWs}/schedules`),
   })
 })
 

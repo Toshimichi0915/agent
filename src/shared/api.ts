@@ -244,6 +244,57 @@ export const enterExecutionBody = z.object({ text: messageText, credentialIds: i
 export const sessionPatchBody = z.object({ title: z.string().trim().min(1).max(MAX_SESSION_TITLE) })
 export const addSessionCredentialBody = z.object({ credentialId: z.string().max(64) })
 export const addSessionMcpServerBody = z.object({ mcpServerId: z.string().max(64) })
+
+export const sessionTimeLimitBody = z.object({ minutes: z.number().nullable() })
+export const extendSessionBody = z.object({ budgetUsd: z.number().positive().max(10_000) })
+
+const maxRuntimeMin = z.number().int().positive().max(MAX_TIME_LIMIT_MIN)
+const statusCode = z.number().int().min(0).max(999)
+export const checkConfigBody = z.object({
+  url: z.string().max(4096).optional(),
+  method: z.enum(["GET", "HEAD"]).optional(),
+  path: z.string().max(4096).optional(),
+  expectStatus: z.tuple([statusCode, statusCode]).optional(),
+  expectSubstring: z.string().max(4096).optional(),
+  failSubstring: z.string().max(4096).optional(),
+  query: z.string().max(4096).optional(),
+})
+const count = z.number().int().min(-1_000_000).max(1_000_000)
+export const scheduleUpdateBody = z.object({
+  name: z.string().max(200),
+  prompt: z.string().max(64 * 1024),
+  mode: z.enum(["plan", "execution", "script"]),
+  credentialIds: idList,
+  mcpServerIds: idList,
+  rrule: z.string().max(1000),
+  dtstart: z.string().max(40),
+  tzid: z.string().max(64),
+  maxRuntimeMin,
+  enabled: z.boolean(),
+  checkKind: z.enum(["none", "command", "http", "web_site", "dof"]).default("none"),
+  checkCommand: z
+    .string()
+    .max(16 * 1024)
+    .default(""),
+  checkCwd: z.string().max(4096).default("."),
+  checkTimeoutS: count.default(30),
+  checkCredentialIds: idList,
+  checkConfig: checkConfigBody.nullable().default(null),
+  checkWebSiteId: z.string().max(64).nullable().default(null),
+  checkDofId: z.string().max(64).nullable().default(null),
+  triggerAfterFailures: count.default(1),
+  cooldownMin: count.default(15),
+  retriggerPolicy: z.enum(["cooldown", "on_transition"]).default("cooldown"),
+  maxTriggersPerDay: count.default(20),
+})
+export const scheduleBody = scheduleUpdateBody.extend({
+  prompt: z
+    .string()
+    .max(64 * 1024)
+    .default(""),
+  maxRuntimeMin: maxRuntimeMin.default(30),
+  enabled: z.boolean().default(true),
+})
 export const decideApprovalBody = z.object({
   decision: z.enum(["approve", "reject"]),
   reason: z.string().max(4000).optional(),
@@ -260,24 +311,9 @@ export const decideApprovalBody = z.object({
   site: webSiteSpec.optional(),
 })
 
-export const sessionTimeLimitBody = z.object({ minutes: z.number().nullable() })
-export const extendSessionBody = z.object({ budgetUsd: z.number().positive().max(10_000) })
+export const runCheckBody = z.object({ dryRun: z.boolean().default(true) })
 
-const maxRuntimeMin = z.number().int().positive().max(MAX_TIME_LIMIT_MIN)
-export const scheduleUpdateBody = z.object({
-  name: z.string().max(200),
-  prompt: z.string().max(64 * 1024),
-  mode: z.enum(["plan", "execution"]),
-  credentialIds: idList,
-  mcpServerIds: idList,
-  rrule: z.string().max(1000),
-  dtstart: z.string().max(40),
-  tzid: z.string().max(64),
-  maxRuntimeMin,
-  enabled: z.boolean(),
-})
-export const scheduleBody = scheduleUpdateBody.extend({ maxRuntimeMin: maxRuntimeMin.default(30), enabled: z.boolean().default(true) })
-
+export type RunCheckBody = z.input<typeof runCheckBody>
 export type ScheduleBody = z.input<typeof scheduleBody>
 export type LoginVmBody = z.input<typeof loginVmBody>
 export type LoginVmSaveBody = z.input<typeof loginVmSaveBody>

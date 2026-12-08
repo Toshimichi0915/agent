@@ -73,6 +73,14 @@ export function administeredWorkspace(ctx: Ctx, actor: UserRow, workspaceId: str
   return w
 }
 
+export function sandboxWorkspace(ctx: Ctx, actor: UserRow | "operator", workspaceId: string): WorkspaceRow {
+  const live = actor === "operator" ? null : getUser(ctx, actor.id)
+  if (actor !== "operator" && !(live && isSysAdmin(live) && !live.disabled)) return administeredWorkspace(ctx, actor, workspaceId)
+  const w = getWorkspace(ctx, workspaceId)
+  if (!w) throw notFound("Workspace")
+  return w
+}
+
 export function requireSysAdmin(ctx: Ctx, actor: UserRow): UserRow {
   const live = getUser(ctx, actor.id)
   if (!live || live.disabled || !isSysAdmin(live)) throw forbidden("Only a System Admin can do that.")

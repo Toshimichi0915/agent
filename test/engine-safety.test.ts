@@ -261,7 +261,7 @@ test("a submitted plan is reviewed automatically and the findings travel with th
   expect(w.row(id)).toMatchObject({ mode: "execution", status: "waiting" })
 })
 
-test("an agent can propose a schedule only for a Workspace Admin, and only a Workspace Admin can approve it", async () => {
+test("any member's agent can propose a schedule, and only a Workspace Admin can approve it", async () => {
   const proposal = {
     name: "weekly-report",
     prompt: "Write the weekly report.",
@@ -275,7 +275,7 @@ test("an agent can propose a schedule only for a Workspace Admin, and only a Wor
     {},
   )
   const asMember = await w.start({ text: "hello" }, w.bob)
-  expect(toolNames(w.llm.calls[0]!)).not.toContain("request_schedule")
+  expect(toolNames(w.llm.calls[0]!)).toContain("request_schedule")
   expect(w.row(asMember).status).toBe("waiting")
 
   w.ctx.db.run("UPDATE workspaces SET approval_policy = 'any_member' WHERE id = ?", w.teamWs)

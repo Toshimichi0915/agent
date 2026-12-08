@@ -19,7 +19,7 @@ import {
 import * as React from "react"
 
 import { Markdown } from "@/components/chat/markdown"
-import { BlockedNotice, confirmAbort, envClashes, ModeBadge, ResourceChecklist } from "@/components/sessions"
+import { BlockedNotice, confirmAbort, envClashes, ModeBadge, ResourceChecklist, SignInOverlaps } from "@/components/sessions"
 import { Callout, ConfBadge, IntegrityBadge, KindBadge, PiBadge, Pill, RowButton, toastResult } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -28,12 +28,13 @@ import { Textarea } from "@/components/ui/textarea"
 import { confirmPublic, SiteFields } from "@/components/web"
 import { useBusy } from "@/hooks/use-busy"
 import { decideApproval } from "@/lib/actions"
-import { plural, relTime } from "@/lib/format"
+import { CHECK_KIND_LABEL, checkSummary, triggerText, whenFound } from "@/lib/checks"
+import { ACCESS_NOUN, CREDENTIAL_NOUN, namesYouSee, plural, relTime } from "@/lib/format"
 import { userName, workspaceAdminNames } from "@/lib/perms"
 import { describeRule, nextRuns, NO_RUNS, ruleReadable, runTime, startText, type RuleSpec } from "@/lib/rrule"
 import { actionText, approvalTitle, SOURCE_LABEL, startBlocked, triedText, wasRead } from "@/lib/sessions"
 import { setDraft, useDb, useDraft } from "@/lib/store"
-import type { Approval, ApprovalKind, ApprovalReview, DecideApprovalBody, Session, SessionAccess, WebSiteSpec } from "@/lib/types"
+import type { Approval, ApprovalKind, ApprovalReview, DecideApprovalBody, ScheduleSpec, Session, SessionAccess, WebSiteSpec } from "@/lib/types"
 import { hasProblems, hostingOn, specOf, specProblems } from "@/lib/web"
 
 const ICON: Record<ApprovalKind, typeof KeyRoundIcon> = {
@@ -107,7 +108,7 @@ function Review({ review, subject }: { review: ApprovalReview | undefined; subje
   )
 }
 
-const MODE_NAME = { plan: "Plan", execution: "Execution" } as const
+const MODE_NAME = { plan: "Plan", execution: "Execution", script: "Notify only" } as const
 const repeats = (spec: RuleSpec) => `${describeRule(spec)}, starting ${startText(spec.dtstart)}`
 
 function Currently({ value, next }: { value: string; next: string }) {
@@ -224,16 +225,18 @@ export function ApprovalCard({
     plan && (planBytes > PLAN_LIMIT || !planMd.trim() || envClashes(requestedCredentials.filter((c) => credentialIds.includes(c.id))).length > 0)
   const schedule = a.payload.schedule
   const promptBytes = new Blob([prompt]).size
-  const promptProblem = !!schedule && (!prompt.trim() || promptBytes > PLAN_LIMIT)
+  const script = schedule?.mode === "script"
+  const promptProblem = !!schedule && !script && (!prompt.trim() || promptBytes > PLAN_LIMIT)
   const changed = schedule?.scheduleId ? (db.schedules.find((x) => x.id === schedule.scheduleId) ?? null) : undefined
-  const accessNames = (credentialIds: string[], mcpServerIds: string[]) => {
+  const accessNames = (credentialIds: string[], mcpServerIds: string[], none = "No credentials or connectors") => {
     const names = [...db.credentials.filter((c) => credentialIds.includes(c.id)), ...db.mcpServers.filter((m) => mcpServerIds.includes(m.id))].map(
       (r) => r.name,
     )
-    const hidden = credentialIds.length + mcpServerIds.length - names.length
-    return [...names, ...(hidden ? [`${hidden} more you can't see`] : [])].join(", ") || "No credentials or connectors"
+    return namesYouSee(names, credentialIds.length + mcpServerIds.length, none, mcpServerIds.length ? ACCESS_NOUN : CREDENTIAL_NOUN)
   }
   const access = accessNames(a.payload.credentialIds ?? [], a.payload.mcpServerIds ?? [])
+  const checkLine = (spec: ScheduleSpec) =>
+    spec.checkKind === "none" ? CHECK_KIND_LABEL.none : `${CHECK_KIND_LABEL[spec.checkKind]}: ${checkSummary(db, spec)}`
   const siteProblem = a.kind === "web_site_register" && (!site || !hostingOn(db) || hasProblems(specProblems(db, w, site)))
   const actor = userName(db, session.currentActorUserId ?? session.initiatorUserId)
   const note = whoDecides(a, session, actor, workspaceAdminNames(db, w))
@@ -248,7 +251,12 @@ export function ApprovalCard({
   const approve = async () => {
     if (site?.visibility === "public" && !(await confirmPublic())) return
     await decide(
-      { decision: "approve", ...(plan ? { planMd, credentialIds, mcpServerIds } : {}), ...(schedule ? { prompt } : {}), ...(site ? { site } : {}) },
+      {
+        decision: "approve",
+        ...(plan ? { planMd, credentialIds, mcpServerIds } : {}),
+        ...(schedule ? { prompt: script ? "" : prompt } : {}),
+        ...(site ? { site } : {}),
+      },
       override ? "Allowed once" : plan ? "Plan approved. The agent is starting." : site ? "Approved. The app is starting." : "Approved",
     )
   }
@@ -399,7 +407,7 @@ export function ApprovalCard({
             {changed && (
               <Callout title={`This changes the existing schedule “${changed.name}”`}>
                 Approving replaces its settings with the ones below; “Currently” shows what it does today.
-                {changed.enabled ? "" : " It is switched off and stays off."}
+                {changed.enabled ? "" : " It is turned off and stays off."}
               </Callout>
             )}
             <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
@@ -408,7 +416,38 @@ export function ApprovalCard({
                 {schedule.name}
                 {changed && <Currently value={changed.name} next={schedule.name} />}
               </dd>
-              <dt className="text-muted-foreground">Each run starts in</dt>
+              <dt className="text-muted-foreground">Check first</dt>
+              <dd className="break-words">
+                {checkLine(schedule)}
+                {changed && <Currently value={checkLine(changed)} next={checkLine(schedule)} />}
+              </dd>
+              {schedule.checkKind !== "none" && (
+                <>
+                  <dt className="text-muted-foreground">When to act</dt>
+                  <dd>
+                    {triggerText(schedule)}
+                    {changed && changed.checkKind !== "none" && <Currently value={triggerText(changed)} next={triggerText(schedule)} />}
+                  </dd>
+                </>
+              )}
+              {schedule.checkKind === "command" && (
+                <>
+                  <dt className="text-muted-foreground">Command uses</dt>
+                  <dd>
+                    {accessNames(schedule.checkCredentialIds, [], "No credentials")}
+                    <div className="mt-1.5 space-y-1.5 empty:hidden">
+                      <SignInOverlaps credentials={db.credentials.filter((c) => schedule.checkCredentialIds.includes(c.id))} />
+                    </div>
+                    {changed && (
+                      <Currently
+                        value={accessNames(changed.checkCredentialIds, [], "No credentials")}
+                        next={accessNames(schedule.checkCredentialIds, [], "No credentials")}
+                      />
+                    )}
+                  </dd>
+                </>
+              )}
+              <dt className="text-muted-foreground">{schedule.checkKind === "none" ? "Each run starts in" : whenFound(schedule.checkKind)}</dt>
               <dd>
                 <ModeBadge mode={schedule.mode} />
                 {changed && <Currently value={MODE_NAME[changed.mode]} next={MODE_NAME[schedule.mode]} />}
@@ -418,49 +457,62 @@ export function ApprovalCard({
                 {repeats(schedule)}
                 {changed && <Currently value={repeats(changed)} next={repeats(schedule)} />}
               </dd>
-              <dt className="text-muted-foreground">Next runs</dt>
+              <dt className="text-muted-foreground">{schedule.checkKind === "none" ? "Next runs" : "Next checks"}</dt>
               <dd>
                 {nextRuns(schedule, 5)
                   .map((run) => runTime(run, schedule.tzid))
                   .join(" · ") || (ruleReadable(schedule) ? NO_RUNS : "None")}
               </dd>
-              <dt className="text-muted-foreground">Time limit</dt>
-              <dd>
-                {schedule.maxRuntimeMin} minutes per run
-                {changed && <Currently value={`${changed.maxRuntimeMin} minutes per run`} next={`${schedule.maxRuntimeMin} minutes per run`} />}
-              </dd>
-              <dt className="text-muted-foreground">Access</dt>
-              <dd>
-                {access}
-                {changed && <Currently value={accessNames(changed.credentialIds, changed.mcpServerIds)} next={access} />}
-              </dd>
-            </dl>
-            <div className="space-y-1.5">
-              <Label htmlFor={`${id}-prompt`}>What each run is told to do</Label>
-              <Textarea
-                id={`${id}-prompt`}
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                rows={5}
-                readOnly={!a.canApprove}
-                aria-invalid={promptProblem}
-                aria-describedby={`${id}-prompt-note`}
-              />
-              <p id={`${id}-prompt-note`} className={cn("text-xs text-muted-foreground", promptProblem && "text-destructive")}>
-                {promptBytes < 1024 ? "Under 1" : (promptBytes / 1024).toFixed(1)} KB of 32 KB.{" "}
-                {!prompt.trim()
-                  ? "Write what each run should do."
-                  : promptBytes > PLAN_LIMIT
-                    ? "Shorten it."
-                    : `Runs happen on their own, with nobody watching.${a.canApprove ? " You can edit this text before approving." : ""}`}
-              </p>
-              {changed && changed.prompt !== prompt && (
-                <details className="text-sm">
-                  <summary className="cursor-pointer text-xs text-muted-foreground">What each run is told today</summary>
-                  <p className="mt-1.5 max-h-60 overflow-y-auto rounded-lg bg-muted/50 px-3 py-2 whitespace-pre-wrap">{changed.prompt}</p>
-                </details>
+              {!script && (
+                <>
+                  <dt className="text-muted-foreground">Time limit</dt>
+                  <dd>
+                    {schedule.maxRuntimeMin} minutes per run
+                    {changed && <Currently value={`${changed.maxRuntimeMin} minutes per run`} next={`${schedule.maxRuntimeMin} minutes per run`} />}
+                  </dd>
+                  <dt className="text-muted-foreground">Access</dt>
+                  <dd>
+                    {access}
+                    <div className="mt-1.5 space-y-1.5 empty:hidden">
+                      <SignInOverlaps credentials={db.credentials.filter((c) => schedule.credentialIds.includes(c.id))} />
+                    </div>
+                    {changed && <Currently value={accessNames(changed.credentialIds, changed.mcpServerIds)} next={access} />}
+                  </dd>
+                </>
               )}
-            </div>
+            </dl>
+            {script ? (
+              <p className="text-sm text-muted-foreground">
+                Notify only: the AI never runs. {whenFound(schedule.checkKind)}, the Workspace Admins get a notification.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor={`${id}-prompt`}>What each run is told to do</Label>
+                <Textarea
+                  id={`${id}-prompt`}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  rows={5}
+                  readOnly={!a.canApprove}
+                  aria-invalid={promptProblem}
+                  aria-describedby={`${id}-prompt-note`}
+                />
+                <p id={`${id}-prompt-note`} className={cn("text-xs text-muted-foreground", promptProblem && "text-destructive")}>
+                  {promptBytes < 1024 ? "Under 1" : (promptBytes / 1024).toFixed(1)} KB of 32 KB.{" "}
+                  {!prompt.trim()
+                    ? "Write what each run should do."
+                    : promptBytes > PLAN_LIMIT
+                      ? "Shorten it."
+                      : `Runs happen on their own, with nobody watching.${a.canApprove ? " You can edit this text before approving." : ""}`}
+                </p>
+                {changed && changed.prompt !== prompt && (
+                  <details className="text-sm">
+                    <summary className="cursor-pointer text-xs text-muted-foreground">What each run is told today</summary>
+                    <p className="mt-1.5 max-h-60 overflow-y-auto rounded-lg bg-muted/50 px-3 py-2 whitespace-pre-wrap">{changed.prompt}</p>
+                  </details>
+                )}
+              </div>
+            )}
           </div>
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>What the agent read before asking</h3>

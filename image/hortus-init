@@ -52,11 +52,11 @@ plan)
   uploads
   umount -l /mnt/staging
   ;;
-execution)
+execution | check)
   mount -t virtiofs hortusfs /mnt/staging || fail "mounting the workspace failed"
   mount --bind /mnt/staging/workspace /workspace || fail "mounting /workspace failed"
   mount --bind /mnt/staging/cache /cache || fail "mounting /cache failed"
-  uploads
+  [ "$kind" = execution ] && uploads
   umount -l /mnt/staging
   network
   mkdir -p /run/hortus-secrets

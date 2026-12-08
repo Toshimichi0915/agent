@@ -31,8 +31,11 @@ const PROBLEMS: EventType[] = [
   "credential_revoked",
   "web_site_crashed",
   "web_vm_stopped",
+  "schedule_check_failed",
+  "schedule_check_error",
 ]
 const toneOf = (event: EventType): Tone => (NEEDS_YOU.includes(event) ? "amber" : PROBLEMS.includes(event) ? "rose" : "neutral")
+const loggedSchedule = (url: string) => new URL(url, location.origin).searchParams.get("log")
 
 function Approvals() {
   const db = useDb()
@@ -105,7 +108,8 @@ function Notifications() {
       ) : (
         <ul className="divide-y rounded-xl border bg-card">
           {unreadFirst.map((n) => {
-            const workspace = n.sessionId && db.workspaces.find((w) => w.id === n.workspaceId)
+            const workspace = db.workspaces.find((w) => w.id === n.workspaceId && w.name !== n.title)
+            const news = n.eventType === "schedule_check_failed" && db.schedules.find((s) => s.id === loggedSchedule(n.consoleUrl))?.checkKind === "dof"
             return (
               <li key={n.id} className="flex items-center gap-3 px-4 py-3">
                 <span className={cn("size-2 shrink-0 rounded-full", !n.read && "bg-brand")} aria-hidden />
@@ -115,7 +119,7 @@ function Notifications() {
                   className="min-w-0 flex-1 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span className="flex flex-wrap items-center gap-1.5">
-                    <Pill tone={toneOf(n.eventType)}>{EVENT_LABEL[n.eventType]}</Pill>
+                    <Pill tone={news ? "sky" : toneOf(n.eventType)}>{EVENT_LABEL[n.eventType]}</Pill>
                     {!n.read && <span className="sr-only">Unread</span>}
                     <span className="text-xs text-muted-foreground" title={fullTime(n.created)}>
                       {workspace ? `${workspace.name} · ` : ""}

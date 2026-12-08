@@ -140,7 +140,7 @@ function responseHeaders(upstream: IncomingMessage, keep: (name: string) => bool
   return out
 }
 
-class ChannelSocket extends Duplex {
+export class ChannelSocket extends Duplex {
   private readonly channel: MuxChannel
   private owed = 0
   private writeDone: ((error?: Error | null) => void) | null = null

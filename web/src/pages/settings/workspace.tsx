@@ -288,11 +288,40 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
   const toggle = (kind: ResourceKind, id: string, name: string) => (v: boolean) =>
     void run(async () => {
       const apps = kind === "credential" && !v ? db.webSites.filter((s) => s.workspaceId === w.id && s.enabled && s.credentialIds.includes(id)) : []
+      const schedules = v
+        ? []
+        : db.schedules.filter(
+            (s) =>
+              s.workspaceId === w.id &&
+              s.enabled &&
+              (kind === "credential"
+                ? s.credentialIds.includes(id) || s.checkCredentialIds.includes(id)
+                : kind === "mcp_server"
+                  ? s.mcpServerIds.includes(id)
+                  : s.checkDofId === id),
+          )
+      const uses = (count: number, what: string, names: string[]) =>
+        `${plural(count, what)} use${count === 1 ? "s" : ""} it and will be turned off: ${names.join(", ")}.`
       if (
-        apps.length &&
+        (apps.length || schedules.length) &&
         !(await confirm({
           title: `Turn off ${name}?`,
-          description: `${plural(apps.length, "web app")} use${apps.length === 1 ? "s" : ""} it and will be turned off: ${apps.map((s) => s.name).join(", ")}. The other web apps in this workspace restart.`,
+          description: [
+            apps.length &&
+              `${uses(
+                apps.length,
+                "web app",
+                apps.map((s) => s.name),
+              )} The other web apps in this workspace restart.`,
+            schedules.length &&
+              `${uses(
+                schedules.length,
+                "schedule",
+                schedules.map((s) => `“${s.name}”`),
+              )} Turn them back on after fixing them.`,
+          ]
+            .filter(Boolean)
+            .join(" "),
           confirmText: "Turn off",
           destructive: true,
         }))

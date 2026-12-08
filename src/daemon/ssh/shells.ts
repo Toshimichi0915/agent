@@ -25,6 +25,7 @@ export const SAY = {
   sshOff: "SSH is turned off for this workspace. A Workspace Admin can turn it on in the workspace settings.",
   overQuota: "This workspace is over its storage quota. In the Console, delete files, clear the cache or reset SSH home folders, then connect again.",
   hostDiskLow: "The hortus server is low on disk space. Ask a System Admin to free some up, then connect again.",
+  clearingCache: "The cache of this workspace is being cleared. Connect again in a moment.",
   keyDeleted:
     "Your SSH sandbox was stopped because an SSH key used with it was deleted. Connect again with a key listed in the Console under Settings → SSH keys.",
   removed: "You were removed from this workspace, so your SSH sandbox was stopped. Ask a Workspace Admin if you still need access.",
@@ -84,6 +85,7 @@ export async function connectShell(ctx: Ctx, conn: ShellConn): Promise<Shell> {
   const refused = shellAccess(ctx, conn.workspaceId, conn.userId)
   if (refused) throw new ShellRefused(refused)
   if (hostDiskLow(ctx)) throw new ShellRefused(SAY.hostDiskLow)
+  if (ctx.runtime.clearingCache.has(conn.workspaceId)) throw new ShellRefused(SAY.clearingCache)
   const { shells } = ctx.runtime
   const key = shellKey(conn.workspaceId, conn.userId)
   let shell = shells.get(key)
@@ -132,6 +134,7 @@ async function start(ctx: Ctx, shell: Shell, keyId: string): Promise<void> {
     const w = getWorkspace(ctx, shell.workspaceId)
     if (!w) throw new ShellRefused(SAY.noAccess)
     if (totalBytes(await workspaceUsage(ctx, w, 0)) >= quotaBytes(w)) throw new ShellRefused(SAY.overQuota)
+    if (ctx.runtime.clearingCache.has(w.id)) throw new ShellRefused(SAY.clearingCache)
     if (shell.vm) return
     if (shell.gone) throw new ShellRefused(SAY.stopped)
     claimSlot(ctx, shell)

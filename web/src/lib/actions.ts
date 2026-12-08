@@ -39,7 +39,9 @@ import type {
   ProviderModelOption,
   ResourceKind,
   Role,
+  RunCheckBody,
   ScheduleBody,
+  ScheduleCheckRun,
   Scope,
   SiteLogs,
   SiteProcess,
@@ -229,10 +231,15 @@ export const setSessionTimeLimit = (id: ID, minutes: number | null) => call("PUT
 export const followUpSession = (id: ID) => field(call<{ id: ID }>("POST", `/api/sessions/${id}/follow-up`), "id")
 export const decideApproval = (id: ID, body: DecideApprovalBody) => call("POST", `/api/approvals/${id}/decide`, body)
 
-export const saveSchedule = (workspaceId: ID, id: ID | null, body: ScheduleBody & { enabled: boolean; maxRuntimeMin: number }) =>
-  id ? call("PUT", `/api/workspaces/${workspaceId}/schedules/${id}`, body) : call("POST", `/api/workspaces/${workspaceId}/schedules`, body)
+export const saveSchedule = (workspaceId: ID, id: ID | null, body: Required<ScheduleBody>, abortActive = false) =>
+  id
+    ? call("PUT", `/api/workspaces/${workspaceId}/schedules/${id}${abortActive ? "?abort_active=true" : ""}`, body)
+    : call("POST", `/api/workspaces/${workspaceId}/schedules`, body)
 export const deleteSchedule = (workspaceId: ID, id: ID, abortActive = false) =>
   call("DELETE", `/api/workspaces/${workspaceId}/schedules/${id}${abortActive ? "?abort_active=true" : ""}`)
+export const runCheck = (workspaceId: ID, id: ID, dryRun: boolean) =>
+  call<{ run: ScheduleCheckRun }>("POST", `/api/workspaces/${workspaceId}/schedules/${id}/check`, { dryRun } satisfies RunCheckBody)
+export const checkSandbox = (workspaceId: ID, action: "stop" | "restart") => call("POST", `/api/workspaces/${workspaceId}/check-sandbox/${action}`)
 
 export const startLoginVm = (body: LoginVmBody) => call<{ id: ID; expiresAt: string }>("POST", "/api/login-vms", body)
 export const loginVmTicket = (id: ID) => field(api<{ ticket: string }>("POST", `/api/login-vms/${id}/ticket`), "ticket")

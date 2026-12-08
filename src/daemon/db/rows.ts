@@ -1,4 +1,15 @@
-import type { ApprovalKind, Confidentiality, Integrity, Mode, Role, SessionStatus } from "../../shared/model.ts"
+import type {
+  ApprovalKind,
+  CheckKind,
+  CheckStatus,
+  Confidentiality,
+  Integrity,
+  Mode,
+  RetriggerPolicy,
+  Role,
+  ScheduleMode,
+  SessionStatus,
+} from "../../shared/model.ts"
 
 export type { ApprovalKind, SessionStatus }
 
@@ -130,21 +141,65 @@ export type ScheduleRow = {
   workspace_id: string
   created_by_user_id: string | null
   name: string
-  mode: Mode
-  prompt: string
+  mode: ScheduleMode
+  prompt: string | null
   credential_ids: string
   mcp_server_ids: string
+  check_kind: CheckKind
+  check_command: string | null
+  check_cwd: string
+  check_timeout_s: number
+  check_credential_ids: string
+  check_config: string | null
+  check_web_site_id: string | null
+  check_dof_id: string | null
+  check_cursor: string | null
+  trigger_after_failures: number
+  cooldown_min: number
+  retrigger_policy: RetriggerPolicy
+  max_triggers_per_day: number
   rrule: string
   dtstart: string
   tzid: string
   max_runtime_min: number
   enabled: number
+  revision: number
   active_session_id: string | null
   next_fire_at: string
   last_fire_at: string | null
-  created: string
   last_skip_at: string | null
   last_skip_reason: string | null
+  consecutive_failures: number
+  consecutive_check_errors: number
+  triggered_since_ok: number
+  last_check_at: string | null
+  last_check_status: CheckStatus | null
+  last_trigger_at: string | null
+  triggers_today_day: string | null
+  triggers_today_count: number
+  last_error: string | null
+  created: string
+}
+
+export type ScheduleCheckRunRow = {
+  id: number
+  schedule_id: string
+  workspace_id: string
+  check_kind: Exclude<CheckKind, "none">
+  mode: ScheduleRow["mode"]
+  status: CheckStatus
+  repeat_count: number
+  last_seen_at: string
+  exit_code: number | null
+  signal: string | null
+  error: string | null
+  duration_ms: number
+  manual: number
+  dry_run: number
+  confidentiality: Confidentiality
+  output: string
+  triggered_session_id: string | null
+  created: string
 }
 
 export type SshKeyRow = { id: string; user_id: string; name: string; public_key: string; fingerprint: string; created: string; last_use: string | null }

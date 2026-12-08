@@ -14,11 +14,11 @@ import {
   type ExecMethods,
   type PageSnapshot,
 } from "../../shared/exec.ts"
-import type { ApprovalReview } from "../../shared/model.ts"
-import { webErrorText } from "../../shared/wording.ts"
+import type { ApprovalReview, ScheduleSpec } from "../../shared/model.ts"
+import { checkStatusText, scheduleErrorText, webErrorText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess, type Access } from "../core/access.ts"
-import { getLabeled, getWorkspace, isWorkspaceAdmin, usable } from "../core/acl.ts"
+import { getLabeled, getWorkspace, usable } from "../core/acl.ts"
 import { dofList, dofRead, dofReadAttachment, dofSearch } from "../core/broker.ts"
 import { deterministicPi, piFlagged, piWarning } from "../core/pi.ts"
 import { envCollision } from "../core/resources.ts"
@@ -31,12 +31,13 @@ import { ApiError } from "../errors.ts"
 import type { CachedWebPage } from "../runtime.ts"
 import { siteUrl } from "../web/auth.ts"
 import { readLog, restartSiteProcess, webVmOf } from "../web/sandbox.ts"
-import { checkSite, credentialNames, findSite, logsArePrivate, siteView } from "../web/sites.ts"
+import { checkSite, credentialNames, findSite, getSite, logsArePrivate, siteView } from "../web/sites.ts"
 import { openApproval } from "./approvals.ts"
+import { resultText, runsOf } from "./checks.ts"
 import { cleanIntent, prescan, type Subject } from "./classifier.ts"
 import { MAX_PLAN_BYTES } from "./mounts.ts"
-import { checkSchedule, getSchedule, nextRuns, scheduleView } from "./schedules.ts"
-import { scrubberOf } from "./scrub.ts"
+import { CHECK_DEFAULTS, checkConfigView, checkSchedule, getSchedule, nextRuns, scheduleView, specOf } from "./schedules.ts"
+import { scrubberFor, scrubberOf } from "./scrub.ts"
 import { SecretSyncFailed } from "./vms.ts"
 import { extractFromPage, searchPage, webFetchCached, webSearch } from "./web.ts"
 
@@ -576,24 +577,66 @@ const SUBMIT_PLAN = tool(
   },
 )
 
-const maySchedule = (ctx: Ctx, session: SessionRow, w: WorkspaceRow) =>
-  !session.is_scheduled && !!session.current_actor_user_id && isWorkspaceAdmin(ctx, session.current_actor_user_id, w)
-
 const resourceNames = (ctx: Ctx, w: WorkspaceRow, kind: "credential" | "mcp_server", ids: string[]): string[] =>
   ids.map((id) => {
     const name = getLabeled(ctx, kind, id)?.name
     return !name ? "(deleted)" : usable(ctx, w, kind, id) ? name : `${name} (no longer available in this workspace)`
   })
 
-const LIST_SCHEDULES = tool(
-  "list_schedules",
-  "List this workspace's schedules with all their settings, to check what exists before asking for a new one or a change.",
+const watchableDofs = (ctx: Ctx, w: WorkspaceRow) =>
+  ctx.db
+    .all<{ id: string; name: string; kind: string }>(
+      "SELECT d.id, d.name, d.kind FROM workspace_resources wr JOIN dofs d ON d.id = wr.resource_id WHERE wr.workspace_id = ? AND wr.resource_kind = 'dof' AND d.kind != 'workspace_logs' ORDER BY d.name",
+      w.id,
+    )
+    .filter((dof) => usable(ctx, w, "dof", dof.id))
+
+const MODE_TEXT = {
+  plan: "plan (each run plans, then waits for approval)",
+  execution: "execution (each run acts right away)",
+  script: "notify only (no agent run)",
+}
+
+function checkSummary(ctx: Ctx, w: WorkspaceRow, spec: ScheduleSpec): string[] {
+  const config = spec.checkConfig ?? {}
+  const expecting = () =>
+    [
+      `expecting status ${config.expectStatus ? `${config.expectStatus[0]}–${config.expectStatus[1]}` : "200–299"}`,
+      config.expectSubstring ? `, containing "${config.expectSubstring}"` : "",
+      config.failSubstring ? `, not containing "${config.failSubstring}"` : "",
+    ].join("")
+  const acts = `${spec.checkKind === "dof" ? "acts on new items" : `acts after ${spec.triggerAfterFailures} failed check${spec.triggerAfterFailures === 1 ? "" : "s"} in a row`}, then ${spec.retriggerPolicy === "on_transition" ? "not again until a check passes" : spec.cooldownMin ? `at most once every ${spec.cooldownMin} min` : "every time"}, at most ${spec.maxTriggersPerDay} times a day`
+  switch (spec.checkKind) {
+    case "command":
+      return [
+        `check: run the command \`${spec.checkCommand}\` in /workspace/${spec.checkCwd === "." ? "" : spec.checkCwd} (time limit ${spec.checkTimeoutS} s); exit code 1 to 125 means a problem`,
+        ...(spec.checkCredentialIds.length ? [`check credentials: ${resourceNames(ctx, w, "credential", spec.checkCredentialIds).join(", ")}`] : []),
+        acts,
+      ]
+    case "http":
+      return [`check: ${config.method ?? "GET"} ${config.url ?? ""}, ${expecting()} (time limit ${spec.checkTimeoutS} s)`, acts]
+    case "web_site":
+      return [
+        `check: web app ${(spec.checkWebSiteId && getSite(ctx, spec.checkWebSiteId)?.name) || "(not chosen)"} at path ${config.path ?? "/"}, ${expecting()}`,
+        acts,
+      ]
+    case "dof":
+      return [
+        `check: new items in data source ${(spec.checkDofId && getLabeled(ctx, "dof", spec.checkDofId)?.name) || "(not chosen)"}${config.query ? ` matching "${config.query}"` : ""}`,
+        acts,
+      ]
+    default:
+      return []
+  }
+}
+
+const SCHEDULE_LIST = tool(
+  "schedule_list",
+  "List this workspace's schedules with their settings and the result of their latest check, to see what exists before asking for a new one or a change.",
   z.object({}),
   (_args, call) => {
     const { ctx } = call
-    const session = live(call)
-    const w = getWorkspace(ctx, session.workspace_id)!
-    if (!maySchedule(ctx, session, w)) return fail("Only a Workspace Admin can see the schedules.")
+    const w = getWorkspace(ctx, live(call).workspace_id)!
     const rows = ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? ORDER BY name, id", w.id)
     if (!rows.length) return { text: "This workspace has no schedules yet." }
     const views = rows.map((row) => {
@@ -602,7 +645,7 @@ const LIST_SCHEDULES = tool(
         id: row.id,
         name: row.name,
         enabled: view.enabled,
-        mode: row.mode,
+        mode: MODE_TEXT[row.mode],
         rrule: row.rrule,
         dtstart: row.dtstart,
         tzid: row.tzid,
@@ -611,65 +654,223 @@ const LIST_SCHEDULES = tool(
         mcp_servers: resourceNames(ctx, w, "mcp_server", view.mcpServerIds),
         next_runs: view.upcoming.slice(0, 3),
         prompt: row.prompt,
+        check: checkSummary(ctx, w, view).join("\n") || "none (runs every time)",
+        ...(row.check_kind === "none"
+          ? {}
+          : {
+              last_check: row.last_check_status
+                ? `${checkStatusText(row.last_check_status, { mode: row.mode, kind: row.check_kind })} at ${row.last_check_at}`
+                : "not checked yet",
+              failed_checks_in_a_row: row.consecutive_failures,
+              checks_that_could_not_run_in_a_row: row.consecutive_check_errors,
+              last_acted_at: row.last_trigger_at,
+              actions_today: view.triggersToday,
+            }),
+        ...(row.last_error ? { problem: scheduleErrorText(row.last_error) } : {}),
       }
     })
     return { text: JSON.stringify(views, null, 2) }
   },
 )
 
-const SCHEDULE_FIELDS = ["name", "prompt", "mode", "rrule", "dtstart", "tzid"] as const
+const SCHEDULE_LOGS = tool(
+  "schedule_logs",
+  "Read the latest check results of a schedule, newest first, including the check's output.",
+  z.object({
+    schedule: z.string().min(1).describe("The schedule's name or id, from schedule_list."),
+    limit: z.number().int().min(1).max(50).default(10).describe("How many of the latest checks to return (default 10, at most 50)."),
+  }),
+  async (args, call) => {
+    const { ctx } = call
+    const w = getWorkspace(ctx, live(call).workspace_id)!
+    const row = ctx.db.get<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? AND (id = ? OR name = ?)", w.id, args.schedule, args.schedule)
+    if (!row) return fail(`This workspace has no schedule with the name or id "${args.schedule}". Use schedule_list to find it.`)
+    if (row.check_kind === "none") return { text: `Schedule "${row.name}" has no check; it starts a run every time.` }
+    const runs = runsOf(ctx, row.id, args.limit)
+    if (!runs.length) return { text: `The check of schedule "${row.name}" has not run yet.` }
+    const text = runs
+      .map((run) => {
+        const head = [
+          `#${run.id} ${run.created}: ${checkStatusText(run.status, { mode: run.mode, kind: run.check_kind })}`,
+          run.exit_code !== null ? resultText(run.check_kind, run.exit_code) : "",
+          run.duration_ms ? `${run.duration_ms} ms` : "",
+          run.repeat_count > 1 ? `repeated ${run.repeat_count} times until ${run.last_seen_at}` : "",
+          run.dry_run ? "test run" : run.manual ? "run by hand" : "",
+          run.triggered_session_id ? `started session ${run.triggered_session_id}` : "",
+        ]
+          .filter(Boolean)
+          .join(", ")
+        return [head, ...(run.error ? [`error: ${run.error}`] : []), ...(run.output ? [run.output] : [])].join("\n")
+      })
+      .join("\n\n---\n\n")
+    const checkPrivate =
+      json<string[]>(row.check_credential_ids).some((id) => getLabeled(ctx, "credential", id)?.confidentiality === "PRIVATE") ||
+      (!!row.check_dof_id && getLabeled(ctx, "dof", row.check_dof_id)?.confidentiality === "PRIVATE")
+    const access = {
+      kind: "schedule_logs" as const,
+      ref: row.id,
+      confidentiality: checkPrivate || runs.some((run) => run.confidentiality === "PRIVATE") ? ("PRIVATE" as const) : ("PUBLIC" as const),
+      integrity: "TAINTED" as const,
+    }
+    const configured = ctx.db.all<{ ids: string }>(
+      `SELECT check_credential_ids AS ids FROM schedules WHERE workspace_id = ?
+       UNION ALL SELECT credential_ids FROM schedules WHERE workspace_id = ?
+       UNION ALL SELECT credential_ids FROM workspace_web_sites WHERE workspace_id = ?`,
+      w.id,
+      w.id,
+      w.id,
+    )
+    const scrubbers = [
+      ctx.runtime.checkVms.get(w.id)?.scrubber,
+      webVmOf(ctx, w.id)?.scrubber,
+      scrubberFor(
+        ctx,
+        configured.flatMap((row) => json<string[]>(row.ids)),
+      ),
+    ]
+    const clean = scrubbers.reduce((out, scrubber) => scrubber?.scrub(out) ?? out, text)
+    return { text: await untrusted(call, access, `the check log of schedule ${row.name}`, clean) }
+  },
+)
+
+const NEW_SCHEDULE_FIELDS = ["name", "mode", "rrule", "dtstart", "tzid"] as const
+
+const checkConfigArg = z
+  .object({
+    url: z.string().optional().describe("http: the address to request."),
+    method: z.enum(["GET", "HEAD"]).optional().describe("http: GET (default) or HEAD."),
+    path: z.string().optional().describe("web_site: the path to request, for example /health (default /)."),
+    expect_status: z
+      .tuple([z.number().int(), z.number().int()])
+      .optional()
+      .describe("http, web_site: lowest and highest status that means healthy (default [200, 299])."),
+    expect_substring: z.string().optional().describe("http, web_site: text the response must contain."),
+    fail_substring: z.string().optional().describe("http, web_site: text that means a problem when the response contains it."),
+    query: z.string().optional().describe("dof: words new items must contain; leave out to act on every new item."),
+  })
+  .describe("Settings of an http, web_site or dof check.")
 
 const REQUEST_SCHEDULE = tool(
   "request_schedule",
-  "Ask a Workspace Admin to approve a recurring task, or a change to an existing one. Every run starts a fresh session that knows only the prompt, so the prompt must be self-contained.",
+  "Ask a Workspace Admin to approve a recurring task, or a change to an existing one. A schedule can start the agent every time, start it only when a check finds a problem, or only notify the admins when a check finds a problem (mode script). Every agent run starts a fresh session that knows only the prompt and the check's output, so the prompt must be self-contained.",
   z.object({
     schedule_id: z
       .string()
       .optional()
-      .describe("To change an existing schedule instead of adding one: its id from list_schedules. Settings you leave out keep their current values."),
+      .describe("To change an existing schedule instead of adding one: its id from schedule_list. Settings you leave out keep their current values."),
     name: z.string().min(1).max(64).optional().describe("Required for a new schedule."),
-    prompt: z.string().min(1).optional().describe("What each run should do. Required for a new schedule."),
     mode: z
-      .enum(["plan", "execution"])
+      .enum(["plan", "execution", "script"])
       .optional()
       .describe(
-        "plan: each run plans, then waits for a person to approve before acting. execution: each run acts right away with the credentials and connectors listed here. Required for a new schedule.",
+        "plan: each run plans, then waits for a person to approve before acting. execution: each run acts right away with the credentials and connectors listed here. script: never starts the agent; only notifies the Workspace Admins when the check finds a problem (needs a check). Required for a new schedule.",
       ),
+    prompt: z.string().optional().describe("What each run should do. Required unless mode is script, where it must be left out."),
     credentials: z.array(z.string()).optional().describe("Names of credentials each run needs (execution mode only). A new schedule has none unless listed."),
     mcp_servers: z.array(z.string()).optional().describe("Names of connectors each run needs (execution mode only). A new schedule has none unless listed."),
+    check_kind: z
+      .enum(["none", "command", "http", "web_site", "dof"])
+      .optional()
+      .describe(
+        "What to check before starting a run (default none: run every time). command: run check_command in a sandbox with /workspace; exit code 0 is healthy, 1 to 125 is a problem. http: request check_config.url. web_site: request a web app hosted from this workspace. dof: look for new items in a data source.",
+      ),
+    check_command: z.string().optional().describe("command check: the shell command to run."),
+    check_cwd: z.string().optional().describe("command check: folder inside /workspace to run it in (default .)."),
+    check_timeout_s: z.number().int().min(5).max(300).optional().describe("command, http and web_site checks: time limit in seconds (default 30)."),
+    check_config: checkConfigArg.optional(),
+    check_web_site: z.string().optional().describe("web_site check: the web app's name or id, from web_list."),
+    check_dof: z.string().optional().describe("dof check: the data source's name."),
+    check_credentials: z.array(z.string()).optional().describe("command check: names of credentials the check command needs."),
+    trigger_after_failures: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe("Act only after this many failed checks in a row (default 1; must be 1 for dof checks)."),
+    cooldown_min: z.number().int().min(0).optional().describe("Minutes to wait before acting again while the problem lasts (default 15)."),
+    retrigger_policy: z
+      .enum(["cooldown", "on_transition"])
+      .optional()
+      .describe("cooldown (default): act again after cooldown_min. on_transition: act once, then not again until a check passes (not for dof checks)."),
+    max_triggers_per_day: z.number().int().min(1).optional().describe("Most times to act per day, counted in UTC (default 20)."),
     rrule: z
       .string()
       .max(1000)
       .optional()
-      .describe("RFC 5545 recurrence rule, for example FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0. At most once every 5 minutes. Required for a new schedule."),
+      .describe(
+        "RFC 5545 recurrence rule, for example FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0. Runs that come too close together are refused with the server's minimum interval; schedules with a check may run more often. Required for a new schedule.",
+      ),
     dtstart: z.string().optional().describe("First occurrence as a local date and time, for example 2026-01-05T09:00:00. Required for a new schedule."),
     tzid: z.string().optional().describe("IANA time zone of dtstart, for example Europe/Berlin. Required for a new schedule."),
     max_runtime_min: z.number().int().min(1).max(1440).optional().describe("Time limit of one run in minutes (30 for a new schedule unless given)."),
+    reason: reason.optional(),
   }),
   async (args, call) => {
     const { ctx } = call
     const session = live(call)
     const w = getWorkspace(ctx, session.workspace_id)!
-    if (!maySchedule(ctx, session, w)) return fail("Only a Workspace Admin can ask for a schedule.")
     const existing = args.schedule_id ? getSchedule(ctx, args.schedule_id) : undefined
     if (args.schedule_id && existing?.workspace_id !== w.id)
-      return fail(`This workspace has no schedule with the id "${args.schedule_id}". Use list_schedules to find it.`)
-    const missing = existing ? [] : SCHEDULE_FIELDS.filter((field) => args[field] === undefined)
+      return fail(`This workspace has no schedule with the id "${args.schedule_id}". Use schedule_list to find it.`)
+    const missing = existing ? [] : NEW_SCHEDULE_FIELDS.filter((field) => args[field] === undefined)
     if (missing.length)
-      return fail(`A new schedule needs ${missing.join(", ")}. To change an existing schedule instead, give its schedule_id from list_schedules.`)
-    const asked = {
-      name: (args.name ?? existing!.name).trim(),
-      prompt: args.prompt ?? existing!.prompt,
-      mode: args.mode ?? existing!.mode,
-      rrule: args.rrule ?? existing!.rrule,
-      dtstart: args.dtstart ?? existing!.dtstart,
-      tzid: args.tzid ?? existing!.tzid,
-      maxRuntimeMin: args.max_runtime_min ?? existing?.max_runtime_min ?? 30,
+      return fail(`A new schedule needs ${missing.join(", ")}. To change an existing schedule instead, give its schedule_id from schedule_list.`)
+    const base = existing ? specOf(existing) : undefined
+    const mode = args.mode ?? base!.mode
+    const available = catalog(ctx, w)
+    const keep = (ids: string[] | undefined) => (mode === "execution" ? (ids ?? []) : [])
+    const credentialIds = args.credentials ? byName(available.credentials, args.credentials, "credential").map((row) => row.id) : keep(base?.credentialIds)
+    const mcpServerIds = args.mcp_servers ? byName(available.mcpServers, args.mcp_servers, "connector").map((row) => row.id) : keep(base?.mcpServerIds)
+    const site = args.check_web_site ? findSite(ctx, w.id, args.check_web_site) : undefined
+    if (args.check_web_site && !site) return fail(`This workspace hosts no web app named "${args.check_web_site}". Use web_list to find it.`)
+    const dofs = watchableDofs(ctx, w)
+    const dof = args.check_dof ? byName(dofs, [args.check_dof], "data source")[0] : undefined
+    const prior = { ...CHECK_DEFAULTS, maxRuntimeMin: 30, ...base }
+    const checkKind = args.check_kind ?? prior.checkKind
+    const given = args.check_config
+    const config = given && {
+      url: given.url,
+      method: given.method,
+      path: given.path,
+      expectStatus: given.expect_status,
+      expectSubstring: given.expect_substring,
+      failSubstring: given.fail_substring,
+      query: given.query,
     }
+    const keptConfig = checkKind === prior.checkKind ? prior.checkConfig : null
+    const spec: ScheduleSpec = {
+      name: (args.name ?? base!.name).trim(),
+      mode,
+      prompt: mode === "script" ? "" : (args.prompt ?? base?.prompt ?? ""),
+      credentialIds,
+      mcpServerIds,
+      rrule: args.rrule ?? base!.rrule,
+      dtstart: args.dtstart ?? base!.dtstart,
+      tzid: args.tzid ?? base!.tzid,
+      maxRuntimeMin: args.max_runtime_min ?? prior.maxRuntimeMin,
+      checkKind,
+      checkCommand: args.check_command ?? prior.checkCommand,
+      checkCwd: args.check_cwd ?? prior.checkCwd,
+      checkTimeoutS: args.check_timeout_s ?? prior.checkTimeoutS,
+      checkCredentialIds: args.check_credentials
+        ? byName(available.credentials, args.check_credentials, "credential").map((row) => row.id)
+        : prior.checkCredentialIds,
+      checkConfig: config ? { ...keptConfig, ...Object.fromEntries(Object.entries(config).filter(([, value]) => value !== undefined)) } : keptConfig,
+      checkWebSiteId: site?.id ?? prior.checkWebSiteId,
+      checkDofId: dof?.id ?? prior.checkDofId,
+      triggerAfterFailures: args.trigger_after_failures ?? prior.triggerAfterFailures,
+      cooldownMin: args.cooldown_min ?? prior.cooldownMin,
+      retriggerPolicy: args.retrigger_policy ?? prior.retriggerPolicy,
+      maxTriggersPerDay: args.max_triggers_per_day ?? prior.maxTriggersPerDay,
+    }
+    if (mode === "script" && args.prompt?.trim()) return fail('A "script" schedule never starts the agent, so leave out the prompt.')
+    if (mode !== "script" && !spec.prompt.trim()) return fail("Write a prompt saying what each run should do.")
+    if (spec.checkKind === "dof" && !spec.checkDofId)
+      return fail(`Name the data source to watch in check_dof. Available: ${dofs.map((d) => `${d.name} (${d.kind})`).join(", ") || "none"}.`)
     const sameName = ctx.db.get<ScheduleRow>(
       "SELECT * FROM schedules WHERE workspace_id = ? AND name = ? AND id IS NOT ?",
       w.id,
-      asked.name,
+      spec.name,
       existing?.id ?? null,
     )
     if (sameName) {
@@ -677,24 +878,24 @@ const REQUEST_SCHEDULE = tool(
         `This workspace already has a schedule named "${sameName.name}" (id ${sameName.id}). To change that one, ask with its schedule_id; otherwise choose a different name.`,
       )
     }
-    const available = catalog(ctx, w)
-    const keep = (ids: string) => (existing && asked.mode === "execution" ? json<string[]>(ids) : [])
-    const credentialIds = args.credentials
-      ? byName(available.credentials, args.credentials, "credential").map((row) => row.id)
-      : keep(existing?.credential_ids ?? "[]")
-    const mcpServerIds = args.mcp_servers
-      ? byName(available.mcpServers, args.mcp_servers, "connector").map((row) => row.id)
-      : keep(existing?.mcp_server_ids ?? "[]")
-    const proposal = { ...asked, rrule: checkSchedule(ctx, w, { ...asked, credentialIds, mcpServerIds, enabled: existing ? !!existing.enabled : true }).rrule }
+    const checked = checkSchedule(ctx, w, { ...spec, enabled: existing ? !!existing.enabled : true })
+    const proposal: ScheduleSpec = {
+      ...spec,
+      rrule: checked.rrule,
+      checkConfig: checkConfigView(checked.check_kind, checked.check_config),
+      checkCredentialIds: json(checked.check_credential_ids),
+      checkWebSiteId: checked.check_web_site_id,
+      checkDofId: checked.check_dof_id,
+    }
     const review = await reviewed(call, available, {
       kind: "schedule",
-      text: proposal.prompt,
-      credentials: resourceNames(ctx, w, "credential", credentialIds),
+      text: [proposal.prompt || "(no prompt: this schedule only notifies)", ...checkSummary(ctx, w, proposal)].join("\n"),
+      credentials: [...resourceNames(ctx, w, "credential", credentialIds), ...resourceNames(ctx, w, "credential", proposal.checkCredentialIds)],
       connectors: resourceNames(ctx, w, "mcp_server", mcpServerIds),
-      schedule: `${proposal.rrule}, starting ${proposal.dtstart} (${proposal.tzid}), each run in ${proposal.mode} mode${existing ? `, replacing the settings of the existing schedule "${existing.name}"` : ""}`,
+      schedule: `${proposal.rrule}, starting ${proposal.dtstart} (${proposal.tzid}), each run in ${MODE_TEXT[proposal.mode]}${existing ? `, replacing the settings of the existing schedule "${existing.name}"` : ""}`,
     })
     const schedule = { ...proposal, fromMode: session.mode, upcoming: nextRuns(proposal), ...(existing ? { scheduleId: existing.id } : {}) }
-    openApproval(ctx, live(call), "schedule_register", { callId: call.callId, schedule, credentialIds, mcpServerIds, review })
+    openApproval(ctx, live(call), "schedule_register", { callId: call.callId, schedule, credentialIds, mcpServerIds, reason: args.reason, review })
     return { text: "", paused: true }
   },
 )
@@ -886,8 +1087,8 @@ function webTools(ctx: Ctx, session: SessionRow): Tool[] {
   return [WEB_LIST, WEB_LOGS, ...(session.mode === "execution" ? [WEB_RESTART] : []), ...(session.is_scheduled ? [] : [REQUEST_WEB_SITE])]
 }
 
-export function builtinTools(ctx: Ctx, session: SessionRow, w: WorkspaceRow): Tool[] {
-  const schedule = maySchedule(ctx, session, w) ? [LIST_SCHEDULES, REQUEST_SCHEDULE] : []
+export function builtinTools(ctx: Ctx, session: SessionRow): Tool[] {
+  const schedule = [SCHEDULE_LIST, SCHEDULE_LOGS, ...(session.is_scheduled ? [] : [REQUEST_SCHEDULE])]
   if (session.mode === "plan") {
     const web = cleanIntent(ctx, session) ? WEB_TOOLS : WEB_TOOLS.filter((tool) => tool.name !== "web_search")
     return [...READ_TOOLS, ...DOF_TOOLS, ...web, SUBMIT_PLAN, ...schedule, ...webTools(ctx, session)]

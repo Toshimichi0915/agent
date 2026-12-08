@@ -9,14 +9,19 @@ type StorageState = { cookies?: Cookie[]; origins?: Origin[] }
 
 const SAFE_ID = /^[A-Za-z0-9_-]+$/
 
-function replaceFile(path: string, content: string): void {
+export function safeId(id: string, what: string): string {
+  if (!SAFE_ID.test(id)) throw new Error(`"${id}" is not a valid ${what}.`)
+  return id
+}
+
+export function replaceFile(path: string, content: string): void {
   writeFileSync(`${path}.tmp`, content, { mode: 0o400 })
   renameSync(`${path}.tmp`, path)
 }
 
 function syncDir(dir: string, files: Record<string, unknown>): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  for (const id of Object.keys(files)) if (!SAFE_ID.test(id)) throw new Error(`"${id}" is not a valid credential id.`)
+  for (const id of Object.keys(files)) safeId(id, "credential id")
   for (const name of readdirSync(dir)) if (!(name.replace(/\.json$/, "") in files)) rmSync(join(dir, name), { force: true })
   for (const [id, content] of Object.entries(files)) replaceFile(join(dir, `${id}.json`), JSON.stringify(content))
 }
@@ -52,14 +57,16 @@ export function createSecrets(dir: string, storageChanged: () => void = () => {}
       return { credentials: Object.keys(secrets.env).length + Object.keys(secrets.storage).length }
     },
     env(): Record<string, string> {
+      let vars: Record<string, string>
       try {
-        return Object.fromEntries(
+        vars = Object.fromEntries(
           inOrder<{ key: string; value: string }[]>(join(dir, "env")).flatMap((entries) => entries.map((entry) => [entry.key, entry.value])),
         )
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}
         throw error
       }
+      return readdirSync(join(dir, "storage")).some((name) => name.endsWith(".json")) ? { ...vars, HORTUS_STORAGE_STATE: join(dir, "storageState.json") } : vars
     },
   }
 }

@@ -36,6 +36,13 @@ export type ExecMethods = {
   web_sites: { params: { sites: GuestSite[] }; result: { sites: Record<string, SiteStatus> } }
   web_restart: { params: { id: string; waitMs: number }; result: SiteStatus }
   web_shutdown: { params: Record<string, never>; result: { ok: true } }
+  check_secrets: { params: { id: string; env: { key: string; value: string }[]; storage: unknown[] }; result: { ok: true } }
+  check_forget: { params: { id: string }; result: { ok: true } }
+  run_check: {
+    params: { runId: string; secretsId: string | null; command: string; cwd: string; timeoutMs: number }
+    result: { exitCode: number | null; signal: string | null; timedOut: boolean; head: string; tail: string; omittedBytes: number }
+  }
+  sync: { params: Record<string, never>; result: { ok: true } }
 }
 
 export type GuestSite = { id: string; port: number; command: string; cwd: string; env: Record<string, string> }
@@ -58,7 +65,7 @@ export type ExecRequest = { id: number; method: ExecMethod | "cancel"; params: u
 export type ExecResponse = { id: number; result?: unknown; error?: { message: string } }
 export type ExecReady = { event: "ready"; kind: string; protocol: number }
 
-export const EXEC_PROTOCOL = 5
+export const EXEC_PROTOCOL = 6
 
 export type PageSnapshot = { title: string; text: string; omittedBytes: number; elements: { selector: string; kind: string; label: string; value: string }[] }
 
@@ -86,7 +93,11 @@ export function trimUtf8End(buf: Buffer): Buffer {
   return cont + 1 < need ? buf.subarray(0, i - 1) : buf
 }
 
-function trimUtf8Start(buf: Buffer): Buffer {
+export const SYNC_TIMEOUT_MS = 3000
+export const CHECK_OUTPUT_HEAD = 4 * 1024
+export const CHECK_OUTPUT_TAIL = 12 * 1024
+
+export function trimUtf8Start(buf: Buffer): Buffer {
   let start = 0
   while (start < buf.length && start < 4 && (buf[start]! & 0xc0) === 0x80) start++
   return buf.subarray(start)

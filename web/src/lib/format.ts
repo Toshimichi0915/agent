@@ -53,6 +53,10 @@ export function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }
 
+export function elapsed(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`
+}
+
 export function usd(n: number, digits = 2): string {
   return `$${n.toFixed(digits)}`
 }
@@ -79,8 +83,19 @@ export function duration(minutes: number): string {
   return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`
 }
 
+export const listAnd = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`)
+
 export function plural(n: number, word: string, many = `${word}s`): string {
   return `${n} ${n === 1 ? word : many}`
+}
+
+export const ACCESS_NOUN: [string, string] = ["credential or connector", "credentials or connectors"]
+export const CREDENTIAL_NOUN: [string, string] = ["credential", "credentials"]
+
+export function namesYouSee(names: string[], total: number, none: string, noun: [string, string]): string {
+  const hidden = total - names.length
+  if (!hidden) return names.join(", ") || none
+  return names.length ? `${names.join(", ")}, ${hidden} more you can't see` : `${plural(hidden, ...noun)} you can't see`
 }
 
 export function resetTime(): string {

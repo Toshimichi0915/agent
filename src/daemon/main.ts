@@ -13,8 +13,10 @@ import { revalidate } from "./core/revalidate.ts"
 import { syncAll } from "./core/sync.ts"
 import { pollDiscord } from "./core/triggers.ts"
 import { sweepTrash } from "./core/workspaces.ts"
+import { shutdownChecks } from "./engine/checkvm.ts"
 import { closeInactiveSessions, recoverSessions } from "./engine/recovery.ts"
 import { startEngine } from "./engine/run.ts"
+import { skipMissedRuns } from "./engine/schedules.ts"
 import { createApp } from "./http/app.ts"
 import { serveVnc } from "./http/vnc.ts"
 import { expandHome, resolvePaths } from "./paths.ts"
@@ -44,6 +46,7 @@ reapOrphans(ctx.paths)
 void sweepTrash(ctx).catch((error: Error) => console.error(`hortusd: could not finish removing deleted workspaces: ${error.message}`))
 void sweepShellHomes(ctx).catch((error: Error) => console.error(`hortusd: could not finish removing old SSH home folders: ${error.message}`))
 recoverSessions(ctx)
+ctx.db.tx(() => skipMissedRuns(ctx))
 revalidate(ctx)
 voidWebApprovals(ctx)
 await refreshHardBlocked(ctx)
@@ -114,7 +117,7 @@ async function shutdown() {
   stopping = true
   ssh?.close()
   ctx.runtime.closeStreams(() => true)
-  await shutdownWeb(ctx)
+  await Promise.all([shutdownWeb(ctx), shutdownChecks(ctx)])
   ctx.runtime.destroyAllVms()
   reapOrphans(ctx.paths)
   server.close()

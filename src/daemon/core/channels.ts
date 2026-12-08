@@ -1,4 +1,5 @@
-import { EVENT_TYPES, type EventType, type NotificationChannel, type Platform } from "../../shared/model.ts"
+import { EVENT_TYPES, type CheckStatus, type EventType, type NotificationChannel, type Platform } from "../../shared/model.ts"
+import { EVENT_LABELS } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { newId, openJson, sealJson } from "../crypto.ts"
 import type { UserRow } from "../db/rows.ts"
@@ -22,32 +23,19 @@ export type ChannelRow = {
 }
 export type ChannelInput = { label: string; url: string | null; events: string[]; enabled: boolean }
 export type NewChannel = ChannelInput & { ownerKind: "user" | "workspace"; workspaceId: string | null; kind: Kind }
-export type EventPayload = { event_type: EventType | "test"; workspace_name: string; session_title: string | null; console_url: string }
+export type EventPayload = {
+  event_type: EventType | "test"
+  workspace_name: string
+  session_title: string | null
+  console_url: string
+  schedule_name?: string
+  last_check_status?: CheckStatus | null
+}
 
 type WebhookConfig = { url?: string; label?: string }
 
 const DM_PLATFORM: Partial<Record<Kind, Platform>> = { slack_dm: "slack", discord_dm: "discord" }
 const KIND_LABEL: Record<Kind, string> = { webhook: "Webhook", slack_dm: "Slack DM", discord_dm: "Discord DM" }
-const EVENT_LABELS: Record<EventPayload["event_type"], string> = {
-  turn_completed: "Turn completed",
-  plan_approval_needed: "Plan approval needed",
-  credential_approval_needed: "Credential approval needed",
-  mcp_approval_needed: "Connector approval needed",
-  rollback_approval_needed: "Rollback approval needed",
-  schedule_approval_needed: "Schedule approval needed",
-  web_site_approval_needed: "Web app needs approval",
-  classifier_halted: "Safety check paused the session",
-  workspace_config_invalid: "Workspace needs attention",
-  resource_revoked: "Connector access revoked",
-  credential_revoked: "Credential access revoked",
-  session_completed: "Scheduled run completed",
-  session_failed: "Session failed",
-  budget_or_timeout_reached: "Budget or time limit reached",
-  quota_exceeded: "Disk quota exceeded",
-  web_site_crashed: "Web app keeps crashing",
-  web_vm_stopped: "Web apps stopped",
-  test: "Test notification",
-}
 const TIMEOUT_MS = 10_000
 
 const getChannel = (ctx: Ctx, id: string) => ctx.db.get<ChannelRow>("SELECT * FROM notification_channels WHERE id = ?", id)
@@ -141,7 +129,7 @@ const slackSafe = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&
 const discordSafe = (text: string) => text.replace(/[\\[\]()<>`*_~|]/g, "\\$&")
 
 const messageText = (payload: EventPayload, safe: (text: string) => string) =>
-  `${EVENT_LABELS[payload.event_type]} · ${safe(payload.workspace_name)}${payload.session_title ? `: ${safe(payload.session_title)}` : ""}\n${payload.console_url}`
+  `${EVENT_LABELS[payload.event_type]} · ${safe(payload.workspace_name)}${payload.session_title ? `: ${safe(payload.session_title)}` : payload.schedule_name ? `: ${safe(payload.schedule_name)}` : ""}\n${payload.console_url}`
 
 async function send(ctx: Ctx, row: ChannelRow, payload: EventPayload): Promise<void> {
   if (row.kind === "webhook") {

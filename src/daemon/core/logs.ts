@@ -1,3 +1,4 @@
+import { capSplit } from "../../shared/exec.ts"
 import { errorText, toolSummary } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { nowIso } from "../crypto.ts"
@@ -7,6 +8,7 @@ import { fitBody } from "./dofs.ts"
 type EventRow = { kind: string; payload: string }
 
 const MESSAGE_CHARS = 4000
+const CHECK_SNIPPET_BYTES = 2048
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text)
 
@@ -40,6 +42,12 @@ export function buildSessionSummary(session: SessionRow, events: EventRow[]): st
   }
   for (const { kind, payload } of parsed) {
     if (kind === "user_msg" || kind === "trigger_msg") lines.push("", `User: ${clip(String(payload.text ?? ""), MESSAGE_CHARS)}`)
+    else if (kind === "system_notice" && payload.subtype === "schedule_check_output")
+      lines.push(
+        "",
+        `Started by a check: ${(payload.check as { result?: string } | undefined)?.result ?? "found something"}`,
+        capSplit(String(payload.text ?? ""), CHECK_SNIPPET_BYTES / 2, CHECK_SNIPPET_BYTES / 2),
+      )
     else if (kind === "assistant_msg" && payload.text) lines.push("", `Agent: ${clip(String(payload.text), MESSAGE_CHARS)}`)
     else if (kind === "tool_call")
       lines.push(

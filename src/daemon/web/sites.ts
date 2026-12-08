@@ -5,7 +5,7 @@ import type { SiteProcess, WebHosting, WebSite } from "../../shared/model.ts"
 import { commandProblem, cwdProblem, generatedSubdomain, portProblem, siteNameProblem, subdomainProblem } from "../../shared/web.ts"
 import { webErrorText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
-import { accessibleWorkspace, administeredWorkspace, getLabeled, getUser, getWorkspace, isSysAdmin, isWorkspaceAdmin, usable } from "../core/acl.ts"
+import { accessibleWorkspace, administeredWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin, sandboxWorkspace, usable } from "../core/acl.ts"
 import { envCollision } from "../core/resources.ts"
 import { voidApproval } from "../core/sessions.ts"
 import { newId, nowIso } from "../crypto.ts"
@@ -212,14 +212,6 @@ export function siteLogs(ctx: Ctx, actor: UserRow, siteId: string, after: number
   return readLog(ctx, site.id, after)
 }
 
-function sandboxWorkspace(ctx: Ctx, actor: UserRow | "operator", workspaceId: string): WorkspaceRow {
-  const live = actor === "operator" ? null : getUser(ctx, actor.id)
-  if (actor !== "operator" && !(live && isSysAdmin(live) && !live.disabled)) return administeredWorkspace(ctx, actor, workspaceId)
-  const w = getWorkspace(ctx, workspaceId)
-  if (!w) throw notFound("Workspace")
-  return w
-}
-
 function startableWorkspace(ctx: Ctx, actor: UserRow | "operator", workspaceId: string): WorkspaceRow {
   requireHosting(ctx)
   const w = sandboxWorkspace(ctx, actor, workspaceId)
@@ -247,8 +239,10 @@ export async function rebootWebSandbox(ctx: Ctx, actor: UserRow | "operator", wo
 
 export function voidWebApprovals(ctx: Ctx): void {
   if (ctx.config.web.base_domain) return
-  for (const { id } of ctx.db.all<{ id: string }>("SELECT id FROM approvals WHERE kind = 'web_site_register' AND status = 'pending'"))
-    voidApproval(ctx, id, "hosting_off")
+  const pending = ctx.db.all<{ id: string }>(
+    "SELECT id FROM approvals WHERE status = 'pending' AND (kind = 'web_site_register' OR (kind = 'schedule_register' AND payload ->> '$.schedule.checkKind' = 'web_site'))",
+  )
+  for (const { id } of pending) voidApproval(ctx, id, "hosting_off")
 }
 
 export function webHosting(ctx: Ctx): WebHosting {

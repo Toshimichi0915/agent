@@ -112,7 +112,9 @@ await run("ss-rule", async (t) => {
   await card.getByRole("switch").click()
   await A.getByText("Schedule turned off").first().waitFor()
   assert(
-    Object.keys(body).sort().join() === "credentialIds,dtstart,enabled,maxRuntimeMin,mcpServerIds,mode,name,prompt,rrule,tzid" && body.enabled === false,
+    Object.keys(body).sort().join() ===
+      "checkCommand,checkConfig,checkCredentialIds,checkCwd,checkDofId,checkKind,checkTimeoutS,checkWebSiteId,cooldownMin,credentialIds,dtstart,enabled,maxRuntimeMin,maxTriggersPerDay,mcpServerIds,mode,name,prompt,retriggerPolicy,rrule,triggerAfterFailures,tzid" &&
+      body.enabled === false,
     `the toggle should send only the schedule's own fields, got ${JSON.stringify(body)}`,
   )
   await card.getByRole("switch").click()
@@ -270,8 +272,8 @@ await run("ss-rule", async (t) => {
   await A.getByRole("menuitem", { name: "Delete" }).click()
   const sure = A.getByRole("alertdialog")
   await sure.getByText("Delete “Doomed” while a run is in progress?").waitFor()
-  await sure.getByText(/also aborts the run that is going on/).waitFor()
-  await sure.getByRole("button", { name: "Abort run and delete" }).click()
+  await sure.getByText(/also stops the run that is going on/).waitFor()
+  await sure.getByRole("button", { name: "Stop run and delete" }).click()
   await A.getByText("Schedule deleted").first().waitFor()
   await A.waitForTimeout(500)
   assert((await A.getByRole("alertdialog").count()) === 0, "deleting a schedule with a run in progress should ask only once")

@@ -5,6 +5,7 @@ import type { CidrRule } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso } from "../crypto.ts"
 import type { UserRow } from "../db/rows.ts"
+import { destroyCheckVm } from "../engine/checkvm.ts"
 import { conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { now, paced, removeTree } from "../fs-safe.ts"
 import { checkPresetChoice } from "../llm/presets.ts"
@@ -207,6 +208,7 @@ export async function deleteWorkspace(ctx: Ctx, actor: UserRow, id: string): Pro
     stopShells(ctx, (shell) => shell.workspaceId === id, SAY.workspaceDeleted)
     void stopWebVm(ctx, id, null)
     runtime.webVms.delete(id)
+    destroyCheckVm(ctx, id, "workspace_deleted")
     forgetLogs(ctx, (_, log) => log.workspaceId === id)
     db.tx(() => {
       db.run("DELETE FROM workspaces WHERE id = ?", id)

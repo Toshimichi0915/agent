@@ -32,6 +32,7 @@ import { inviteId } from "../core/users.ts"
 import { openJson } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalRow, CredentialRow, McpServerRow, ScheduleRow, SessionRow, SshKeyRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import { checkSandboxViews } from "../engine/checkvm.ts"
 import { safetyReasons } from "../engine/classifier.ts"
 import { scheduleView } from "../engine/schedules.ts"
 import { approvalView, sessionView } from "../engine/views.ts"
@@ -363,6 +364,7 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
     webHosting: webHosting(ctx),
     webSites: siteViews(ctx, [...mineIds]),
     webSandboxes: webSandboxViews(ctx, me),
+    checkSandboxes: checkSandboxViews(ctx, me),
     limits: {
       maxPersonalWorkspacesPerUser: ctx.config.limits.max_personal_workspaces_per_user,
       defaultWorkspaceDailyUsd: ctx.config.limits.default_workspace_daily_usd,
@@ -372,6 +374,8 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
       defaultQuotaMb: ctx.config.workspaces.default_quota_mb,
       maxUploadMb: ctx.config.workspaces.max_upload_mb,
       sshIdleMin: ctx.config.vm.shell_idle_timeout_min,
+      minScheduleIntervalMin: ctx.config.limits.min_schedule_interval_min,
+      minCheckIntervalMin: ctx.config.limits.min_check_interval_min,
     },
     uploads: ctx.db
       .all<UploadRow>("SELECT * FROM workspace_uploads ORDER BY created DESC")

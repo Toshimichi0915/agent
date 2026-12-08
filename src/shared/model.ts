@@ -114,6 +114,8 @@ export const EVENT_TYPES = [
   "quota_exceeded",
   "web_site_crashed",
   "web_vm_stopped",
+  "schedule_check_failed",
+  "schedule_check_error",
 ] as const
 export type EventType = (typeof EVENT_TYPES)[number]
 
@@ -193,6 +195,8 @@ export type Limits = {
   defaultQuotaMb: number
   maxUploadMb: number
   sshIdleMin: number
+  minScheduleIntervalMin: number
+  minCheckIntervalMin: number
 }
 
 export type DofKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
@@ -319,7 +323,10 @@ export type EventPayload = {
   followUpOf?: ID
   forModel?: string
   limit?: "budget_usd"
+  check?: CheckNotice
 }
+
+export type CheckNotice = { scheduleId: ID; scheduleName: string; checkKind: CheckedKind; result: string; durationMs: number }
 
 export type SessionEvent = {
   seq: number
@@ -333,7 +340,7 @@ export type SessionEvent = {
 }
 
 export type SessionAccess = {
-  kind: "dof" | "web" | "web_logs" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp"
+  kind: "dof" | "web" | "web_logs" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp" | "schedule_check" | "schedule_logs"
   ref: string
   label: string
   confidentiality: Confidentiality
@@ -361,18 +368,7 @@ export type ApprovalPayload = {
 }
 
 export type ApprovalReview = { warnings: { issue: string; quote: string }[]; taintedOrigin: boolean }
-export type ScheduleProposal = {
-  name: string
-  prompt: string
-  mode: Mode
-  rrule: string
-  dtstart: string
-  tzid: string
-  maxRuntimeMin: number
-  fromMode: Mode
-  upcoming: string[]
-  scheduleId?: ID
-}
+export type ScheduleProposal = ScheduleSpec & { fromMode: Mode; upcoming: string[]; scheduleId?: ID }
 
 export type Approval = {
   id: ID
@@ -390,12 +386,42 @@ export type Approval = {
   canApprove: boolean
 }
 
-export type Schedule = {
-  id: ID
-  workspaceId: ID
-  createdByUserId: ID | null
+export type ScheduleMode = Mode | "script"
+export type CheckKind = "none" | "command" | "http" | "web_site" | "dof"
+export type CheckedKind = Exclude<CheckKind, "none">
+export type RetriggerPolicy = "cooldown" | "on_transition"
+export const CHECK_STATUSES = [
+  "ok",
+  "failed",
+  "triggered",
+  "suppressed_threshold",
+  "suppressed_overlap",
+  "suppressed_transition",
+  "suppressed_cooldown",
+  "suppressed_daily_cap",
+  "suppressed_paused",
+  "suppressed_budget",
+  "suppressed_config_invalid",
+  "skipped_vm_busy",
+  "skipped_quota",
+  "skipped_disk_low",
+  "check_error",
+] as const
+export type CheckStatus = (typeof CHECK_STATUSES)[number]
+
+export type CheckConfig = {
+  url?: string
+  method?: "GET" | "HEAD"
+  path?: string
+  expectStatus?: [number, number]
+  expectSubstring?: string
+  failSubstring?: string
+  query?: string
+}
+
+export type ScheduleSpec = {
   name: string
-  mode: Mode
+  mode: ScheduleMode
   prompt: string
   credentialIds: ID[]
   mcpServerIds: ID[]
@@ -403,11 +429,66 @@ export type Schedule = {
   dtstart: string
   tzid: string
   maxRuntimeMin: number
+  checkKind: CheckKind
+  checkCommand: string
+  checkCwd: string
+  checkTimeoutS: number
+  checkCredentialIds: ID[]
+  checkConfig: CheckConfig | null
+  checkWebSiteId: ID | null
+  checkDofId: ID | null
+  triggerAfterFailures: number
+  cooldownMin: number
+  retriggerPolicy: RetriggerPolicy
+  maxTriggersPerDay: number
+}
+
+export type Schedule = ScheduleSpec & {
+  id: ID
+  workspaceId: ID
+  createdByUserId: ID | null
   enabled: boolean
+  revision: number
   activeSessionId: ID | null
   lastFireAt: string | null
   lastSkip: { at: string; reason: string } | null
   upcoming: string[]
+  consecutiveFailures: number
+  consecutiveCheckErrors: number
+  lastCheckAt: string | null
+  lastCheckStatus: CheckStatus | null
+  lastTriggerAt: string | null
+  triggersToday: number
+  lastError: string | null
+}
+
+export type ScheduleCheckRun = {
+  id: number
+  scheduleId: ID
+  checkKind: CheckedKind
+  mode: ScheduleMode
+  status: CheckStatus
+  repeatCount: number
+  lastSeenAt: string
+  exitCode: number | null
+  signal: string | null
+  error: string | null
+  durationMs: number
+  manual: boolean
+  dryRun: boolean
+  confidentiality: Confidentiality
+  output: string
+  triggeredSessionId: ID | null
+  created: string
+}
+
+export type CheckSandbox = {
+  workspaceId: ID
+  status: "starting" | "running" | "draining"
+  since: string
+  lastUsedAt: string
+  runningChecks: number
+  scheduleIds: ID[]
 }
 
 export type PendingMessage = { id: ID; userId: ID; text: string; attachmentIds: ID[]; created: string; returned: boolean }
@@ -494,6 +575,7 @@ export type Snapshot = {
   webHosting: WebHosting
   webSites: WebSite[]
   webSandboxes: WebSandbox[]
+  checkSandboxes: CheckSandbox[]
   limits: Limits
   serverBlock: "paused" | "global_daily_usd" | null
   modelPresets: ModelPreset[]

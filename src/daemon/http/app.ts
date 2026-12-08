@@ -37,6 +37,8 @@ import * as workspaces from "../core/workspaces.ts"
 import type { UserRow } from "../db/rows.ts"
 import * as sessions from "../engine/actions.ts"
 import { decideApproval } from "../engine/approvals.ts"
+import * as checks from "../engine/checks.ts"
+import * as checkvm from "../engine/checkvm.ts"
 import * as schedules from "../engine/schedules.ts"
 import { sessionDetail } from "../engine/views.ts"
 import { ApiError, forbidden, invalid, notFound, unauthorized } from "../errors.ts"
@@ -169,6 +171,7 @@ export function createApp(ctx: Ctx, webDist?: string) {
 
   app.onError((e, c) => {
     if (e instanceof ApiError) {
+      if (e.status === 503) c.header("Retry-After", "10")
       return c.json<ApiErrorBody>({ error: { code: e.code, message: e.message, details: e.details } }, e.status as 400)
     }
     if (e instanceof HTTPException) {
@@ -548,8 +551,17 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.put(
     "/api/workspaces/:id/schedules/:sid",
     body(schema.scheduleUpdateBody),
-    (c) => (schedules.updateSchedule(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.valid("json")), c.json({ ok: true })),
+    (c) => (
+      schedules.updateSchedule(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.valid("json"), c.req.query("abort_active") === "true"),
+      c.json({ ok: true })
+    ),
   )
+  app.get("/api/workspaces/:id/schedules/:sid/runs", (c) => c.json({ runs: checks.listRuns(ctx, c.var.user, c.req.param("id"), c.req.param("sid")) }))
+  app.post("/api/workspaces/:id/schedules/:sid/check", body(schema.runCheckBody), async (c) =>
+    c.json({ run: await checks.runCheckNow(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.valid("json").dryRun) }),
+  )
+  app.post("/api/workspaces/:id/check-sandbox/stop", async (c) => (await checkvm.stopCheckVm(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/workspaces/:id/check-sandbox/restart", async (c) => (await checkvm.restartCheckVm(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.delete(
     "/api/workspaces/:id/schedules/:sid",
     (c) => (schedules.deleteSchedule(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.query("abort_active") === "true"), c.json({ ok: true })),
