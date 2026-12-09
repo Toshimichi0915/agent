@@ -24,7 +24,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { abortSession, followUpSession, renameSession } from "@/lib/actions"
 import { plural } from "@/lib/format"
-import { errorText, statusLabel, type Block } from "@/lib/sessions"
+import { errorText, liveStatusLabel, statusLabel, workingInBackground, type Block } from "@/lib/sessions"
 import { confirm } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { Credential, ID, McpServer, SafetyReason, ScheduleMode, Session, SessionStatus } from "@/lib/types"
@@ -157,7 +157,8 @@ const STATUS_ICON = {
   aborted: [BanIcon, "text-muted-foreground"],
 } as const
 
-export function StatusIcon({ status, className }: { status: SessionStatus; className?: string }) {
+export function StatusIcon({ status, background, className }: { status: SessionStatus; background?: boolean; className?: string }) {
+  if (status === "waiting" && background) return <Spinner decorative className={cn("size-3.5 text-sky-600 dark:text-sky-400", className)} />
   if (status === "running") return <Spinner decorative className={cn("size-3.5 text-emerald-600 dark:text-emerald-400", className)} />
   const [Icon, color] = STATUS_ICON[status]
   return <Icon aria-hidden className={cn("size-3.5 shrink-0", color, className)} />
@@ -165,15 +166,16 @@ export function StatusIcon({ status, className }: { status: SessionStatus; class
 
 const STATUS_TONE: Partial<Record<SessionStatus, Tone>> = { running: "emerald", awaiting_approval: "amber", classifier_halted: "rose", failed: "rose" }
 
-export function StatusBadge({ session: s, plain }: { session: Pick<Session, "status" | "error" | "isScheduled">; plain?: boolean }) {
+export function StatusBadge({ session: s, plain }: { session: Pick<Session, "status" | "error" | "isScheduled" | "activeSubagents">; plain?: boolean }) {
+  const background = workingInBackground(s) > 0
   return (
     <Pill
-      tone={STATUS_TONE[s.status]}
-      icon={<StatusIcon status={s.status} className="text-current" />}
+      tone={background ? "sky" : STATUS_TONE[s.status]}
+      icon={<StatusIcon status={s.status} background={background} className="text-current" />}
       focusable={!!s.error}
       title={s.error && !plain ? `${statusLabel(s)} because ${errorText(s.error)}.` : undefined}
     >
-      {statusLabel(s)}
+      {liveStatusLabel(s)}
     </Pill>
   )
 }
@@ -203,9 +205,10 @@ export function RenameSessionForm({ session, onDone }: { session: Session; onDon
 
 export async function confirmAbort(s: Session, waitingMessages = 0): Promise<void> {
   const discarded = waitingMessages ? ` ${plural(waitingMessages, "message")} the agent hasn't read yet will be discarded.` : ""
+  const helpers = s.activeSubagents ? ` ${plural(s.activeSubagents, "subagent")} still working ${s.activeSubagents === 1 ? "is" : "are"} stopped too.` : ""
   const confirmed = await confirm({
     title: s.isScheduled ? "Abort this scheduled run?" : "Abort this session?",
-    description: `The agent stops immediately and the session can't be continued. Files it already changed in the workspace are kept.${discarded}`,
+    description: `The agent stops immediately and the session can't be continued. Files it already changed in the workspace are kept.${helpers}${discarded}`,
     confirmText: s.isScheduled ? "Abort run" : "Abort session",
     destructive: true,
   })

@@ -152,6 +152,8 @@ export async function listProviderModels(name: string, signal?: AbortSignal): Pr
 }
 export const updateModelRole = (presetId: ID, role: LlmRole, body: ModelRoleBody) =>
   call("PUT", `/api/admin/model-presets/${encodeURIComponent(presetId)}/models/${encodeURIComponent(role)}`, body)
+export const clearModelRole = (presetId: ID, role: LlmRole) =>
+  call("DELETE", `/api/admin/model-presets/${encodeURIComponent(presetId)}/models/${encodeURIComponent(role)}`)
 export const createModelPreset = (body: CreateModelPresetBody) => field(call<{ id: ID }>("POST", "/api/admin/model-presets", body), "id")
 export const updateModelPreset = (id: ID, body: ModelPresetBody) => call("PUT", `/api/admin/model-presets/${encodeURIComponent(id)}`, body)
 export const deleteModelPreset = (id: ID) => call("DELETE", `/api/admin/model-presets/${encodeURIComponent(id)}`)
@@ -216,22 +218,28 @@ export const updateNotificationChannel = (id: ID, body: NotificationChannelBody)
 export const deleteNotificationChannel = (id: ID) => call("DELETE", `/api/notification-channels/${id}`)
 export const testNotificationChannel = (id: ID) => api("POST", `/api/notification-channels/${id}/test`)
 
-const session = (id: ID, verb: string, body?: unknown) => call("POST", `/api/sessions/${id}/${verb}`, body)
+const session = <T = unknown>(id: ID, verb: string, body?: unknown, stopSubagents = false) =>
+  call<T>("POST", `/api/sessions/${id}/${verb}${stopSubagents ? "?cancel_subagents=true" : ""}`, body)
 
 export const createSession = (workspaceId: ID, body: CreateSessionBody) =>
   field(call<{ id: ID }>("POST", `/api/workspaces/${workspaceId}/sessions`, body), "id")
 export const renameSession = (id: ID, title: string) => call("PATCH", `/api/sessions/${id}`, { title })
-export const sendMessage = (id: ID, body: MessageBody) => session(id, "messages", body)
+export const sendMessage = (id: ID, body: MessageBody, stopSubagents = false) => session<{ movedToBackground: number }>(id, "messages", body, stopSubagents)
 export const takePendingMessage = (id: ID, messageId: ID) =>
   call<{ text: string; attachmentIds: ID[] }>("DELETE", `/api/sessions/${id}/pending-messages/${messageId}`)
+export const sendPendingNow = (id: ID, messageId: ID) =>
+  call<{ movedToBackground: number }>("POST", `/api/sessions/${id}/pending-messages/${messageId}/send-now`)
 export const interruptSession = (id: ID) => session(id, "interrupt")
-export const closeSession = (id: ID) => session(id, "close")
+export const closeSession = (id: ID, stopSubagents = false) => session(id, "close", undefined, stopSubagents)
 export const abortSession = (id: ID) => session(id, "abort")
-export const compactSession = (id: ID) => session(id, "compact")
-export const rollbackSession = (id: ID) => session(id, "rollback")
-export const enterExecution = (id: ID, body: EnterExecutionBody) => session(id, "enter-execution", body)
-export const addSessionCredential = (id: ID, credentialId: ID) => session(id, "credentials", { credentialId })
-export const addSessionConnector = (id: ID, mcpServerId: ID) => session(id, "mcp-servers", { mcpServerId })
+export const compactSession = (id: ID, stopSubagents = false) => session(id, "compact", undefined, stopSubagents)
+export const rollbackSession = (id: ID, stopSubagents = false) => session(id, "rollback", undefined, stopSubagents)
+export const enterExecution = (id: ID, body: EnterExecutionBody, stopSubagents = false) => session(id, "enter-execution", body, stopSubagents)
+export const addSessionCredential = (id: ID, credentialId: ID, stopSubagents = false) => session(id, "credentials", { credentialId }, stopSubagents)
+export const addSessionConnector = (id: ID, mcpServerId: ID, stopSubagents = false) => session(id, "mcp-servers", { mcpServerId }, stopSubagents)
+export const stopSubagents = (id: ID, runIds?: ID[]) => session<{ cancelled: ID[]; notRunning: ID[] }>(id, "subagents/stop", { runIds })
+export const moveSubagentsToBackground = (id: ID) => session<{ moved: number }>(id, "subagents/detach")
+export const deliverSubagentResults = (id: ID) => session<{ delivered: boolean }>(id, "subagents/deliver")
 export const extendSession = (id: ID, budgetUsd: number) => session(id, "extend", { budgetUsd })
 export const setSessionTimeLimit = (id: ID, minutes: number | null) => call("PUT", `/api/sessions/${id}/time-limit`, { minutes })
 export const followUpSession = (id: ID) => field(call<{ id: ID }>("POST", `/api/sessions/${id}/follow-up`), "id")

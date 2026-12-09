@@ -3,7 +3,7 @@ import { openSync } from "node:fs"
 import { capText } from "../../shared/exec.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
-import { accessibleWorkspace, getLabeled, isWorkspaceAdmin } from "../core/acl.ts"
+import { accessibleWorkspace, getLabeled, getUser, isWorkspaceAdmin } from "../core/acl.ts"
 import { admitWorkspaceVm } from "../core/disk.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
 import {
@@ -17,6 +17,7 @@ import {
   getSession,
   isTerminal,
   queueTurn,
+  sweepSubagents,
 } from "../core/sessions.ts"
 import { nameSession } from "../core/titles.ts"
 import { budgetAddableToday, capMessage, capReached } from "../core/usage.ts"
@@ -32,9 +33,10 @@ import { checkCwd, parseCwd } from "./discovery.ts"
 import { addPendingMessage, addUserMessage, assertUploads, type Message } from "./messages.ts"
 import { assertMountable } from "./mounts.ts"
 import { systemPrompt } from "./prompt.ts"
-import { compact, dispatch, toolSchema } from "./run.ts"
+import { compact, dispatch } from "./run.ts"
 import { prepareSkills, startTurn, type Prepared } from "./skills.ts"
-import { builtinTools, catalog } from "./tools.ts"
+import { requireNoSubagents, subagentTools, takeOver } from "./subagents.ts"
+import { builtinTools, catalog, toolSchema } from "./tools.ts"
 import { blobPath, type ToolResultPayload } from "./transcript.ts"
 
 export type Mounts = { credentialIds: string[]; mcpServerIds: string[] }
@@ -109,7 +111,7 @@ export async function startSession(
 
 const isWorking = (session: SessionRow) => !session.is_scheduled && (session.status === "running" || session.status === "queued")
 
-export async function postMessage(ctx: Ctx, actor: UserRow, id: string, message: Message): Promise<void> {
+export async function postMessage(ctx: Ctx, actor: UserRow, id: string, message: Message, stopSubagents = false): Promise<{ movedToBackground: number }> {
   if (isEmpty(message)) throw invalid("Type a message first.")
   const before = load(ctx, actor, id)
   let prepared: Prepared | null = null
@@ -118,15 +120,25 @@ export async function postMessage(ctx: Ctx, actor: UserRow, id: string, message:
     await admitWorkspaceVm(ctx, w)
     prepared = await prepareSkills(ctx, w, { session, cwd: session.cwd, actor: actor.id, text: message.text })
   }
-  ctx.db.tx(() => {
+  const queued = ctx.db.tx(() => {
     const found = load(ctx, actor, id)
     const { session, w } = isWorking(found.session) ? found : waiting(ctx, actor, id)
     assertSpendable(ctx, session)
     assertUploads(ctx, session.workspace_id, message.attachmentIds)
-    if (isWorking(session)) return addPendingMessage(ctx, session, actor.id, message)
+    if (isWorking(session)) {
+      if (session.current_actor_user_id !== actor.id) {
+        const driver = (session.current_actor_user_id && getUser(ctx, session.current_actor_user_id)?.username) || "Another member"
+        throw conflict(`${driver} is driving this session right now. You can reply once the agent is waiting again.`)
+      }
+      addPendingMessage(ctx, session, actor.id, message)
+      return true
+    }
+    takeOver(ctx, session, actor, stopSubagents, "Sending a message")
     queueTurn(ctx, id, actor.id)
     startTurn(ctx, id, w, prepared, () => addUserMessage(ctx, getSession(ctx, id)!, actor.id, message))
+    return false
   })
+  return { movedToBackground: queued ? (ctx.runtime.foregroundBatches.get(id)?.() ?? 0) : 0 }
 }
 
 export function takePendingMessage(ctx: Ctx, actor: UserRow, id: string, messageId: string): Message {
@@ -138,6 +150,27 @@ export function takePendingMessage(ctx: Ctx, actor: UserRow, id: string, message
     ctx.db.run("DELETE FROM pending_messages WHERE id = ?", messageId)
     return { text: row.text, attachmentIds: json<string[]>(row.attachment_ids) }
   })
+}
+
+export function sendPendingNow(ctx: Ctx, actor: UserRow, id: string, messageId: string): { movedToBackground: number } {
+  const detach = ctx.db.tx(() => {
+    const { session } = load(ctx, actor, id)
+    const row = ctx.db.get<PendingMessageRow>("SELECT * FROM pending_messages WHERE id = ? AND session_id = ? AND returned = 0", messageId, id)
+    if (!row) throw conflict("This message is no longer waiting: the agent already has it, or it was removed.")
+    if (row.user_id !== actor.id) throw forbidden("Only the person who wrote a waiting message can send it now.")
+    if (session.status !== "running") throw conflict("The agent hasn't started yet. It reads your message as soon as it starts.")
+    const detach = ctx.runtime.foregroundBatches.get(id)
+    if (detach) return detach
+    assertSpendable(ctx, session)
+    closeUnanswered(ctx, session, "interrupted")
+    ctx.db.run("UPDATE sessions SET status = 'waiting', updated = ? WHERE id = ?", nowIso(), id)
+    ctx.db.run("DELETE FROM pending_messages WHERE id = ?", messageId)
+    addUserMessage(ctx, session, actor.id, { text: row.text, attachmentIds: json<string[]>(row.attachment_ids) })
+    queueTurn(ctx, id, actor.id)
+    ctx.db.after(() => ctx.runtime.turns.get(id)?.abort.abort())
+    return null
+  })
+  return { movedToBackground: detach?.() ?? 0 }
 }
 
 export function interruptSession(ctx: Ctx, actor: UserRow, id: string): void {
@@ -155,9 +188,10 @@ export function interruptSession(ctx: Ctx, actor: UserRow, id: string): void {
   })
 }
 
-export function closeSession(ctx: Ctx, actor: UserRow, id: string): void {
+export function closeSession(ctx: Ctx, actor: UserRow, id: string, stopSubagents = false): void {
   ctx.db.tx(() => {
-    waiting(ctx, actor, id)
+    const { session } = waiting(ctx, actor, id)
+    requireNoSubagents(ctx, session, stopSubagents, "Closing the session")
     completeSession(ctx, id)
   })
 }
@@ -178,10 +212,7 @@ export function renameSession(ctx: Ctx, actor: UserRow, id: string, title: strin
   })
 }
 
-const actorActs = (ctx: Ctx, id: string, actor: UserRow) =>
-  ctx.db.run("UPDATE sessions SET current_actor_user_id = ?, updated = ? WHERE id = ?", actor.id, nowIso(), id)
-
-export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input: Mounts & { text: string }): Promise<void> {
+export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input: Mounts & { text: string }, stopSubagents = false): Promise<void> {
   const prompt = input.text.trim()
   let prepared: Prepared | null = null
   if (prompt) {
@@ -205,13 +236,15 @@ export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input
     }
     assertMountable(ctx, w, input.credentialIds, input.mcpServerIds)
     if (prompt) assertSpendable(ctx, session)
+    requireNoSubagents(ctx, session, stopSubagents, "Switching to Execution mode")
+    sweepSubagents(ctx, id, { status: "cancelled", error: "mode_changed" })
     ctx.db.run(
       "UPDATE sessions SET mode = 'execution', approved_credential_ids = ?, approved_mcp_server_ids = ?, classifier_consecutive_denies = 0 WHERE id = ?",
       JSON.stringify(input.credentialIds),
       JSON.stringify(input.mcpServerIds),
       id,
     )
-    actorActs(ctx, id, actor)
+    takeOver(ctx, session, actor, true, "Switching to Execution mode")
     const live = getSession(ctx, id)!
     appendEvent(ctx, live, "mode_transition", { from: "plan", to: "execution", phaseReset: false, userId: actor.id })
     evictSession(ctx, id, { closeMcp: false })
@@ -225,15 +258,15 @@ export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input
   })
 }
 
-export function addCredential(ctx: Ctx, actor: UserRow, id: string, credentialId: string): void {
+export function addCredential(ctx: Ctx, actor: UserRow, id: string, credentialId: string, stopSubagents = false): void {
   ctx.db.tx(() => {
     const { session, w } = waiting(ctx, actor, id, "execution")
     const mounted = json<string[]>(session.approved_credential_ids)
     if (!getLabeled(ctx, "credential", credentialId)) throw notFound("Credential")
     if (mounted.includes(credentialId)) throw conflict("That credential is already available to this session.")
     assertMountable(ctx, w, [...mounted, credentialId], [])
+    takeOver(ctx, session, actor, stopSubagents, "Adding a credential")
     ctx.db.run("UPDATE sessions SET approved_credential_ids = ? WHERE id = ?", JSON.stringify([...mounted, credentialId]), id)
-    actorActs(ctx, id, actor)
     appendEvent(ctx, session, "system_notice", {
       text: `Credential "${getLabeled(ctx, "credential", credentialId)!.name}" is now available.`,
       userId: actor.id,
@@ -241,15 +274,15 @@ export function addCredential(ctx: Ctx, actor: UserRow, id: string, credentialId
   })
 }
 
-export function addMcpServer(ctx: Ctx, actor: UserRow, id: string, mcpServerId: string): void {
+export function addMcpServer(ctx: Ctx, actor: UserRow, id: string, mcpServerId: string, stopSubagents = false): void {
   ctx.db.tx(() => {
     const { session, w } = waiting(ctx, actor, id, "execution")
     const mounted = json<string[]>(session.approved_mcp_server_ids)
     if (!getLabeled(ctx, "mcp_server", mcpServerId)) throw notFound("Connector")
     if (mounted.includes(mcpServerId)) throw conflict("That connector is already connected to this session.")
     assertMountable(ctx, w, [], [mcpServerId])
+    takeOver(ctx, session, actor, stopSubagents, "Adding a connector")
     ctx.db.run("UPDATE sessions SET approved_mcp_server_ids = ? WHERE id = ?", JSON.stringify([...mounted, mcpServerId]), id)
-    actorActs(ctx, id, actor)
     const name = getLabeled(ctx, "mcp_server", mcpServerId)!.name
     appendEvent(ctx, session, "system_notice", {
       text: `Connector "${name}" is now connected.`,
@@ -260,15 +293,16 @@ export function addMcpServer(ctx: Ctx, actor: UserRow, id: string, mcpServerId: 
   })
 }
 
-export function rollbackByUser(ctx: Ctx, actor: UserRow, id: string): void {
+export function rollbackByUser(ctx: Ctx, actor: UserRow, id: string, stopSubagents = false): void {
   ctx.db.tx(() => {
     const { session } = waiting(ctx, actor, id, "execution")
-    actorActs(ctx, id, actor)
+    requireNoSubagents(ctx, session, stopSubagents, "Going back to Plan mode")
     rollbackToPlan(ctx, session, { userId: actor.id })
+    takeOver(ctx, session, actor, true, "Going back to Plan mode")
   })
 }
 
-export async function compactByUser(ctx: Ctx, actor: UserRow, id: string): Promise<void> {
+export async function compactByUser(ctx: Ctx, actor: UserRow, id: string, stopSubagents = false): Promise<void> {
   const { session, w } = waiting(ctx, actor, id)
   assertSpendable(ctx, session)
   const { turns } = ctx.runtime
@@ -282,8 +316,8 @@ export async function compactByUser(ctx: Ctx, actor: UserRow, id: string): Promi
     return !turn.abort.signal.aborted && live?.status === "waiting" && lastSeq() === before ? live : null
   }
   const work = (async () => {
-    actorActs(ctx, id, actor)
-    const tools = builtinTools(ctx, session)
+    ctx.db.tx(() => takeOver(ctx, session, actor, stopSubagents, "Summarizing the conversation"))
+    const tools = [...builtinTools(ctx, session), ...subagentTools(ctx)]
     const done = await compact(ctx, session, w, {
       system: systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain),
       schema: toolSchema(tools),
@@ -385,7 +419,10 @@ export function followUp(ctx: Ctx, actor: UserRow, id: string): string {
 export function openBlob(ctx: Ctx, actor: UserRow, id: string, blobId: string): { fd: number; type: string } {
   load(ctx, actor, id)
   const event = ctx.db.get<{ payload: string }>(
-    "SELECT payload FROM session_events WHERE session_id = ? AND kind = 'tool_result' AND json_extract(payload, '$.image.blobId') = ?",
+    `SELECT payload FROM session_events WHERE session_id = ? AND kind = 'tool_result' AND json_extract(payload, '$.image.blobId') = ?
+     UNION ALL SELECT payload FROM subagent_events WHERE session_id = ? AND kind = 'tool_result' AND json_extract(payload, '$.image.blobId') = ?`,
+    id,
+    blobId,
     id,
     blobId,
   )

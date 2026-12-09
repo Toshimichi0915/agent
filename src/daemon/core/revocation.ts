@@ -4,7 +4,7 @@ import { activeGroupAdminIds } from "./acl.ts"
 import { enforceLoginVms } from "./loginvm.ts"
 import { emit } from "./notify.ts"
 import { revalidate } from "./revalidate.ts"
-import { abortSession, evictSession, NON_TERMINAL_SQL, voidApproval } from "./sessions.ts"
+import { abortSession, evictSession, NON_TERMINAL_SQL, sweepSubagents, voidApproval } from "./sessions.ts"
 
 type ActorError = "user_disabled" | "access_revoked"
 
@@ -22,7 +22,10 @@ function revokeActor(ctx: Ctx, userId: string, workspaceIds: string[], error: Ac
   )
   for (const session of sessions) {
     if (session.status === "running" || session.status === "queued") abortSession(ctx, session.id, error)
-    else evictSession(ctx, session.id, { closeMcp: true })
+    else {
+      sweepSubagents(ctx, session.id, { status: "aborted", error }, { deliverAll: true })
+      evictSession(ctx, session.id, { closeMcp: true })
+    }
   }
   const approvals = ctx.db.all<{ id: string }>(
     `SELECT a.id FROM approvals a JOIN sessions s ON s.id = a.session_id

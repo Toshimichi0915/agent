@@ -4,7 +4,7 @@ import { join } from "node:path"
 import type { Ctx } from "../context.ts"
 import { upsertWorkspaceLog } from "../core/logs.ts"
 import { emit } from "../core/notify.ts"
-import { appendEvent, closeUnanswered, completeSession, failSession, NON_TERMINAL_SQL } from "../core/sessions.ts"
+import { appendEvent, closeUnanswered, completeSession, failSession, isTerminal, NON_TERMINAL_SQL, sweepSubagents } from "../core/sessions.ts"
 import { nowIso } from "../crypto.ts"
 import type { SessionRow } from "../db/rows.ts"
 import { now, removeTree } from "../fs-safe.ts"
@@ -31,6 +31,13 @@ export function recoverSessions(ctx: Ctx): void {
       ctx.db.run("UPDATE sessions SET status = 'waiting', updated = ? WHERE id = ?", nowIso(), session.id)
       upsertWorkspaceLog(ctx, session.id)
     }
+    for (const session of ctx.db.all<SessionRow>("SELECT * FROM sessions WHERE id IN (SELECT session_id FROM subagent_runs WHERE status = 'running')")) {
+      const stopped = sweepSubagents(ctx, session.id, { status: "interrupted", error: "daemon_restarted" })
+      if (stopped && !isTerminal(session.status))
+        appendEvent(ctx, session, "system_notice", {
+          text: `hortus restarted, which stopped ${stopped} subagent${stopped === 1 ? "" : "s"} that ${stopped === 1 ? "was" : "were"} still working.`,
+        })
+    }
     ctx.db.run(
       `UPDATE schedules SET active_session_id = NULL WHERE active_session_id IS NOT NULL AND active_session_id NOT IN (SELECT id FROM sessions WHERE ${NON_TERMINAL_SQL})`,
     )
@@ -42,5 +49,6 @@ export function recoverSessions(ctx: Ctx): void {
 
 export function closeInactiveSessions(ctx: Ctx): void {
   const cutoff = new Date(Date.now() - ctx.config.limits.inactive_session_close_days * 86_400_000).toISOString()
-  for (const { id } of ctx.db.all<{ id: string }>("SELECT id FROM sessions WHERE status = 'waiting' AND updated < ?", cutoff)) completeSession(ctx, id)
+  for (const { id } of ctx.db.all<{ id: string }>("SELECT id FROM sessions WHERE status = 'waiting' AND updated < ?", cutoff))
+    if (!ctx.runtime.activeSubagents(id)) completeSession(ctx, id)
 }

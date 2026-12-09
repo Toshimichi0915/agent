@@ -25,6 +25,7 @@ test("a legacy LLM provider without an API format is flagged as needing setup an
   const preset = w.ctx.config.model_presets.find((p) => p.id === id)!
   preset.models = {
     agent: { provider: "legacy-gw", model: "m", usd_per_mtok: PRICE },
+    subagent_fast: null,
     classifier_stage1: { provider: "legacy-gw", model: "m", usd_per_mtok: PRICE },
     classifier_stage2: { provider: "legacy-gw", model: "m", usd_per_mtok: PRICE },
     pi_detector: { provider: "legacy-gw", model: "m", usd_per_mtok: PRICE },

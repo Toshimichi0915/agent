@@ -12,6 +12,15 @@ import type { SiteLog, WebStream, WebTicket, WebVm } from "./web/sandbox.ts"
 export type SessionVm = { destroy(): void; bootGen?: number; kind?: Mode; vm?: Vm; exited?: boolean; lastUsed?: number; secrets?: string }
 export type McpBinding = { signature: string; connection: { close(): void } }
 export type SessionMcp = { close(): void; servers?: Map<string, McpBinding> }
+export type LiveSubagent = {
+  sessionId: string
+  abort: AbortController
+  background: boolean
+  batch: string
+  activeTool: { name: string; args: unknown } | null
+  timer?: NodeJS.Timeout
+  done?: Promise<void>
+}
 export type Turn = { abort: AbortController; again: boolean; done?: Promise<void>; started?: number; armTimeLimit?: () => void }
 export type Scrubber = {
   add(label: string, values: string[]): void
@@ -74,6 +83,12 @@ export class Runtime {
   readonly syncErrors = new Map<string, string>()
   readonly seenMessages = new Set<string>()
   readonly turns = new Map<string, Turn>()
+  readonly subagents = new Map<string, LiveSubagent>()
+  readonly subagentWaits = new Map<string, Set<() => void>>()
+  readonly foregroundBatches = new Map<string, () => number>()
+  readonly browserOwners = new Map<string, string>()
+  readonly reportTimers = new Map<string, { at: number; timer: NodeJS.Timeout }>()
+  readonly owedCompletions = new Set<string>()
   readonly scrubbers = new Map<string, Scrubber>()
   readonly webCache = new Map<string, Map<string, CachedWebPage>>()
   webCacheGen = 0
@@ -161,8 +176,22 @@ export class Runtime {
     else this.webCache.clear()
   }
 
+  activeSubagents(sessionId: string, background?: boolean): number {
+    let count = 0
+    for (const run of this.subagents.values()) if (run.sessionId === sessionId && (background === undefined || run.background === background)) count++
+    return count
+  }
+
+  cancelReport(sessionId: string): void {
+    const report = this.reportTimers.get(sessionId)
+    if (report) clearTimeout(report.timer)
+    this.reportTimers.delete(sessionId)
+  }
+
   killSession(sessionId: string): void {
     this.turns.get(sessionId)?.abort.abort()
+    for (const run of this.subagents.values()) if (run.sessionId === sessionId) run.abort.abort()
+    this.cancelReport(sessionId)
     this.evictSessionVm(sessionId)
     this.closeSessionMcp(sessionId)
     this.scrubbers.delete(sessionId)

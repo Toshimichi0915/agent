@@ -155,9 +155,125 @@ export function markWorkspaceMutated(ctx: Ctx, workspaceId: string, opts: { evic
   ctx.runtime.bumpMutation(workspaceId)
   for (const [sessionId, slot] of [...ctx.runtime.sessionVms.entries()]) {
     const session = getSession(ctx, sessionId)
-    if (!slot.vm || session?.workspace_id !== workspaceId || session.status === "running") continue
+    if (!slot.vm || session?.workspace_id !== workspaceId || session.status === "running" || ctx.runtime.activeSubagents(sessionId)) continue
     if (session.mode === "plan" || opts.evictExecution) evictSession(ctx, sessionId, { closeMcp: false })
   }
+}
+
+export const INBOX_SQL = `session_id = ? AND execution_mode = 'background' AND status <> 'running' AND delivered_at IS NULL
+  AND created_parent_event_seq > ? AND actor_user_id IS ?`
+
+export function phaseStart(ctx: Ctx, sessionId: string): number {
+  return (
+    ctx.db.get<{ seq: number }>(
+      "SELECT max(seq) AS seq FROM session_events WHERE session_id = ? AND kind = 'mode_transition' AND json_extract(payload, '$.phaseReset') = 1",
+      sessionId,
+    )?.seq ?? 0
+  )
+}
+
+export const inboxArgs = (ctx: Ctx, session: Pick<SessionRow, "id" | "current_actor_user_id">) =>
+  [session.id, phaseStart(ctx, session.id), session.current_actor_user_id] as const
+
+export function subagentsBusy(ctx: Ctx, session: SessionRow): string | null {
+  const active = ctx.runtime.activeSubagents(session.id)
+  const waiting = ctx.db.get<{ n: number }>(`SELECT count(*) AS n FROM subagent_runs WHERE ${INBOX_SQL}`, ...inboxArgs(ctx, session))!.n
+  if (!active && !waiting) return null
+  return active
+    ? `${active === 1 ? "1 subagent is" : `${active} subagents are`} still working. Don't wait for them with Bash: end your turn without calling a tool to get their results when they finish, or stop them with subagent_cancel, then try again.`
+    : "Results of background subagents are waiting for you. End your turn without calling a tool to receive them, then try again."
+}
+
+export function closeUnansweredRun(ctx: Ctx, run: { id: string; session_id: string; mode: Mode }, output: string): void {
+  const open = ctx.db.all<{ call_id: string; name: string; invocation: number }>(
+    `SELECT json_extract(c.payload, '$.callId') AS call_id, json_extract(c.payload, '$.name') AS name, c.invocation FROM subagent_events c
+     WHERE c.run_id = ? AND c.kind = 'tool_call'
+       AND json_extract(c.payload, '$.callId') NOT IN (SELECT json_extract(payload, '$.callId') FROM subagent_events WHERE run_id = ? AND kind = 'tool_result')
+     ORDER BY c.seq`,
+    run.id,
+    run.id,
+  )
+  for (const [index, call] of open.entries()) {
+    appendRunEvent(ctx, run, call.invocation, "tool_result", {
+      callId: call.call_id,
+      name: call.name,
+      output: index === 0 ? output : NOT_STARTED,
+      isError: true,
+      synthetic: true,
+    })
+  }
+}
+
+export function appendRunEvent(
+  ctx: Ctx,
+  run: { id: string; session_id: string; mode: Mode },
+  invocation: number,
+  kind: "task_prompt" | "assistant_msg" | "tool_call" | "tool_result" | "classifier_decision" | "system_notice",
+  payload: Record<string, unknown>,
+  cost: { tokensIn?: number; tokensOut?: number; usd?: number } = {},
+): void {
+  ctx.db.tx(() => {
+    const seq = ctx.db.get<{ seq: number }>("SELECT coalesce(max(seq), 0) + 1 AS seq FROM subagent_events WHERE run_id = ?", run.id)!.seq
+    const scrubbed = ctx.runtime.scrubbers.get(run.session_id)?.scrub(payload) ?? payload
+    ctx.db.run(
+      `INSERT INTO subagent_events (run_id, session_id, seq, invocation, mode, kind, payload, tokens_in, tokens_out, usd, created)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      run.id,
+      run.session_id,
+      seq,
+      invocation,
+      run.mode,
+      kind,
+      JSON.stringify(scrubbed),
+      cost.tokensIn ?? 0,
+      cost.tokensOut ?? 0,
+      cost.usd ?? 0,
+      nowIso(),
+    )
+    if (cost.usd) ctx.db.run("UPDATE subagent_runs SET usage_usd = usage_usd + ? WHERE id = ?", cost.usd, run.id)
+  })
+}
+
+export function forgetResultsOfOthers(ctx: Ctx, sessionId: string, actorId: string): void {
+  ctx.db.run(
+    "UPDATE subagent_runs SET delivered_at = ? WHERE session_id = ? AND delivered_at IS NULL AND status != 'running' AND actor_user_id IS NOT ?",
+    nowIso(),
+    sessionId,
+    actorId,
+  )
+}
+
+export function sweepSubagents(
+  ctx: Ctx,
+  sessionId: string,
+  outcome: { status: "cancelled" | "interrupted" | "failed" | "aborted"; error: string },
+  opts: { deliverAll?: boolean; tellAgentLater?: boolean } = {},
+): number {
+  return ctx.db.tx(() => {
+    const now = nowIso()
+    const running = ctx.db.all<{ id: string; session_id: string; mode: Mode }>(
+      "SELECT id, session_id, mode FROM subagent_runs WHERE session_id = ? AND status = 'running'",
+      sessionId,
+    )
+    for (const run of running) closeUnansweredRun(ctx, run, "interrupted")
+    ctx.db.run(
+      `UPDATE subagent_runs SET status = ?, error = ?, delivered_at = CASE WHEN ? AND execution_mode = 'background' THEN NULL ELSE ? END, finished = ?, updated = ?
+       WHERE session_id = ? AND status = 'running'`,
+      outcome.status,
+      outcome.error,
+      opts.tellAgentLater ? 1 : 0,
+      now,
+      now,
+      now,
+      sessionId,
+    )
+    if (opts.deliverAll) ctx.db.run("UPDATE subagent_runs SET delivered_at = ? WHERE session_id = ? AND delivered_at IS NULL", now, sessionId)
+    ctx.db.after(() => {
+      ctx.runtime.cancelReport(sessionId)
+      for (const run of ctx.runtime.subagents.values()) if (run.sessionId === sessionId) run.abort.abort(outcome)
+    })
+    return running.length
+  })
 }
 
 function endSession(ctx: Ctx, sessionId: string, status: "done" | "aborted" | "failed", error: string | null): boolean {
@@ -167,11 +283,18 @@ function endSession(ctx: Ctx, sessionId: string, status: "done" | "aborted" | "f
     const now = nowIso()
     ctx.db.run("UPDATE approvals SET status = 'voided', decided_at = ? WHERE session_id = ? AND status = 'pending'", now, sessionId)
     closeUnanswered(ctx, session, "interrupted")
+    sweepSubagents(
+      ctx,
+      sessionId,
+      { status: status === "done" ? "cancelled" : status, error: error ?? (status === "done" ? "session_closed" : "session_aborted") },
+      { deliverAll: true },
+    )
     dropPendingMessages(ctx, session.workspace_id, ctx.db.all<PendingMessageRow>("SELECT * FROM pending_messages WHERE session_id = ?", sessionId))
     ctx.db.run("UPDATE sessions SET status = ?, error = ?, closed = ?, updated = ? WHERE id = ?", status, error, now, now, sessionId)
     ctx.db.run("UPDATE schedules SET active_session_id = NULL WHERE active_session_id = ?", sessionId)
     upsertWorkspaceLog(ctx, sessionId)
     ctx.db.after(() => {
+      ctx.runtime.owedCompletions.delete(sessionId)
       ctx.runtime.killSession(sessionId)
       if (session.mode === "execution" && session.status === "running") markWorkspaceMutated(ctx, session.workspace_id)
     })

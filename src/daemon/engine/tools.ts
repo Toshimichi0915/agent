@@ -22,12 +22,13 @@ import { getLabeled, getWorkspace, usable } from "../core/acl.ts"
 import { dofList, dofRead, dofReadAttachment, dofSearch } from "../core/broker.ts"
 import { piFlagged, piWarning } from "../core/pi.ts"
 import { envCollision } from "../core/resources.ts"
-import { appendEvent, getSession } from "../core/sessions.ts"
+import { appendEvent, getSession, subagentsBusy } from "../core/sessions.ts"
 import type { UploadRow } from "../core/uploads.ts"
 import { spend } from "../core/usage.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, McpServerRow, ScheduleRow, SessionRow, UserSkillRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
+import type { LlmTool } from "../llm/index.ts"
 import type { CachedWebPage } from "../runtime.ts"
 import { siteUrl } from "../web/auth.ts"
 import { readLog, restartSiteProcess, webVmOf } from "../web/sandbox.ts"
@@ -76,7 +77,11 @@ export const PLAN_SECTIONS = ["Summary", "Actions", "Declassified Facts", "Reque
 const fail = (text: string): ToolResult => ({ text, isError: true })
 const live = (call: Call) => getSession(call.ctx, call.sessionId)!
 
-function tool<S extends z.ZodType>(
+export function toolSchema(tools: Tool[]): LlmTool[] {
+  return tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: { type: "object", ...tool.inputSchema, $schema: undefined } }))
+}
+
+export function tool<S extends z.ZodType>(
   name: string,
   description: string,
   schema: S,
@@ -581,6 +586,8 @@ const SUBMIT_PLAN = tool(
     const { ctx } = call
     const session = live(call)
     const w = getWorkspace(ctx, session.workspace_id)!
+    const busy = subagentsBusy(ctx, session)
+    if (busy) return fail(busy)
     if (Buffer.byteLength(args.markdown) > MAX_PLAN_BYTES) return fail("The plan is longer than 32 KB. Shorten it and submit again.")
     const missing = PLAN_SECTIONS.filter((section) => !new RegExp(`^#{1,6}\\s*${section.replace(/[&]/g, "\\$&")}\\s*$`, "im").test(args.markdown))
     if (missing.length) return fail(`The plan needs these Markdown headings: ${missing.join(", ")}.`)
@@ -953,6 +960,8 @@ const REQUEST_TOOLS: Tool[] = [
     "Ask the user to return this session to Plan mode, for example when the approved plan turns out to be wrong. Execution context is discarded; files already changed stay.",
     z.object({ reason }),
     (args, call) => {
+      const busy = subagentsBusy(call.ctx, live(call))
+      if (busy) return fail(busy)
       openApproval(call.ctx, live(call), "rollback_to_plan", { callId: call.callId, reason: args.reason })
       return { text: "", paused: true }
     },

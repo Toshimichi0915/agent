@@ -20,6 +20,7 @@ import {
   isTerminal,
   markWorkspaceMutated,
   NOT_STARTED,
+  sweepSubagents,
   timeLimitMin,
 } from "../core/sessions.ts"
 import { capMessage, capReached, spend, utcDay } from "../core/usage.ts"
@@ -30,7 +31,6 @@ import type { SessionRow, SessionStatus, WorkspaceRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
 import { failureText, type LlmMessage, type LlmReply, type LlmTextBlock, type LlmTool, type LlmToolResultBlock, type LlmToolUseBlock } from "../llm/index.ts"
 import type { Turn } from "../runtime.ts"
-import { hasShell } from "../ssh/shells.ts"
 import { connectorTools } from "./connectors.ts"
 import { checkCwd, scanWorkspace } from "./discovery.ts"
 import { allowedOnce, gate, type GatedCall } from "./gates.ts"
@@ -39,7 +39,8 @@ import { deliverPending, hasPending } from "./messages.ts"
 import { COMPACTION_REQUEST, systemPrompt } from "./prompt.ts"
 import { tickSchedules } from "./schedules.ts"
 import { hideSecretsOf, scrubberOf } from "./scrub.ts"
-import { builtinTools, catalog, type Tool, type ToolResult } from "./tools.ts"
+import { batchReady, deliverInbox, hasInbox, subagentTools, waitForSubagent, withActiveFooter } from "./subagents.ts"
+import { builtinTools, catalog, toolSchema, type ToolResult } from "./tools.ts"
 import {
   blobPath,
   buildMessages,
@@ -52,7 +53,7 @@ import {
   toolResultBlock,
   type ToolResultPayload,
 } from "./transcript.ts"
-import { acquireVm, BootCancelled, guestFor, SecretSyncFailed, sweepIdleVms, type ReadyVm } from "./vms.ts"
+import { acquireVm, BootCancelled, evictStalePlanVm, guestFor, SecretSyncFailed, sweepIdleVms, type ReadyVm } from "./vms.ts"
 
 const SWEEP_MS = 30_000
 const TIME_LIMIT =
@@ -84,10 +85,12 @@ function halt(ctx: Ctx, id: string, turn: Turn, outcome: Halt): void {
       return
     }
     closeUnanswered(ctx, session, outcome.unrun ? NOT_STARTED : "interrupted")
+    if (outcome.error === "max_runtime") sweepSubagents(ctx, id, { status: "interrupted", error: "max_runtime" }, { tellAgentLater: true })
     const limit = outcome.error === "budget_usd" ? { limit: outcome.error } : {}
     if (outcome.notice) appendEvent(ctx, session, "system_notice", { text: outcome.notice, ...limit })
     ctx.db.run("UPDATE sessions SET status = 'waiting', updated = ? WHERE id = ?", nowIso(), id)
     upsertWorkspaceLog(ctx, id)
+    ctx.runtime.owedCompletions.delete(id)
     emit(ctx, outcome.event ?? "turn_completed", target)
   })
 }
@@ -104,6 +107,8 @@ function finish(ctx: Ctx, id: string, turn: Turn): void {
     }
     ctx.db.run("UPDATE sessions SET status = 'waiting', updated = ? WHERE id = ?", nowIso(), id)
     upsertWorkspaceLog(ctx, id)
+    if (ctx.runtime.activeSubagents(id, true)) return void ctx.runtime.owedCompletions.add(id)
+    ctx.runtime.owedCompletions.delete(id)
     emit(ctx, "turn_completed", target)
   })
 }
@@ -220,10 +225,6 @@ export async function compact(ctx: Ctx, session: SessionRow, w: WorkspaceRow, op
   })
 }
 
-export function toolSchema(tools: Tool[]): Schema {
-  return tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: { type: "object", ...tool.inputSchema, $schema: undefined } }))
-}
-
 const attached = (ctx: Ctx, session: SessionRow, w: WorkspaceRow, result: ToolResult) =>
   result.targets?.length && !result.isError ? attachedInstructions(ctx, session, w, result.targets) : Promise.resolve([])
 
@@ -258,7 +259,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
   const connectors = session.mode === "execution" ? await connectorTools(ctx, session, w, signal) : { tools: [], problems: [] }
   if (!(session = running())) return
   for (const text of connectors.problems) appendEvent(ctx, session, "system_notice", { text })
-  const tools = [...builtinTools(ctx, session), ...connectors.tools]
+  const tools = [...builtinTools(ctx, session), ...subagentTools(ctx), ...connectors.tools]
   const names = new Set(tools.map((tool) => tool.name))
   const schema = toolSchema(tools)
   let system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, currentSnapshot(ctx, id)?.snapshot)
@@ -268,6 +269,13 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
   const execute = async (live: SessionRow, call: GatedCall, checked: boolean): Promise<ToolResult | null> => {
     const tool = tools.find((candidate) => candidate.name === call.name)
     if (!tool) return { text: `There is no tool named "${call.name}".`, isError: true }
+    const browserOwner = call.name.startsWith("browser_") && ctx.runtime.browserOwners.get(id)
+    if (browserOwner)
+      return {
+        text: `The browser is in use by subagent ${browserOwner}. Wait for it to finish, or stop it with subagent_cancel.`,
+        isError: true,
+        refused: true,
+      }
     const invalid = tool.invalid?.(call.input)
     if (invalid) return { text: invalid, isError: true, refused: true, invalid: true }
     const gated = checked ? "run" : await gate(ctx, live, w, call, signal, running)
@@ -285,6 +293,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
       })
       return null
     }
+    if (gated !== "run" && "halt" in gated) return null
     if (gated !== "run") return gated
     try {
       if (live.mode === "execution") hideSecretsOf(ctx, id, json<string[]>(live.approved_credential_ids))
@@ -319,6 +328,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     if (cap) return halt(ctx, id, turn, { error: cap, notice: capMessage(cap), event: "budget_or_timeout_reached" })
     const delivered = await deliverPending(ctx, session, w)
     if (!(session = running())) return
+    delivered.push(...deliverInbox(ctx, session, w))
     if (delivered.length) {
       system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, currentSnapshot(ctx, id)?.snapshot)
       const last = messages.at(-1)
@@ -342,7 +352,15 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
           estimatedTokens: est,
           overflowed,
         })
-      : ctx.llm({ role: "agent", workspaceId: w.id, system, messages, tools: schema, cacheKey: `hortus:agent:${id}`, signal })
+      : ctx.llm({
+          role: "agent",
+          workspaceId: w.id,
+          system,
+          messages: withActiveFooter(ctx, id, messages),
+          tools: schema,
+          cacheKey: `hortus:agent:${id}`,
+          signal,
+        })
     const reply = await request.catch((error: Error) => {
       if (!compacted && !compacting && !signal.aborted && TOO_LONG.test(error.message)) return "overflow" as const
       if (!signal.aborted) console.error(`hortusd: model request failed for session ${id}`, error)
@@ -386,7 +404,10 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
       continue
     }
     const sentCount = messages.length
-    if (!calls.length && !hasPending(ctx, session, w)) return finish(ctx, id, turn)
+    if (!calls.length && !hasPending(ctx, session, w) && !batchReady(ctx, session)) {
+      if (!session.is_scheduled || (!ctx.runtime.activeSubagents(id) && !hasInbox(ctx, session))) return finish(ctx, id, turn)
+      if (!hasInbox(ctx, session)) await waitForSubagent(ctx, id, signal)
+    }
     if (reply.content.length) messages.push({ role: "assistant", content: reply.content })
     seen = { tokens, messages: messages.length, cached: sentCount }
     if (!calls.length) continue
@@ -497,8 +518,7 @@ async function runTurn(ctx: Ctx, id: string, turn: Turn): Promise<void> {
     const vm = runtime.sessionVms.get(id)
     if (vm) vm.lastUsed = Date.now()
     if (queued.mode === "execution") markWorkspaceMutated(ctx, w.id)
-    else if (after && !isTerminal(after.status) && vm && ((vm.bootGen ?? 0) < (runtime.mutationGen.get(w.id) ?? 0) || hasShell(ctx, w.id)))
-      evictSession(ctx, id, { closeMcp: false })
+    else if (after && !isTerminal(after.status)) evictStalePlanVm(ctx, id, w.id)
     if (runtime.queueReasons.size) runtime.slotFreed()
   }
 }

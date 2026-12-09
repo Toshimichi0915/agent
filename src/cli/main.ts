@@ -9,10 +9,10 @@ import { Command } from "commander"
 import { loadConfig } from "../daemon/config.ts"
 import { expandHome, resolvePaths } from "../daemon/paths.ts"
 import { buildImage } from "../daemon/vm/image.ts"
-import type { CheckKind, CheckSandbox, Schedule, ScheduleCheckRun, ScheduleMode, WorkspaceSkills } from "../shared/model.ts"
+import type { CheckKind, CheckSandbox, Schedule, ScheduleCheckRun, ScheduleMode, SubagentRun, WorkspaceSkills } from "../shared/model.ts"
 import { WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf } from "../shared/search.ts"
 import { workspacePath } from "../shared/skills.ts"
-import { checkStatusText, scheduleErrorText, webErrorText } from "../shared/wording.ts"
+import { checkStatusText, scheduleErrorText, subagentOutcomeText, webErrorText } from "../shared/wording.ts"
 
 function call<T>(path: string, payload: unknown): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -328,6 +328,33 @@ program
     if (context.cwdMissing) console.log(folderLine(context))
     if (!context.skills.length) console.log("This workspace has no skills.")
     for (const skill of context.skills) console.log(skillLine(skill))
+  })
+
+const session = program.command("session").description("agent sessions")
+session
+  .command("subagents <session_id>")
+  .description("list the subagents a session's agent started, newest last")
+  .action(async (sessionId: string) => {
+    const { runs } = await call<{ runs: SubagentRun[] }>("/session/subagents", { sessionId })
+    if (!runs.length) console.log("The agent in this session hasn't started any subagents.")
+    for (const r of runs) {
+      const where = r.executionMode === "background" ? "background" : "waited for"
+      console.log(`${r.id}  ${r.agentName}  ${where}  ${subagentOutcomeText(r.status, r.error)}  ${r.description}`)
+    }
+  })
+session
+  .command("subagent-cancel <session_id> [run_id]")
+  .description("stop a subagent working in the background, or all of them with --all; the agent learns about it with the next message")
+  .option("--all", "stop every subagent working in the background in this session")
+  .action(async (sessionId: string, runId: string | undefined, options: { all?: boolean }) => {
+    if (!runId === !options.all) throw new Error("Give either a subagent id or --all.")
+    const { cancelled, notRunning } = await call<{ cancelled: string[]; notRunning: string[] }>("/session/subagent-cancel", {
+      sessionId,
+      runIds: runId ? [runId] : null,
+    })
+    if (cancelled.length) console.log(`Stopped ${cancelled.length === 1 ? "1 subagent" : `${cancelled.length} subagents`}.`)
+    else if (notRunning.length) console.log(`${notRunning[0]} isn't working in the background.`)
+    else console.log("No subagent is working in the background in this session.")
   })
 
 program

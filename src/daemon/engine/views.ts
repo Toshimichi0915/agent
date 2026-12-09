@@ -9,6 +9,7 @@ import { notFound } from "../errors.ts"
 import { fromChatOnly, safetyReasons } from "./classifier.ts"
 import { currentSnapshot, phaseStart } from "./instructions.ts"
 import { CHECK_DEFAULTS } from "./schedules.ts"
+import { runsOf } from "./subagents.ts"
 
 const MAX_EVENTS = 500
 const MAX_EVENT_BYTES = 2 * 1024 * 1024
@@ -71,6 +72,8 @@ export function sessionView(ctx: Ctx, row: SessionRow): Session {
     vmWarm: !!ctx.runtime.sessionVms.get(row.id)?.vm,
     schedulePrompt: row.schedule_prompt,
     cwd: row.cwd,
+    activeSubagents: ctx.runtime.activeSubagents(row.id),
+    reportAt: ((at) => (at ? new Date(at).toISOString() : null))(ctx.runtime.reportTimers.get(row.id)?.at),
     ...safety(ctx, row, w),
     clean: !dirty,
   }
@@ -167,6 +170,7 @@ export function sessionDetail(ctx: Ctx, actor: UserRow, id: string, after: numbe
     pendingMessages: ctx.db
       .all<PendingMessageRow>("SELECT * FROM pending_messages WHERE session_id = ? AND (returned = 0 OR user_id = ?) ORDER BY rowid", id, actor.id)
       .map((m) => ({ id: m.id, userId: m.user_id, text: m.text, attachmentIds: json<string[]>(m.attachment_ids), created: m.created, returned: !!m.returned })),
+    subagentRuns: runsOf(ctx, id),
     context: sessionContext(ctx, id),
   }
 }

@@ -19,6 +19,7 @@ import { Link } from "react-router"
 
 import { ApprovalCard } from "@/components/chat/approval-card"
 import { Markdown } from "@/components/chat/markdown"
+import { SubagentBatchCard, SubagentResultsCard } from "@/components/chat/subagents"
 import { Callout, IntegrityBadge, PiBadge } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
@@ -29,8 +30,13 @@ import { workspaceFileUrl } from "@/lib/skills"
 import { useDb, useMe } from "@/lib/store"
 import type { Approval, EventPayload, InstructionFile, Session, SessionAccess, SessionContext, SessionEvent } from "@/lib/types"
 
-type ToolRun = { call: SessionEvent; result?: EventPayload; check?: EventPayload; override?: EventPayload }
-type Item = { key: string } & ({ type: "event"; event: SessionEvent } | { type: "tools"; runs: ToolRun[] } | { type: "approval"; approval: Approval })
+type ToolRun = { call: Pick<SessionEvent, "seq" | "payload" | "created">; result?: EventPayload; check?: EventPayload; override?: EventPayload }
+type Item = { key: string } & (
+  | { type: "event"; event: SessionEvent }
+  | { type: "tools"; runs: ToolRun[] }
+  | { type: "approval"; approval: Approval }
+  | { type: "subagents"; call: SessionEvent; result?: EventPayload }
+)
 
 const PAGE = 200
 const OUTPUT_LIMIT = 20000
@@ -61,6 +67,10 @@ function buildItems(events: SessionEvent[], approvals: Approval[]): Item[] {
       continue
     }
     const callId = event.payload.callId ?? ""
+    if (event.payload.name === "subagent") {
+      items.push({ key: `t${event.seq}`, type: "subagents", call: event, result: results.get(callId) })
+      continue
+    }
     const approval = byCall.get(callId)
     if (approval && approval.kind !== "classifier_override") {
       place(approval)
@@ -121,13 +131,25 @@ function Output({ value }: { value: string }) {
   )
 }
 
-function ToolRow({ run, session, queued }: { run: ToolRun; session: Session; queued: boolean }) {
+export function toolRunsOf(events: (Pick<SessionEvent, "seq" | "payload" | "created"> & { kind: string })[]): ToolRun[] {
+  const results = new Map<string, EventPayload>()
+  const checks = new Map<string, EventPayload>()
+  for (const { kind, payload } of events) {
+    if (!payload.callId) continue
+    if (kind === "tool_result") results.set(payload.callId, payload)
+    else if (kind === "classifier_decision") checks.set(payload.callId, payload)
+  }
+  return events
+    .filter((e) => e.kind === "tool_call")
+    .map((call) => ({ call, result: results.get(call.payload.callId ?? ""), check: checks.get(call.payload.callId ?? "") }))
+}
+
+function ToolRow({ run, sessionId, workspaceId, live, queued }: { run: ToolRun; sessionId: string; workspaceId: string; live: boolean; queued: boolean }) {
   const db = useDb()
   const id = React.useId()
   const { name = "", args } = run.call.payload
   const blocked = run.check?.allowed === false && !run.override
   const [open, setOpen] = React.useState(false)
-  const live = session.status === "running"
   const state = runState(run, live, queued)
   const pending = !run.result && live && !state
   const { verb, target } = toolSummary(name, args, pending ? "now" : state?.form)
@@ -170,13 +192,13 @@ function ToolRow({ run, session, queued }: { run: ToolRun; session: Session; que
       )}
       {image && (
         <a
-          href={`/api/sessions/${session.id}/blobs/${image.blobId}`}
+          href={`/api/sessions/${sessionId}/blobs/${image.blobId}`}
           target="_blank"
           rel="noreferrer"
           className="mt-1 mb-1.5 ml-6 block w-fit rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <img
-            src={`/api/sessions/${session.id}/blobs/${image.blobId}`}
+            src={`/api/sessions/${sessionId}/blobs/${image.blobId}`}
             alt={`Screenshot the agent took at ${clockTime(run.call.created)}`}
             loading="lazy"
             className="max-h-72 max-w-full rounded-lg border"
@@ -200,7 +222,7 @@ function ToolRow({ run, session, queued }: { run: ToolRun; session: Session; que
                   <Output value={output || "(no output)"} />
                 )}
                 {injected.length > 0 && (
-                  <InstructionFiles files={injected} workspaceId={session.workspaceId} title="Project instructions for this folder, read automatically" />
+                  <InstructionFiles files={injected} workspaceId={workspaceId} title="Project instructions for this folder, read automatically" />
                 )}
               </>
             )}
@@ -332,12 +354,24 @@ function Compaction({ event }: { event: SessionEvent }) {
   )
 }
 
-function ToolRows({ runs, session }: { runs: ToolRun[]; session: Session }) {
+export function ToolRows({
+  runs,
+  sessionId,
+  workspaceId,
+  live,
+  label = "What the agent did",
+}: {
+  runs: ToolRun[]
+  sessionId: string
+  workspaceId: string
+  live: boolean
+  label?: string
+}) {
   const first = runs.findIndex((run) => !run.result)
   return (
-    <ul aria-label="What the agent did" className="-mx-1.5">
+    <ul aria-label={label} className="-mx-1.5">
       {runs.map((run, at) => (
-        <ToolRow key={run.call.seq} run={run} session={session} queued={first !== -1 && at > first} />
+        <ToolRow key={run.call.seq} run={run} sessionId={sessionId} workspaceId={workspaceId} live={live} queued={first !== -1 && at > first} />
       ))}
     </ul>
   )
@@ -412,6 +446,7 @@ function EventRow({ event, session }: { event: SessionEvent; session: Session })
     )
   }
   if (event.kind === "context_compaction") return <Compaction event={event} />
+  if (p.subtype === "subagent_results") return <SubagentResultsCard event={event} />
   if (p.check) {
     const c = p.check
     return (
@@ -514,7 +549,17 @@ export function Transcript({
   const checked = events.some((e) => e.kind === "classifier_decision" && e.payload.gate !== "B" && e.mode === session.mode)
   const days = items
     .slice(hidden)
-    .map((item) => dayLabel(item.type === "event" ? item.event.created : item.type === "tools" ? item.runs[0].call.created : item.approval.created))
+    .map((item) =>
+      dayLabel(
+        item.type === "event"
+          ? item.event.created
+          : item.type === "subagents"
+            ? item.call.created
+            : item.type === "tools"
+              ? item.runs[0].call.created
+              : item.approval.created,
+      ),
+    )
   return (
     <div className="space-y-5">
       {session.isScheduled && session.schedulePrompt && (
@@ -550,7 +595,9 @@ export function Transcript({
           {item.type === "approval" ? (
             <ApprovalCard approval={item.approval} session={session} accesses={accesses} context={context} waitingMessages={waitingMessages} />
           ) : item.type === "tools" ? (
-            <ToolRows runs={item.runs} session={session} />
+            <ToolRows runs={item.runs} sessionId={session.id} workspaceId={session.workspaceId} live={session.status === "running"} />
+          ) : item.type === "subagents" ? (
+            <SubagentBatchCard call={item.call} result={item.result} />
           ) : (
             <EventRow event={item.event} session={session} />
           )}

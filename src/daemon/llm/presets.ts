@@ -8,6 +8,7 @@ import {
   LLM_ROLE_LABELS,
   LLM_ROLES,
   modelSetupProblem,
+  OPTIONAL_LLM_ROLES,
   type LlmRole,
 } from "../../shared/llm.ts"
 import type { ModelPreset, ModelSettings } from "../../shared/model.ts"
@@ -100,6 +101,7 @@ function providerStates(ctx: Ctx): { ready: Set<string>; missingApi: Set<string>
 function setupProblems(preset: StoredPreset, states: { ready: ReadonlySet<string>; missingApi: ReadonlySet<string> }): string[] {
   return LLM_ROLES.flatMap((role) => {
     const m = preset.models[role]
+    if (!m && OPTIONAL_LLM_ROLES.includes(role)) return []
     const problem = modelSetupProblem(m && { provider: m.provider, hasPrice: !!m.usd_per_mtok }, states.ready, states.missingApi)
     if (problem === "not configured") return [`${LLM_ROLE_LABELS[role]} has no model configured`]
     if (problem === "no API format") return [`${LLM_ROLE_LABELS[role]} uses “${m!.provider}”, which has no API format configured`]
@@ -187,6 +189,17 @@ export function deleteModelPreset(ctx: Ctx, actor: UserRow, id: string): void {
       throw conflict(`“${preset.name}” is the default preset, so it can't be deleted. Make another preset the default first.`)
     ctx.db.run("UPDATE workspaces SET model_preset_id = NULL WHERE model_preset_id = ?", id)
     savePresets(ctx, { model_presets: ctx.config.model_presets.filter((p) => p.id !== id) })
+  })
+}
+
+export function clearModelRole(ctx: Ctx, actor: UserRow, presetId: string, rawRole: string): void {
+  ctx.db.tx(() => {
+    requireSysAdmin(ctx, actor)
+    findPreset(ctx, presetId)
+    if (!(OPTIONAL_LLM_ROLES as readonly string[]).includes(rawRole)) throw invalid("Only optional models can be left empty. Choose another model instead.")
+    savePresets(ctx, {
+      model_presets: ctx.config.model_presets.map((p) => (p.id === presetId ? { ...p, models: { ...p.models, [rawRole]: null } } : p)),
+    })
   })
 }
 

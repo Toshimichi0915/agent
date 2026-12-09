@@ -43,7 +43,7 @@ function keyed(w: ReturnType<typeof world>) {
   setProvider(w.ctx, "openrouter", { api: "openai_chat", apiKey: "sk-or" })
 }
 
-test("a fresh config starts with a single Default preset whose four roles are all unconfigured", () => {
+test("a fresh config starts with a single Default preset whose roles are all unconfigured", () => {
   const config = configSchema.parse({})
   expect(config.model_presets).toHaveLength(1)
   expect(config.model_presets[0]).toEqual({
@@ -51,7 +51,7 @@ test("a fresh config starts with a single Default preset whose four roles are al
     name: "Default",
     description: "",
     system_admins_only: false,
-    models: { agent: null, classifier_stage1: null, classifier_stage2: null, pi_detector: null },
+    models: { agent: null, subagent_fast: null, classifier_stage1: null, classifier_stage2: null, pi_detector: null },
   })
   expect(config.default_model_preset).toBe("default")
 })
@@ -248,4 +248,19 @@ test("a session's model calls name its workspace, so they use the workspace's pr
   expect(w.llm.calls[0]!.workspaceId).toBe(w.teamWs)
   expect(w.llm.safety.every((call) => call.workspaceId === w.teamWs)).toBe(true)
   w.stop()
+})
+
+test("the fast subagent model is optional: a preset without it is ready, and a System Admin can clear it back to the agent's model", async () => {
+  const w = world()
+  keyed(w)
+  await configureDefault(w)
+  const root = client(w.ctx, w.root)
+  expect((await snapshot(w)).modelPresets[0]).toMatchObject({ needsSetup: false, models: { subagent_fast: null } })
+  await root.json("PUT", "/api/admin/model-presets/default/models/subagent_fast", { provider: "openai", model: "gpt-6-luna", usdPerMtok: PRICE })
+  expect(modelsFor(w.ctx, w.teamWs).subagent_fast).toMatchObject({ model: "gpt-6-luna" })
+  expect(await status(client(w.ctx, w.alice).json("DELETE", "/api/admin/model-presets/default/models/subagent_fast"))).toBe(403)
+  expect(await status(root.json("DELETE", "/api/admin/model-presets/default/models/agent"))).toBe(400)
+  await root.json("DELETE", "/api/admin/model-presets/default/models/subagent_fast")
+  expect(modelsFor(w.ctx, w.teamWs).subagent_fast).toBeNull()
+  expect(modelsFor(w.ctx, w.teamWs).agent).toMatchObject({ model: "gpt-6.2-sol" })
 })

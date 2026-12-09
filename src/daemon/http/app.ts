@@ -41,6 +41,7 @@ import { decideApproval } from "../engine/approvals.ts"
 import * as checks from "../engine/checks.ts"
 import * as checkvm from "../engine/checkvm.ts"
 import * as schedules from "../engine/schedules.ts"
+import * as subagents from "../engine/subagents.ts"
 import { sessionDetail } from "../engine/views.ts"
 import { ApiError, forbidden, invalid, notFound, unauthorized } from "../errors.ts"
 import * as llm from "../llm/index.ts"
@@ -111,6 +112,8 @@ function sendFile(c: C, fd: number, opts: { type: string; attachment?: string; m
   }
   return c.body(Readable.toWeb(Readable.from(whole())) as ReadableStream)
 }
+
+const stopsSubagents = (c: C) => c.req.query("cancel_subagents") === "true"
 
 const LARGE_BODY_ROUTE = /^\/api\/(dofs\/[^/]+\/documents|workspaces\/[^/]+\/uploads)$/
 
@@ -531,31 +534,41 @@ export function createApp(ctx: Ctx, webDist?: string) {
     body(schema.sessionPatchBody),
     (c) => (sessions.renameSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json").title), c.json({ ok: true })),
   )
-  app.post(
-    "/api/sessions/:id/messages",
-    body(schema.messageBody),
-    async (c) => (await sessions.postMessage(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+  app.post("/api/sessions/:id/messages", body(schema.messageBody), async (c) =>
+    c.json(await sessions.postMessage(ctx, c.var.user, c.req.param("id"), c.req.valid("json"), stopsSubagents(c))),
   )
   app.delete("/api/sessions/:id/pending-messages/:messageId", (c) =>
     c.json(sessions.takePendingMessage(ctx, c.var.user, c.req.param("id"), c.req.param("messageId"))),
   )
+  app.post("/api/sessions/:id/pending-messages/:messageId/send-now", (c) =>
+    c.json(sessions.sendPendingNow(ctx, c.var.user, c.req.param("id"), c.req.param("messageId"))),
+  )
   app.post("/api/sessions/:id/interrupt", (c) => (sessions.interruptSession(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
-  app.post("/api/sessions/:id/close", (c) => (sessions.closeSession(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/sessions/:id/close", (c) => (sessions.closeSession(ctx, c.var.user, c.req.param("id"), stopsSubagents(c)), c.json({ ok: true })))
   app.post("/api/sessions/:id/abort", (c) => (sessions.abortByUser(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
-  app.post("/api/sessions/:id/compact", async (c) => (await sessions.compactByUser(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post(
+    "/api/sessions/:id/compact",
+    async (c) => (await sessions.compactByUser(ctx, c.var.user, c.req.param("id"), stopsSubagents(c)), c.json({ ok: true })),
+  )
   app.post("/api/sessions/:id/enter-execution", body(schema.enterExecutionBody), async (c) => {
-    await sessions.enterExecution(ctx, c.var.user, c.req.param("id"), c.req.valid("json"))
+    await sessions.enterExecution(ctx, c.var.user, c.req.param("id"), c.req.valid("json"), stopsSubagents(c))
     return c.json({ ok: true })
   })
   app.post("/api/sessions/:id/credentials", body(schema.addSessionCredentialBody), (c) => {
-    sessions.addCredential(ctx, c.var.user, c.req.param("id"), c.req.valid("json").credentialId)
+    sessions.addCredential(ctx, c.var.user, c.req.param("id"), c.req.valid("json").credentialId, stopsSubagents(c))
     return c.json({ ok: true })
   })
   app.post("/api/sessions/:id/mcp-servers", body(schema.addSessionMcpServerBody), (c) => {
-    sessions.addMcpServer(ctx, c.var.user, c.req.param("id"), c.req.valid("json").mcpServerId)
+    sessions.addMcpServer(ctx, c.var.user, c.req.param("id"), c.req.valid("json").mcpServerId, stopsSubagents(c))
     return c.json({ ok: true })
   })
-  app.post("/api/sessions/:id/rollback", (c) => (sessions.rollbackByUser(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/sessions/:id/rollback", (c) => (sessions.rollbackByUser(ctx, c.var.user, c.req.param("id"), stopsSubagents(c)), c.json({ ok: true })))
+  app.get("/api/sessions/:id/subagents/:runId", (c) => c.json(subagents.subagentEvents(ctx, c.var.user, c.req.param("id"), c.req.param("runId"))))
+  app.post("/api/sessions/:id/subagents/stop", body(schema.stopSubagentsBody), (c) =>
+    c.json(subagents.stopSubagents(ctx, c.var.user, c.req.param("id"), c.req.valid("json").runIds ?? null)),
+  )
+  app.post("/api/sessions/:id/subagents/detach", (c) => c.json(subagents.detachSubagents(ctx, c.var.user, c.req.param("id"))))
+  app.post("/api/sessions/:id/subagents/deliver", (c) => c.json(subagents.deliverNow(ctx, c.var.user, c.req.param("id"))))
   app.post(
     "/api/sessions/:id/extend",
     body(schema.extendSessionBody),
@@ -637,6 +650,10 @@ export function createApp(ctx: Ctx, webDist?: string) {
     presets.updateModelRole(ctx, c.var.user, c.req.param("id"), c.req.param("role"), c.req.valid("json"))
     return c.json({ ok: true })
   })
+  app.delete(
+    "/api/admin/model-presets/:id/models/:role",
+    (c) => (presets.clearModelRole(ctx, c.var.user, c.req.param("id"), c.req.param("role")), c.json({ ok: true })),
+  )
   app.put("/api/admin/default-model-preset", body(schema.defaultModelPresetBody), (c) => {
     presets.setDefaultModelPreset(ctx, c.var.user, c.req.valid("json").id)
     return c.json({ ok: true })

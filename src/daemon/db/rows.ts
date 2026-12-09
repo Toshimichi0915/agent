@@ -9,6 +9,7 @@ import type {
   Role,
   ScheduleMode,
   SessionStatus,
+  SubagentStatus,
 } from "../../shared/model.ts"
 
 export type { ApprovalKind, SessionStatus }
@@ -221,3 +222,32 @@ export type ScheduleCheckRunRow = {
 export type SshKeyRow = { id: string; user_id: string; name: string; public_key: string; fingerprint: string; created: string; last_use: string | null }
 
 export type PendingMessageRow = { id: string; session_id: string; user_id: string; text: string; attachment_ids: string; returned: number; created: string }
+export type SubagentRunRow = {
+  id: string
+  session_id: string
+  workspace_id: string
+  actor_user_id: string | null
+  created_parent_event_seq: number
+  last_parent_tool_call_id: string
+  execution_mode: "foreground" | "background"
+  mode: "plan" | "execution"
+  agent_name: "explore" | "general"
+  description: string
+  prompt: string
+  cwd: string
+  model_tier: "inherit" | "fast"
+  browser: number
+  status: SubagentStatus
+  error: string | null
+  delivered_at: string | null
+  turns_used: number
+  resume_count: number
+  classifier_consecutive_denies: number
+  usage_usd: number
+  pi_flagged: number
+  summary: string
+  created: string
+  started: string
+  updated: string
+  finished: string | null
+}

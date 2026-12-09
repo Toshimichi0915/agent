@@ -13,6 +13,7 @@ import { getWorkspace } from "./core/acl.ts"
 import { initAdmin, resetPassword } from "./core/auth.ts"
 import { setPaused } from "./core/egress.ts"
 import { createCredential, minimalState, refreshStorageState } from "./core/resources.ts"
+import { getSession } from "./core/sessions.ts"
 import { createInvite } from "./core/users.ts"
 import { newId } from "./crypto.ts"
 import type { CredentialRow, ScheduleRow, UserRow } from "./db/rows.ts"
@@ -21,6 +22,7 @@ import { checkSandboxViews, restartCheckVm, stopCheckVm } from "./engine/checkvm
 import { parseCwd } from "./engine/discovery.ts"
 import { scheduleView } from "./engine/schedules.ts"
 import { discovered } from "./engine/skills.ts"
+import { runsOf, stopBackgroundRuns } from "./engine/subagents.ts"
 import { ApiError, conflict, notFound } from "./errors.ts"
 import { setProvider } from "./llm/index.ts"
 import type { Paths } from "./paths.ts"
@@ -40,6 +42,8 @@ const resetBody = z.object({ username: z.string() })
 const workspaceBody = z.object({ workspaceId: z.string() })
 const scheduleCheckBody = z.object({ scheduleId: z.string(), live: z.boolean() })
 const contextBody = z.object({ workspaceId: z.string(), cwd: z.string().default(""), diagnostics: z.boolean().default(false) })
+const sessionBody = z.object({ sessionId: z.string() })
+const subagentCancelBody = sessionBody.extend({ runIds: z.array(z.string()).nullable() })
 const importBody = z.object({
   username: z.string(),
   name: z.string().optional(),
@@ -166,6 +170,16 @@ export function createCliApp(ctx: Ctx) {
   app.post("/schedule/check", async (c) => {
     const { scheduleId, live } = scheduleCheckBody.parse(await c.req.json())
     return c.json({ run: await operatorCheck(ctx, scheduleId, !live) })
+  })
+  app.post("/session/subagents", async (c) => {
+    const { sessionId } = sessionBody.parse(await c.req.json())
+    if (!getSession(ctx, sessionId)) throw notFound("Session")
+    return c.json({ runs: runsOf(ctx, sessionId) })
+  })
+  app.post("/session/subagent-cancel", async (c) => {
+    const { sessionId, runIds } = subagentCancelBody.parse(await c.req.json())
+    if (!getSession(ctx, sessionId)) throw notFound("Session")
+    return c.json(stopBackgroundRuns(ctx, sessionId, runIds))
   })
   app.post("/ssh/fingerprint", (c) => {
     const fingerprint = ctx.config.ssh.listen ? hostKeyFingerprint(ctx) : null

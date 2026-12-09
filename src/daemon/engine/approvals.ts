@@ -6,7 +6,7 @@ import { accessibleWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin } from 
 import { admitWorkspaceVm } from "../core/disk.ts"
 import { eligibleApprovers, emit } from "../core/notify.ts"
 import { piFlagged } from "../core/pi.ts"
-import { appendEvent, evictSession, getSession } from "../core/sessions.ts"
+import { appendEvent, evictSession, getSession, sweepSubagents } from "../core/sessions.ts"
 import { capMessage, spendBlocked } from "../core/usage.ts"
 import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
@@ -80,6 +80,7 @@ export function rollbackToPlan(ctx: Ctx, session: SessionRow, by: { userId: stri
     if (w && safetyReasons(ctx, live, w).some((reason) => PRIVILEGES.includes(reason))) {
       recordAccess(ctx, session.id, { kind: "rollback", ref: "privileged", confidentiality: "PRIVATE", integrity: "CLEAN" })
     }
+    sweepSubagents(ctx, session.id, { status: "cancelled", error: "phase_changed" }, { deliverAll: true })
     appendEvent(ctx, { id: session.id, mode: "plan" }, "mode_transition", {
       from: "execution",
       to: "plan",
@@ -192,6 +193,7 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       const mcpServerIds = subset(payload.mcpServerIds, input.mcpServerIds)
       assertMountable(ctx, w, credentialIds, mcpServerIds)
       answer("Plan approved.")
+      sweepSubagents(ctx, session.id, { status: "cancelled", error: "phase_changed" }, { deliverAll: true })
       appendEvent(ctx, { id: session.id, mode: "execution" }, "mode_transition", { from: "plan", to: "execution", phaseReset: true })
       ctx.db.run(
         "UPDATE sessions SET mode = 'execution', approved_plan_md = ?, approved_credential_ids = ?, approved_mcp_server_ids = ?, classifier_consecutive_denies = 0 WHERE id = ?",

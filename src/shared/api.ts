@@ -255,6 +255,7 @@ export const personalSkillBody = z.object({
   argumentHint: z.string().max(4096).default(""),
 })
 export const enterExecutionBody = z.object({ text: messageText, credentialIds: idList, mcpServerIds: idList })
+export const stopSubagentsBody = z.object({ runIds: z.array(z.string().min(1)).min(1).max(64).optional() })
 export const sessionPatchBody = z.object({ title: z.string().trim().min(1).max(MAX_SESSION_TITLE) })
 export const addSessionCredentialBody = z.object({ credentialId: z.string().max(64) })
 export const addSessionMcpServerBody = z.object({ mcpServerId: z.string().max(64) })

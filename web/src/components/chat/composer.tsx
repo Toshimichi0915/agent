@@ -1,9 +1,10 @@
 import { cn } from "cn"
-import { ArrowUpIcon, ClockIcon, FileIcon, PaperclipIcon, PencilIcon, SparklesIcon, SquareIcon, UploadIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, ClockIcon, FileIcon, PaperclipIcon, PencilIcon, SparklesIcon, SquareIcon, UploadIcon, XIcon, ZapIcon } from "lucide-react"
 import * as React from "react"
 
 import { useSlashSkills } from "@/components/chat/slash-skills"
 import { IconBtn, PiBadge } from "@/components/shared"
+import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useLeave } from "@/hooks/use-leave"
 import { touchOnly } from "@/hooks/use-mobile"
@@ -30,6 +31,8 @@ export function Composer({
   toolbar,
   autoFocus,
   describedBy,
+  stopLabel = "Stop the agent",
+  sendLabel = "Send: the agent reads it when its current step is done",
   ref,
 }: {
   workspace: Workspace
@@ -44,6 +47,8 @@ export function Composer({
   toolbar?: React.ReactNode
   autoFocus?: boolean
   describedBy?: string
+  stopLabel?: string
+  sendLabel?: string
   ref?: React.Ref<ComposerHandle>
 }) {
   const db = useDb()
@@ -262,7 +267,7 @@ export function Composer({
         {running && (
           <IconBtn
             ref={action}
-            label={typed ? "Stop the agent" : "Stop the agent (Esc)"}
+            label={typed ? stopLabel : `${stopLabel} (Esc)`}
             variant={ready ? "outline" : "default"}
             className="rounded-full"
             onClick={() => {
@@ -275,7 +280,7 @@ export function Composer({
         )}
         {(!running || ready) && (
           <IconBtn
-            label={running ? "Send: the agent reads it when its current step is done" : "Send message"}
+            label={running ? sendLabel : "Send message"}
             variant="default"
             className="rounded-full"
             disabled={!ready}
@@ -306,11 +311,15 @@ export function PendingMessageList({
   note,
   onEdit,
   onRemove,
+  onSendNow,
+  sendNowHint = "stops the agent's current step",
 }: {
   messages: PendingMessage[]
   note: string
   onEdit?: (m: PendingMessage) => void
   onRemove: (m: PendingMessage) => void
+  onSendNow?: (m: PendingMessage) => void
+  sendNowHint?: string
 }) {
   const db = useDb()
   return (
@@ -343,6 +352,17 @@ export function PendingMessageList({
                   </div>
                   {mine && (
                     <>
+                      {onSendNow && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          className="mt-0.5 shrink-0"
+                          aria-label={`Send now: “${short}”, ${sendNowHint}`}
+                          onClick={() => onSendNow(m)}
+                        >
+                          <ZapIcon className="size-3" /> Send now
+                        </Button>
+                      )}
                       {onEdit && (
                         <IconBtn label={`Edit “${short}” in the message box`} size="icon-sm" className="shrink-0" onClick={() => onEdit(m)}>
                           <PencilIcon />

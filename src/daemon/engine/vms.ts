@@ -25,7 +25,11 @@ const IDLE = ["waiting", "awaiting_approval", "classifier_halted"]
 const RESTARTABLE: (keyof ExecMethods)[] = ["read", "grep", "glob", "ls"]
 const SYNC_TIMEOUT_MS = 20_000
 
-const isIdle = (ctx: Ctx, sessionId: string) => !ctx.runtime.turns.has(sessionId) && IDLE.includes(getSession(ctx, sessionId)?.status ?? "waiting")
+const isIdle = (ctx: Ctx, sessionId: string) =>
+  !ctx.runtime.turns.has(sessionId) &&
+  !ctx.runtime.activeSubagents(sessionId) &&
+  !ctx.runtime.reportTimers.has(sessionId) &&
+  IDLE.includes(getSession(ctx, sessionId)?.status ?? "waiting")
 
 function freeSlot(ctx: Ctx): boolean {
   const { runtime } = ctx
@@ -39,11 +43,19 @@ function freeSlot(ctx: Ctx): boolean {
   return true
 }
 
+const isStale = (ctx: Ctx, vm: SessionVm, workspaceId: string) =>
+  (vm.bootGen ?? 0) < (ctx.runtime.mutationGen.get(workspaceId) ?? 0) || hasShell(ctx, workspaceId)
+
+export function evictStalePlanVm(ctx: Ctx, sessionId: string, workspaceId: string): void {
+  const vm = ctx.runtime.sessionVms.get(sessionId)
+  if (vm?.kind === "plan" && !ctx.runtime.activeSubagents(sessionId) && isStale(ctx, vm, workspaceId)) evictSession(ctx, sessionId, { closeMcp: false })
+}
+
 export async function acquireVm(ctx: Ctx, session: SessionRow, w: WorkspaceRow): Promise<ReadyVm | null> {
   const { runtime } = ctx
   const gen = runtime.mutationGen.get(w.id) ?? 0
   const current = runtime.sessionVms.get(session.id)
-  if (current?.vm && current.kind === session.mode && (session.mode === "execution" || (current.bootGen === gen && !hasShell(ctx, w.id))))
+  if (current?.vm && current.kind === session.mode && (session.mode === "execution" || !isStale(ctx, current, w.id) || runtime.activeSubagents(session.id)))
     return current as ReadyVm
   if (current?.exited) runtime.sessionVms.delete(session.id)
   else if (current) evictSession(ctx, session.id, { closeMcp: false })
@@ -81,7 +93,7 @@ export async function acquireVm(ctx: Ctx, session: SessionRow, w: WorkspaceRow):
   }
   slot.vm = vm
   void vm.exited.then(() => {
-    if (runtime.sessionVms.get(session.id) !== slot || !runtime.turns.has(session.id)) return void release()
+    if (runtime.sessionVms.get(session.id) !== slot || !(runtime.turns.has(session.id) || runtime.activeSubagents(session.id))) return void release()
     slot.vm = undefined
     slot.exited = true
   })
@@ -119,11 +131,11 @@ async function syncSecrets(ctx: Ctx, sessionId: string, slot: ReadyVm): Promise<
 
 export type Guest = <M extends keyof ExecMethods>(method: M, params: ExecMethods[M]["params"]) => Promise<ExecMethods[M]["result"]>
 
-export function guestFor(ctx: Ctx, sessionId: string, w: WorkspaceRow, first: ReadyVm, signal: AbortSignal): Guest {
+export function guestFor(ctx: Ctx, sessionId: string, w: WorkspaceRow, first: ReadyVm | null, signal: AbortSignal): Guest {
   let slot = first
   return async (method, params) => {
     const call = async () => {
-      if (ctx.runtime.sessionVms.get(sessionId) !== slot || slot.exited) {
+      if (!slot || ctx.runtime.sessionVms.get(sessionId) !== slot || slot.exited) {
         const session = getSession(ctx, sessionId)
         const fresh = session && (await acquireVm(ctx, session, w))
         if (!fresh) throw new Error("The sandbox is not available right now.")
@@ -141,7 +153,7 @@ export function guestFor(ctx: Ctx, sessionId: string, w: WorkspaceRow, first: Re
       evictSession(ctx, sessionId, { closeMcp: false })
       return call()
     } finally {
-      slot.lastUsed = Date.now()
+      if (slot) slot.lastUsed = Date.now()
     }
   }
 }

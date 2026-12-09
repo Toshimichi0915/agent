@@ -5,7 +5,7 @@ import { api, type Failure } from "./api"
 import { plural, resetTime, truncate } from "./format"
 import { isSysAdmin, isWorkspaceAdmin } from "./perms"
 import { useStore } from "./store"
-import type { Approval, ApprovalKind, ID, Session, SessionAccess, SessionDetail, SessionStatus, Snapshot, Workspace } from "./types"
+import type { Approval, ApprovalKind, ID, Session, SessionAccess, SessionDetail, SessionStatus, Snapshot, SubagentEvent, Workspace } from "./types"
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
   queued: "Queued",
@@ -93,6 +93,13 @@ export const SOURCE_LABEL: Record<Exclude<SessionAccess["kind"], "rollback">, st
 }
 
 export const statusLabel = (s: Pick<Session, "status" | "isScheduled">) => (s.status === "done" && s.isScheduled ? "Finished" : STATUS_LABEL[s.status])
+
+export const workingInBackground = (s: Pick<Session, "status" | "activeSubagents">) => (s.status === "waiting" ? s.activeSubagents : 0)
+
+export const liveStatusLabel = (s: Pick<Session, "status" | "isScheduled" | "activeSubagents">) => {
+  const n = workingInBackground(s)
+  return n ? `${statusLabel(s)} · ${plural(n, "subagent")} working` : statusLabel(s)
+}
 export const isTerminal = (s: Pick<Session, "status">) => s.status === "done" || s.status === "failed" || s.status === "aborted"
 
 export function endedText(s: Session): string {
@@ -108,6 +115,21 @@ export const queueText = (s: Session) =>
   s.queueReason ? "Queued: every sandbox is busy. This starts by itself as soon as another session finishes." : "Starting…"
 
 export type Detail = Omit<SessionDetail, "hasMore"> & { loaded: boolean }
+
+export function useSubagentEvents(sessionId: ID, runId: ID | null, live: boolean): { events: SubagentEvent[]; failure?: Failure } {
+  const snapshot = useStore((s) => s.snapshot)
+  const refresh = live ? snapshot : null
+  const [state, setState] = React.useState<{ runId: ID; events: SubagentEvent[]; failure?: Failure } | null>(null)
+  React.useEffect(() => {
+    if (!runId) return
+    let live = true
+    void api<{ events: SubagentEvent[] }>("GET", `/api/sessions/${sessionId}/subagents/${runId}`).then((r) => {
+      if (live) setState((prev) => (r.ok ? { runId, events: r.value.events } : { runId, events: prev?.runId === runId ? prev.events : [], failure: r }))
+    })
+    return () => void (live = false)
+  }, [sessionId, runId, live, refresh])
+  return state && state.runId === runId ? state : { events: [] }
+}
 type Loader = { id: ID; detail: Detail | null; busy: boolean; again: boolean }
 
 export function useSessionDetail(id: ID | undefined): { detail: Detail | undefined; failure: Failure | undefined } {
@@ -125,13 +147,14 @@ export function useSessionDetail(id: ID | undefined): { detail: Detail | undefin
         const r = await api<SessionDetail>("GET", `/api/sessions/${id}?after=${own.detail?.events.at(-1)?.seq ?? 0}`)
         if (loader.current !== own) return
         if (r.ok) {
-          const { session, accesses, approvals, pendingMessages, context, events } = r.value
+          const { session, accesses, approvals, pendingMessages, context, subagentRuns, events } = r.value
           own.detail = {
             session,
             accesses,
             approvals,
             pendingMessages,
             context,
+            subagentRuns,
             events: [...(own.detail?.events ?? []), ...events],
             loaded: own.detail?.loaded || !r.value.hasMore,
           }

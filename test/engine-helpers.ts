@@ -63,7 +63,7 @@ export function scriptedLlm(ctx: Ctx, script: Script[]) {
       }
       return say(state.detector, { usd: 0 })
     }
-    if (call.role !== "agent") {
+    if (call.role !== "agent" && call.role !== "subagent_fast") {
       state.safety.push(structuredClone({ ...call, signal: undefined }))
       const review = typeof call.system === "string" && call.system.includes('"warnings"')
       const answer = review ? state.review : state.classifier.length > 1 ? state.classifier.shift()! : state.classifier[0]!

@@ -378,7 +378,8 @@ export async function listProviderModels(ctx: Ctx, actor: UserRow, rawName: stri
 
 export function createLlm(ctx: Ctx): Llm {
   return async (call) => {
-    const settings = modelsFor(ctx, call.workspaceId)[call.role]
+    const models = modelsFor(ctx, call.workspaceId)
+    const settings = models[call.role] ?? (call.role === "subagent_fast" ? models.agent : null)
     if (!settings) {
       throw new ApiError(
         503,

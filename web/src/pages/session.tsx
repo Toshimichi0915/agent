@@ -32,6 +32,7 @@ import { SourcesRead } from "@/components/chat/approval-card"
 import { Composer, ComposerNote, PendingMessageList, type ComposerHandle } from "@/components/chat/composer"
 import { Markdown } from "@/components/chat/markdown"
 import { useSlashSkills } from "@/components/chat/slash-skills"
+import { BackgroundSubagentsBar, hasActiveForeground, progressText, SubagentList, SubagentProvider } from "@/components/chat/subagents"
 import { Transcript } from "@/components/chat/transcript"
 import { DialogForm, FieldBlock, FormDialog } from "@/components/editors"
 import { TopBar } from "@/components/layout/app-shell"
@@ -70,6 +71,7 @@ import {
   markSessionNotificationsRead,
   rollbackSession,
   sendMessage,
+  sendPendingNow,
   setSessionTimeLimit,
   takePendingMessage,
 } from "@/lib/actions"
@@ -99,13 +101,18 @@ function EnterExecutionForm({ session, workspace, onDone }: { session: Session; 
       description="The agent switches to Execution mode now: it can change files and use the internet. This is offered because the session hasn't read anything private or untrusted. The agent keeps the conversation so far, but can no longer read your team's data sources."
       submitLabel="Switch to Execution"
       canSubmit={!envClashes(credentials.filter((c) => credentialIds.includes(c.id))).length && !slash.blockingError}
-      save={() => enterExecution(session.id, { text: text.trim(), credentialIds, mcpServerIds })}
+      save={() => enterExecution(session.id, { text: text.trim(), credentialIds, mcpServerIds }, true)}
       onSaved={() => {
         toast.success("Switched to Execution mode")
         onDone()
       }}
       onCancel={onDone}
     >
+      {session.activeSubagents > 0 && (
+        <Callout tone="amber" title={`${plural(session.activeSubagents, "subagent is", "subagents are")} still working`}>
+          Switching modes stops {session.activeSubagents === 1 ? "it" : "them"}, and results that haven&apos;t come back yet are lost.
+        </Callout>
+      )}
       <div className="relative">
         <FieldBlock
           label="First instruction (optional)"
@@ -154,11 +161,13 @@ function AddAccessForm({ session, workspace, onDone }: { session: Session; works
   const connectors = usableConnectors(db, workspace).filter((m) => !session.approvedMcpServerIds.includes(m.id))
   const chosen = credentials.filter((c) => credentialIds.includes(c.id))
   const clashes = envClashes([...mounted, ...chosen])
-  const save = async (): Promise<Result<unknown>> => {
+  const save = async (): Promise<Result<unknown> | null> => {
     const added: ID[] = []
     const tasks = [...credentialIds.map((id) => [id, addSessionCredential] as const), ...mcpServerIds.map((id) => [id, addSessionConnector] as const)]
+    let takeOver = false
     for (const [id, add] of tasks) {
-      const r = await add(session.id, id)
+      const r = await withTakeover((stop) => add(session.id, id, (takeOver ||= stop)), "add")
+      if (!r) return null
       if (r.ok) {
         added.push(id)
         continue
@@ -568,6 +577,11 @@ function SessionDetails({ detail, workspace, onAddBudget }: { detail: Detail; wo
           </ul>
         )}
       </DetailsBlock>
+      {detail.subagentRuns.length > 0 && (
+        <DetailsBlock title="Subagents">
+          <SubagentList />
+        </DetailsBlock>
+      )}
       <DetailsBlock title="Private or untrusted content read">
         <SourcesRead accesses={detail.accesses} workspaceRead={s.workspaceRead} context={detail.context} empty="Nothing so far." />
       </DetailsBlock>
@@ -733,14 +747,16 @@ const SAFETY_CHANGED: Record<Session["safety"], string> = {
 
 function useAnnouncements(detail: Detail | undefined): string {
   const [message, setMessage] = React.useState("")
-  const seen = React.useRef<{ id: ID; seq: number; status: string; safety: Session["safety"]; level: number } | null>(null)
+  const seen = React.useRef<{ id: ID; seq: number; status: string; safety: Session["safety"]; level: number; working: Set<ID> } | null>(null)
   React.useEffect(() => {
     if (!detail?.loaded) return
-    const { session, events } = detail
+    const { session, events, subagentRuns } = detail
     const previous = seen.current
     const level = budgetLevel(session)
-    seen.current = { id: session.id, seq: events.at(-1)?.seq ?? 0, status: session.status, safety: session.safety, level }
+    const working = new Set(subagentRuns.filter((r) => r.status === "running").map((r) => r.id))
+    seen.current = { id: session.id, seq: events.at(-1)?.seq ?? 0, status: session.status, safety: session.safety, level, working }
     if (previous?.id !== session.id) return
+    const settled = subagentRuns.filter((r) => r.executionMode === "background" && previous.working.has(r.id) && !working.has(r.id))
     const warn = !isTerminal(session) && !budgetUsedUp(session) && level > previous.level
     const reply = events.findLast((e) => e.seq > previous.seq && e.kind === "assistant_msg" && e.payload.text?.trim())
     const parts = [
@@ -752,6 +768,7 @@ function useAnnouncements(detail: Detail | undefined): string {
           ? "Web access is no longer restricted."
           : SAFETY_CHANGED[session.safety],
       warn ? `${level}% of the session's budget used.` : "",
+      ...settled.map((r) => `Subagent “${r.description}”: ${progressText(r)}.`),
     ].filter(Boolean)
     if (parts.length) setMessage(parts.join(" "))
   }, [detail])
@@ -830,8 +847,13 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
         : "Available when the agent is waiting for you."
   const act = (task: () => Promise<Result<unknown>>, done: string) => run(async () => void toastResult(await task(), done))
   const summarize = async () => {
-    setSummarizing(true)
-    toastResult(await compactSession(s.id), "Earlier conversation summarized")
+    const r = await withTakeover(async (stop) => {
+      setSummarizing(true)
+      const done = await compactSession(s.id, stop)
+      if (!done.ok) setSummarizing(false)
+      return done
+    }, "summarize")
+    if (r) toastResult(r, "Earlier conversation summarized")
     setSummarizing(false)
   }
   const stop = () => act(() => interruptSession(s.id), "Stopped")
@@ -872,23 +894,45 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
     if (!r.ok) return void toast.error(r.error)
     for (const id of r.value.attachmentIds) void deleteUpload(w.id, id)
   }
+  const helpers = s.status === "waiting" ? s.activeSubagents : 0
+  const stopsHelpers = helpers ? ` ${plural(helpers, "subagent")} still working in the background ${helpers === 1 ? "is" : "are"} stopped.` : ""
   const rollback = async () => {
     const confirmed = await confirm({
       title: "Go back to Plan mode?",
-      description:
-        "The agent can only read and research again. Credentials and connectors are taken away from the session, and the agent forgets its work in Execution. Files it already changed are kept.",
+      description: `The agent can only read and research again. Credentials and connectors are taken away from the session, and the agent forgets its work in Execution. Files it already changed are kept.${stopsHelpers}`,
       confirmText: "Back to Plan mode",
     })
-    if (confirmed) await act(() => rollbackSession(s.id), "Back in Plan mode")
+    if (confirmed) await act(() => rollbackSession(s.id, true), "Back in Plan mode")
   }
   const close = async () => {
     const confirmed = await confirm({
       title: "Close this session?",
-      description: "A closed session can still be read, but not continued. Files in the workspace are kept.",
+      description: `A closed session can still be read, but not continued. Files in the workspace are kept.${stopsHelpers}`,
       confirmText: "Close session",
     })
-    if (confirmed) await act(() => closeSession(s.id), "Session closed")
+    if (confirmed) await act(() => closeSession(s.id, true), "Session closed")
   }
+  const movedToast = (moved: number) =>
+    moved &&
+    toast.message(`${plural(moved, "subagent")} moved to the background so the agent can read your message next. Their results come back when they finish.`)
+  const sendNow = async (m: PendingMessage) => {
+    composer.current?.focus()
+    const r = await sendPendingNow(s.id, m.id)
+    if (!r.ok) toast.error(r.error)
+    else movedToast(r.value.movedToBackground)
+  }
+  const submit = async (text: string, attachmentIds: ID[]) => {
+    pinned.current = true
+    const r = await withTakeover((stop) => sendMessage(s.id, { text, attachmentIds }, stop), "send")
+    if (!r) return false
+    if (!r.ok) toast.error(r.error)
+    else movedToast(r.value.movedToBackground)
+    return r.ok
+  }
+  const waitingOn = hasActiveForeground(detail.subagentRuns)
+  const otherDriver = !!s.currentActorUserId && s.currentActorUserId !== me.id ? userName(db, s.currentActorUserId) : null
+  const queuedCount = detail.pendingMessages.filter((m) => !m.returned).length
+  const them = queuedCount === 1 ? "it" : "them"
   const note = summarizing
     ? "You can reply again once the summary is ready."
     : s.status === "awaiting_approval"
@@ -897,18 +941,26 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
         ? "Scheduled runs work on their own, so you can't reply here."
         : s.status === "classifier_halted"
           ? "The session is paused until someone decides the safety check above."
-          : s.status === "queued"
-            ? queueText(s)
-            : s.status === "running"
-              ? "The agent is working. A message you send now waits until its current step is done."
-              : outOfBudget
-                ? "Add budget to continue."
-                : s.mode === "plan"
-                  ? "Plan mode: the agent reads and researches, then asks you to approve a plan."
-                  : "Execution mode: the agent can change files and use the internet."
+          : working && otherDriver
+            ? `The agent is working on ${otherDriver}'s request. You can reply once it's waiting again.`
+            : s.status === "queued"
+              ? queueText(s)
+              : s.status === "running"
+                ? waitingOn
+                  ? "The agent is waiting for its subagents. A message you send now moves them to the background so it can read your message."
+                  : "The agent is working. A message you send now is read after its current step."
+                : outOfBudget
+                  ? "Add budget to continue."
+                  : helpers && otherDriver
+                    ? `${otherDriver}'s subagents are working in the background. Sending a message takes over the session and stops them.`
+                    : helpers
+                      ? "Subagents are working in the background. Keep chatting: the agent reports back when they finish."
+                      : s.mode === "plan"
+                        ? "Plan mode: the agent reads and researches, then asks you to approve a plan."
+                        : "Execution mode: the agent can change files and use the internet."
 
   return (
-    <>
+    <SubagentProvider session={s} runs={detail.subagentRuns}>
       <TopBar
         border
         actions={
@@ -1087,6 +1139,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
           </EndBar>
         ) : s.isScheduled ? (
           <>
+            <BackgroundSubagentsBar />
             {banner}
             <EndBar
               icon={working ? <Spinner decorative className="size-4" /> : <CalendarClockIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
@@ -1151,14 +1204,17 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
                 <Spinner decorative className="size-3.5" /> Summarizing the earlier conversation…
               </p>
             )}
+            <BackgroundSubagentsBar />
             <PendingMessageList
               messages={detail.pendingMessages.filter((m) => !m.returned)}
+              onSendNow={s.status === "running" ? (m) => void sendNow(m) : undefined}
+              sendNowHint={waitingOn ? "moves the subagents to the background" : undefined}
               note={
                 working
-                  ? "The agent reads them when its current step is done."
+                  ? `The agent reads ${them} when its current step is done.`
                   : s.status === "classifier_halted"
-                    ? "The agent reads them if it continues after the safety check above."
-                    : "The agent reads them if it continues after the request above is decided."
+                    ? `The agent reads ${them} if it continues after the safety check above.`
+                    : `The agent reads ${them} if it continues after the request above is decided.`
               }
               onEdit={waiting || working ? (m) => void editPending(m) : undefined}
               onRemove={(m) => void removePending(m)}
@@ -1170,17 +1226,14 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
               planModeHint={s.mode === "plan"}
               draftKey={s.id}
               autoFocus
-              disabled={!waiting && !working}
+              disabled={(!waiting && !working) || (working && !!otherDriver)}
               running={working}
               onStop={() => void stop()}
+              stopLabel={waitingOn ? "Stop the agent and the subagents it's waiting for" : "Stop the agent"}
+              sendLabel={waitingOn ? "Send: moves the subagents to the background so the agent reads it next" : undefined}
               describedBy="composer-note"
               placeholder={waiting ? "Reply to hortus…" : working ? "Add a message for the agent…" : summarizing ? "Summarizing…" : "Waiting for a decision…"}
-              onSubmit={async (text, attachmentIds) => {
-                pinned.current = true
-                const r = await sendMessage(s.id, { text, attachmentIds })
-                if (!r.ok) toast.error(r.error)
-                return r.ok
-              }}
+              onSubmit={submit}
             />
             <ComposerNote id="composer-note">{note}</ComposerNote>
           </>
@@ -1202,8 +1255,20 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
         {dialog === "budget" && <AddBudgetForm session={s} workspace={w} stoppedByLimit={stoppedByLimit} onDone={() => setDialog(null)} />}
         {dialog === "time" && <TimeLimitForm session={s} workspace={w} onDone={() => setDialog(null)} />}
       </FormDialog>
-    </>
+    </SubagentProvider>
   )
+}
+
+async function withTakeover<T>(action: (stop: boolean) => Promise<Result<T>>, verb: string): Promise<Result<T> | null> {
+  const r = await action(false)
+  if (r.ok || r.code !== "subagents_active") return r
+  const confirmed = await confirm({
+    title: "Take over this session?",
+    description: `${r.error} Their results so far stay visible in the conversation.`,
+    confirmText: `Take over and ${verb}`,
+    destructive: true,
+  })
+  return confirmed ? action(true) : null
 }
 
 export function SessionPage() {

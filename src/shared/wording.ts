@@ -1,5 +1,5 @@
 import { LLM_ROLE_LABELS, type LlmRole } from "./llm.ts"
-import type { CheckKind, CheckStatus, EventType, ScheduleMode } from "./model.ts"
+import type { CheckKind, CheckStatus, EventType, ScheduleMode, SubagentStatus } from "./model.ts"
 import { workspacePath } from "./skills.ts"
 
 export const EVENT_LABELS: Record<EventType | "test", string> = {
@@ -60,6 +60,8 @@ const TOOLS: Record<string, [done: string, now: string, base: string, arg?: stri
   web_logs: ["Read the logs of web app", "Reading the logs of web app", "read the logs of web app", "site"],
   web_restart: ["Restarted web app", "Restarting web app", "restart web app", "site"],
   personal_skill_read: ["Loaded personal skill", "Loading personal skill", "load personal skill", "name"],
+  subagent: ["Started subagents", "Starting subagents", "start subagents"],
+  subagent_cancel: ["Stopped subagents", "Stopping subagents", "stop subagents"],
 }
 
 function verb(form: Form, [done, now, base]: [string, string, string, string?]): string {
@@ -118,6 +120,39 @@ const ERROR_TEXT: Record<string, string> = {
 }
 
 export const errorText = (error: string) => ERROR_TEXT[error] ?? error.replaceAll("_", " ")
+
+export const SUBAGENT_STATUS_LABELS: Record<SubagentStatus, string> = {
+  running: "Working",
+  completed: "Done",
+  max_turns_reached: "Reached its step limit",
+  cancelled: "Stopped",
+  interrupted: "Stopped early",
+  halted: "Stopped by the safety check",
+  failed: "Failed",
+  aborted: "Aborted",
+}
+
+const SUBAGENT_STOP_TEXT: Record<string, string> = {
+  cancelled_by_user: "Stopped",
+  cancelled_by_parent: "Cancelled by the agent",
+  phase_changed: "Stopped when the session changed mode",
+  mode_changed: "Stopped when the session switched to Execution mode",
+  session_closed: "Stopped when the session was closed",
+  session_aborted: "Stopped when the session was aborted",
+  actor_handoff: "Stopped when another member took over",
+  max_runtime_exceeded: "Stopped after running past its time limit",
+  classifier_halted: "Stopped by the safety check",
+  daemon_restarted: "Stopped because hortus restarted",
+  max_runtime: "Stopped because the agent reached the session's time limit",
+  parent_classifier_halted: "Stopped when the safety check paused the agent",
+  interrupted: "Stopped together with the agent",
+  context_full: "Failed because its conversation grew too long for the model",
+}
+
+export const subagentOutcomeText = (status: SubagentStatus, error: string | null) =>
+  status === "completed" || !error
+    ? SUBAGENT_STATUS_LABELS[status]
+    : (SUBAGENT_STOP_TEXT[error] ?? `${SUBAGENT_STATUS_LABELS[status]} because ${errorText(error)}`)
 
 export const ownerProblemText = (problem: "user_disabled" | "no_active_admin", what: string) =>
   problem === "user_disabled"

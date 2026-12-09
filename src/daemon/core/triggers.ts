@@ -16,7 +16,7 @@ import { getIntegration, integrationConfig, integrationFor, type IntegrationRow 
 import { sessionUrl } from "./notify.ts"
 import { deterministicPi, piScan } from "./pi.ts"
 import { revalidate } from "./revalidate.ts"
-import { appendEvent, createSession, isTerminal, queueTurn } from "./sessions.ts"
+import { appendEvent, createSession, forgetResultsOfOthers, isTerminal, queueTurn } from "./sessions.ts"
 import { discordSnowflake } from "./sync.ts"
 import { nameSession } from "./titles.ts"
 import { capReached, spendBlocked } from "./usage.ts"
@@ -175,8 +175,11 @@ function firstSight(ctx: Ctx, inbound: Inbound): boolean {
   return true
 }
 
-const steerable = (ctx: Ctx, session: SessionRow, trigger: TriggerRow) =>
-  session.status === "waiting" && (session.mode === "plan" || trigger.integrity === "CLEAN") && !capReached(ctx, session)
+const steerable = (ctx: Ctx, session: SessionRow, trigger: TriggerRow, userId: string) =>
+  session.status === "waiting" &&
+  (session.mode === "plan" || trigger.integrity === "CLEAN") &&
+  !capReached(ctx, session) &&
+  (session.current_actor_user_id === userId || !ctx.runtime.activeSubagents(session.id, true))
 
 export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome | null> {
   const first = inbound.text.trim() ? route(ctx, inbound) : null
@@ -187,7 +190,7 @@ export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome
     () => false,
   )
   if (!admitted) return null
-  if (first.session && !steerable(ctx, first.session, first.trigger)) {
+  if (first.session && !steerable(ctx, first.session, first.trigger, first.user.id)) {
     return { trigger: first.trigger, sessionId: first.session.id, action: "busy", url: sessionUrl(ctx, first.w.id, first.session.id) }
   }
   const source = `chat trigger ${first.trigger.name}`
@@ -235,8 +238,11 @@ export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome
       if (!flagged && !inbound.title) ctx.db.after(() => void nameSession(ctx, started, request))
       if (scan.usd && !first.session) ctx.db.run("UPDATE sessions SET usage_usd = usage_usd + ? WHERE id = ?", scan.usd, session.id)
       action = "started"
-    } else if (steerable(ctx, session, trigger)) {
-      if (!skillError) queueTurn(ctx, session.id, user.id)
+    } else if (steerable(ctx, session, trigger, user.id)) {
+      if (!skillError) {
+        forgetResultsOfOthers(ctx, session.id, user.id)
+        queueTurn(ctx, session.id, user.id)
+      }
       action = "appended"
     }
     if (action !== "busy") {

@@ -28,6 +28,7 @@ const model = z.object({
 const models = z
   .object({
     agent: model.nullable().default(null),
+    subagent_fast: model.nullable().default(null),
     classifier_stage1: model.nullable().default(null),
     classifier_stage2: model.nullable().default(null),
     pi_detector: model.nullable().default(null),
@@ -243,6 +244,24 @@ export const configSchema = z
         sync_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(300),
         poll_interval_s: z.number().int().positive().max(MAX_TIMER_S).default(15),
         backfill_days: z.number().int().positive().default(30),
+      })
+      .prefault({}),
+    subagents: z
+      .object({
+        enabled: z.boolean().default(true),
+        max_concurrent_per_session: z.number().int().min(1).max(16).default(4),
+        default_max_turns: z.number().int().min(1).max(500).default(15),
+        max_turns_per_run: z.number().int().min(1).max(500).default(30),
+        max_total_turns_per_run: z.number().int().min(1).max(2000).default(60),
+        max_background_runtime_min: z
+          .number()
+          .int()
+          .positive()
+          .max(MAX_TIMER_S / 60)
+          .default(30),
+      })
+      .refine((s) => s.default_max_turns <= s.max_turns_per_run && s.max_turns_per_run <= s.max_total_turns_per_run, {
+        message: "Subagent step limits must satisfy default_max_turns <= max_turns_per_run <= max_total_turns_per_run.",
       })
       .prefault({}),
     schedules: z.object({ tick_s: z.number().int().positive().max(MAX_TIMER_S).default(20) }).prefault({}),

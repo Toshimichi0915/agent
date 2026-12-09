@@ -281,6 +281,8 @@ export type Session = {
   cwd: string
   safety: "on" | "off" | "web_restricted"
   safetyReasons: SafetyReason[]
+  activeSubagents: number
+  reportAt: string | null
 }
 
 export type EventKind =
@@ -332,6 +334,40 @@ export type EventPayload = {
   injectedInstructions?: InstructionFile[]
   snapshot?: ContextSnapshot
   skill?: SkillInvocation
+  subtype?: "schedule_check_output" | "subagent_results"
+  runIds?: ID[]
+}
+
+export const SUBAGENT_AGENTS = ["explore", "general"] as const
+export type SubagentAgent = (typeof SUBAGENT_AGENTS)[number]
+export type SubagentStatus = "running" | "completed" | "max_turns_reached" | "cancelled" | "interrupted" | "halted" | "failed" | "aborted"
+export type SubagentEventKind = "task_prompt" | "assistant_msg" | "tool_call" | "tool_result" | "classifier_decision" | "system_notice"
+export type SubagentEvent = { seq: number; invocation: number; mode: Mode; kind: SubagentEventKind; payload: EventPayload; usd: number; created: string }
+
+export type SubagentRun = {
+  id: ID
+  actorUserId: ID | null
+  batchId: string
+  executionMode: "foreground" | "background"
+  mode: Mode
+  agentName: SubagentAgent
+  description: string
+  prompt: string
+  cwd: string
+  modelTier: "inherit" | "fast"
+  status: SubagentStatus
+  error: string | null
+  deliveredAt: string | null
+  turnsUsed: number
+  resumeCount: number
+  usageUsd: number
+  piFlagged: boolean
+  browser: boolean
+  summary: string
+  created: string
+  started: string
+  finished: string | null
+  activeTool: { name: string; args: unknown } | null
 }
 
 export type InstructionFile = {
@@ -597,6 +633,7 @@ export type SessionDetail = {
   approvals: Approval[]
   pendingMessages: PendingMessage[]
   context: SessionContext
+  subagentRuns: SubagentRun[]
 }
 
 export const MAX_SSH_KEYS = 25
