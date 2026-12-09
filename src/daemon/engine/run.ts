@@ -2,7 +2,8 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 
 import { capText } from "../../shared/exec.ts"
-import type { EventType } from "../../shared/model.ts"
+import type { EventType, InstructionFile } from "../../shared/model.ts"
+import { cwdGoneText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { sessionAuthorized } from "../core/access.ts"
 import { getWorkspace } from "../core/acl.ts"
@@ -31,7 +32,9 @@ import { failureText, type LlmMessage, type LlmReply, type LlmTextBlock, type Ll
 import type { Turn } from "../runtime.ts"
 import { hasShell } from "../ssh/shells.ts"
 import { connectorTools } from "./connectors.ts"
+import { checkCwd, scanWorkspace } from "./discovery.ts"
 import { allowedOnce, gate, type GatedCall } from "./gates.ts"
+import { attachedInstructions, currentSnapshot, phaseStart, snapshotNeeded, takeSnapshot } from "./instructions.ts"
 import { deliverPending, hasPending } from "./messages.ts"
 import { COMPACTION_REQUEST, systemPrompt } from "./prompt.ts"
 import { tickSchedules } from "./schedules.ts"
@@ -221,13 +224,17 @@ export function toolSchema(tools: Tool[]): Schema {
   return tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: { type: "object", ...tool.inputSchema, $schema: undefined } }))
 }
 
-function record(ctx: Ctx, session: SessionRow, call: GatedCall, result: ToolResult): LlmToolResultBlock {
+const attached = (ctx: Ctx, session: SessionRow, w: WorkspaceRow, result: ToolResult) =>
+  result.targets?.length && !result.isError ? attachedInstructions(ctx, session, w, result.targets) : Promise.resolve([])
+
+function record(ctx: Ctx, session: SessionRow, call: GatedCall, result: ToolResult, injected: InstructionFile[]): LlmToolResultBlock {
   const payload: ToolResultPayload = {
     callId: call.id,
     name: call.name,
     output: capText(scrubberOf(ctx, session.id).scrub(result.text)),
     isError: !!result.isError,
   }
+  if (injected.length) payload.injectedInstructions = injected
   if (result.public) payload.public = true
   if (result.refused) payload.refused = true
   if (result.invalid) payload.invalid = true
@@ -254,7 +261,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
   const tools = [...builtinTools(ctx, session), ...connectors.tools]
   const names = new Set(tools.map((tool) => tool.name))
   const schema = toolSchema(tools)
-  const system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain)
+  let system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, currentSnapshot(ctx, id)?.snapshot)
   const guest = guestFor(ctx, id, w, slot, signal)
   const limit = COMPACT_AT * contextWindow(ctx, w.id)
   const overhead = estimateTokens([system, schema])
@@ -296,7 +303,9 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     const result = await execute(session, overridden, true)
     if (!(session = running()) || !result) return
     if (result.paused) return
-    record(ctx, session, overridden, result)
+    const injected = await attached(ctx, session, w, result)
+    if (!(session = running())) return
+    record(ctx, session, overridden, result, injected)
   }
   let messages = buildMessages(ctx, session, w, names)
   let seen = { tokens: overhead, messages: 0, cached: 0 }
@@ -308,8 +317,10 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     if (!sessionAuthorized(ctx, session)) return void abortSession(ctx, id, session.is_scheduled ? "schedule_unauthorized" : "access_revoked")
     const cap = capReached(ctx, session)
     if (cap) return halt(ctx, id, turn, { error: cap, notice: capMessage(cap), event: "budget_or_timeout_reached" })
-    const delivered = deliverPending(ctx, session, w)
+    const delivered = await deliverPending(ctx, session, w)
+    if (!(session = running())) return
     if (delivered.length) {
+      system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, currentSnapshot(ctx, id)?.snapshot)
       const last = messages.at(-1)
       if (last?.role === "user") last.content.push(...delivered)
       else messages.push({ role: "user", content: delivered })
@@ -392,13 +403,33 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
         return
       }
       if (!(session = running())) return
-      results.push(record(ctx, session, call, result))
+      const injected = await attached(ctx, session, w, result)
+      if (!(session = running())) return
+      results.push(record(ctx, session, call, result, injected))
     }
     messages.push({ role: "user", content: results })
   }
 }
 
 const MAX_TIMER_MS = 2 ** 31 - 1
+
+async function prepareContext(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow): Promise<void> {
+  const queued = getSession(ctx, id)
+  if (!queued) return
+  const gone = (await checkCwd(w, ctx.config.instructions, queued.cwd)) === "missing"
+  const scan = snapshotNeeded(ctx, queued) ? await scanWorkspace(w, ctx.config.instructions, queued.cwd) : null
+  ctx.db.tx(() => {
+    const live = holds(ctx, id, turn, ["queued"])
+    if (!live) return
+    const told = ctx.db.get(
+      "SELECT 1 FROM session_events WHERE session_id = ? AND kind = 'system_notice' AND json_extract(payload, '$.cwdGone') = 1 AND seq > ?",
+      id,
+      phaseStart(ctx, id),
+    )
+    if (gone && !told) appendEvent(ctx, live, "system_notice", { text: cwdGoneText(live.cwd), cwdGone: true })
+    if (scan && snapshotNeeded(ctx, live)) takeSnapshot(ctx, live, w, scan)
+  })
+}
 
 async function runTurn(ctx: Ctx, id: string, turn: Turn): Promise<void> {
   const { runtime } = ctx
@@ -409,6 +440,8 @@ async function runTurn(ctx: Ctx, id: string, turn: Turn): Promise<void> {
   if (!w) return void abortSession(ctx, id, queued.is_scheduled ? "schedule_unauthorized" : "access_revoked")
   const cap = capReached(ctx, queued)
   if (cap) return halt(ctx, id, turn, { error: cap, notice: capMessage(cap), event: "budget_or_timeout_reached" })
+  await prepareContext(ctx, id, turn, w)
+  if (!holds(ctx, id, turn, ["queued"])) return
 
   let slot: ReadyVm | null
   try {

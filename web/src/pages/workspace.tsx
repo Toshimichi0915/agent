@@ -1,4 +1,4 @@
-import { FolderKanbanIcon, KeyRoundIcon, MessagesSquareIcon, PlugIcon, SettingsIcon, SquarePenIcon } from "lucide-react"
+import { FolderKanbanIcon, KeyRoundIcon, MessagesSquareIcon, PlugIcon, SettingsIcon, SparklesIcon, SquarePenIcon } from "lucide-react"
 import { Link, useParams } from "react-router"
 
 import { TopBar, workspaceSessions } from "@/components/layout/app-shell"
@@ -169,6 +169,22 @@ export function WorkspacePage() {
                 ))}
               </ul>
             )}
+          </Section>
+          <Section
+            title="Instructions & skills"
+            description="What the agent follows in every session here, together with each person's own instructions and skills."
+            actions={
+              <Button asChild variant="outline" size="sm">
+                <Link to={`/w/${w.id}/instructions`}>
+                  <SparklesIcon /> Open
+                </Link>
+              </Button>
+            }
+          >
+            <p className="text-sm text-muted-foreground">
+              {w.customInstructions.trim() ? "This workspace has its own instructions." : "No workspace instructions yet."} AGENTS.md files and skills in
+              .agents/skills or .claude/skills are read from the workspace files too.
+            </p>
           </Section>
           <Button asChild variant="outline">
             <Link to={`${settings}/resources`}>Manage access in settings</Link>

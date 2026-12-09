@@ -1,4 +1,4 @@
-import type { Approval, ApprovalPayload, EventKind, EventPayload, Session, SessionAccess, SessionDetail } from "../../shared/model.ts"
+import type { Approval, ApprovalPayload, EventKind, EventPayload, Session, SessionAccess, SessionContext, SessionDetail } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
 import { eligibleApprovers } from "../core/notify.ts"
@@ -7,6 +7,7 @@ import { json } from "../db/index.ts"
 import type { ApprovalRow, PendingMessageRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { notFound } from "../errors.ts"
 import { fromChatOnly, safetyReasons } from "./classifier.ts"
+import { currentSnapshot, phaseStart } from "./instructions.ts"
 import { CHECK_DEFAULTS } from "./schedules.ts"
 
 const MAX_EVENTS = 500
@@ -69,6 +70,7 @@ export function sessionView(ctx: Ctx, row: SessionRow): Session {
     queueReason: row.status === "queued" ? (ctx.runtime.queueReasons.get(row.id) ?? null) : null,
     vmWarm: !!ctx.runtime.sessionVms.get(row.id)?.vm,
     schedulePrompt: row.schedule_prompt,
+    cwd: row.cwd,
     ...safety(ctx, row, w),
     clean: !dirty,
   }
@@ -165,5 +167,31 @@ export function sessionDetail(ctx: Ctx, actor: UserRow, id: string, after: numbe
     pendingMessages: ctx.db
       .all<PendingMessageRow>("SELECT * FROM pending_messages WHERE session_id = ? AND (returned = 0 OR user_id = ?) ORDER BY rowid", id, actor.id)
       .map((m) => ({ id: m.id, userId: m.user_id, text: m.text, attachmentIds: json<string[]>(m.attachment_ids), created: m.created, returned: !!m.returned })),
+    context: sessionContext(ctx, id),
+  }
+}
+
+function sessionContext(ctx: Ctx, id: string): SessionContext {
+  const start = phaseStart(ctx, id)
+  const later = ctx.db.all<{ payload: string }>(
+    "SELECT payload FROM session_events WHERE session_id = ? AND seq > ? AND (kind = 'skill_invocation' OR json_extract(payload, '$.injectedInstructions') IS NOT NULL) ORDER BY seq",
+    id,
+    start,
+  )
+  const invoked: SessionContext["invoked"] = []
+  const attached = new Set<string>()
+  for (const row of later) {
+    const payload = json<EventPayload>(row.payload)
+    if (payload.skill) invoked.push({ source: payload.skill.source, handle: payload.skill.handle, ...(payload.skill.path ? { path: payload.skill.path } : {}) })
+    for (const file of payload.injectedInstructions ?? []) attached.add(file.path)
+  }
+  return {
+    snapshot: currentSnapshot(ctx, id)?.snapshot ?? null,
+    invoked,
+    attached: [...attached],
+    toolReads: !!ctx.db.get(
+      "SELECT 1 FROM session_events WHERE session_id = ? AND kind = 'tool_call' AND mode = 'plan' AND json_extract(payload, '$.name') IN ('Read', 'LS', 'Glob', 'Grep', 'Bash') LIMIT 1",
+      id,
+    ),
   }
 }

@@ -1,6 +1,7 @@
 import { cn } from "cn"
 import {
   ArrowRightLeftIcon,
+  BookOpenIcon,
   CalendarClockIcon,
   ChevronRightIcon,
   FileIcon,
@@ -9,7 +10,9 @@ import {
   ScissorsIcon,
   ShieldCheckIcon,
   ShieldXIcon,
+  SparklesIcon,
   TriangleAlertIcon,
+  UserIcon,
 } from "lucide-react"
 import * as React from "react"
 import { Link } from "react-router"
@@ -19,11 +22,12 @@ import { Markdown } from "@/components/chat/markdown"
 import { Callout, IntegrityBadge, PiBadge } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { clockTime, dayLabel, elapsed, fullTime, plural } from "@/lib/format"
+import { bytes, clockTime, dayLabel, elapsed, fullTime, plural, truncate } from "@/lib/format"
 import { userName } from "@/lib/perms"
 import { actionText, toolSummary } from "@/lib/sessions"
+import { workspaceFileUrl } from "@/lib/skills"
 import { useDb, useMe } from "@/lib/store"
-import type { Approval, EventPayload, Session, SessionAccess, SessionEvent } from "@/lib/types"
+import type { Approval, EventPayload, InstructionFile, Session, SessionAccess, SessionContext, SessionEvent } from "@/lib/types"
 
 type ToolRun = { call: SessionEvent; result?: EventPayload; check?: EventPayload; override?: EventPayload }
 type Item = { key: string } & ({ type: "event"; event: SessionEvent } | { type: "tools"; runs: ToolRun[] } | { type: "approval"; approval: Approval })
@@ -50,6 +54,7 @@ function buildItems(events: SessionEvent[], approvals: Approval[]): Item[] {
   }
   for (const event of events) {
     if (event.kind === "tool_result" || event.kind === "classifier_decision") continue
+    if (event.kind === "workspace_context_snapshot" && !event.payload.snapshot?.handoff) continue
     if (event.kind === "assistant_msg" && !event.payload.text?.trim()) continue
     if (event.kind !== "tool_call") {
       items.push({ key: `e${event.seq}`, type: "event", event })
@@ -128,6 +133,7 @@ function ToolRow({ run, session, queued }: { run: ToolRun; session: Session; que
   const { verb, target } = toolSummary(name, args, pending ? "now" : state?.form)
   const output = run.result?.output ?? ""
   const image = run.result?.image
+  const injected = run.result?.injectedInstructions ?? []
   return (
     <li>
       <button
@@ -144,6 +150,15 @@ function ToolRow({ run, session, queued }: { run: ToolRun; session: Session; que
         )}
         <span className="shrink-0">{verb}</span>
         {target && <span className="min-w-0 truncate font-mono text-xs text-foreground/80">{target}</span>}
+        {injected.length > 0 && (
+          <span
+            className="flex shrink-0 items-center gap-1 rounded-md border bg-muted/60 px-1.5 py-0.5 text-[0.6875rem]"
+            title={`The agent also got ${injected.map((file) => file.path).join(", ")}`}
+          >
+            <BookOpenIcon className="size-3" aria-hidden />
+            <span className="sr-only">and read</span> +{injected.length === 1 ? "AGENTS.md" : `${injected.length} AGENTS.md`}
+          </span>
+        )}
         {state && <span className={cn("ml-auto shrink-0 pl-2 text-xs font-medium", state.tone)}>{state.label}</span>}
         {run.override && <span className="ml-auto shrink-0 pl-2 text-xs">Allowed once by {userName(db, run.override.userId ?? null)}</span>}
       </button>
@@ -184,12 +199,102 @@ function ToolRow({ run, session, queued }: { run: ToolRun; session: Session; que
                 ) : (
                   <Output value={output || "(no output)"} />
                 )}
+                {injected.length > 0 && (
+                  <InstructionFiles files={injected} workspaceId={session.workspaceId} title="Project instructions for this folder, read automatically" />
+                )}
               </>
             )}
           </>
         )}
       </div>
     </li>
+  )
+}
+
+function InstructionFiles({ files, workspaceId, title }: { files: InstructionFile[]; workspaceId: string; title: string }) {
+  return (
+    <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs">
+      <p className="mb-1 flex items-center gap-1.5 font-medium text-muted-foreground">
+        <BookOpenIcon className="size-3.5" aria-hidden /> {title}
+      </p>
+      <ul className="space-y-1">
+        {files.map((file) => (
+          <li key={`${file.path}:${file.sha256}`} className="flex flex-wrap items-center gap-1.5">
+            <Link to={workspaceFileUrl(workspaceId, file.path)} className="font-mono underline-offset-2 hover:underline">
+              {file.path}
+            </Link>
+            <span className="text-muted-foreground">{bytes(file.bytes)}</span>
+            {file.truncatedByBudget && <span className="text-muted-foreground">(only its path: the session already holds as many instructions as it can)</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function SkillCard({ event, session }: { event: SessionEvent; session: Session }) {
+  const db = useDb()
+  const me = useMe()
+  const id = React.useId()
+  const [open, setOpen] = React.useState(false)
+  const skill = event.payload.skill!
+  const injected = event.payload.injectedInstructions ?? []
+  const personal = skill.source === "personal"
+  return (
+    <div className="rounded-xl border bg-muted/25">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`${id}-body`}
+        onClick={() => setOpen(!open)}
+        className="flex w-full min-w-0 items-center gap-2 rounded-xl px-3 py-2 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {personal ? (
+          <UserIcon className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden />
+        ) : (
+          <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        )}
+        <span className="shrink-0 text-muted-foreground">Started skill</span>
+        <span className="truncate font-mono font-semibold text-foreground">/{skill.handle}</span>
+        <span className="hidden truncate text-muted-foreground sm:inline">· {personal ? "personal" : skill.path}</span>
+        <ChevronRightIcon className={cn("ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden />
+      </button>
+      <div id={`${id}-body`} hidden={!open}>
+        {open && (
+          <div className="space-y-2.5 border-t px-3.5 py-3 text-xs">
+            <p className="text-muted-foreground">
+              From{" "}
+              {personal ? (
+                event.payload.userId === me.id ? (
+                  "your personal skills"
+                ) : (
+                  `${userName(db, event.payload.userId ?? null)}'s personal skills`
+                )
+              ) : (
+                <Link to={workspaceFileUrl(session.workspaceId, skill.path ?? "")} className="font-mono underline-offset-2 hover:underline">
+                  {skill.path}
+                </Link>
+              )}
+            </p>
+            {skill.args && (
+              <p className="rounded-lg bg-muted/60 px-2.5 py-1.5">
+                <span className="font-medium text-muted-foreground">Input: </span>
+                <span className="font-mono break-words">{truncate(skill.args, 600)}</span>
+              </p>
+            )}
+            {skill.argsTruncated && (
+              <p className="text-muted-foreground">The input was longer than 4 KB, so the skill got the first 4 KB. The whole message is above.</p>
+            )}
+            {injected.length > 0 && <InstructionFiles files={injected} workspaceId={session.workspaceId} title="Project instructions read with this skill" />}
+            <div className="max-h-64 overflow-y-auto rounded-lg border bg-background px-3 py-2">
+              <Markdown className="!text-xs" headingBase={4}>
+                {skill.bodyMd}
+              </Markdown>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -242,6 +347,15 @@ function EventRow({ event, session }: { event: SessionEvent; session: Session })
   const db = useDb()
   const me = useMe()
   const p = event.payload
+  if (event.kind === "workspace_context_snapshot") {
+    const actor = p.snapshot?.actorUserId ?? null
+    return (
+      <Divider icon={<UserIcon aria-hidden />}>
+        {actor === me.id ? "Now using your personal instructions and skills" : `Now using ${userName(db, actor)}'s personal instructions and skills`}
+      </Divider>
+    )
+  }
+  if (event.kind === "skill_invocation" && p.skill) return <SkillCard event={event} session={session} />
   if (event.kind === "user_msg") {
     const files = (p.attachmentIds ?? []).map((id) => db.uploads.find((u) => u.id === id)?.filename ?? "Attached file")
     return (
@@ -374,6 +488,7 @@ export function Transcript({
   events,
   approvals,
   accesses,
+  context,
   waitingMessages,
   scrollerRef,
 }: {
@@ -381,6 +496,7 @@ export function Transcript({
   events: SessionEvent[]
   approvals: Approval[]
   accesses: SessionAccess[]
+  context: SessionContext
   waitingMessages: number
   scrollerRef: React.RefObject<HTMLElement | null>
 }) {
@@ -432,7 +548,7 @@ export function Transcript({
             </p>
           )}
           {item.type === "approval" ? (
-            <ApprovalCard approval={item.approval} session={session} accesses={accesses} waitingMessages={waitingMessages} />
+            <ApprovalCard approval={item.approval} session={session} accesses={accesses} context={context} waitingMessages={waitingMessages} />
           ) : item.type === "tools" ? (
             <ToolRows runs={item.runs} session={session} />
           ) : (

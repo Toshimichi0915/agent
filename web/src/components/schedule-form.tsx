@@ -1,11 +1,15 @@
 import { cn } from "cn"
+import { AlertTriangleIcon, ChevronDownIcon, SparklesIcon } from "lucide-react"
 import * as React from "react"
 
+import { startsWithSlash } from "@shared/skills"
 import { cwdProblem, MAX_COMMAND_BYTES } from "@shared/web"
 import { DialogForm, FieldBlock, RadioCards } from "@/components/editors"
 import { envClashes, ResourceChecklist } from "@/components/sessions"
 import { Callout } from "@/components/shared"
+import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
@@ -32,6 +36,7 @@ import {
   whole,
   type Repeat,
 } from "@/lib/rrule"
+import { skillLocation, useWorkspaceSkills } from "@/lib/skills"
 import { confirm, useDb } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { CheckConfig, CheckKind, Credential, ID, RetriggerPolicy, Schedule, ScheduleMode, Snapshot, Workspace } from "@/lib/types"
@@ -716,6 +721,13 @@ export function ScheduleForm({ workspace, schedule, onDone }: { workspace: Works
   const gone = execution ? unavailableAccess(db, workspace, f.credentialIds, f.mcpServerIds) : []
   const promptBytes = bytes(f.prompt)
   const promptSize = `${promptBytes < 1024 ? "Under 1" : (promptBytes / 1024).toFixed(1)} KB of 32 KB`
+  const workspaceSkills = useWorkspaceSkills(workspace.id, "", { live: false }).data
+  const skills = (workspaceSkills?.skills ?? []).filter((skill) => skill.source === "workspace" && skill.path && (skill.userInvocable || skill.modelInvocable))
+  const [skillAdded, setSkillAdded] = React.useState("")
+  const addSkillLine = (path: string) => {
+    set({ prompt: `${f.prompt.trimEnd()}${f.prompt.trim() ? "\n" : ""}Follow ${path}.` })
+    setSkillAdded(`Added "Follow ${path}." to the prompt.`)
+  }
   const promptProblem = promptBytes > 32 * 1024 ? `${promptSize}. Shorten it.` : null
   const runtimeProblem = script || whole(f.maxRuntimeMin, 1, MAX_RUNTIME) ? null : `Type a whole number of minutes from 1 to ${MAX_RUNTIME}.`
   const clash = execution && envClashes(credentials.filter((c) => f.credentialIds.includes(c.id))).length > 0
@@ -815,22 +827,55 @@ export function ScheduleForm({ workspace, schedule, onDone }: { workspace: Works
         <RadioCards idPrefix="schedule-mode" aria-labelledby="schedule-mode-label" value={f.mode} onChange={(mode) => set({ mode })} options={modes} />
       </div>
       {!script && (
-        <FieldBlock
-          label="What each run should do"
-          htmlFor="schedule-prompt"
-          hint={`Write it so the agent can finish without asking anything.${check ? " Each run is also shown what the check found." : ""} ${promptSize}.`}
-          error={promptProblem}
-        >
-          <Textarea
-            id="schedule-prompt"
-            value={f.prompt}
-            onChange={(e) => set({ prompt: e.target.value })}
-            rows={5}
-            placeholder={
-              check ? "Find out why the check failed and fix it." : "Check for outdated dependencies and write a summary to reports/dependencies.md."
-            }
-          />
-        </FieldBlock>
+        <div className="space-y-2">
+          <FieldBlock
+            label="What each run should do"
+            htmlFor="schedule-prompt"
+            hint={`Write it so the agent can finish without asking anything.${check ? " Each run is also shown what the check found." : ""} To use a skill, name its SKILL.md file; typing /name doesn't start it here. ${promptSize}.`}
+            error={promptProblem}
+          >
+            <Textarea
+              id="schedule-prompt"
+              value={f.prompt}
+              onChange={(e) => set({ prompt: e.target.value })}
+              rows={5}
+              placeholder={
+                check ? "Find out why the check failed and fix it." : "Check for outdated dependencies and write a summary to reports/dependencies.md."
+              }
+            />
+          </FieldBlock>
+          <div aria-live="polite">
+            {startsWithSlash(f.prompt) && (
+              <p className="flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-300">
+                <AlertTriangleIcon className="mt-px size-3.5 shrink-0" aria-hidden />
+                <span>
+                  Scheduled runs don&apos;t start /skills, so this is sent as plain text.{skills.length ? " Use a skill below to name its file instead." : ""}
+                </span>
+              </p>
+            )}
+            <span className="sr-only">{skillAdded}</span>
+          </div>
+          {skills.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" size="sm">
+                  <SparklesIcon /> Use a skill <ChevronDownIcon className="opacity-60" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="max-h-72 w-80 overflow-y-auto">
+                <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Adds a line asking each run to follow the skill</DropdownMenuLabel>
+                {skills.map((skill) => (
+                  <DropdownMenuItem key={skill.prefixedHandle} onSelect={() => addSkillLine(skill.path!)} className="flex-col items-start gap-0">
+                    <span className="font-mono text-[0.8125rem]">
+                      {skill.name} <span className="font-sans text-xs text-muted-foreground">{skillLocation(skill)}</span>
+                    </span>
+                    {skill.description && <span className="line-clamp-2 text-xs text-muted-foreground">{skill.description}</span>}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
       )}
       {execution && (
         <div>

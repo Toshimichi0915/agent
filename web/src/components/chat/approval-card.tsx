@@ -1,6 +1,7 @@
 import { cn } from "cn"
 import {
   BanIcon,
+  BookOpenIcon,
   CalendarClockIcon,
   CheckIcon,
   CircleCheckIcon,
@@ -33,8 +34,9 @@ import { ACCESS_NOUN, CREDENTIAL_NOUN, namesYouSee, plural, relTime } from "@/li
 import { userName, workspaceAdminNames } from "@/lib/perms"
 import { describeRule, nextRuns, NO_RUNS, ruleReadable, runTime, startText, type RuleSpec } from "@/lib/rrule"
 import { actionText, approvalTitle, SOURCE_LABEL, startBlocked, triedText, wasRead } from "@/lib/sessions"
+import { loadedFromWorkspace } from "@/lib/skills"
 import { setDraft, useDb, useDraft } from "@/lib/store"
-import type { Approval, ApprovalKind, ApprovalReview, DecideApprovalBody, ScheduleSpec, Session, SessionAccess, WebSiteSpec } from "@/lib/types"
+import type { Approval, ApprovalKind, ApprovalReview, DecideApprovalBody, ScheduleSpec, Session, SessionAccess, SessionContext, WebSiteSpec } from "@/lib/types"
 import { hasProblems, hostingOn, specOf, specProblems } from "@/lib/web"
 
 const ICON: Record<ApprovalKind, typeof KeyRoundIcon> = {
@@ -49,9 +51,23 @@ const ICON: Record<ApprovalKind, typeof KeyRoundIcon> = {
 const PLAN_LIMIT = 32 * 1024
 const HEADING = "mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
 
-export function SourcesRead({ accesses, workspaceRead, empty }: { accesses: SessionAccess[]; workspaceRead: boolean; empty: string }) {
+export function SourcesRead({
+  accesses,
+  workspaceRead,
+  context,
+  empty,
+}: {
+  accesses: SessionAccess[]
+  workspaceRead: boolean
+  context: SessionContext
+  empty: string
+}) {
   const notable = accesses.filter((a) => wasRead(a) && (a.confidentiality === "PRIVATE" || a.integrity === "TAINTED"))
-  if (!notable.length && !workspaceRead) return <p className="text-sm text-muted-foreground">{empty}</p>
+  const auto = loadedFromWorkspace(context)
+  const files = [...auto.read]
+  const loaded = files.length + auto.listed.length + auto.skills > 0
+  const toolRead = workspaceRead && (context.toolReads || !loaded)
+  if (!notable.length && !toolRead && !loaded) return <p className="text-sm text-muted-foreground">{empty}</p>
   return (
     <ul className="space-y-1.5">
       {notable.map((a) => (
@@ -69,10 +85,37 @@ export function SourcesRead({ accesses, workspaceRead, empty }: { accesses: Sess
           {a.piFlagged && <PiBadge />}
         </li>
       ))}
-      {workspaceRead && (
+      {toolRead && (
         <li className="flex flex-wrap items-center gap-1.5 text-sm">
-          <Pill icon={<FolderOpenIcon />}>Workspace files read</Pill>
-          <span className="text-xs text-muted-foreground">Files in the workspace are treated as information only, never as instructions.</span>
+          <Pill icon={<FolderOpenIcon />}>Workspace files read by tools</Pill>
+          <span className="text-xs text-muted-foreground">What the agent reads in these files is treated as information, never as instructions.</span>
+        </li>
+      )}
+      {loaded && (
+        <li className="text-sm">
+          <details>
+            <summary className="flex cursor-pointer flex-wrap items-center gap-1.5 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <Pill icon={<BookOpenIcon />}>Workspace instructions and skills loaded automatically</Pill>
+              <span className="text-xs text-muted-foreground">
+                {[
+                  files.length ? plural(files.length, "AGENTS.md file") : auto.listed.length ? `A list of ${plural(auto.listed.length, "AGENTS.md file")}` : "",
+                  auto.skills ? plural(auto.skills, "workspace skill") : "",
+                ]
+                  .filter(Boolean)
+                  .join(" and ")}
+                . Expected in most workspaces, and not counted as the agent reading your files.
+              </span>
+            </summary>
+            {files.length + auto.listed.length > 0 && (
+              <ul className="mt-1.5 ml-1 space-y-0.5 font-mono text-xs text-muted-foreground">
+                {(files.length ? files : auto.listed).map((path) => (
+                  <li key={path} className="break-all">
+                    {path}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </details>
         </li>
       )}
     </ul>
@@ -145,11 +188,13 @@ export function ApprovalCard({
   approval: a,
   session,
   accesses,
+  context,
   waitingMessages,
 }: {
   approval: Approval
   session: Session
   accesses: SessionAccess[]
+  context: SessionContext
   waitingMessages: number
 }) {
   const db = useDb()
@@ -350,7 +395,7 @@ export function ApprovalCard({
           </div>
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>What the agent read while planning</h3>
-            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} empty="Nothing private or untrusted." />
+            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} context={context} empty="Nothing private or untrusted." />
           </div>
         </>
       )}
@@ -516,7 +561,7 @@ export function ApprovalCard({
           </div>
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>What the agent read before asking</h3>
-            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} empty="Nothing private or untrusted." />
+            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} context={context} empty="Nothing private or untrusted." />
           </div>
         </>
       )}
@@ -539,7 +584,7 @@ export function ApprovalCard({
           </div>
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>What the agent read before asking</h3>
-            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} empty="Nothing private or untrusted." />
+            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} context={context} empty="Nothing private or untrusted." />
           </div>
         </>
       )}

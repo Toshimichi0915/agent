@@ -20,6 +20,20 @@ export type UserRow = {
   role: Role
   disabled: number
   created: string
+  custom_instructions: string
+}
+
+export type UserSkillRow = {
+  id: string
+  user_id: string
+  name: string
+  description: string
+  body_md: string
+  disable_model_invocation: number
+  user_invocable: number
+  argument_hint: string
+  created: string
+  updated: string
 }
 
 export type WorkspaceRow = {
@@ -44,6 +58,7 @@ export type WorkspaceRow = {
   model_preset_id: string | null
   default_plan_time_limit_min: number | null
   default_execution_time_limit_min: number | null
+  custom_instructions: string
 }
 
 export type WebSiteRow = {
@@ -121,6 +136,7 @@ export type SessionRow = {
   created: string
   updated: string
   closed: string | null
+  cwd: string
 }
 
 export type ApprovalRow = {

@@ -24,6 +24,7 @@ import { IDLE_MS } from "../core/auth.ts"
 import { channelView, type ChannelRow } from "../core/channels.ts"
 import type { DofRow } from "../core/dofs.ts"
 import { integrationView, type IntegrationRow } from "../core/integrations.ts"
+import { skillSummary } from "../core/library.ts"
 import { credentialEnv, mcpHeaders, storageSummary, type StorageState } from "../core/resources.ts"
 import type { TriggerRow } from "../core/triggers.ts"
 import type { UploadRow } from "../core/uploads.ts"
@@ -31,7 +32,7 @@ import { budgetAddableToday, spendBlocked, spentToday } from "../core/usage.ts"
 import { inviteId } from "../core/users.ts"
 import { openJson } from "../crypto.ts"
 import { json } from "../db/index.ts"
-import type { ApprovalRow, CredentialRow, McpServerRow, ScheduleRow, SessionRow, SshKeyRow, UserRow, WorkspaceRow } from "../db/rows.ts"
+import type { ApprovalRow, CredentialRow, McpServerRow, ScheduleRow, SessionRow, SshKeyRow, UserRow, UserSkillRow, WorkspaceRow } from "../db/rows.ts"
 import { checkSandboxViews } from "../engine/checkvm.ts"
 import { safetyReasons } from "../engine/classifier.ts"
 import { scheduleView } from "../engine/schedules.ts"
@@ -124,6 +125,7 @@ function workspaceView(ctx: Ctx, w: WorkspaceRow): Workspace {
     sshEnabled: !!w.ssh_enabled,
     sshAllowInternalEgress: !!w.ssh_allow_internal_egress,
     webAllowInternalEgress: !!w.web_allow_internal_egress,
+    customInstructions: w.custom_instructions,
     modelPresetId: w.model_preset_id,
     ...ctx.db.get<{ webAppsOn: number; publicWebApps: number }>(
       "SELECT COUNT(*) AS webAppsOn, COUNT(*) FILTER (WHERE visibility = 'public') AS publicWebApps FROM workspace_web_sites WHERE workspace_id = ? AND enabled = 1",
@@ -287,7 +289,11 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
     groups: groups(ctx, me),
     workspaces: (isSysAdmin(me) ? allWorkspaces : mine)
       .map((w) => workspaceView(ctx, w))
-      .map((w) => ({ ...w, ineligibleIds: w.ineligibleIds.filter((id) => visibleIds.has(id)) })),
+      .map((w) => ({
+        ...w,
+        customInstructions: mineIds.has(w.id) ? w.customInstructions : "",
+        ineligibleIds: w.ineligibleIds.filter((id) => visibleIds.has(id)),
+      })),
     credentials: credentials.map(({ row, readable }) => credentialView(ctx, row, readable)),
     mcpServers: mcpServers.map(({ row, readable }) => mcpServerView(ctx, row, readable)),
     dofs: dofViews,
@@ -345,6 +351,10 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
         workspaceId: vm.workspaceId,
         expiresAt: new Date(vm.expiresAt).toISOString(),
       })),
+    library: {
+      customInstructions: me.custom_instructions,
+      skills: ctx.db.all<UserSkillRow>("SELECT * FROM user_skills WHERE user_id = ? ORDER BY name", me.id).map(skillSummary),
+    },
     sshKeys: ctx.db
       .all<SshKeyRow>(
         isSysAdmin(me) ? "SELECT * FROM user_ssh_keys ORDER BY created" : "SELECT * FROM user_ssh_keys WHERE user_id = ? ORDER BY created",
@@ -376,6 +386,7 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
       sshIdleMin: ctx.config.vm.shell_idle_timeout_min,
       minScheduleIntervalMin: ctx.config.limits.min_schedule_interval_min,
       minCheckIntervalMin: ctx.config.limits.min_check_interval_min,
+      maxPersonalSkills: ctx.config.instructions.max_personal_skills_per_user,
     },
     uploads: ctx.db
       .all<UploadRow>("SELECT * FROM workspace_uploads ORDER BY created DESC")

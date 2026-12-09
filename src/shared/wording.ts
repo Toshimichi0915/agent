@@ -1,5 +1,6 @@
 import { LLM_ROLE_LABELS, type LlmRole } from "./llm.ts"
 import type { CheckKind, CheckStatus, EventType, ScheduleMode } from "./model.ts"
+import { workspacePath } from "./skills.ts"
 
 export const EVENT_LABELS: Record<EventType | "test", string> = {
   turn_completed: "Turn completed",
@@ -58,6 +59,7 @@ const TOOLS: Record<string, [done: string, now: string, base: string, arg?: stri
   web_list: ["Listed web apps", "Listing web apps", "list web apps"],
   web_logs: ["Read the logs of web app", "Reading the logs of web app", "read the logs of web app", "site"],
   web_restart: ["Restarted web app", "Restarting web app", "restart web app", "site"],
+  personal_skill_read: ["Loaded personal skill", "Loading personal skill", "load personal skill", "name"],
 }
 
 function verb(form: Form, [done, now, base]: [string, string, string, string?]): string {
@@ -183,3 +185,9 @@ const SCHEDULE_ERROR_TEXT: Record<string, string> = {
 }
 
 export const scheduleErrorText = (error: string) => SCHEDULE_ERROR_TEXT[error] ?? error.replaceAll("_", " ")
+
+export const cwdGoneText = (cwd: string) => `The session's working folder ${workspacePath(cwd)} no longer exists, so the agent now works from /workspace.`
+
+export const slashErrorText = (error: string) => `The skill in this message could not be started, so the agent is waiting for your reply. ${error}`
+
+export const queuedSkillText = (reason: string) => `No skill was started, so the agent got this message as plain text. ${reason}`

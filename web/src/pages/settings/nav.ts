@@ -13,6 +13,7 @@ import {
   PlugIcon,
   SettingsIcon,
   ShieldCheckIcon,
+  SparklesIcon,
   SquareTerminalIcon,
   TicketIcon,
   ToggleRightIcon,
@@ -29,6 +30,7 @@ export type NavItem = { id: string; label: string; icon: LucideIcon }
 export const ACCOUNT: NavItem[] = [
   { id: "profile", label: "Profile", icon: UserIcon },
   { id: "security", label: "Security", icon: LockKeyholeIcon },
+  { id: "instructions", label: "Instructions & skills", icon: SparklesIcon },
   { id: "ssh-keys", label: "SSH keys", icon: KeyRoundIcon },
   { id: "notifications", label: "Notifications", icon: BellIcon },
   { id: "appearance", label: "Appearance", icon: PaletteIcon },
@@ -40,6 +42,7 @@ export const MINE: NavItem[] = [
 ]
 const WORKSPACE: NavItem[] = [
   { id: "general", label: "General", icon: SettingsIcon },
+  { id: "instructions", label: "Instructions & skills", icon: SparklesIcon },
   { id: "models", label: "AI models", icon: CpuIcon },
   { id: "resources", label: "Data & access", icon: ToggleRightIcon },
   { id: "shared", label: "Group credentials & connectors", icon: KeyRoundIcon },

@@ -62,6 +62,10 @@ export const workspacePatchBody = z.object({
   sshEnabled: z.boolean().optional(),
   sshAllowInternalEgress: z.boolean().optional(),
   webAllowInternalEgress: z.boolean().optional(),
+  customInstructions: z
+    .string()
+    .max(64 * 1024)
+    .optional(),
 })
 export const sshKeyBody = z.object({ name: z.string().max(200).default(""), publicKey: z.string().max(16384) })
 export const resetShellHomeBody = z.object({ userId: z.string().optional() })
@@ -239,6 +243,16 @@ export const createSessionBody = messageBody.extend({
   entryMode: z.enum(["plan", "direct_execution"]).default("plan"),
   credentialIds: idList,
   mcpServerIds: idList,
+  cwd: z.string().max(4096).default(""),
+})
+export const customInstructionsBody = z.object({ text: z.string().max(64 * 1024) })
+export const personalSkillBody = z.object({
+  name: z.string().trim().max(256),
+  description: z.string().max(8 * 1024),
+  bodyMd: z.string().max(256 * 1024),
+  disableModelInvocation: z.boolean().default(false),
+  userInvocable: z.boolean().default(true),
+  argumentHint: z.string().max(4096).default(""),
 })
 export const enterExecutionBody = z.object({ text: messageText, credentialIds: idList, mcpServerIds: idList })
 export const sessionPatchBody = z.object({ title: z.string().trim().min(1).max(MAX_SESSION_TITLE) })
@@ -319,6 +333,7 @@ export type LoginVmBody = z.input<typeof loginVmBody>
 export type LoginVmSaveBody = z.input<typeof loginVmSaveBody>
 export type MessageBody = z.input<typeof messageBody>
 export type CreateSessionBody = z.input<typeof createSessionBody>
+export type PersonalSkillBody = z.input<typeof personalSkillBody>
 export type EnterExecutionBody = z.input<typeof enterExecutionBody>
 export type DecideApprovalBody = z.input<typeof decideApprovalBody>
 export type TriggerChannelBody = z.input<typeof triggerChannelBody>

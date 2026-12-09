@@ -73,6 +73,8 @@ On first start, `hortusd` creates its home directory (`~/.hortus` by default) wi
 | `hortus check stop\|restart <workspace_id>` | Stop a workspace's check sandbox (checks running in it are skipped) or replace it with a fresh one. |
 | `hortus schedule list <workspace_id>` | List a workspace's schedules with the result of their latest check. |
 | `hortus schedule check <schedule_id> [--live]` | Run a schedule's check once and print the result. Without `--live` it is a test that changes nothing; with it the result is recorded and acted on like a scheduled check. |
+| `hortus context inspect <workspace_id> [--cwd <dir>] [--diagnostics]` | Show the AGENTS.md files and skills a new session in the workspace would load, optionally for a working folder. `--diagnostics` also lists skipped files and why. Personal skills and instructions are not included. |
+| `hortus skills list <workspace_id> [--cwd <dir>]` | List the skills in a workspace's files with the `/name` people type to use them. |
 | `hortus image build`                                                        | Rebuild the VM image. New VMs use it immediately, and running VMs keep the image they started with.                         |
 | `hortus pause` / `hortus resume`                                            | Emergency stop for all LLM spending. Running turns halt at their next step, and nothing new starts until you resume.        |
 
@@ -101,6 +103,7 @@ Settings live in `~/.hortus/hortusd.json`. The file is created with every defaul
 | `network`      | `dns_resolvers` (`1.1.1.1`, `8.8.8.8`), `internal_dns_zones`, `egress_deny_cidrs`, `egress_allow_cidrs`. Write addresses and ranges in full, such as `10.0.0.0/8`.                                              |
 | `integrations` | `sync_interval_s` (`300`), `poll_interval_s` (`15`), `backfill_days` (`30`)                                                                                                                                    |
 | `schedules`    | `tick_s` (`20`): how often due schedules are started and the daily limits roll over |
+| `instructions` | AGENTS.md and skills: `max_read_kb` (`256`, larger files are skipped), `max_file_kb` (`32`, one AGENTS.md shown to the agent), `max_total_kb` (`64`, all AGENTS.md text per phase), `skill_max_count` (`50`) and `skill_catalog_kb` (`16`) for the skill list the agent sees, `skill_body_kb` (`32`), `max_depth1_dirs` (`200`), `max_entries_per_skill_dir` (`200`), `max_personal_skills_per_user` (`100`) |
 | `limits`       | `global_daily_usd` (`100`), `default_workspace_daily_usd` (`100`), `default_session_usd` (`25`), `default_plan_timeout_min` (`60`), `default_execution_timeout_min` (`120`), `min_schedule_interval_min` (`5`, schedules that always start the agent), `min_check_interval_min` (`1`, schedules with a check), `inactive_session_close_days`, `max_personal_workspaces_per_user` |
 
 Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or with `~/`. The full schema is in [`src/daemon/config.ts`](src/daemon/config.ts).

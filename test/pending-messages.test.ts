@@ -30,12 +30,13 @@ test("a message sent while the agent works waits, then reaches the model in the 
   })
   await w.api.json("POST", `/api/sessions/${id}/messages`, { text: "also check the tests" })
   expect(await pending()).toMatchObject([{ text: "also check the tests", userId: w.alice.id, returned: false }])
-  expect((await w.events(id)).map((e) => e.kind)).toEqual(["user_msg"])
+  expect((await w.events(id)).map((e) => e.kind)).toEqual(["workspace_context_snapshot", "user_msg"])
 
   first.release(use(["LS", {}]))
   await w.idle()
 
   expect((await w.events(id)).map((e) => [e.kind, e.text ?? e.name])).toEqual([
+    ["workspace_context_snapshot", undefined],
     ["user_msg", "first"],
     ["assistant_msg", ""],
     ["tool_call", "LS"],
@@ -57,9 +58,11 @@ test("a message that arrives while the model writes its final reply makes the ag
   await w.idle()
 
   expect((await w.events(id)).map((e) => [e.kind, e.text])).toEqual([
+    ["workspace_context_snapshot", undefined],
     ["user_msg", "first"],
     ["assistant_msg", "First answer."],
     ["user_msg", "one more thing"],
+    ["workspace_context_snapshot", undefined],
     ["user_msg", "and from me"],
     ["assistant_msg", "Second answer."],
   ])
@@ -148,7 +151,7 @@ test("a final reply ends the run when the only waiting message comes from someon
   await w.idle()
 
   expect(w.llm.calls.length).toBe(1)
-  expect((await w.events(id)).map((e) => e.kind)).toEqual(["user_msg", "assistant_msg"])
+  expect((await w.events(id)).map((e) => e.kind)).toEqual(["workspace_context_snapshot", "user_msg", "assistant_msg"])
   expect(w.row(id)).toMatchObject({ status: "waiting" })
 })
 

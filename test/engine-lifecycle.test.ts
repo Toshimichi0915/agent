@@ -26,6 +26,7 @@ test("after the agent is stopped, the next message starts a new run and messages
   await w.idle()
 
   expect((await w.events(id)).map((e) => [e.kind, e.text])).toEqual([
+    ["workspace_context_snapshot", undefined],
     ["user_msg", "first"],
     ["user_msg", "second"],
     ["assistant_msg", "Second answer."],

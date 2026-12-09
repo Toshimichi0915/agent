@@ -14,6 +14,8 @@ export const NON_TERMINAL_SQL = "status NOT IN ('done', 'failed', 'aborted')"
 export type EventKind =
   | "user_msg"
   | "trigger_msg"
+  | "workspace_context_snapshot"
+  | "skill_invocation"
   | "assistant_msg"
   | "tool_call"
   | "tool_result"
@@ -36,6 +38,7 @@ export type NewSession = {
   title: string
   trigger?: { channelId: string; threadRef: string }
   status?: "queued" | "waiting"
+  cwd?: string
 }
 
 export function checkTimeLimit(minutes: number | null): number | null {
@@ -64,8 +67,8 @@ export function createSession(ctx: Ctx, input: NewSession): SessionRow {
     const now = nowIso()
     ctx.db.run(
       `INSERT INTO sessions (id, workspace_id, initiator_user_id, current_actor_user_id, trigger_channel_id, trigger_thread_ref, entry_mode, mode, status, title,
-         budget_usd, created, updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         budget_usd, created, updated, cwd)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       w.id,
       input.actor.id,
@@ -79,6 +82,7 @@ export function createSession(ctx: Ctx, input: NewSession): SessionRow {
       Math.min(w.default_session_usd ?? ctx.config.limits.default_session_usd, w.daily_usd),
       now,
       now,
+      input.cwd ?? "",
     )
     if (input.status !== "waiting") ctx.db.after(() => ctx.runtime.dispatch(id))
     return getSession(ctx, id)!

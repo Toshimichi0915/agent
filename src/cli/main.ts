@@ -9,8 +9,9 @@ import { Command } from "commander"
 import { loadConfig } from "../daemon/config.ts"
 import { expandHome, resolvePaths } from "../daemon/paths.ts"
 import { buildImage } from "../daemon/vm/image.ts"
-import type { CheckKind, CheckSandbox, Schedule, ScheduleCheckRun, ScheduleMode } from "../shared/model.ts"
+import type { CheckKind, CheckSandbox, Schedule, ScheduleCheckRun, ScheduleMode, WorkspaceSkills } from "../shared/model.ts"
 import { WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf } from "../shared/search.ts"
+import { workspacePath } from "../shared/skills.ts"
 import { checkStatusText, scheduleErrorText, webErrorText } from "../shared/wording.ts"
 
 function call<T>(path: string, payload: unknown): Promise<T> {
@@ -278,6 +279,55 @@ schedule
     console.log(`${checkStatusText(run.status, { mode: run.mode, kind: run.checkKind })} (${run.durationMs} ms)${run.error ? `: ${run.error}` : ""}`)
     if (run.output) console.log(`\n${run.output}`)
     if (run.status === "failed" || run.status === "check_error") process.exitCode = 1
+  })
+
+type Inspected = { name: string; context: WorkspaceSkills }
+const inspect = (workspaceId: string, options: { cwd?: string; diagnostics?: boolean }) =>
+  call<Inspected>("/context/inspect", { workspaceId, cwd: options.cwd ?? "", diagnostics: !!options.diagnostics })
+const folderLine = ({ cwd, cwdMissing }: WorkspaceSkills) =>
+  `Working folder: ${workspacePath(cwd)}${cwdMissing ? " (it doesn't exist, so /workspace is used instead)" : ""}`
+const skillLine = (skill: WorkspaceSkills["skills"][number]) =>
+  [skill.userInvocable ? `/${skill.handle}` : `${skill.name} (agent only)`, skill.path, skill.description].filter(Boolean).join("  ")
+
+program
+  .command("context")
+  .description("what a session sees when it starts")
+  .command("inspect <workspace_id>")
+  .description("show the AGENTS.md files and skills a new session in this workspace would load; personal skills and instructions are not included")
+  .option("--cwd <dir>", "the session's working folder, relative to /workspace")
+  .option("--diagnostics", "also list AGENTS.md and SKILL.md files that were skipped, and why")
+  .action(async (workspaceId: string, options: { cwd?: string; diagnostics?: boolean }) => {
+    const { name, context } = await inspect(workspaceId, options)
+    console.log(`Workspace: ${name}\n${folderLine(context)}`)
+    console.log(`\nAGENTS.md loaded at the start:${context.instructions.length ? "" : " none"}`)
+    for (const file of context.instructions) console.log(`  ${file.path}  ${file.bytes} bytes`)
+    if (context.otherInstructions.length) {
+      console.log("\nOther AGENTS.md files, listed for the agent but loaded only when it works in their folder:")
+      for (const path of context.otherInstructions) console.log(`  ${path}`)
+    }
+    console.log(`\nSkills:${context.skills.length ? "" : " none"}`)
+    for (const skill of context.skills) console.log(`  ${skillLine(skill)}`)
+    if (context.laterInstructions?.length) {
+      console.log("\nAGENTS.md files the agent reads when it first opens a file in their folder:")
+      for (const path of context.laterInstructions) console.log(`  ${path}`)
+    }
+    if (options.diagnostics) {
+      console.log(`\nProblems:${context.problems.length ? "" : " none"}`)
+      for (const problem of context.problems) console.log(`  ${problem.path}: ${problem.problem}`)
+    }
+  })
+
+program
+  .command("skills")
+  .description("workspace skills")
+  .command("list <workspace_id>")
+  .description("list the skills in a workspace's files, with the /name people type to use them")
+  .option("--cwd <dir>", "the session's working folder, relative to /workspace")
+  .action(async (workspaceId: string, options: { cwd?: string }) => {
+    const { context } = await inspect(workspaceId, options)
+    if (context.cwdMissing) console.log(folderLine(context))
+    if (!context.skills.length) console.log("This workspace has no skills.")
+    for (const skill of context.skills) console.log(skillLine(skill))
   })
 
 program

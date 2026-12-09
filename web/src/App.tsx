@@ -11,6 +11,7 @@ import { lastWorkspaceId } from "@/lib/ui"
 import { EnrollPage, LoginPage } from "@/pages/auth"
 import { FilesPage } from "@/pages/files"
 import { InboxPage } from "@/pages/inbox"
+import { InstructionsPage } from "@/pages/instructions"
 import { NewSessionPage } from "@/pages/new-session"
 import { SettingsPage } from "@/pages/settings"
 import { SshPage } from "@/pages/ssh"
@@ -103,6 +104,7 @@ export default function App() {
           }
         />
         <Route path="/w/:wid/files/*" element={<FilesPage />} />
+        <Route path="/w/:wid/instructions" element={<InstructionsPage />} />
         <Route path="/w/:wid/ssh" element={<SshPage />} />
         <Route path="/w/:wid/apps" element={<WebAppsPage />} />
         <Route path="/settings" element={<Navigate to="/settings/profile" replace />} />

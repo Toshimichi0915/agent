@@ -49,12 +49,13 @@ test("the channel becomes ready and reports unknown methods as errors", async ()
 })
 
 test("Read returns numbered lines with offset and limit", async () => {
-  const { channel, file } = guest()
+  const { channel, file, workspace } = guest()
   file("notes.txt", "one\ntwo\nthree\nfour\n")
   expect(await channel.call("read", { path: "notes.txt" })).toEqual({
     content: "     1\tone\n     2\ttwo\n     3\tthree\n     4\tfour",
     totalLines: 4,
     uploads: [],
+    target: join(workspace, "notes.txt"),
   })
   expect((await channel.call("read", { path: "notes.txt", offset: 2, limit: 2 })).content).toBe("     2\ttwo\n     3\tthree")
   file("bin.dat", "a\0b")
@@ -130,7 +131,7 @@ test("Grep reports file, line and text, with glob filters and a result limit", a
 
 test("Write creates parents and stays inside the workspace", async () => {
   const { channel, workspace, outside, secrets } = guest()
-  expect(await channel.call("write", { path: "new/dir/file.txt", content: "héllo" })).toEqual({ bytes: 6 })
+  expect(await channel.call("write", { path: "new/dir/file.txt", content: "héllo" })).toEqual({ bytes: 6, target: join(workspace, "new/dir/file.txt") })
   expect(readFileSync(join(workspace, "new/dir/file.txt"), "utf8")).toBe("héllo")
   mkdirSync(join(workspace, "real"))
   symlinkSync(join(workspace, "real"), join(workspace, "alias"))
@@ -158,8 +159,9 @@ test("Edit replaces exactly one occurrence unless told otherwise", async () => {
   await expect(channel.call("edit", { path: "code.ts", oldText: "nope", newText: "x" })).rejects.toThrow("not found")
   await expect(channel.call("edit", { path: "code.ts", oldText: "a", newText: "a" })).rejects.toThrow("identical")
   await expect(channel.call("edit", { path: "ghost.ts", oldText: "a", newText: "b" })).rejects.toThrow("use Write")
-  expect(await channel.call("edit", { path: "code.ts", oldText: "let a = 1", newText: "let a = $& 5" })).toEqual({ replacements: 1 })
-  expect(await channel.call("edit", { path: "code.ts", oldText: "= 1", newText: "= 3", replaceAll: true })).toEqual({ replacements: 1 })
+  const target = join(workspace, "code.ts")
+  expect(await channel.call("edit", { path: "code.ts", oldText: "let a = 1", newText: "let a = $& 5" })).toEqual({ replacements: 1, target })
+  expect(await channel.call("edit", { path: "code.ts", oldText: "= 1", newText: "= 3", replaceAll: true })).toEqual({ replacements: 1, target })
   expect(readFileSync(join(workspace, "code.ts"), "utf8")).toBe("let a = $& 5\nlet b = 3\n")
   symlinkSync(join(outside, "passwd"), join(workspace, "passwd-link"))
   await expect(channel.call("edit", { path: "passwd-link", oldText: "root", newText: "toor" })).rejects.toThrow("symbolic link")
@@ -347,4 +349,25 @@ test("Grep defaults to 100 results and capSplit preserves UTF-8 boundaries", asy
   const split = capSplit(jp, 4096, 16384)
   expect(split).not.toContain("\uFFFD")
   expect(split).toContain("...[truncated ")
+})
+
+test("file tools and Bash start from the session's working folder and report the real path they used", async () => {
+  const { channel, file, workspace } = guest()
+  file("app/src/main.ts", "main\n")
+  file("main.ts", "root\n")
+  expect(await channel.call("read", { path: "src/main.ts", cwd: "app" })).toMatchObject({ content: "     1\tmain", target: join(workspace, "app/src/main.ts") })
+  expect(await channel.call("read", { path: "/workspace-is-not-here", cwd: "app" }).catch((error: Error) => error.message)).toContain("does not exist")
+  expect(await channel.call("ls", { cwd: "app" })).toMatchObject({ entries: [{ name: "src" }], target: join(workspace, "app") })
+  expect(await channel.call("write", { path: "notes.md", content: "x", cwd: "app" })).toEqual({ bytes: 1, target: join(workspace, "app/notes.md") })
+  expect((await channel.call("bash", { command: "pwd", cwd: "app" })).output.trim()).toBe(join(workspace, "app"))
+})
+
+test("a working folder that is gone or leads outside the workspace falls back to the workspace root", async () => {
+  const { channel, file, workspace, outside } = guest()
+  file("main.ts", "root\n")
+  symlinkSync(outside, join(workspace, "escape"))
+  for (const cwd of ["gone", "escape", "main.ts"]) {
+    expect(await channel.call("read", { path: "main.ts", cwd }), cwd).toMatchObject({ target: join(workspace, "main.ts") })
+    expect((await channel.call("bash", { command: "pwd", cwd })).output.trim(), cwd).toBe(workspace)
+  }
 })

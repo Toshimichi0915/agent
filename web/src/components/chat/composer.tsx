@@ -1,7 +1,8 @@
 import { cn } from "cn"
-import { ArrowUpIcon, ClockIcon, FileIcon, PaperclipIcon, PencilIcon, SquareIcon, UploadIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, ClockIcon, FileIcon, PaperclipIcon, PencilIcon, SparklesIcon, SquareIcon, UploadIcon, XIcon } from "lucide-react"
 import * as React from "react"
 
+import { useSlashSkills } from "@/components/chat/slash-skills"
 import { IconBtn, PiBadge } from "@/components/shared"
 import { Spinner } from "@/components/ui/spinner"
 import { useLeave } from "@/hooks/use-leave"
@@ -18,6 +19,8 @@ export type ComposerHandle = { focus: () => void; restore: (text: string, attach
 
 export function Composer({
   workspace,
+  cwd = "",
+  planModeHint,
   draftKey,
   placeholder,
   onSubmit,
@@ -30,6 +33,8 @@ export function Composer({
   ref,
 }: {
   workspace: Workspace
+  cwd?: string
+  planModeHint?: boolean
   draftKey: string
   placeholder: string
   onSubmit: (text: string, attachmentIds: ID[]) => Promise<boolean>
@@ -55,6 +60,7 @@ export function Composer({
   const uploads = db.uploads.filter((u) => attached.includes(u.id))
   const typed = !!text.trim() || attached.length > 0
   const ready = typed && !disabled && !busy
+  const slash = useSlashSkills({ workspace, cwd, text, setText, area, disabled, resetKey: draftKey, planMode: planModeHint, enterSendsExactMatch: true })
   const mounted = useLeave(() => {
     for (const id of unsent.current) void deleteUpload(workspace.id, id)
   })
@@ -116,6 +122,7 @@ export function Composer({
 
   const submit = async () => {
     if (!ready) return
+    if (slash.blockingError) return void toast.error(slash.blockingError)
     setBusy("sending")
     unsent.current = []
     if (await onSubmit(text.trim(), attached)) {
@@ -157,6 +164,7 @@ export function Composer({
           <UploadIcon className="size-4" aria-hidden /> Drop files to attach them
         </div>
       )}
+      {slash.list}
       {uploads.length > 0 && (
         <ul className="flex flex-wrap gap-2 px-3.5 pt-3" aria-label="Attachments">
           {uploads.map((u) => (
@@ -183,6 +191,7 @@ export function Composer({
         </ul>
       )}
       <textarea
+        {...slash.textareaProps}
         ref={area}
         aria-label="Message to hortus"
         aria-describedby={describedBy}
@@ -192,7 +201,10 @@ export function Composer({
         disabled={disabled}
         placeholder={placeholder}
         enterKeyHint={touchOnly() ? "enter" : "send"}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value)
+          slash.syncCaret()
+        }}
         onPaste={(e) => {
           const { files } = e.clipboardData
           if (!files.length || (e.clipboardData.getData("text/plain") && e.clipboardData.getData("text/html"))) return
@@ -201,6 +213,7 @@ export function Composer({
         }}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return
+          if (slash.onKeyDown(e)) return
           if (e.key === "Escape" && running && !typed) return onStop?.()
           if (e.key !== "Enter" || e.shiftKey || touchOnly()) return
           e.preventDefault()
@@ -208,6 +221,7 @@ export function Composer({
         }}
         className="block max-h-60 min-h-[3.25rem] w-full resize-none bg-transparent px-4.5 pt-3.5 pb-1 text-[0.9375rem] leading-relaxed outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
       />
+      {slash.line}
       <div className="flex items-center gap-1 px-2.5 pb-2.5">
         <input
           ref={picker}
@@ -228,6 +242,14 @@ export function Composer({
           onClick={() => picker.current?.click()}
         >
           <PaperclipIcon />
+        </IconBtn>
+        <IconBtn
+          label="Start a skill (type /)"
+          className={cn("rounded-full", slash.open && "bg-muted text-foreground")}
+          disabled={disabled}
+          onClick={slash.insertSlash}
+        >
+          <SparklesIcon />
         </IconBtn>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
           {toolbar}
@@ -266,6 +288,7 @@ export function Composer({
           </IconBtn>
         )}
       </div>
+      {slash.sheet}
     </div>
   )
 }

@@ -13,6 +13,7 @@ import { normalCidr } from "../net/firewall.ts"
 import { removeHomes, SAY, stopShells } from "../ssh/shells.ts"
 import { forgetLogs, stopWebVm } from "../web/sandbox.ts"
 import { getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, requireActive, requireSysAdmin } from "./acl.ts"
+import { checkInstructions } from "./library.ts"
 import { checkTimeLimit, rearmTimeLimits } from "./sessions.ts"
 
 export const CACHE_DIRS = ["xdg", "cargo", "gomod", "npm", "pip"]
@@ -98,6 +99,7 @@ export type WorkspacePatch = {
   sshEnabled?: boolean
   sshAllowInternalEgress?: boolean
   webAllowInternalEgress?: boolean
+  customInstructions?: string
 }
 
 const ADMIN_FIELDS = [
@@ -109,6 +111,7 @@ const ADMIN_FIELDS = [
   "defaultPlanTimeLimitMin",
   "defaultExecutionTimeLimitMin",
   "sshEnabled",
+  "customInstructions",
 ] as const
 const SYSADMIN_FIELDS = ["quotaMb", "maxDailyUsd", "egressAllowCidrs", "sshAllowInternalEgress", "webAllowInternalEgress"] as const
 
@@ -154,10 +157,13 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
     const sshEnabled = patch.sshEnabled === undefined ? w.ssh_enabled : patch.sshEnabled ? 1 : 0
     const sshInternal = patch.sshAllowInternalEgress === undefined ? w.ssh_allow_internal_egress : patch.sshAllowInternalEgress ? 1 : 0
     const webInternal = patch.webAllowInternalEgress === undefined ? w.web_allow_internal_egress : patch.webAllowInternalEgress ? 1 : 0
+    const instructions =
+      patch.customInstructions === undefined ? w.custom_instructions : checkInstructions(patch.customInstructions, "The workspace's custom instructions")
 
     ctx.db.run(
       `UPDATE workspaces SET name = ?, always_enable_safety_checks = ?, approval_policy = ?, max_daily_usd = ?, daily_usd = ?, default_session_usd = ?,
-         default_plan_time_limit_min = ?, default_execution_time_limit_min = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ?, web_allow_internal_egress = ? WHERE id = ?`,
+         default_plan_time_limit_min = ?, default_execution_time_limit_min = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ?, web_allow_internal_egress = ?,
+         custom_instructions = ? WHERE id = ?`,
       patch.name === undefined ? w.name : workspaceName(ctx, patch.name, { kind: w.owner_kind, id: w.owner_id }, w.id),
       (patch.alwaysEnableSafetyChecks ?? !!w.always_enable_safety_checks) ? 1 : 0,
       patch.approvalPolicy ?? w.approval_policy,
@@ -171,6 +177,7 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
       sshEnabled,
       sshInternal,
       webInternal,
+      instructions,
       id,
     )
     if (egress !== w.egress_allow_cidrs || sshInternal !== w.ssh_allow_internal_egress || webInternal !== w.web_allow_internal_egress) {

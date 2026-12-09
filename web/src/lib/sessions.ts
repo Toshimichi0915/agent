@@ -125,12 +125,13 @@ export function useSessionDetail(id: ID | undefined): { detail: Detail | undefin
         const r = await api<SessionDetail>("GET", `/api/sessions/${id}?after=${own.detail?.events.at(-1)?.seq ?? 0}`)
         if (loader.current !== own) return
         if (r.ok) {
-          const { session, accesses, approvals, pendingMessages, events } = r.value
+          const { session, accesses, approvals, pendingMessages, context, events } = r.value
           own.detail = {
             session,
             accesses,
             approvals,
             pendingMessages,
+            context,
             events: [...(own.detail?.events ?? []), ...events],
             loaded: own.detail?.loaded || !r.value.hasMore,
           }

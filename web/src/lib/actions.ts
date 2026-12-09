@@ -34,6 +34,7 @@ import type {
   ModelPresetBody,
   ModelRoleBody,
   NotificationChannelBody,
+  PersonalSkillBody,
   Platform,
   ProviderBody,
   ProviderModelOption,
@@ -159,6 +160,11 @@ export const setWorkspaceModelPreset = (workspaceId: ID, presetId: ID | null) =>
 
 export const createWorkspace = (input: WorkspaceBody) => field(call<{ id: ID }>("POST", "/api/workspaces", input), "id")
 export const updateWorkspace = (id: ID, patch: WorkspacePatchBody) => call("PATCH", `/api/workspaces/${id}`, patch)
+
+export const saveMyInstructions = (text: string) => call("PUT", "/api/me/custom-instructions", { text })
+export const savePersonalSkill = (id: ID | null, body: PersonalSkillBody) =>
+  id ? call("PUT", `/api/me/skills/${id}`, body) : call<{ id: ID }>("POST", "/api/me/skills", body)
+export const deletePersonalSkill = (id: ID) => call("DELETE", `/api/me/skills/${id}`)
 export const deleteWorkspace = (id: ID) => call("DELETE", `/api/workspaces/${id}`)
 
 export const deletePath = (workspaceId: ID, path: string) => call("DELETE", `/api/workspaces/${workspaceId}/files/${encodePath(path)}`)

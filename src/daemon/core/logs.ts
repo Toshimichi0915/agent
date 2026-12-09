@@ -1,4 +1,5 @@
 import { capSplit } from "../../shared/exec.ts"
+import type { SkillInvocation } from "../../shared/model.ts"
 import { errorText, toolSummary } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { nowIso } from "../crypto.ts"
@@ -42,7 +43,10 @@ export function buildSessionSummary(session: SessionRow, events: EventRow[]): st
   }
   for (const { kind, payload } of parsed) {
     if (kind === "user_msg" || kind === "trigger_msg") lines.push("", `User: ${clip(String(payload.text ?? ""), MESSAGE_CHARS)}`)
-    else if (kind === "system_notice" && payload.subtype === "schedule_check_output")
+    else if (kind === "skill_invocation") {
+      const skill = payload.skill as SkillInvocation
+      lines.push(`Skill: /${skill.handle}${skill.path ? ` (${skill.path})` : " (personal)"}`)
+    } else if (kind === "system_notice" && payload.subtype === "schedule_check_output")
       lines.push(
         "",
         `Started by a check: ${(payload.check as { result?: string } | undefined)?.result ?? "found something"}`,
@@ -65,7 +69,7 @@ export function upsertWorkspaceLog(ctx: Ctx, sessionId: string): void {
     const dof = ctx.db.get<{ id: string }>("SELECT id FROM dofs WHERE owner_workspace_id = ?", session.workspace_id)
     if (!dof) return
     const events = ctx.db.all<EventRow>(
-      "SELECT kind, payload FROM session_events WHERE session_id = ? AND kind IN ('user_msg', 'trigger_msg', 'assistant_msg', 'tool_call', 'tool_result', 'classifier_decision') ORDER BY seq",
+      "SELECT kind, payload FROM session_events WHERE session_id = ? AND kind IN ('user_msg', 'trigger_msg', 'skill_invocation', 'assistant_msg', 'tool_call', 'tool_result', 'classifier_decision') ORDER BY seq",
       sessionId,
     )
     ctx.db.run(

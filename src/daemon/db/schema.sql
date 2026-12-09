@@ -5,8 +5,24 @@ CREATE TABLE users (
   password_hash TEXT,               -- Argon2id (nullable if passkey-only)
   role TEXT NOT NULL CHECK (role IN ('system_admin', 'member')),
   disabled INTEGER NOT NULL DEFAULT 0,
-  created TEXT NOT NULL
+  created TEXT NOT NULL,
+  custom_instructions TEXT NOT NULL DEFAULT '' CHECK (length(CAST(custom_instructions AS BLOB)) <= 16384 AND instr(custom_instructions, char(0)) = 0) -- personal instructions loaded into the sessions this user drives
 );
+-- Personal skills, available to their owner in every workspace they can use
+CREATE TABLE user_skills (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64 AND name GLOB '[a-z0-9]*' AND name NOT GLOB '*[^a-z0-9._-]*'),
+  description TEXT NOT NULL DEFAULT '' CHECK (length(CAST(description AS BLOB)) <= 1024 AND instr(description, char(0)) = 0),
+  body_md TEXT NOT NULL CHECK (length(trim(body_md, char(9, 10, 13, 32))) > 0 AND length(CAST(body_md AS BLOB)) <= 32768 AND instr(body_md, char(0)) = 0),
+  disable_model_invocation INTEGER NOT NULL DEFAULT 0 CHECK (disable_model_invocation IN (0, 1)),
+  user_invocable INTEGER NOT NULL DEFAULT 1 CHECK (user_invocable IN (0, 1)),
+  argument_hint TEXT NOT NULL DEFAULT '' CHECK (length(CAST(argument_hint AS BLOB)) <= 256 AND instr(argument_hint, char(0)) = 0),
+  created TEXT NOT NULL,
+  updated TEXT NOT NULL,
+  UNIQUE(user_id, name)
+);
+CREATE INDEX user_skills_user ON user_skills(user_id);
 CREATE TABLE passkeys (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -116,6 +132,7 @@ CREATE TABLE workspaces (
   model_preset_id TEXT, -- a model preset id from hortusd.json; NULL follows the default preset
   default_plan_time_limit_min INTEGER CHECK (default_plan_time_limit_min IS NULL OR default_plan_time_limit_min BETWEEN 1 AND 1440),
   default_execution_time_limit_min INTEGER CHECK (default_execution_time_limit_min IS NULL OR default_execution_time_limit_min BETWEEN 1 AND 1440),
+  custom_instructions TEXT NOT NULL DEFAULT '' CHECK (length(CAST(custom_instructions AS BLOB)) <= 16384 AND instr(custom_instructions, char(0)) = 0), -- Workspace Admin-managed instructions loaded into every session here
   CHECK (daily_usd > 0 AND daily_usd <= max_daily_usd),
   CHECK (default_session_usd IS NULL OR (default_session_usd > 0 AND default_session_usd <= daily_usd)),
   UNIQUE(owner_kind, owner_id, name)
@@ -415,10 +432,31 @@ CREATE TABLE sessions (
   created TEXT NOT NULL,
   updated TEXT NOT NULL,
   closed TEXT,
+  cwd TEXT NOT NULL DEFAULT '' CHECK (
+    cwd = '' OR (
+      substr(cwd, 1, 1) != '/'
+      AND substr(cwd, -1, 1) != '/'
+      AND cwd != '.'
+      AND cwd != '..'
+      AND cwd != '.git'
+      AND cwd NOT GLOB './*'
+      AND cwd NOT GLOB '*/.'
+      AND cwd NOT GLOB '*/./*'
+      AND cwd NOT GLOB '../*'
+      AND cwd NOT GLOB '*/..'
+      AND cwd NOT GLOB '*/../*'
+      AND cwd NOT GLOB '.git/*'
+      AND cwd NOT GLOB '*/.git'
+      AND cwd NOT GLOB '*/.git/*'
+      AND instr(cwd, '//') = 0
+      AND instr(cwd, char(92)) = 0
+      AND instr(cwd, char(0)) = 0
+    )
+  ), -- default working directory relative to /workspace ('' = /workspace); fixed for the session's life, not a chroot
   CHECK (schedule_id IS NULL OR is_scheduled = 1),
   CHECK (is_scheduled = 0 OR (schedule_prompt IS NOT NULL AND length(trim(schedule_prompt, char(9, 10, 13, 32))) > 0)),
   CHECK (schedule_prompt IS NULL OR is_scheduled = 1),
-  CHECK (is_scheduled = 0 OR (initiator_user_id IS NULL AND current_actor_user_id IS NULL AND status NOT IN ('waiting', 'classifier_halted')))
+  CHECK (is_scheduled = 0 OR (initiator_user_id IS NULL AND current_actor_user_id IS NULL AND cwd = '' AND status NOT IN ('waiting', 'classifier_halted')))
 );
 CREATE INDEX sessions_thread ON sessions(trigger_channel_id, trigger_thread_ref);
 -- Scrubbed transcript (64 KB tool-result cap), context_compaction checkpoints, classifier decisions, mode transitions & per-event cost (screenshots stored by blob_id)
@@ -427,8 +465,8 @@ CREATE TABLE session_events (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   seq INTEGER NOT NULL,
   mode TEXT NOT NULL CHECK (mode IN ('plan', 'execution')),
-  kind TEXT NOT NULL CHECK (kind IN ('user_msg', 'trigger_msg', 'assistant_msg', 'tool_call', 'tool_result', 'classifier_decision', 'mode_transition', 'system_notice', 'context_compaction')),
-  payload TEXT NOT NULL,            -- JSON (monotonic secret-scrubbed; 64 KB head+tail cap on all text tool_result; 'trigger_msg' carries source_channel_id, confidentiality, integrity; 'mode_transition' marks phase-reset [submit_plan Declassification, Rollback] vs non-resetting [Clean Plan Fast-Switch]; 'context_compaction' & agent replay strictly consider seq > latest phase-reset mode_transition and are excluded from Gates A/B/C)
+  kind TEXT NOT NULL CHECK (kind IN ('user_msg', 'trigger_msg', 'workspace_context_snapshot', 'skill_invocation', 'assistant_msg', 'tool_call', 'tool_result', 'classifier_decision', 'mode_transition', 'system_notice', 'context_compaction')),
+  payload TEXT NOT NULL,            -- JSON (monotonic secret-scrubbed; 64 KB head+tail cap on all text tool_result; AGENTS.md files attached to tool_result and skill_invocation live in injectedInstructions, outside that cap; 'workspace_context_snapshot' holds the instructions and skill list a phase started with; 'skill_invocation' is a skill a person invoked with /name; 'trigger_msg' carries source_channel_id, confidentiality, integrity; 'mode_transition' marks phase-reset [submit_plan Declassification, Rollback] vs non-resetting [Clean Plan Fast-Switch]; 'context_compaction' & agent replay strictly consider seq > latest phase-reset mode_transition and are excluded from Gates A/B/C)
   tokens_in INTEGER NOT NULL DEFAULT 0,
   tokens_out INTEGER NOT NULL DEFAULT 0,
   usd REAL NOT NULL DEFAULT 0,

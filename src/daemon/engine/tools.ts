@@ -20,13 +20,13 @@ import type { Ctx } from "../context.ts"
 import { recordAccess, type Access } from "../core/access.ts"
 import { getLabeled, getWorkspace, usable } from "../core/acl.ts"
 import { dofList, dofRead, dofReadAttachment, dofSearch } from "../core/broker.ts"
-import { deterministicPi, piFlagged, piWarning } from "../core/pi.ts"
+import { piFlagged, piWarning } from "../core/pi.ts"
 import { envCollision } from "../core/resources.ts"
 import { appendEvent, getSession } from "../core/sessions.ts"
 import type { UploadRow } from "../core/uploads.ts"
 import { spend } from "../core/usage.ts"
 import { json } from "../db/index.ts"
-import type { CredentialRow, McpServerRow, ScheduleRow, SessionRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
+import type { CredentialRow, McpServerRow, ScheduleRow, SessionRow, UserSkillRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
 import type { CachedWebPage } from "../runtime.ts"
 import { siteUrl } from "../web/auth.ts"
@@ -35,6 +35,7 @@ import { checkSite, credentialNames, findSite, getSite, logsArePrivate, siteView
 import { openApproval } from "./approvals.ts"
 import { resultText, runsOf } from "./checks.ts"
 import { cleanIntent, prescan, type Subject } from "./classifier.ts"
+import { activeActor, bashTargets, wrap } from "./instructions.ts"
 import { MAX_PLAN_BYTES } from "./mounts.ts"
 import { CHECK_DEFAULTS, checkConfigView, checkSchedule, getSchedule, nextRuns, scheduleView, specOf } from "./schedules.ts"
 import { scrubberFor, scrubberOf } from "./scrub.ts"
@@ -49,6 +50,7 @@ export type ToolResult = {
   image?: { mimeType: string; data: Buffer }
   paused?: boolean
   public?: boolean
+  targets?: string[]
 }
 export type Call = {
   ctx: Ctx
@@ -138,7 +140,7 @@ export function renderSnapshot(page: PageSnapshot, url: string): string {
 
 function workspaceText(call: Call, text: string, uploads: string[]): string {
   const session = live(call)
-  const warnings = deterministicPi(text) ? [piWarning("a workspace file")] : []
+  const warnings: string[] = []
   for (const path of new Set(uploads)) {
     const stored = basename(path)
     const row = call.ctx.db.get<UploadRow>("SELECT * FROM workspace_uploads WHERE workspace_id = ? AND stored_name = ?", session.workspace_id, stored)
@@ -154,14 +156,18 @@ function workspaceText(call: Call, text: string, uploads: string[]): string {
   return [...warnings, text].join("\n")
 }
 
-async function guest<M extends keyof ExecMethods>(call: Call, method: M, params: ExecMethods[M]["params"]): Promise<ExecMethods[M]["result"]> {
+type FileMethod = "read" | "ls" | "glob" | "grep" | "bash" | "write" | "edit"
+
+async function guest<M extends FileMethod>(call: Call, method: M, params: ExecMethods[M]["params"]): Promise<ExecMethods[M]["result"]> {
   const session = live(call)
   if (session.mode === "plan" && !session.workspace_read)
     call.ctx.db.tx(() => call.ctx.db.run("UPDATE sessions SET workspace_read = 1 WHERE id = ?", session.id))
-  return call.guest(method, params)
+  return call.guest(method, session.cwd ? { ...params, cwd: session.cwd } : params)
 }
 
-const path = z.string().describe("Absolute path, or a path relative to /workspace.")
+const targetsOf = (result: { target?: string }) => (result.target ? [result.target] : [])
+
+const path = z.string().describe("Absolute path, or a path relative to the working directory.")
 
 const READ_TOOLS: Tool[] = [
   tool(
@@ -180,7 +186,7 @@ const READ_TOOLS: Tool[] = [
           result.totalLines > 0 && start > result.totalLines
             ? `(offset ${start} is past the end of the file, which has ${result.totalLines} line${result.totalLines === 1 ? "" : "s"})`
             : "(empty file)"
-        return { text: workspaceText(call, empty, result.uploads) }
+        return { text: workspaceText(call, empty, result.uploads), targets: targetsOf(result) }
       }
       const scrubbed = scrubberOf(call.ctx, call.sessionId).scrub(result.content)
       const cut =
@@ -193,7 +199,7 @@ const READ_TOOLS: Tool[] = [
         more || lineTruncated
           ? `\n[Showing lines ${start}-${end} of ${result.totalLines}${lineTruncated ? " (a long line was shortened; use Grep or Bash to inspect it)" : ""}${more ? `; pass offset=${end + 1} to read more` : ""}]`
           : ""
-      return { text: workspaceText(call, cut.line + note, result.uploads) }
+      return { text: workspaceText(call, cut.line + note, result.uploads), targets: targetsOf(result) }
     },
   ),
   tool("LS", "List a directory.", z.object({ path: path.optional() }), async (args, call) => {
@@ -202,12 +208,12 @@ const READ_TOOLS: Tool[] = [
       entry.type === "dir" ? `${entry.name}/` : entry.type === "file" ? `${entry.name} (${entry.size} bytes)` : `${entry.name} (${entry.type})`,
     )
     if (result.truncated) lines.push("[more entries not shown]")
-    return { text: workspaceText(call, lines.join("\n") || "(empty directory)", result.uploads) }
+    return { text: workspaceText(call, lines.join("\n") || "(empty directory)", result.uploads), targets: targetsOf(result) }
   }),
   tool(
     "Glob",
     "Find files by glob pattern (for example **/*.ts), newest first.",
-    z.object({ pattern: z.string(), path: path.optional().describe("Directory to search in (default /workspace).") }),
+    z.object({ pattern: z.string(), path: path.optional().describe("Directory to search in (default: the working directory).") }),
     async (args, call) => {
       const result = await guest(call, "glob", args)
       return {
@@ -216,6 +222,7 @@ const READ_TOOLS: Tool[] = [
           [...result.paths, ...(result.truncated ? ["[more matches not shown; narrow the path or the pattern]"] : [])].join("\n") || "No files matched.",
           result.uploads,
         ),
+        targets: targetsOf(result),
       }
     },
   ),
@@ -224,7 +231,7 @@ const READ_TOOLS: Tool[] = [
     "Search file contents with a regular expression.",
     z.object({
       pattern: z.string(),
-      path: path.optional().describe("File or directory to search in (default /workspace)."),
+      path: path.optional().describe("File or directory to search in (default: the working directory)."),
       glob: z.string().optional().describe("Only search files matching this glob."),
       ignore_case: z.boolean().optional(),
       max_results: z.number().int().min(1).max(2000).optional().describe("Maximum number of matches (default 100; output is also capped at ~20 KB)."),
@@ -255,18 +262,18 @@ const READ_TOOLS: Tool[] = [
         const empty = result.truncated
           ? "No matches found before reaching the search limit; narrow the path, glob or pattern to search the rest."
           : "No matches."
-        return { text: workspaceText(call, empty, result.uploads) }
+        return { text: workspaceText(call, empty, result.uploads), targets: targetsOf(result) }
       }
       if (result.truncated || byteCapped)
         lines.push(
           `[Showing ${lines.length} match${lines.length === 1 ? "" : "es"} (more matches not shown); narrow the path, glob or pattern to see the rest]`,
         )
-      return { text: workspaceText(call, lines.join("\n"), result.uploads) }
+      return { text: workspaceText(call, lines.join("\n"), result.uploads), targets: targetsOf(result) }
     },
   ),
   tool(
     "Bash",
-    "Run a shell command in /workspace and return its combined output. Long output is shortened inline and saved to a temporary file inside the sandbox for Read or Grep.",
+    "Run a shell command in the working directory and return its combined output. Long output is shortened inline and saved to a temporary file inside the sandbox for Read or Grep.",
     z.object({ command: z.string(), timeout_ms: z.number().int().min(1000).optional().describe("Default 120000.") }),
     async (args, call) => {
       const result = await guest(call, "bash", { command: args.command, timeoutMs: args.timeout_ms })
@@ -280,23 +287,33 @@ const READ_TOOLS: Tool[] = [
           ? `\n[Output was shortened${result.totalBytes ? ` (${Math.max(1, Math.ceil(result.totalBytes / 1024))} KB total)` : ""}. ${what} saved to ${result.spillPath}; use Read or Grep to inspect it.]`
           : `\n[${what} also saved to ${result.spillPath}.]`
         : ""
-      return { text: workspaceText(call, `${shown}${spill}\n${status}`.trimStart(), []), isError: result.exitCode !== 0 }
+      const ok = result.exitCode === 0
+      return {
+        text: workspaceText(call, `${shown}${spill}\n${status}`.trimStart(), []),
+        isError: !ok,
+        targets: ok ? bashTargets(args.command, live(call).cwd) : [],
+      }
     },
   ),
 ]
 
 const WRITE_TOOLS: Tool[] = [
-  tool("Write", "Create or overwrite a file inside /workspace.", z.object({ path, content: z.string() }), async (args, call) => {
-    const result = await guest(call, "write", args)
-    return { text: `Wrote ${result.bytes} bytes to ${args.path}.` }
-  }),
+  tool(
+    "Write",
+    "Create or overwrite a file inside /workspace. Relative paths start at the working directory.",
+    z.object({ path, content: z.string() }),
+    async (args, call) => {
+      const result = await guest(call, "write", args)
+      return { text: `Wrote ${result.bytes} bytes to ${args.path}.`, targets: targetsOf(result) }
+    },
+  ),
   tool(
     "Edit",
     "Replace text in a file inside /workspace. old_text must match exactly once unless replace_all is set.",
     z.object({ path, old_text: z.string(), new_text: z.string(), replace_all: z.boolean().optional() }),
     async (args, call) => {
       const result = await guest(call, "edit", { path: args.path, oldText: args.old_text, newText: args.new_text, replaceAll: args.replace_all })
-      return { text: `Replaced ${result.replacements} occurrence${result.replacements === 1 ? "" : "s"} in ${args.path}.` }
+      return { text: `Replaced ${result.replacements} occurrence${result.replacements === 1 ? "" : "s"} in ${args.path}.`, targets: targetsOf(result) }
     },
   ),
 ]
@@ -1082,6 +1099,22 @@ const REQUEST_WEB_SITE = tool(
   },
 )
 
+const PERSONAL_SKILL_READ = tool(
+  "personal_skill_read",
+  'Load one of the personal skills listed in <available-skills> with source="personal", by its name.',
+  z.object({ name: z.string().min(1).max(80).describe("The skill's name, for example tdd.") }),
+  (args, call) => {
+    const { ctx } = call
+    const session = live(call)
+    const w = getWorkspace(ctx, session.workspace_id)
+    const actor = w && activeActor(ctx, session, w)
+    const name = args.name.trim().replace(/^personal:/, "")
+    const row = actor && ctx.db.get<UserSkillRow>("SELECT * FROM user_skills WHERE user_id = ? AND name = ? AND disable_model_invocation = 0", actor, name)
+    if (!row) return fail(`There is no personal skill called "${name}" that you can load. Use a name from <available-skills> marked source="personal".`)
+    return { text: `${wrap("personal-skill", { name: row.name }, row.body_md)}` }
+  },
+)
+
 function webTools(ctx: Ctx, session: SessionRow): Tool[] {
   if (!ctx.config.web.base_domain) return []
   return [WEB_LIST, WEB_LOGS, ...(session.mode === "execution" ? [WEB_RESTART] : []), ...(session.is_scheduled ? [] : [REQUEST_WEB_SITE])]
@@ -1089,9 +1122,19 @@ function webTools(ctx: Ctx, session: SessionRow): Tool[] {
 
 export function builtinTools(ctx: Ctx, session: SessionRow): Tool[] {
   const schedule = [SCHEDULE_LIST, SCHEDULE_LOGS, ...(session.is_scheduled ? [] : [REQUEST_SCHEDULE])]
+  const personal = session.is_scheduled ? [] : [PERSONAL_SKILL_READ]
   if (session.mode === "plan") {
     const web = cleanIntent(ctx, session) ? WEB_TOOLS : WEB_TOOLS.filter((tool) => tool.name !== "web_search")
-    return [...READ_TOOLS, ...DOF_TOOLS, ...web, SUBMIT_PLAN, ...schedule, ...webTools(ctx, session)]
+    return [...READ_TOOLS, ...personal, ...DOF_TOOLS, ...web, SUBMIT_PLAN, ...schedule, ...webTools(ctx, session)]
   }
-  return [...READ_TOOLS, ...WRITE_TOOLS, ...WEB_TOOLS, ...BROWSER_TOOLS, ...(session.is_scheduled ? [] : REQUEST_TOOLS), ...schedule, ...webTools(ctx, session)]
+  return [
+    ...READ_TOOLS,
+    ...personal,
+    ...WRITE_TOOLS,
+    ...WEB_TOOLS,
+    ...BROWSER_TOOLS,
+    ...(session.is_scheduled ? [] : REQUEST_TOOLS),
+    ...schedule,
+    ...webTools(ctx, session),
+  ]
 }

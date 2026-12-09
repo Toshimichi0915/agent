@@ -23,6 +23,7 @@ export type {
   ModelPresetBody,
   ModelRoleBody,
   NotificationChannelBody,
+  PersonalSkillBody,
   ProviderBody,
   RunCheckBody,
   ScheduleBody,

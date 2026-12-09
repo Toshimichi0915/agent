@@ -1,3 +1,5 @@
+import { startsWithSlash } from "../../shared/skills.ts"
+import { queuedSkillText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
 import { getUser, isMember } from "../core/acl.ts"
@@ -8,7 +10,10 @@ import { json } from "../db/index.ts"
 import type { PendingMessageRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { invalid } from "../errors.ts"
 import type { LlmBlock } from "../llm/index.ts"
-import { userMessageBlocks } from "./transcript.ts"
+import { scanWorkspace } from "./discovery.ts"
+import { currentSnapshot } from "./instructions.ts"
+import { invocationsFor, preparedWith, startTurn, type Prepared } from "./skills.ts"
+import { userBlocksAfter } from "./transcript.ts"
 
 export type Message = { text: string; attachmentIds: string[] }
 
@@ -53,18 +58,31 @@ function deliverable(ctx: Ctx, session: SessionRow, w: WorkspaceRow): PendingMes
 
 export const hasPending = (ctx: Ctx, session: SessionRow, w: WorkspaceRow) => ctx.db.tx(() => deliverable(ctx, session, w).length > 0)
 
-export function deliverPending(ctx: Ctx, session: SessionRow, w: WorkspaceRow): LlmBlock[] {
+export async function deliverPending(ctx: Ctx, session: SessionRow, w: WorkspaceRow): Promise<LlmBlock[]> {
+  const waiting = ctx.db.tx(() => deliverable(ctx, session, w))
+  if (!waiting.length) return []
+  const actor = currentSnapshot(ctx, session.id)?.snapshot.actorUserId
+  const scan = waiting.some((row) => startsWithSlash(row.text) || row.user_id !== actor) ? await scanWorkspace(w, ctx.config.instructions, session.cwd) : null
+  const turns = new Map<string, { prepared: Prepared; problem?: string }>()
+  for (const row of scan ? waiting : []) {
+    const found = invocationsFor(ctx, row.user_id, scan!, row.text)
+    turns.set(
+      row.id,
+      Array.isArray(found) ? { prepared: await preparedWith(ctx, w, scan!, found) } : { prepared: await preparedWith(ctx, w, scan!), problem: found.reason },
+    )
+  }
   return ctx.db.tx(() => {
-    const rows = deliverable(ctx, session, w)
-    ctx.db.run("DELETE FROM pending_messages WHERE session_id = ? AND returned = 0", session.id)
-    const blocks: LlmBlock[] = []
+    const rows = deliverable(ctx, session, w).filter((row) => waiting.some((ready) => ready.id === row.id))
+    const before = ctx.db.get<{ seq: number }>("SELECT coalesce(max(seq), 0) AS seq FROM session_events WHERE session_id = ?", session.id)!.seq
     for (const row of rows) {
-      const seq = addUserMessage(ctx, session, row.user_id, { text: row.text, attachmentIds: json<string[]>(row.attachment_ids) })
-      const { payload } = ctx.db.get<{ payload: string }>("SELECT payload FROM session_events WHERE session_id = ? AND seq = ?", session.id, seq)!
-      blocks.push(...userMessageBlocks(ctx, w, JSON.parse(payload)))
+      ctx.db.run("DELETE FROM pending_messages WHERE id = ?", row.id)
+      ctx.db.run("UPDATE sessions SET current_actor_user_id = ?, updated = ? WHERE id = ?", row.user_id, nowIso(), session.id)
+      const turn = turns.get(row.id)
+      startTurn(ctx, session.id, w, turn?.prepared ?? null, () =>
+        addUserMessage(ctx, session, row.user_id, { text: row.text, attachmentIds: json<string[]>(row.attachment_ids) }),
+      )
+      if (turn?.problem) appendEvent(ctx, session, "system_notice", { text: queuedSkillText(turn.problem) })
     }
-    const actor = rows.at(-1)?.user_id
-    if (actor) ctx.db.run("UPDATE sessions SET current_actor_user_id = ?, updated = ? WHERE id = ?", actor, nowIso(), session.id)
-    return blocks
+    return userBlocksAfter(ctx, session, w, before)
   })
 }

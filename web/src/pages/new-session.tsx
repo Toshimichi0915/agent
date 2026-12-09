@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams } from "react-router"
 
 import { Composer, ComposerNote } from "@/components/chat/composer"
-import { EntrySelect, ModelsChip, ResourcePicker, type Entry } from "@/components/chat/pickers"
+import { EntrySelect, FolderPicker, ModelsChip, ResourcePicker, type Entry } from "@/components/chat/pickers"
 import { TopBar } from "@/components/layout/app-shell"
 import { BlockedNotice, envClashes } from "@/components/sessions"
 import { NeedsSetup } from "@/components/shared"
@@ -9,12 +9,13 @@ import { Button } from "@/components/ui/button"
 import { createSession } from "@/lib/actions"
 import { isMember, isSysAdmin, isWorkspaceAdmin, usableConnectors, usableCredentials } from "@/lib/perms"
 import { startBlocked } from "@/lib/sessions"
+import { useWorkspaceFolders } from "@/lib/skills"
 import { setDraft, useDb, useDraft, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { ID } from "@/lib/types"
 import { WorkspaceUnavailable } from "@/pages/workspace"
 
-const BLANK: { entry: Entry; credentialIds: ID[]; mcpServerIds: ID[] } = { entry: "plan", credentialIds: [], mcpServerIds: [] }
+const BLANK: { entry: Entry; credentialIds: ID[]; mcpServerIds: ID[]; cwd?: string } = { entry: "plan", credentialIds: [], mcpServerIds: [], cwd: "" }
 
 export function NewSessionPage() {
   return <NewSession key={useParams().wid} />
@@ -27,9 +28,11 @@ function NewSession() {
   const { wid } = useParams()
   const w = db.workspaces.find((x) => x.id === wid)
   const [setup, setSetup] = useDraft(`${wid}:setup`, BLANK)
+  const folders = useWorkspaceFolders(w && isMember(db, me, w) ? w.id : null)
   if (!w || !isMember(db, me, w)) return <WorkspaceUnavailable workspace={w} />
 
   const entry = setup.entry
+  const cwd = setup.cwd ?? ""
   const credentialIds = setup.credentialIds.filter((id) => usableCredentials(db, w).some((c) => c.id === id))
   const mcpServerIds = setup.mcpServerIds.filter((id) => usableConnectors(db, w).some((m) => m.id === id))
 
@@ -61,6 +64,8 @@ function NewSession() {
           <Composer
             workspace={w}
             draftKey={w.id}
+            cwd={cwd}
+            planModeHint={entry === "plan"}
             autoFocus
             disabled={!!blocked}
             describedBy="entry-note"
@@ -70,12 +75,22 @@ function NewSession() {
             toolbar={
               <>
                 <EntrySelect value={entry} onChange={(entry) => setSetup({ ...setup, entry })} disabled={!!blocked} />
+                {(!!folders?.length || cwd) && (
+                  <FolderPicker
+                    workspace={w}
+                    folders={folders ?? []}
+                    value={cwd}
+                    onChange={(cwd) => setSetup({ ...setup, cwd })}
+                    disabled={!!blocked}
+                    showDetailsLink
+                  />
+                )}
                 {direct && (
                   <ResourcePicker
                     workspace={w}
                     credentialIds={credentialIds}
                     mcpServerIds={mcpServerIds}
-                    onChange={(credentialIds, mcpServerIds) => setSetup({ entry, credentialIds, mcpServerIds })}
+                    onChange={(credentialIds, mcpServerIds) => setSetup({ ...setup, credentialIds, mcpServerIds })}
                     disabled={!!blocked}
                   />
                 )}
@@ -93,6 +108,7 @@ function NewSession() {
                 entryMode: entry,
                 credentialIds: direct ? credentialIds : [],
                 mcpServerIds: direct ? mcpServerIds : [],
+                cwd,
               })
               if (!r.ok) toast.error(r.error)
               else {

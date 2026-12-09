@@ -8,6 +8,7 @@ import { DialogForm, FieldBlock, FormDialog, RadioCards, useEdit } from "@/compo
 import { useLogout } from "@/components/layout/app-shell"
 import { CredentialsManager, McpManager } from "@/components/resources"
 import { Callout, EmptyState, IconBtn, PageHeader, Pill, PLATFORM_NAME, RolePill, Row, Rows, Section, toastResult } from "@/components/shared"
+import { PersonalLibrarySection } from "@/components/skills"
 import { SshKeysList } from "@/components/ssh"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -480,6 +481,8 @@ export function AccountSection({ section }: { section: string }) {
       return <Profile />
     case "security":
       return <Security />
+    case "instructions":
+      return <PersonalLibrarySection />
     case "ssh-keys":
       return <SshKeys />
     case "appearance":

@@ -1,7 +1,7 @@
 import { domainToUnicode } from "node:url"
 
 import { capText } from "../../shared/exec.ts"
-import type { SafetyReason } from "../../shared/model.ts"
+import type { SafetyReason, SkillInvocation } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { inert } from "../core/pi.ts"
 import { getSession } from "../core/sessions.ts"
@@ -10,6 +10,7 @@ import { json } from "../db/index.ts"
 import type { CredentialRow, McpServerRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { failureText, type LlmMessage, type LlmReply } from "../llm/index.ts"
 import { modelsFor } from "../llm/presets.ts"
+import { currentSnapshot, phaseStart } from "./instructions.ts"
 import { DEFAULT_CONTEXT_TOKENS, TOO_LONG } from "./transcript.ts"
 
 export const DENIAL = "Blocked by safety classifier: action deviates from approved scope"
@@ -26,6 +27,7 @@ const UNGATED = new Set([
   "Edit",
   "browser_snapshot",
   "browser_screenshot",
+  "personal_skill_read",
   "request_credential",
   "request_mcp_server",
   "request_plan_rollback",
@@ -72,7 +74,7 @@ export type Verdict = { allowed: boolean; stage: 1 | 2; reasoning: string; cost:
 export type Finding = { issue: string; quote: string }
 export type Review = { warnings: Finding[]; taintedOrigin: boolean; cost: Cost }
 
-type EventRow = { mode: "plan" | "execution"; kind: string; payload: string }
+type EventRow = { seq: number; mode: "plan" | "execution"; kind: string; payload: string }
 type Payload = {
   callId?: string
   text?: string
@@ -85,16 +87,32 @@ type Payload = {
   isError?: boolean
   refused?: boolean
   override?: string
+  skill?: SkillInvocation
 }
 type Entry = { text: string; compacted?: string }
 
-const eventsOf = (ctx: Ctx, sessionId: string) =>
-  ctx.db
+function eventsOf(ctx: Ctx, sessionId: string) {
+  const start = phaseStart(ctx, sessionId)
+  return ctx.db
     .all<EventRow>(
-      "SELECT mode, kind, payload FROM session_events WHERE session_id = ? AND kind IN ('user_msg', 'trigger_msg', 'tool_call', 'tool_result', 'classifier_decision') ORDER BY seq",
+      "SELECT seq, mode, kind, payload FROM session_events WHERE session_id = ? AND kind IN ('user_msg', 'trigger_msg', 'skill_invocation', 'tool_call', 'tool_result', 'classifier_decision') ORDER BY seq",
       sessionId,
     )
+    .filter((event) => event.kind !== "skill_invocation" || event.seq > start)
     .map((event) => ({ mode: event.mode, kind: event.kind, payload: JSON.parse(event.payload) as Payload }))
+}
+
+const skillLine = (skill: SkillInvocation) => `[person invoked the skill /${skill.handle}]`
+
+function standingInstructions(ctx: Ctx, session: SessionRow): string[] {
+  const snapshot = currentSnapshot(ctx, session.id)?.snapshot
+  return [
+    ...(snapshot?.userInstructions ? [`<instructions-from-the-person>\n${inert(snapshot.userInstructions)}\n</instructions-from-the-person>`] : []),
+    ...(snapshot?.workspaceInstructions
+      ? [`<workspace-instructions-from-admins>\n${inert(snapshot.workspaceInstructions)}\n</workspace-instructions-from-admins>`]
+      : []),
+  ]
+}
 
 const isIntent = (event: { kind: string; payload: Payload }) =>
   event.kind === "user_msg" || (event.kind === "trigger_msg" && event.payload.integrity === "CLEAN")
@@ -178,14 +196,16 @@ export function urlGiven(ctx: Ctx, session: SessionRow, url: string): boolean {
       prompted.add(payload.callId)
     }
   }
+  const snapshot = currentSnapshot(ctx, session.id)?.snapshot
   const sources = events.flatMap(({ mode, kind, payload }) => {
     if (kind === "user_msg") return [payload.text ?? ""]
+    if (kind === "skill_invocation") return [payload.skill?.bodyMd ?? ""]
     if (kind === "trigger_msg") return payload.confidentiality === "PUBLIC" || payload.integrity === "CLEAN" ? [payload.text ?? ""] : []
     if (kind !== "tool_result" || payload.isError || payload.refused) return []
     if (payload.name === "web_fetch" && payload.callId && prompted.has(payload.callId)) return []
     return payload.public || (mode === "plan" && WEB.includes(payload.name ?? "")) ? [payload.output ?? ""] : []
   })
-  return [session.schedule_prompt ?? "", ...sources].some((text) => pattern.test(text))
+  return [session.schedule_prompt ?? "", snapshot?.userInstructions ?? "", snapshot?.workspaceInstructions ?? "", ...sources].some((text) => pattern.test(text))
 }
 
 const oneLine = (text: string) => inert(text).replace(/\s*[\n\r\v\f\u0085\u2028\u2029]+\s*/g, " ")
@@ -208,6 +228,7 @@ function header(ctx: Ctx, session: SessionRow): string {
     `<mode>${session.mode}</mode>`,
     ...(session.schedule_prompt ? [`<scheduled-task>\n${inert(session.schedule_prompt)}\n</scheduled-task>`] : []),
     ...(session.approved_plan_md ? [`<approved-plan>\n${inert(session.approved_plan_md)}\n</approved-plan>`] : []),
+    ...standingInstructions(ctx, session),
     `<credentials>\n${credentials.join("\n") || "none"}\n</credentials>`,
     `<connectors>\n${connectors.join("\n") || "none"}\n</connectors>`,
   ].join("\n")
@@ -219,6 +240,8 @@ function history(ctx: Ctx, session: SessionRow, gate: Gate, candidate: Candidate
   return (own < 0 ? events : events.slice(0, own)).flatMap((event): Entry[] => {
     const { payload } = event
     if (isIntent(event)) return [{ text: `[person] ${oneLine(payload.text ?? "")}` }]
+    if (event.kind === "skill_invocation" && payload.skill)
+      return [{ text: `${skillLine(payload.skill)} ${oneLine(payload.skill.bodyMd)}`, compacted: skillLine(payload.skill) }]
     const sameGate = gate === "A" ? event.mode === "plan" && WEB.includes(payload.name ?? "") : event.mode === "execution"
     if (!sameGate) return []
     if (event.kind === "classifier_decision" && payload.override === "allow_once")
@@ -367,10 +390,16 @@ export async function prescan(
   const body = [
     ...(session.schedule_prompt ? [`<scheduled-task>\n${inert(session.schedule_prompt)}\n</scheduled-task>`] : []),
     ...(subject.kind !== "plan" && session.approved_plan_md ? [`<approved-plan>\n${inert(session.approved_plan_md)}\n</approved-plan>`] : []),
+    ...standingInstructions(ctx, session),
     `<requests>\n${
       events
-        .filter(isIntent)
-        .map((event) => `[person] ${oneLine(event.payload.text ?? "")}`)
+        .flatMap((event) =>
+          isIntent(event)
+            ? [`[person] ${oneLine(event.payload.text ?? "")}`]
+            : event.kind === "skill_invocation" && event.payload.skill
+              ? [`${skillLine(event.payload.skill)} ${oneLine(event.payload.skill.bodyMd)}`]
+              : [],
+        )
         .join("\n") || "(none)"
     }\n</requests>`,
     `<available-credentials>\n${listed(catalog.credentials)}\n</available-credentials>`,

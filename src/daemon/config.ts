@@ -269,6 +269,22 @@ export const configSchema = z
         max_personal_workspaces_per_user: z.number().int().nonnegative().default(5),
       })
       .prefault({}),
+    instructions: z
+      .object({
+        max_read_kb: z.number().int().positive().default(256),
+        max_file_kb: z.number().int().positive().default(32),
+        max_total_kb: z.number().int().positive().default(64),
+        skill_max_count: z.number().int().positive().default(50),
+        skill_catalog_kb: z.number().int().positive().default(16),
+        skill_body_kb: z.number().int().positive().default(32),
+        max_depth1_dirs: z.number().int().positive().default(200),
+        max_entries_per_skill_dir: z.number().int().positive().default(200),
+        max_personal_skills_per_user: z.number().int().positive().default(100),
+      })
+      .prefault({})
+      .refine((limits) => limits.max_read_kb >= limits.max_file_kb, { message: "max_read_kb must be at least max_file_kb.", path: ["max_read_kb"] })
+      .refine((limits) => limits.max_read_kb >= limits.skill_body_kb, { message: "max_read_kb must be at least skill_body_kb.", path: ["max_read_kb"] })
+      .refine((limits) => limits.max_total_kb >= limits.max_file_kb, { message: "max_total_kb must be at least max_file_kb.", path: ["max_total_kb"] }),
   })
   .refine((config) => !config.web.base_domain || !new URL(config.console.base_url).hostname.toLowerCase().endsWith(`.${config.web.base_domain}`), {
     message:

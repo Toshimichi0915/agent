@@ -1,21 +1,21 @@
 export type ExecMethods = {
   read: {
-    params: { path: string; offset?: number; limit?: number }
-    result: { content: string; totalLines: number; uploads: string[]; shownEnd?: number; lineTruncated?: boolean }
+    params: { path: string; offset?: number; limit?: number; cwd?: string }
+    result: { content: string; totalLines: number; uploads: string[]; shownEnd?: number; lineTruncated?: boolean; target?: string }
   }
   ls: {
-    params: { path?: string }
-    result: { entries: { name: string; type: "file" | "dir" | "symlink" | "other"; size: number }[]; truncated: boolean; uploads: string[] }
+    params: { path?: string; cwd?: string }
+    result: { entries: { name: string; type: "file" | "dir" | "symlink" | "other"; size: number }[]; truncated: boolean; uploads: string[]; target?: string }
   }
-  glob: { params: { pattern: string; path?: string }; result: { paths: string[]; truncated: boolean; uploads: string[] } }
+  glob: { params: { pattern: string; path?: string; cwd?: string }; result: { paths: string[]; truncated: boolean; uploads: string[]; target?: string } }
   grep: {
-    params: { pattern: string; path?: string; glob?: string; ignoreCase?: boolean; maxResults?: number }
-    result: { matches: { path: string; line: number; text: string; at: number }[]; truncated: boolean; uploads: string[] }
+    params: { pattern: string; path?: string; glob?: string; ignoreCase?: boolean; maxResults?: number; cwd?: string }
+    result: { matches: { path: string; line: number; text: string; at: number }[]; truncated: boolean; uploads: string[]; target?: string }
   }
-  write: { params: { path: string; content: string }; result: { bytes: number } }
-  edit: { params: { path: string; oldText: string; newText: string; replaceAll?: boolean }; result: { replacements: number } }
+  write: { params: { path: string; content: string; cwd?: string }; result: { bytes: number; target?: string } }
+  edit: { params: { path: string; oldText: string; newText: string; replaceAll?: boolean; cwd?: string }; result: { replacements: number; target?: string } }
   bash: {
-    params: { command: string; timeoutMs?: number }
+    params: { command: string; timeoutMs?: number; cwd?: string }
     result: {
       exitCode: number | null
       signal: string | null

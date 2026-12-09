@@ -27,6 +27,7 @@ import {
   Section,
   toastResult,
 } from "@/components/shared"
+import { WorkspaceInstructionsSettings } from "@/components/skills"
 import { HomesList, ShellsList } from "@/components/ssh"
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -938,6 +939,8 @@ export function WorkspaceSection({ workspace: w, section }: { workspace: Workspa
     switch (section) {
       case "general":
         return <General w={w} admin={admin} />
+      case "instructions":
+        return <WorkspaceInstructionsSettings w={w} admin={admin} member={isMember(db, me, w)} />
       case "models":
         return <Models w={w} admin={admin} sys={sys} />
       case "resources":

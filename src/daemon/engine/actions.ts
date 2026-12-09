@@ -28,10 +28,12 @@ import { failureText } from "../llm/index.ts"
 import type { Turn } from "../runtime.ts"
 import { rollbackToPlan } from "./approvals.ts"
 import { bindConnectors } from "./connectors.ts"
+import { checkCwd, parseCwd } from "./discovery.ts"
 import { addPendingMessage, addUserMessage, assertUploads, type Message } from "./messages.ts"
 import { assertMountable } from "./mounts.ts"
 import { systemPrompt } from "./prompt.ts"
 import { compact, dispatch, toolSchema } from "./run.ts"
+import { prepareSkills, startTurn, type Prepared } from "./skills.ts"
 import { builtinTools, catalog } from "./tools.ts"
 import { blobPath, type ToolResultPayload } from "./transcript.ts"
 
@@ -67,20 +69,30 @@ function assertSpendable(ctx: Ctx, session: SessionRow): void {
 
 const isEmpty = (message: Message) => !message.text.trim() && !message.attachmentIds.length
 
+export async function workingFolder(ctx: Ctx, w: WorkspaceRow, input: string | undefined): Promise<string> {
+  const cwd = parseCwd(input ?? "")
+  if ((await checkCwd(w, ctx.config.instructions, cwd)) === "missing")
+    throw new ApiError(404, "not_found", `The folder /workspace/${cwd} doesn't exist in this workspace. Pick another folder or leave it at /workspace.`)
+  return cwd
+}
+
 export async function startSession(
   ctx: Ctx,
   actor: UserRow,
   workspaceId: string,
-  input: Message & Mounts & { entryMode: "plan" | "direct_execution" },
+  input: Message & Mounts & { entryMode: "plan" | "direct_execution"; cwd?: string },
 ): Promise<string> {
   if (isEmpty(input)) throw invalid("Type a message to start a session.")
-  await admitWorkspaceVm(ctx, accessibleWorkspace(ctx, actor, workspaceId))
+  const first = accessibleWorkspace(ctx, actor, workspaceId)
+  await admitWorkspaceVm(ctx, first)
+  const cwd = await workingFolder(ctx, first, input.cwd)
+  const prepared = await prepareSkills(ctx, first, { session: null, cwd, actor: actor.id, text: input.text })
   return ctx.db.tx(() => {
     const w = accessibleWorkspace(ctx, actor, workspaceId)
     const direct = input.entryMode === "direct_execution"
     if (!direct && (input.credentialIds.length || input.mcpServerIds.length)) throw invalid("Credentials and connectors are chosen when a plan is approved.")
     assertMountable(ctx, w, input.credentialIds, input.mcpServerIds)
-    const session = createSession(ctx, { workspace: w, actor, entryMode: input.entryMode, title: input.text.trim() || "New session" })
+    const session = createSession(ctx, { workspace: w, actor, entryMode: input.entryMode, title: input.text.trim() || "New session", cwd })
     assertSpendable(ctx, session)
     ctx.db.run(
       "UPDATE sessions SET approved_credential_ids = ?, approved_mcp_server_ids = ? WHERE id = ?",
@@ -89,7 +101,7 @@ export async function startSession(
       session.id,
     )
     assertUploads(ctx, w.id, input.attachmentIds)
-    addUserMessage(ctx, session, actor.id, input)
+    startTurn(ctx, session.id, w, prepared, () => addUserMessage(ctx, getSession(ctx, session.id)!, actor.id, input))
     ctx.db.after(() => void nameSession(ctx, session.id, input.text))
     return session.id
   })
@@ -99,15 +111,21 @@ const isWorking = (session: SessionRow) => !session.is_scheduled && (session.sta
 
 export async function postMessage(ctx: Ctx, actor: UserRow, id: string, message: Message): Promise<void> {
   if (isEmpty(message)) throw invalid("Type a message first.")
-  if (!isWorking(load(ctx, actor, id).session)) await admitWorkspaceVm(ctx, waiting(ctx, actor, id).w)
+  const before = load(ctx, actor, id)
+  let prepared: Prepared | null = null
+  if (!isWorking(before.session)) {
+    const { session, w } = waiting(ctx, actor, id)
+    await admitWorkspaceVm(ctx, w)
+    prepared = await prepareSkills(ctx, w, { session, cwd: session.cwd, actor: actor.id, text: message.text })
+  }
   ctx.db.tx(() => {
     const found = load(ctx, actor, id)
-    const { session } = isWorking(found.session) ? found : waiting(ctx, actor, id)
+    const { session, w } = isWorking(found.session) ? found : waiting(ctx, actor, id)
     assertSpendable(ctx, session)
     assertUploads(ctx, session.workspace_id, message.attachmentIds)
     if (isWorking(session)) return addPendingMessage(ctx, session, actor.id, message)
-    addUserMessage(ctx, session, actor.id, message)
     queueTurn(ctx, id, actor.id)
+    startTurn(ctx, id, w, prepared, () => addUserMessage(ctx, getSession(ctx, id)!, actor.id, message))
   })
 }
 
@@ -165,7 +183,12 @@ const actorActs = (ctx: Ctx, id: string, actor: UserRow) =>
 
 export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input: Mounts & { text: string }): Promise<void> {
   const prompt = input.text.trim()
-  if (prompt) await admitWorkspaceVm(ctx, waiting(ctx, actor, id, "plan").w)
+  let prepared: Prepared | null = null
+  if (prompt) {
+    const { session, w } = waiting(ctx, actor, id, "plan")
+    await admitWorkspaceVm(ctx, w)
+    prepared = await prepareSkills(ctx, w, { session, cwd: session.cwd, actor: actor.id, text: prompt })
+  }
   ctx.db.tx(() => {
     const { session, w } = waiting(ctx, actor, id, "plan")
     const marks = ctx.db.all<{ source_kind: string; source_ref: string }>(
@@ -194,8 +217,8 @@ export async function enterExecution(ctx: Ctx, actor: UserRow, id: string, input
     evictSession(ctx, id, { closeMcp: false })
     ctx.db.after(() => ctx.runtime.clearWebCache(id))
     if (prompt) {
-      addUserMessage(ctx, live, actor.id, { text: prompt, attachmentIds: [] })
       queueTurn(ctx, id, actor.id)
+      startTurn(ctx, id, w, prepared, () => addUserMessage(ctx, getSession(ctx, id)!, actor.id, { text: prompt, attachmentIds: [] }))
     } else {
       ctx.db.after(() => bindConnectors(ctx, live, w))
     }

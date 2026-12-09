@@ -60,7 +60,10 @@ const sessionsOf = (ctx: Ctx) =>
   )
 const eventsOf = (ctx: Ctx, sessionId: string) =>
   ctx.db
-    .all<{ kind: string; payload: string }>("SELECT kind, payload FROM session_events WHERE session_id = ? ORDER BY seq", sessionId)
+    .all<{ kind: string; payload: string }>(
+      "SELECT kind, payload FROM session_events WHERE session_id = ? AND kind != 'workspace_context_snapshot' ORDER BY seq",
+      sessionId,
+    )
     .map((e): Record<string, unknown> => ({ kind: e.kind, ...(JSON.parse(e.payload) as Record<string, unknown>) }))
 
 test("only a System Admin binds a channel, and only to a workspace whose members may all read it", async () => {

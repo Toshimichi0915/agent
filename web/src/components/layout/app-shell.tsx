@@ -15,6 +15,7 @@ import {
   SearchIcon,
   SettingsIcon,
   ShieldIcon,
+  SparklesIcon,
   SquarePenIcon,
   SquareTerminalIcon,
   SunIcon,
@@ -217,6 +218,9 @@ function UserMenu() {
             <DropdownMenuItem onSelect={() => navigate("/settings/profile")}>
               <SettingsIcon /> Settings
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => navigate("/settings/instructions")}>
+              <SparklesIcon /> Personal instructions & skills
+            </DropdownMenuItem>
             {isSysAdmin(me) && (
               <DropdownMenuItem onSelect={() => navigate("/settings/admin/users")}>
                 <ShieldIcon /> Admin panel
@@ -387,6 +391,16 @@ function AppSidebar({ current }: { current: Workspace | undefined }) {
               )}
               {current && (
                 <SidebarMenuItem>
+                  <SidebarMenuButton asChild tooltip="Instructions & skills" isActive={location.pathname === `${overview}/instructions`}>
+                    <Link to={`${overview}/instructions`}>
+                      <SparklesIcon />
+                      <span>Instructions & skills</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
+              {current && (
+                <SidebarMenuItem>
                   <SidebarMenuButton asChild tooltip="SSH & SFTP" isActive={location.pathname === `${overview}/ssh`}>
                     <Link to={`${overview}/ssh`}>
                       <SquareTerminalIcon />
@@ -519,6 +533,11 @@ function CommandPalette({ current }: { current: Workspace | undefined }) {
               </CommandItem>
             )}
             {current && (
+              <CommandItem value={`instructions skills agents.md ${current.name}`} onSelect={() => go(`/w/${current.id}/instructions`)}>
+                <SparklesIcon /> Instructions & skills <span className="text-muted-foreground">· {current.name}</span>
+              </CommandItem>
+            )}
+            {current && (
               <CommandItem value={`connect ssh sftp terminal code editor ${current.name}`} onSelect={() => go(`/w/${current.id}/ssh`)}>
                 <SquareTerminalIcon /> Connect with SSH or SFTP <span className="text-muted-foreground">· {current.name}</span>
               </CommandItem>
@@ -567,6 +586,7 @@ function ShortcutsDialog() {
     ...(phone ? [] : [["Send message", ["Enter"]] satisfies [string, string[]]]),
     ["New line in a message", phone ? ["Enter"] : ["Shift", "Enter"]],
     ["Stop the agent (while typing)", ["Esc"]],
+    ["Choose a skill (at the start of a message)", ["/"]],
     ["Toggle sidebar", [MOD, "B"]],
     ["Show keyboard shortcuts", [MOD, "/"]],
   ]

@@ -145,12 +145,24 @@ export function createTools(env: ToolEnv): FileHandlers {
     }
   }
 
-  function target(path: string | undefined, track: ReturnType<typeof tracker>): string {
-    const absolute = resolve(workspace, path ?? ".")
+  function baseOf(cwd: string | undefined): string {
+    if (!cwd) return workspace
+    const joined = join(workspace, cwd)
+    try {
+      const real = stale(() => realpathSync(joined))
+      if (under(real, workspace) && statSync(real).isDirectory()) return joined
+    } catch {
+      return workspace
+    }
+    return workspace
+  }
+
+  function located(path: string | undefined, cwd: string | undefined, track: ReturnType<typeof tracker>): { absolute: string; target: string } {
+    const absolute = resolve(baseOf(cwd), path ?? ".")
     const verdict = track.check(absolute)
     if (verdict === "forbidden") throw new Error(`Access to ${absolute} is not allowed.`)
     if (verdict === "missing") throw new Error(`${absolute} does not exist.`)
-    return absolute
+    return { absolute, target: verdict }
   }
 
   async function* walk(
@@ -198,8 +210,8 @@ export function createTools(env: ToolEnv): FileHandlers {
     })
   }
 
-  function beneathWorkspace(path: string, create = true): { dirFd: number; name: string } {
-    const absolute = resolve(workspace, path)
+  function beneathWorkspace(path: string, cwd: string | undefined, create = true): { dirFd: number; name: string } {
+    const absolute = resolve(baseOf(cwd), path)
     const parts = relative(workspace, absolute).split(sep)
     if (!under(absolute, workspace) || absolute === workspace)
       throw new Error(`${absolute} is outside ${env.workspace}; files can only be written inside the workspace.`)
@@ -224,14 +236,14 @@ export function createTools(env: ToolEnv): FileHandlers {
     return { dirFd, name }
   }
 
-  function regularFile<T>(path: string, verb: string, flags: number, use: (fd: number, size: number) => T): T {
-    const { dirFd, name } = beneathWorkspace(path, (flags & constants.O_CREAT) !== 0)
+  function regularFile<T>(path: string, cwd: string | undefined, verb: string, flags: number, use: (fd: number, size: number, target: string) => T): T {
+    const { dirFd, name } = beneathWorkspace(path, cwd, (flags & constants.O_CREAT) !== 0)
     try {
       const fd = openSync(`/proc/self/fd/${dirFd}/${name}`, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o644)
       try {
         const stat = fstatSync(fd)
         if (!stat.isFile()) throw new Error(`${path} is not a regular file.`)
-        return use(fd, stat.size)
+        return use(fd, stat.size, readlinkSync(`/proc/self/fd/${fd}`))
       } finally {
         closeSync(fd)
       }
@@ -245,11 +257,11 @@ export function createTools(env: ToolEnv): FileHandlers {
     }
   }
 
-  const writeBeneath = (path: string, content: string) =>
-    regularFile(path, "write to", constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, (fd) => {
+  const writeBeneath = (path: string, cwd: string | undefined, content: string) =>
+    regularFile(path, cwd, "write to", constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC, (fd, _size, target) => {
       const data = Buffer.from(content)
       for (let written = 0; written < data.length;) written += writeSync(fd, data, written)
-      return data.length
+      return { bytes: data.length, target }
     })
 
   function run(command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal: AbortSignal; spill?: boolean }) {
@@ -404,9 +416,9 @@ export function createTools(env: ToolEnv): FileHandlers {
   }
 
   return {
-    read({ path, offset = 1, limit = DEFAULT_PAGE_LINES }) {
+    read({ path, offset = 1, limit = DEFAULT_PAGE_LINES, cwd }) {
       const track = tracker()
-      const absolute = target(path, track)
+      const { absolute, target } = located(path, cwd, track)
       const text = readText(absolute, track)
       if (text === null) throw new Error(`${absolute} is binary or larger than 4 MB.`)
       const page = pageLines(text, { start: offset, limit, maxBytes: PAGE_BYTES, maxLines: MAX_READ_LINES, truncateLongLine: false })
@@ -414,14 +426,15 @@ export function createTools(env: ToolEnv): FileHandlers {
         content: page.content,
         totalLines: page.totalLines,
         uploads: track.uploads(),
+        target,
         ...(page.shownEnd !== page.totalLines ? { shownEnd: page.shownEnd } : {}),
         ...(page.lineTruncated ? { lineTruncated: true } : {}),
       }
     },
 
-    ls({ path }) {
+    ls({ path, cwd }) {
       const track = tracker()
-      const absolute = target(path, track)
+      const { absolute, target } = located(path, cwd, track)
       if (!stale(() => statSync(absolute)).isDirectory()) throw new Error(`${absolute} is a file; use Read.`)
       const visible = track.entries(absolute).filter((entry) => track.check(join(absolute, entry.name)) !== "forbidden")
       const entries = visible
@@ -443,12 +456,12 @@ export function createTools(env: ToolEnv): FileHandlers {
           }
           return { name: entry.name, type, size }
         })
-      return { entries, truncated: visible.length > MAX_LS_ENTRIES, uploads: track.uploads() }
+      return { entries, truncated: visible.length > MAX_LS_ENTRIES, uploads: track.uploads(), target }
     },
 
-    async glob({ pattern, path }, signal) {
+    async glob({ pattern, path, cwd }, signal) {
       const track = tracker()
-      const root = target(path, track)
+      const { absolute: root, target } = located(path, cwd, track)
       if (!stale(() => statSync(root)).isDirectory()) throw new Error(`${root} is a file; give Glob a folder to search in.`)
       const found: { path: string; mtime: number }[] = []
       const walked = { capped: false }
@@ -467,12 +480,13 @@ export function createTools(env: ToolEnv): FileHandlers {
         paths: found.slice(0, MAX_GLOB_RESULTS).map((f) => f.path),
         truncated: found.length > MAX_GLOB_RESULTS || walked.capped,
         uploads: track.uploads(),
+        target,
       }
     },
 
-    async grep({ pattern, path, glob, ignoreCase, maxResults = DEFAULT_GREP_RESULTS }, signal) {
+    async grep({ pattern, path, glob, ignoreCase, maxResults = DEFAULT_GREP_RESULTS, cwd }, signal) {
       const track = tracker()
-      const root = target(path, track)
+      const { absolute: root, target } = located(path, cwd, track)
       let regex: RegExp
       try {
         regex = new RegExp(pattern, ignoreCase ? "i" : "")
@@ -529,17 +543,17 @@ export function createTools(env: ToolEnv): FileHandlers {
           if (glob && !matchesGlob(relative(root, file), glob) && !matchesGlob(entry.name, glob)) continue
           scan(file)
         }
-      return { matches: matches.slice(0, limit), truncated: full() || walked.capped, uploads: track.uploads() }
+      return { matches: matches.slice(0, limit), truncated: full() || walked.capped, uploads: track.uploads(), target }
     },
 
-    write({ path, content }) {
-      return { bytes: writeBeneath(path, content) }
+    write({ path, content, cwd }) {
+      return writeBeneath(path, cwd, content)
     },
 
-    edit({ path, oldText, newText, replaceAll }) {
+    edit({ path, oldText, newText, replaceAll, cwd }) {
       let current: string
       try {
-        current = regularFile(path, "edit", constants.O_RDONLY, (fd, size) => {
+        current = regularFile(path, cwd, "edit", constants.O_RDONLY, (fd, size) => {
           if (size > MAX_FILE_BYTES) throw new Error(`${path} is larger than 4 MB; change it with Bash instead.`)
           const data = readFileSync(fd)
           if (looksBinary(data) || !isUtf8(data)) throw new Error(`${path} is not UTF-8 text, so Edit would damage it; change it with Bash instead.`)
@@ -557,13 +571,13 @@ export function createTools(env: ToolEnv): FileHandlers {
       const replacements = current.split(from).length - 1
       if (replacements === 0) throw new Error("oldText was not found in the file.")
       if (replacements > 1 && !replaceAll) throw new Error(`oldText appears ${replacements} times; add surrounding context or set replaceAll.`)
-      writeBeneath(path, current.split(from).join(to))
-      return { replacements }
+      const { target } = writeBeneath(path, cwd, current.split(from).join(to))
+      return { replacements, target }
     },
 
-    async bash({ command, timeoutMs = DEFAULT_BASH_TIMEOUT_MS }, signal) {
+    async bash({ command, timeoutMs = DEFAULT_BASH_TIMEOUT_MS, cwd }, signal) {
       const { kept, ...result } = await run("/bin/bash", ["-c", command], {
-        cwd: workspace,
+        cwd: baseOf(cwd),
         env: { ...env.env, ...env.secretEnv?.() },
         timeoutMs: Math.min(Math.max(1000, timeoutMs), MAX_BASH_TIMEOUT_MS),
         signal,

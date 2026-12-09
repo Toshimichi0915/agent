@@ -18,7 +18,9 @@ import { newId } from "./crypto.ts"
 import type { CredentialRow, ScheduleRow, UserRow } from "./db/rows.ts"
 import { operatorCheck } from "./engine/checks.ts"
 import { checkSandboxViews, restartCheckVm, stopCheckVm } from "./engine/checkvm.ts"
+import { parseCwd } from "./engine/discovery.ts"
 import { scheduleView } from "./engine/schedules.ts"
+import { discovered } from "./engine/skills.ts"
 import { ApiError, conflict, notFound } from "./errors.ts"
 import { setProvider } from "./llm/index.ts"
 import type { Paths } from "./paths.ts"
@@ -37,6 +39,7 @@ const namedProviderBody = providerBody
 const resetBody = z.object({ username: z.string() })
 const workspaceBody = z.object({ workspaceId: z.string() })
 const scheduleCheckBody = z.object({ scheduleId: z.string(), live: z.boolean() })
+const contextBody = z.object({ workspaceId: z.string(), cwd: z.string().default(""), diagnostics: z.boolean().default(false) })
 const importBody = z.object({
   username: z.string(),
   name: z.string().optional(),
@@ -153,6 +156,12 @@ export function createCliApp(ctx: Ctx) {
     if (!getWorkspace(ctx, workspaceId)) throw notFound("Workspace")
     const rows = ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? ORDER BY name, id", workspaceId)
     return c.json({ schedules: rows.map(scheduleView) })
+  })
+  app.post("/context/inspect", async (c) => {
+    const { workspaceId, cwd, diagnostics } = contextBody.parse(await c.req.json())
+    const w = getWorkspace(ctx, workspaceId)
+    if (!w) throw notFound("Workspace")
+    return c.json({ name: w.name, context: await discovered(ctx, null, w, parseCwd(cwd), { diagnostics }) })
   })
   app.post("/schedule/check", async (c) => {
     const { scheduleId, live } = scheduleCheckBody.parse(await c.req.json())

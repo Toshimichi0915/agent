@@ -2,10 +2,12 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { z } from "zod"
 
 import type { Confidentiality, Integrity, Platform, Principal } from "../../shared/model.ts"
+import { slashErrorText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso } from "../crypto.ts"
 import type { SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
-import { conflict, invalid, notFound } from "../errors.ts"
+import { prepareSkills, startTurn, type Prepared } from "../engine/skills.ts"
+import { ApiError, conflict, invalid, notFound } from "../errors.ts"
 import { cached, discord, discordBotId, github, githubAppSlug, slack } from "../platforms.ts"
 import { recordAccess } from "./access.ts"
 import { activeMemberIds, eligible, getUser, getWorkspace, principalsExist, requireSysAdmin } from "./acl.ts"
@@ -189,16 +191,33 @@ export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome
     return { trigger: first.trigger, sessionId: first.session.id, action: "busy", url: sessionUrl(ctx, first.w.id, first.session.id) }
   }
   const source = `chat trigger ${first.trigger.name}`
-  const scan =
-    first.trigger.integrity === "CLEAN"
-      ? { flagged: deterministicPi(inbound.text), usd: 0 }
-      : await piScan(ctx, { workspaceId: first.w.id, sessionId: first.session?.id, source, text: inbound.text })
+  const clean = first.trigger.integrity === "CLEAN"
+  const scan = clean
+    ? { flagged: deterministicPi(inbound.text), usd: 0 }
+    : await piScan(ctx, { workspaceId: first.w.id, sessionId: first.session?.id, source, text: inbound.text })
+  let prepared: Prepared | null = null
+  let slashError: string | null = null
+  try {
+    prepared = await prepareSkills(ctx, first.w, {
+      session: first.session ?? null,
+      cwd: first.session?.cwd ?? "",
+      actor: first.user.id,
+      text: inbound.text,
+      mentions: true,
+      noSkills: !clean || scan.flagged,
+    })
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error
+    slashError = error.message
+  }
 
   return ctx.db.tx(() => {
     const routed = route(ctx, inbound)
     if (!routed) return null
     const { trigger, w, user } = routed
-    const flagged = scan.flagged || (first.trigger.integrity === "CLEAN" && trigger.integrity === "TAINTED")
+    const flagged = scan.flagged || (clean && trigger.integrity === "TAINTED")
+    const skills = flagged && prepared?.invocations.length ? { ...prepared, invocations: [] } : prepared
+    const skillError = flagged ? null : slashError
     let { session } = routed
     let action: Outcome["action"] = "busy"
     if (!session) {
@@ -210,13 +229,14 @@ export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome
         entryMode: "plan",
         title: inbound.title ?? request,
         trigger: { channelId: trigger.id, threadRef: threadRef(inbound) },
+        ...(skillError ? { status: "waiting" as const } : {}),
       })
       const started = session.id
       if (!flagged && !inbound.title) ctx.db.after(() => void nameSession(ctx, started, request))
       if (scan.usd && !first.session) ctx.db.run("UPDATE sessions SET usage_usd = usage_usd + ? WHERE id = ?", scan.usd, session.id)
       action = "started"
     } else if (steerable(ctx, session, trigger)) {
-      queueTurn(ctx, session.id, user.id)
+      if (!skillError) queueTurn(ctx, session.id, user.id)
       action = "appended"
     }
     if (action !== "busy") {
@@ -227,14 +247,18 @@ export async function handleInbound(ctx: Ctx, inbound: Inbound): Promise<Outcome
         integrity: trigger.integrity,
         piFlagged: flagged,
       })
-      appendEvent(ctx, session, "trigger_msg", {
-        text: inbound.text,
-        sourceChannelId: trigger.id,
-        confidentiality: trigger.confidentiality,
-        integrity: trigger.integrity,
-        userId: user.id,
-        piFlagged: flagged,
-      })
+      const target = session
+      startTurn(ctx, target.id, w, skills, () =>
+        appendEvent(ctx, target, "trigger_msg", {
+          text: inbound.text,
+          sourceChannelId: trigger.id,
+          confidentiality: trigger.confidentiality,
+          integrity: trigger.integrity,
+          userId: user.id,
+          piFlagged: flagged,
+        }),
+      )
+      if (skillError) appendEvent(ctx, target, "system_notice", { text: slashErrorText(skillError) })
     }
     return { trigger, sessionId: session.id, action, url: sessionUrl(ctx, w.id, session.id) }
   })

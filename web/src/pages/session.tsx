@@ -5,6 +5,8 @@ import {
   CalendarClockIcon,
   CircleCheckIcon,
   CoinsIcon,
+  FileTextIcon,
+  FolderOpenIcon,
   HistoryIcon,
   InfoIcon,
   KeyRoundIcon,
@@ -13,19 +15,23 @@ import {
   PlayIcon,
   PlusIcon,
   ScissorsIcon,
+  SparklesIcon,
   SquarePenIcon,
   TimerIcon,
   TriangleAlertIcon,
   Undo2Icon,
+  UserIcon,
   XIcon,
 } from "lucide-react"
 import * as React from "react"
 import { Link, Navigate, useParams } from "react-router"
 
 import { MAX_TIME_LIMIT_MIN } from "@shared/model"
+import { workspacePath } from "@shared/skills"
 import { SourcesRead } from "@/components/chat/approval-card"
 import { Composer, ComposerNote, PendingMessageList, type ComposerHandle } from "@/components/chat/composer"
 import { Markdown } from "@/components/chat/markdown"
+import { useSlashSkills } from "@/components/chat/slash-skills"
 import { Transcript } from "@/components/chat/transcript"
 import { DialogForm, FieldBlock, FormDialog } from "@/components/editors"
 import { TopBar } from "@/components/layout/app-shell"
@@ -71,6 +77,7 @@ import type { Failure, Result } from "@/lib/api"
 import { duration, fullTime, plural, resetTime, truncate, usd } from "@/lib/format"
 import { isMember, isWorkspaceAdmin, usableConnectors, usableCredentials, userName } from "@/lib/perms"
 import { budgetUsedUp, endedText, isTerminal, queueText, startBlocked, statusLabel, useSessionDetail, wasRead, type Detail } from "@/lib/sessions"
+import { instructionsUrl, loadedFromWorkspace, relPath, workspaceFileUrl } from "@/lib/skills"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { ID, PendingMessage, Session, Workspace } from "@/lib/types"
@@ -83,13 +90,15 @@ function EnterExecutionForm({ session, workspace, onDone }: { session: Session; 
   const [text, setText] = React.useState("")
   const [credentialIds, setCredentialIds] = React.useState<ID[]>([])
   const [mcpServerIds, setMcpServerIds] = React.useState<ID[]>([])
+  const area = React.useRef<HTMLTextAreaElement>(null)
   const credentials = usableCredentials(db, workspace)
+  const slash = useSlashSkills({ workspace, cwd: session.cwd, text, setText, area, placement: "inline" })
   return (
     <DialogForm
       title="Start working without a plan"
       description="The agent switches to Execution mode now: it can change files and use the internet. This is offered because the session hasn't read anything private or untrusted. The agent keeps the conversation so far, but can no longer read your team's data sources."
       submitLabel="Switch to Execution"
-      canSubmit={!envClashes(credentials.filter((c) => credentialIds.includes(c.id))).length}
+      canSubmit={!envClashes(credentials.filter((c) => credentialIds.includes(c.id))).length && !slash.blockingError}
       save={() => enterExecution(session.id, { text: text.trim(), credentialIds, mcpServerIds })}
       onSaved={() => {
         toast.success("Switched to Execution mode")
@@ -97,9 +106,30 @@ function EnterExecutionForm({ session, workspace, onDone }: { session: Session; 
       }}
       onCancel={onDone}
     >
-      <FieldBlock label="First instruction (optional)" htmlFor="exec-text" hint="Leave empty to switch modes and type your instruction afterwards.">
-        <Textarea id="exec-text" value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder="Go ahead and make the change we discussed." />
-      </FieldBlock>
+      <div className="relative">
+        <FieldBlock
+          label="First instruction (optional)"
+          htmlFor="exec-text"
+          hint="Leave empty to switch modes and type your instruction afterwards. Start with / to use a skill."
+        >
+          <Textarea
+            {...slash.textareaProps}
+            ref={area}
+            id="exec-text"
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value)
+              slash.syncCaret()
+            }}
+            onKeyDown={(e) => void slash.onKeyDown(e)}
+            rows={3}
+            placeholder="Go ahead and make the change we discussed."
+          />
+        </FieldBlock>
+        {slash.list}
+        <div className="-mx-4">{slash.line}</div>
+        {slash.sheet}
+      </div>
       <div>
         <p className="mb-0.5 text-sm font-medium">Access for this session</p>
         <p className="mb-2 text-xs text-muted-foreground">{ACCESS_NOTE}</p>
@@ -491,6 +521,11 @@ function SessionDetails({ detail, workspace, onAddBudget }: { detail: Detail; wo
               <dd>{userName(db, s.currentActorUserId)}</dd>
             </>
           )}
+          <dt className="text-muted-foreground">Working folder</dt>
+          <dd className="min-w-0 break-all">
+            <span className="font-mono">{workspacePath(s.cwd)}</span>
+            {detail.context.snapshot?.cwdMissing && <span className="text-amber-800 dark:text-amber-300"> (deleted, so the agent works in /workspace)</span>}
+          </dd>
           <dt className="text-muted-foreground">Started</dt>
           <dd>{fullTime(s.created)}</dd>
           {s.closed && (
@@ -515,6 +550,7 @@ function SessionDetails({ detail, workspace, onAddBudget }: { detail: Detail; wo
           </Button>
         )}
       </DetailsBlock>
+      <InstructionsBlock detail={detail} workspace={workspace} />
       <DetailsBlock title="Safety checks">
         <p className="text-sm">{safetyText(s)}</p>
       </DetailsBlock>
@@ -533,7 +569,7 @@ function SessionDetails({ detail, workspace, onAddBudget }: { detail: Detail; wo
         )}
       </DetailsBlock>
       <DetailsBlock title="Private or untrusted content read">
-        <SourcesRead accesses={detail.accesses} workspaceRead={s.workspaceRead} empty="Nothing so far." />
+        <SourcesRead accesses={detail.accesses} workspaceRead={s.workspaceRead} context={detail.context} empty="Nothing so far." />
       </DetailsBlock>
       {s.schedulePrompt && (
         <DetailsBlock title="What this run was told to do">
@@ -546,6 +582,132 @@ function SessionDetails({ detail, workspace, onAddBudget }: { detail: Detail; wo
         </DetailsBlock>
       )}
     </div>
+  )
+}
+
+function FileLine({ path, note, workspace }: { path: string; note?: string; workspace: Workspace }) {
+  return (
+    <li className="flex items-center gap-1.5 text-xs">
+      <FileTextIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+      <Link
+        to={workspaceFileUrl(workspace.id, path)}
+        className="min-w-0 truncate font-mono text-muted-foreground hover:text-foreground hover:underline"
+        title={path}
+      >
+        {relPath(path)}
+      </Link>
+      {note && <span className="shrink-0 text-[0.6875rem] text-muted-foreground">{note}</span>}
+    </li>
+  )
+}
+
+function InstructionsBlock({ detail, workspace: w }: { detail: Detail; workspace: Workspace }) {
+  const db = useDb()
+  const me = useMe()
+  const s = detail.session
+  const { snapshot, invoked } = detail.context
+  const actor = snapshot?.actorUserId ?? null
+  const { atStart, listed, read, later } = loadedFromWorkspace(detail.context)
+  const files = [
+    atStart.length ? `${atStart.length} read at the start` : "",
+    listed.length ? `${listed.length} listed, ${listed.filter((path) => read.has(path)).length} of them read so far` : "",
+    later.length ? `${later.length} read when a folder was opened` : "",
+  ].filter(Boolean)
+  const personal = snapshot?.skills.filter((skill) => skill.source === "personal").length ?? 0
+  return (
+    <DetailsBlock title="Instructions and skills">
+      <div className="space-y-2.5 text-sm">
+        {!snapshot ? (
+          <p className="text-xs text-muted-foreground">
+            {isTerminal(s) ? "No instructions or skills were recorded for this session." : "Instructions and skills are added with the next message."}
+          </p>
+        ) : (
+          <>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+              <dt className="text-muted-foreground">Personal instructions</dt>
+              <dd>{snapshot.userInstructions.trim() ? "Included" : "None"}</dd>
+              <dt className="text-muted-foreground">Workspace instructions</dt>
+              <dd>{snapshot.workspaceInstructions.trim() ? "Included" : "None"}</dd>
+              <dt className="text-muted-foreground">AGENTS.md files</dt>
+              <dd>{files.length ? files.join(" · ") : "None found"}</dd>
+              <dt className="text-muted-foreground">Skills the agent can use</dt>
+              <dd>
+                {personal} personal · {snapshot.skills.length - personal} from the workspace
+              </dd>
+            </dl>
+            {listed.length > 0 && (
+              <div>
+                <p className="mb-1 text-xs text-muted-foreground">
+                  The agent was told these top-level folders have their own AGENTS.md, and reads each one the first time it opens a file in that folder:
+                </p>
+                <ul className="space-y-1">
+                  {listed.map((path) => (
+                    <FileLine key={path} path={path} note={read.has(path) ? "read" : "not read yet"} workspace={w} />
+                  ))}
+                </ul>
+              </div>
+            )}
+            {atStart.length + later.length > 0 && (
+              <ul className="space-y-1">
+                {atStart.map((path) => (
+                  <FileLine key={path} path={path} note="at the start" workspace={w} />
+                ))}
+                {later.map((path) => (
+                  <FileLine key={path} path={path} note="when its folder was opened" workspace={w} />
+                ))}
+              </ul>
+            )}
+            {actor && actor !== me.id && (
+              <p className="text-xs text-muted-foreground">
+                The personal instructions and skills are {userName(db, actor)}&apos;s, from their last message. Sending a message switches to yours.
+              </p>
+            )}
+            {snapshot.skills.length > 0 && (
+              <details className="text-xs">
+                <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+                  Show the skills the agent can use ({snapshot.skills.length})
+                </summary>
+                <ul className="mt-1.5 space-y-1">
+                  {snapshot.skills.map((skill) => (
+                    <li key={`${skill.source}:${skill.path ?? skill.name}`} className="flex flex-wrap items-center gap-x-1.5">
+                      {skill.source === "personal" ? (
+                        <UserIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                      ) : (
+                        <SparklesIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                      )}
+                      <span className="font-mono">{skill.name}</span>
+                      <span className="text-muted-foreground">{skill.source === "personal" ? "personal" : skill.path}</span>
+                    </li>
+                  ))}
+                </ul>
+                {snapshot.skillsOmitted > 0 && (
+                  <p className="mt-1 text-muted-foreground">{plural(snapshot.skillsOmitted, "more skill")} didn&apos;t fit in the agent&apos;s list.</p>
+                )}
+              </details>
+            )}
+          </>
+        )}
+        {invoked.length > 0 && (
+          <div>
+            <p className="mb-1 text-xs font-medium text-muted-foreground">Skills started in this session</p>
+            <ul className="space-y-1">
+              {invoked.map((skill, i) => (
+                <li key={i} className="flex flex-wrap items-center gap-1.5 text-xs">
+                  <SparklesIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                  <span className="font-mono">/{skill.handle}</span>
+                  <span className="text-muted-foreground">{skill.source === "personal" ? "personal" : skill.path}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <p className="text-xs">
+          <Link to={instructionsUrl(w.id, s.cwd)} className="text-muted-foreground underline underline-offset-2 hover:text-foreground">
+            See all instructions and skills in this workspace →
+          </Link>
+        </p>
+      </div>
+    </DetailsBlock>
   )
 }
 
@@ -805,6 +967,22 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
         <StatusBadge session={s} />
         {s.isScheduled && <ScheduledBadge />}
         <SafetyBadge session={s} />
+        {s.cwd && (
+          <Pill
+            icon={<FolderOpenIcon />}
+            focusable
+            tone={detail.context.snapshot?.cwdMissing ? "amber" : "neutral"}
+            title={
+              detail.context.snapshot?.cwdMissing
+                ? `${workspacePath(s.cwd)} no longer exists, so the agent works in /workspace.`
+                : `The agent works in ${workspacePath(s.cwd)} and follows its AGENTS.md and skills. It can still open any file in /workspace.`
+            }
+          >
+            <span className="sr-only">Working folder: </span>
+            <span className="font-mono">{s.cwd}</span>
+            {detail.context.snapshot?.cwdMissing && " (deleted)"}
+          </Pill>
+        )}
         {tainted && (
           <Pill
             tone="amber"
@@ -860,6 +1038,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
             events={detail.events}
             approvals={detail.approvals}
             accesses={detail.accesses}
+            context={detail.context}
             waitingMessages={detail.pendingMessages.length}
             scrollerRef={scroller}
           />
@@ -987,6 +1166,8 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
             <Composer
               ref={composer}
               workspace={w}
+              cwd={s.cwd}
+              planModeHint={s.mode === "plan"}
               draftKey={s.id}
               autoFocus
               disabled={!waiting && !working}

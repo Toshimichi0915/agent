@@ -49,6 +49,7 @@ export type Workspace = {
   sshEnabled: boolean
   sshAllowInternalEgress: boolean
   webAllowInternalEgress: boolean
+  customInstructions: string
   modelPresetId: ID | null
   webAppsOn: number
   publicWebApps: number
@@ -197,6 +198,7 @@ export type Limits = {
   sshIdleMin: number
   minScheduleIntervalMin: number
   minCheckIntervalMin: number
+  maxPersonalSkills: number
 }
 
 export type DofKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
@@ -276,6 +278,7 @@ export type Session = {
   vmWarm: boolean
   clean: boolean
   schedulePrompt: string | null
+  cwd: string
   safety: "on" | "off" | "web_restricted"
   safetyReasons: SafetyReason[]
 }
@@ -283,6 +286,8 @@ export type Session = {
 export type EventKind =
   | "user_msg"
   | "trigger_msg"
+  | "workspace_context_snapshot"
+  | "skill_invocation"
   | "assistant_msg"
   | "tool_call"
   | "tool_result"
@@ -324,7 +329,91 @@ export type EventPayload = {
   forModel?: string
   limit?: "budget_usd"
   check?: CheckNotice
+  injectedInstructions?: InstructionFile[]
+  snapshot?: ContextSnapshot
+  skill?: SkillInvocation
 }
+
+export type InstructionFile = {
+  path: string
+  canonicalPath: string
+  sha256: string
+  bytes: number
+  content?: string
+  truncated?: boolean
+  truncatedByBudget?: boolean
+}
+
+export type SkillSource = "personal" | "workspace"
+
+export type CatalogSkill = { source: SkillSource; name: string; description: string; path?: string }
+
+export type ContextSnapshot = {
+  actorUserId: ID | null
+  handoff?: boolean
+  cwd: string
+  cwdMissing?: boolean
+  userInstructions: string
+  workspaceInstructions: string
+  instructions: InstructionFile[]
+  seen: { canonicalPath: string; sha256: string }[]
+  index: string[]
+  skills: CatalogSkill[]
+  skillsOmitted: number
+}
+
+export type SkillInvocation = {
+  source: SkillSource
+  name: string
+  handle: string
+  path?: string
+  dir?: string
+  args: string
+  argsTruncated?: boolean
+  bodyMd: string
+}
+
+export type DiscoveredSkill = {
+  source: SkillSource
+  name: string
+  scope: string
+  handle: string
+  prefixedHandle: string
+  description: string
+  argumentHint: string
+  path: string | null
+  userInvocable: boolean
+  modelInvocable: boolean
+}
+
+export type WorkspaceFolder = { path: string; git: boolean }
+
+export type SkillProblem = { path: string; problem: string; name?: string; scope?: string }
+
+export type WorkspaceSkills = {
+  cwd: string
+  cwdMissing: boolean
+  instructions: { path: string; bytes: number }[]
+  otherInstructions: string[]
+  skills: DiscoveredSkill[]
+  problems: SkillProblem[]
+  laterInstructions?: string[]
+}
+
+export type PersonalSkill = {
+  id: ID
+  name: string
+  description: string
+  bodyMd: string
+  disableModelInvocation: boolean
+  userInvocable: boolean
+  argumentHint: string
+  updated: string
+}
+
+export type PersonalSkillSummary = Omit<PersonalSkill, "bodyMd">
+
+export type Library = { customInstructions: string; skills: PersonalSkillSummary[] }
 
 export type CheckNotice = { scheduleId: ID; scheduleName: string; checkKind: CheckedKind; result: string; durationMs: number }
 
@@ -493,6 +582,13 @@ export type CheckSandbox = {
 
 export type PendingMessage = { id: ID; userId: ID; text: string; attachmentIds: ID[]; created: string; returned: boolean }
 
+export type SessionContext = {
+  snapshot: ContextSnapshot | null
+  invoked: { source: SkillSource; handle: string; path?: string }[]
+  attached: string[]
+  toolReads: boolean
+}
+
 export type SessionDetail = {
   session: Session
   events: SessionEvent[]
@@ -500,6 +596,7 @@ export type SessionDetail = {
   accesses: SessionAccess[]
   approvals: Approval[]
   pendingMessages: PendingMessage[]
+  context: SessionContext
 }
 
 export const MAX_SSH_KEYS = 25
@@ -570,6 +667,7 @@ export type Snapshot = {
   schedules: Schedule[]
   loginVms: LoginVm[]
   sshKeys: SshKey[]
+  library: Library
   ssh: SshServer | null
   shells: ShellSandbox[]
   webHosting: WebHosting

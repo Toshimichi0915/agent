@@ -26,6 +26,7 @@ import * as files from "../core/files.ts"
 import * as groups from "../core/groups.ts"
 import { gitInspect } from "../core/inspect.ts"
 import * as integrations from "../core/integrations.ts"
+import * as library from "../core/library.ts"
 import * as loginVms from "../core/loginvm.ts"
 import { markNotificationsRead } from "../core/notify.ts"
 import * as resources from "../core/resources.ts"
@@ -353,6 +354,17 @@ export function createApp(ctx: Ctx, webDist?: string) {
     (c) => (auth.renamePasskey(ctx, c.var.user, c.req.param("id"), c.req.valid("json").device), c.json({ ok: true })),
   )
   app.delete("/api/me/passkeys/:id", (c) => (auth.removePasskey(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.put("/api/me/custom-instructions", body(schema.customInstructionsBody), (c) => {
+    library.setMyInstructions(ctx, c.var.user, c.req.valid("json").text)
+    return c.json({ ok: true })
+  })
+  app.get("/api/me/skills/:id", (c) => c.json(library.mySkill(ctx, c.var.user, c.req.param("id"))))
+  app.post("/api/me/skills", body(schema.personalSkillBody), (c) => c.json({ id: library.createSkill(ctx, c.var.user, c.req.valid("json")) }))
+  app.put("/api/me/skills/:id", body(schema.personalSkillBody), (c) => {
+    library.updateSkill(ctx, c.var.user, c.req.param("id"), c.req.valid("json"))
+    return c.json({ ok: true })
+  })
+  app.delete("/api/me/skills/:id", (c) => (library.deleteSkill(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/me/ssh-keys", body(schema.sshKeyBody), (c) => c.json({ id: addSshKey(ctx, c.var.user, c.var.sessionHash, c.req.valid("json")) }))
   app.delete("/api/ssh-keys/:id", (c) => (removeSshKey(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.delete("/api/me/console-sessions/:id", (c) => {
@@ -500,6 +512,16 @@ export function createApp(ctx: Ctx, webDist?: string) {
     return c.json({ ok: true })
   })
 
+  app.get("/api/workspaces/:id/folders", async (c) => c.json({ folders: await library.workspaceFolders(ctx, c.var.user, c.req.param("id")) }))
+  app.get("/api/workspaces/:id/skills", async (c) =>
+    c.json(
+      await library.workspaceSkills(ctx, c.var.user, c.req.param("id"), {
+        cwd: c.req.query("cwd"),
+        q: c.req.query("q"),
+        diagnostics: c.req.query("diagnostics") === "true",
+      }),
+    ),
+  )
   app.post("/api/workspaces/:id/sessions", body(schema.createSessionBody), async (c) =>
     c.json({ id: await sessions.startSession(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }),
   )

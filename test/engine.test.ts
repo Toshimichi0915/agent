@@ -23,6 +23,7 @@ test("a question in Plan mode boots a Plan VM, answers once and waits for the ne
     current_actor_user_id: w.alice.id,
   })
   expect(await w.events(id)).toEqual([
+    { kind: "workspace_context_snapshot", snapshot: expect.objectContaining({ actorUserId: w.alice.id, cwd: "", instructions: [], skills: [] }) },
     { kind: "user_msg", text: "What is the answer?\nPlease be brief.", userId: w.alice.id, attachmentIds: [] },
     { kind: "assistant_msg", text: "The answer is 42." },
   ])
@@ -51,9 +52,18 @@ test("tool calls run one after another in the guest and their results go back to
 
   expect(w.vms[0]!.calls.map((c) => c.method)).toEqual(["read", "ls"])
   const events = await w.events(id)
-  expect(events.map((e) => e.kind)).toEqual(["user_msg", "assistant_msg", "tool_call", "tool_call", "tool_result", "tool_result", "assistant_msg"])
-  expect(events[4]).toMatchObject({ name: "Read", output: "1\tconst a = 1", isError: false })
-  expect(events[5]).toMatchObject({ name: "LS", output: "a.ts (12 bytes)" })
+  expect(events.map((e) => e.kind)).toEqual([
+    "workspace_context_snapshot",
+    "user_msg",
+    "assistant_msg",
+    "tool_call",
+    "tool_call",
+    "tool_result",
+    "tool_result",
+    "assistant_msg",
+  ])
+  expect(events[5]).toMatchObject({ name: "Read", output: "1\tconst a = 1", isError: false })
+  expect(events[6]).toMatchObject({ name: "LS", output: "a.ts (12 bytes)" })
   const second = w.llm.calls[1]!.messages
   expect(second.map((m) => m.role)).toEqual(["user", "assistant", "user"])
   expect(toolResults(second[2]!).map((r) => r.content![0]!.text)).toEqual(["1\tconst a = 1", "a.ts (12 bytes)"])
@@ -419,8 +429,16 @@ test("the context is compacted automatically near the 1M default limit while pre
   const id = await w.start({ text: "a very long story" })
 
   const events = await w.events(id)
-  expect(events.map((e) => e.kind)).toEqual(["user_msg", "assistant_msg", "tool_call", "tool_result", "context_compaction", "assistant_msg"])
-  expect(events[4]).toMatchObject({ summary: "SUMMARY: listed files", trigger: "auto" })
+  expect(events.map((e) => e.kind)).toEqual([
+    "workspace_context_snapshot",
+    "user_msg",
+    "assistant_msg",
+    "tool_call",
+    "tool_result",
+    "context_compaction",
+    "assistant_msg",
+  ])
+  expect(events[5]).toMatchObject({ summary: "SUMMARY: listed files", trigger: "auto" })
   expect(w.llm.calls[1]!.toolChoice).toBeUndefined()
   expect(w.llm.calls[1]!.cacheUpTo).toBe(1)
   expect(w.llm.calls[1]!.messages[1]!.content.some((block) => block.type === "opaque")).toBe(true)
@@ -452,7 +470,15 @@ test("if the model calls a tool during compaction, compaction retries once with 
   }
   const id = await w.start({ text: "start" })
   const events = await w.events(id)
-  expect(events.map((e) => e.kind)).toEqual(["user_msg", "assistant_msg", "tool_call", "tool_result", "context_compaction", "assistant_msg"])
+  expect(events.map((e) => e.kind)).toEqual([
+    "workspace_context_snapshot",
+    "user_msg",
+    "assistant_msg",
+    "tool_call",
+    "tool_result",
+    "context_compaction",
+    "assistant_msg",
+  ])
   expect(w.llm.calls[1]!.toolChoice).toBeUndefined()
   expect(w.llm.calls[2]!.toolChoice).toBe("none")
   expect(w.llm.calls[2]!.cacheUpTo).toBe(0)
@@ -500,10 +526,10 @@ test("a reply cut off at the output limit drops its tool calls and lets the mode
   const w = engineWorld([cut, say("continued")])
   const id = await w.start({ text: "write", entryMode: "direct_execution" })
   const events = await w.events(id)
-  expect(events.map((e) => e.kind)).toEqual(["user_msg", "assistant_msg", "system_notice", "assistant_msg"])
+  expect(events.map((e) => e.kind)).toEqual(["workspace_context_snapshot", "user_msg", "assistant_msg", "system_notice", "assistant_msg"])
   expect(w.vms[0]!.calls).toEqual([])
   expect(JSON.stringify(w.llm.calls[1]!.messages.at(-1))).toContain("Your reply was cut off")
-  expect(events[2]!.text).toBe("The agent's reply reached the output limit and was cut off. It carries on from there in smaller steps.")
+  expect(events[3]!.text).toBe("The agent's reply reached the output limit and was cut off. It carries on from there in smaller steps.")
 })
 
 test("a failed model request pauses an interactive session with an explanation", async () => {
@@ -598,7 +624,7 @@ test("a request the provider calls too long is compacted and retried once instea
   const once = engineWorld([say("SUMMARY: earlier work"), say("Carrying on.")])
   tooLong(once, 1)
   const recovered = await once.start({ text: "hello" })
-  expect((await once.events(recovered)).map((e) => e.kind)).toEqual(["user_msg", "context_compaction", "assistant_msg"])
+  expect((await once.events(recovered)).map((e) => e.kind)).toEqual(["workspace_context_snapshot", "user_msg", "context_compaction", "assistant_msg"])
 
   const always = engineWorld([say("SUMMARY: earlier work")])
   tooLong(always, Infinity)

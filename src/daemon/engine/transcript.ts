@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { capText } from "../../shared/exec.ts"
-import type { CheckNotice } from "../../shared/model.ts"
+import type { CheckNotice, InstructionFile, SkillInvocation } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { inert, piWarning } from "../core/pi.ts"
 import type { EventKind } from "../core/sessions.ts"
@@ -11,6 +11,7 @@ import { NOT_SHOWN, type VisionImage } from "../core/vision.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
 import { modelsFor } from "../llm/presets.ts"
 import type { LlmBlock, LlmImageBlock, LlmMessage, LlmTextBlock, LlmToolResultBlock } from "../llm/types.ts"
+import { instructionText, wrap } from "./instructions.ts"
 
 type Piece = { role: "user" | "assistant"; block: LlmBlock }
 type EventRow = { seq: number; kind: EventKind; payload: string }
@@ -40,6 +41,7 @@ export type ToolResultPayload = {
   name: string
   output: string
   isError: boolean
+  injectedInstructions?: InstructionFile[]
   image?: ImageRef
   synthetic?: boolean
   public?: boolean
@@ -51,6 +53,7 @@ export function toolResultBlock(ctx: Ctx, sessionId: string, payload: ToolResult
   const content: (LlmTextBlock | LlmImageBlock)[] = [{ type: "text", text: payload.output || "(no output)" }]
   const file = payload.image && blobPath(ctx, sessionId, payload.image.blobId)
   if (file && existsSync(file)) content.push(image(payload.image!.mimeType, file))
+  for (const instructions of payload.injectedInstructions ?? []) content.push({ type: "text", text: instructionText(instructions) })
   return { type: "tool_result", callId: payload.callId, name: payload.name, content, isError: payload.isError }
 }
 
@@ -72,13 +75,20 @@ function userMessage(ctx: Ctx, w: WorkspaceRow, payload: Payload): Piece[] {
   return [...pieces, text("user", [payload.text ?? "", ...notes].join("\n").trim())]
 }
 
-export const userMessageBlocks = (ctx: Ctx, w: WorkspaceRow, payload: Payload): LlmBlock[] => userMessage(ctx, w, payload).map((piece) => piece.block)
-
 function triggerMessage(ctx: Ctx, payload: Payload): Piece {
   const channel = ctx.db.get<{ name: string }>("SELECT name FROM trigger_channels WHERE id = ?", String(payload.sourceChannelId))?.name ?? "a chat channel"
   const author = ctx.db.get<{ username: string }>("SELECT username FROM users WHERE id = ?", String(payload.userId))?.username ?? "someone"
   const warning = payload.piFlagged ? `${piWarning(`chat channel ${channel}`)}\n` : ""
   return text("user", `${warning}[Message from ${author} in chat channel ${channel}]\n${payload.text ?? ""}`)
+}
+
+function skillMessage(payload: Payload): Piece[] {
+  const skill = payload.skill as SkillInvocation
+  const attrs = { name: skill.name, source: skill.source, dir: skill.dir }
+  return [
+    text("user", `The person invoked the skill /${skill.handle}. Follow its instructions for this request.\n${wrap("invoked-skill", attrs, skill.bodyMd)}`),
+    ...((payload.injectedInstructions as InstructionFile[] | undefined) ?? []).map((file) => text("user", instructionText(file))),
+  ]
 }
 
 function render(ctx: Ctx, session: SessionRow, w: WorkspaceRow, event: EventRow, tools: ReadonlySet<string>): Piece[] {
@@ -88,6 +98,8 @@ function render(ctx: Ctx, session: SessionRow, w: WorkspaceRow, event: EventRow,
       return userMessage(ctx, w, payload)
     case "trigger_msg":
       return [triggerMessage(ctx, payload)]
+    case "skill_invocation":
+      return skillMessage(payload)
     case "assistant_msg":
       return payload.text?.trim() ? [text("assistant", payload.text)] : []
     case "tool_call":
@@ -183,6 +195,13 @@ function phaseEvents(ctx: Ctx, sessionId: string): { reset: EventRow | undefined
     checkpoint?.seq ?? (reset?.seq ?? 0) + 1,
   )
   return { reset, events }
+}
+
+export function userBlocksAfter(ctx: Ctx, session: SessionRow, w: WorkspaceRow, seq: number): LlmBlock[] {
+  return ctx.db
+    .all<EventRow>("SELECT seq, kind, payload FROM session_events WHERE session_id = ? AND seq > ? ORDER BY seq", session.id, seq)
+    .flatMap((event) => render(ctx, session, w, event, new Set()))
+    .flatMap((piece) => (piece.role === "user" ? [piece.block] : []))
 }
 
 export function buildMessages(ctx: Ctx, session: SessionRow, w: WorkspaceRow, tools: ReadonlySet<string>): LlmMessage[] {
