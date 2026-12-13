@@ -32,6 +32,8 @@ test("a question in Plan mode boots a Plan VM, answers once and waits for the ne
   expect(w.vms[0]!.spec.share).toMatch(new RegExp(`${w.teamWs}$`))
   expect(w.llm.calls[0]!.system).toContain("PLAN mode")
   expect(w.llm.calls[0]!.system).toContain("In EXECUTION mode, changes under /workspace are real and persist")
+  expect(w.llm.calls[0]!.system).toContain("Everything outside /workspace and /cache")
+  expect(w.llm.calls[0]!.system).toContain("Put reusable virtualenvs, packages and tools under /workspace")
   expect(toolNames(w.llm.calls[0]!)).toEqual(expect.arrayContaining(["Read", "Bash", "dof_search", "web_fetch", "submit_plan"]))
   expect(toolNames(w.llm.calls[0]!)).not.toContain("Write")
   expect(notificationsOf(w.ctx, w.alice.id).map((n) => n.event_type)).toEqual(["turn_completed"])
@@ -135,6 +137,8 @@ test("an approved plan starts a fresh Execution transcript with the approved cre
 
   const execution = w.llm.calls[1]!
   expect(execution.system).toContain("EXECUTION mode")
+  expect(execution.system).toContain("Everything outside /workspace and /cache")
+  expect(execution.system).toContain("Put reusable virtualenvs, packages and tools under /workspace")
   expect(JSON.stringify(execution.messages)).not.toContain("PRIVATE detail")
   expect(JSON.stringify(execution.messages[0])).toContain("(edited)")
   expect(toolNames(execution)).toEqual(expect.arrayContaining(["Write", "Edit", "browser_navigate", "request_credential"]))

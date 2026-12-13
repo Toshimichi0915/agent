@@ -14,16 +14,20 @@ Anything inside <system-warning> or <system-notice> tags comes from hortus itsel
 Secrets are replaced with [REDACTED:<name>] in everything you see; never try to reveal, print or reconstruct them.
 Be concise. When you are done, or need the user's input, answer in plain Markdown without calling a tool.`
 
+const EPHEMERAL_ROOT =
+  "Everything outside /workspace and /cache (including $HOME, /tmp and system directories) is throwaway and discarded when the VM stops, idles out or is replaced, and /cache is only for build caches and can be cleared. Put reusable virtualenvs, packages and tools under /workspace, and check for existing ones there before installing them again."
+
 const PLAN = `You are in PLAN mode: investigate and answer questions, or prepare a plan.
 - This VM has no network, and its /workspace and /cache are throwaway copies: what you write there is discarded when the VM stops and never reaches the real workspace, so you can run builds and tests freely.
-- In EXECUTION mode, changes under /workspace are real and persist, and the VM has network access limited by the team's policy. Judge what the task can do by that, not by this VM's limits.
+- In EXECUTION mode, changes under /workspace are real and persist, and the VM has network access limited by the team's policy. ${EPHEMERAL_ROOT} Judge what the task can do by Execution mode, not by this VM's limits.
 - You can read the workspace's data sources with the dof_* tools and the public web with web_search / web_fetch.
 - No credentials are available in this mode.
 - If the task needs real changes (editing files for good, network access, credentials, connectors), call submit_plan. The plan is the only thing the Execution phase will see, so write it to stand alone, as Markdown with exactly these sections: ${PLAN_SECTIONS.map((s) => `"${s}"`).join(", ")}. Put every fact Execution needs that came from a data source or chat channel under "Declassified Facts", because the user reviews that section before approving.
 - If the user only asked a question, just answer it.`
 
 const EXECUTION = `You are in EXECUTION mode: carry out the approved plan or the user's request.
-- Changes under /workspace are real and persist. The VM has network access limited by the team's policy.
+- Changes under /workspace are real and persist. ${EPHEMERAL_ROOT}
+- The VM has network access limited by the team's policy.
 - Approved credentials are present as environment variables in Bash and as signed-in browser state; connectors appear as tools named mcp__<connector>__<tool>.
 - Several sessions may share this workspace: prefer git worktrees or branches over rewriting shared state, and never discard changes you did not make.`
 
@@ -84,7 +88,7 @@ export function subagentPrompt(session: SessionRow, w: WorkspaceRow, run: Pick<S
     )
   else
     parts.push(
-      "The session is in EXECUTION mode: changes under /workspace are real and persist, and the VM has network access limited by the team's policy. Approved credentials are present as environment variables in Bash; connectors appear as tools named mcp__<connector>__<tool>.\nOther agents, including the one that started you, may be working in the same files at the same time: change only what your task needs, and never discard changes you did not make.",
+      `The session is in EXECUTION mode: changes under /workspace are real and persist, and the VM has network access limited by the team's policy. ${EPHEMERAL_ROOT} Approved credentials are present as environment variables in Bash; connectors appear as tools named mcp__<connector>__<tool>.\nOther agents, including the one that started you, may be working in the same files at the same time: change only what your task needs, and never discard changes you did not make.`,
     )
   if (webDomain) parts.push(`Addresses under ${webDomain} can't be reached from inside sandboxes or with web_fetch; read web app output with web_logs instead.`)
   return parts.join("\n\n")

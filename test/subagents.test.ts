@@ -455,6 +455,8 @@ test("the safety check sees what subagents did when it judges the agent's next a
   const last = w.llm.safety.at(-1)!
   expect(textOf(last)).toContain("[subagent] Bash")
   expect(textOf(last)).toContain("npm run build")
+  expect(w.childCalls("Prepare")[0]!.system).toContain("Everything outside /workspace and /cache")
+  expect(w.childCalls("Prepare")[0]!.system).toContain("Put reusable virtualenvs, packages and tools under /workspace")
 })
 
 test("a subagent that reaches its step limit is asked once more, without tools, for its report", async () => {
