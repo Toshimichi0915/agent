@@ -259,13 +259,14 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
   const connectors = session.mode === "execution" ? await connectorTools(ctx, session, w, signal) : { tools: [], problems: [] }
   if (!(session = running())) return
   for (const text of connectors.problems) appendEvent(ctx, session, "system_notice", { text })
-  const tools = [...builtinTools(ctx, session), ...subagentTools(ctx), ...connectors.tools]
-  const names = new Set(tools.map((tool) => tool.name))
-  const schema = toolSchema(tools)
-  let system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, currentSnapshot(ctx, id)?.snapshot)
+  const snapshot = currentSnapshot(ctx, id)?.snapshot ?? null
+  let tools = [...builtinTools(ctx, session, snapshot), ...subagentTools(ctx), ...connectors.tools]
+  let names = new Set(tools.map((tool) => tool.name))
+  let schema = toolSchema(tools)
+  let system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, snapshot, names.has("web_search"))
   const guest = guestFor(ctx, id, w, slot, signal)
   const limit = COMPACT_AT * contextWindow(ctx, w.id)
-  const overhead = estimateTokens([system, schema])
+  let overhead = estimateTokens([system, schema])
   const execute = async (live: SessionRow, call: GatedCall, checked: boolean): Promise<ToolResult | null> => {
     const tool = tools.find((candidate) => candidate.name === call.name)
     if (!tool) return { text: `There is no tool named "${call.name}".`, isError: true }
@@ -330,10 +331,24 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
     if (!(session = running())) return
     delivered.push(...deliverInbox(ctx, session, w))
     if (delivered.length) {
-      system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, currentSnapshot(ctx, id)?.snapshot)
-      const last = messages.at(-1)
-      if (last?.role === "user") last.content.push(...delivered)
-      else messages.push({ role: "user", content: delivered })
+      const nextSnapshot = currentSnapshot(ctx, id)?.snapshot ?? null
+      const nextTools = [...builtinTools(ctx, session, nextSnapshot), ...subagentTools(ctx), ...connectors.tools]
+      const toolsChanged = nextTools.length !== tools.length || nextTools.some((tool, index) => tool.name !== tools[index]?.name)
+      if (toolsChanged) {
+        tools = nextTools
+        names = new Set(tools.map((tool) => tool.name))
+        schema = toolSchema(tools)
+      }
+      system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, nextSnapshot, names.has("web_search"))
+      if (toolsChanged) {
+        overhead = estimateTokens([system, schema])
+        messages = buildMessages(ctx, session, w, names)
+        seen = { tokens: overhead, messages: 0, cached: 0 }
+      } else {
+        const last = messages.at(-1)
+        if (last?.role === "user") last.content.push(...delivered)
+        else messages.push({ role: "user", content: delivered })
+      }
     }
 
     if (retireOldImages(messages)) seen.cached = 0

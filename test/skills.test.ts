@@ -4,11 +4,12 @@ import { expect, test } from "vitest"
 
 import { getWorkspace } from "../src/daemon/core/acl.ts"
 import { createSkill } from "../src/daemon/core/library.ts"
+import { createSchedule, tickSchedules } from "../src/daemon/engine/schedules.ts"
 import { shellWords } from "../src/daemon/engine/skills.ts"
 import type { LlmCall } from "../src/daemon/llm/index.ts"
 import type { ContextSnapshot, SkillInvocation, WorkspaceSkills } from "../src/shared/model.ts"
 import { client } from "./client.ts"
-import { engineWorld, say, use } from "./engine-helpers.ts"
+import { engineWorld, say, toolNames, use } from "./engine-helpers.ts"
 
 type World = ReturnType<typeof engineWorld>
 
@@ -240,4 +241,70 @@ test("the same skill copied into .agents/skills and .claude/skills is listed onc
       problem: "It has the same name as /workspace/.agents/skills/deploy/SKILL.md, which is used instead.",
     }),
   ])
+})
+
+test("a workspace with no skills still explains .agents/skills/<name>/SKILL.md and omits personal_skill_read", async () => {
+  const w = engineWorld([say("ok")])
+  await w.start({ text: "hello" })
+
+  const call = w.llm.calls[0]!
+  expect(call.system).toContain(".agents/skills/<name>/SKILL.md")
+  expect(call.system).not.toContain("personal_skill_read")
+  expect(toolNames(call)).not.toContain("personal_skill_read")
+})
+
+test("personal_skill_read is added and removed when drivers with different personal skills take over", async () => {
+  const w = engineWorld([say("done for alice"), use(["personal_skill_read", { name: "triage" }]), say("checked triage"), say("back to alice")])
+  createSkill(w.ctx, w.bob, {
+    name: "triage",
+    description: "Triage incidents.",
+    bodyMd: "Check error rates first.",
+    disableModelInvocation: false,
+    userInvocable: true,
+    argumentHint: "",
+  })
+
+  const id = await w.start({ text: "start" })
+  expect(toolNames(w.llm.calls[0]!)).not.toContain("personal_skill_read")
+  expect(w.llm.calls[0]!.system).not.toContain("personal_skill_read")
+
+  await client(w.ctx, w.bob).json("POST", `/api/sessions/${id}/messages`, { text: "please triage this" })
+  await w.idle()
+
+  const bobCall = w.llm.calls[1]!
+  expect(toolNames(bobCall)).toContain("personal_skill_read")
+  expect(bobCall.system).toContain("personal_skill_read")
+  expect(JSON.stringify(bobCall.tools)).not.toContain("for example tdd")
+  expect((await w.events(id)).find((e) => e.kind === "tool_result")?.output).toContain("Check error rates first.")
+
+  await w.send(id, "thanks")
+  const aliceAgain = w.llm.calls.at(-1)!
+  expect(toolNames(aliceAgain)).not.toContain("personal_skill_read")
+  expect(aliceAgain.system).not.toContain("personal_skill_read")
+  expect(JSON.stringify(aliceAgain.messages)).toContain("[Earlier call to personal_skill_read:")
+})
+
+test("a scheduled run with workspace skills omits personal_skill_read from both its tool list and system prompt", async () => {
+  const w = engineWorld([say("Report ready.")])
+  files(w, { ".agents/skills/ops/SKILL.md": skillMd({ description: "Ops checks" }, "Check logs.") })
+  const sched = createSchedule(w.ctx, w.alice, w.teamWs, {
+    name: "ops-check",
+    prompt: "Run ops checks.",
+    mode: "execution",
+    credentialIds: [],
+    mcpServerIds: [],
+    rrule: "FREQ=DAILY",
+    dtstart: "2026-01-01T09:00:00",
+    tzid: "UTC",
+    maxRuntimeMin: 20,
+    enabled: true,
+  })
+  const due = new Date(Date.parse(w.ctx.db.get<{ next_fire_at: string }>("SELECT next_fire_at FROM schedules WHERE id = ?", sched)!.next_fire_at) + 1000)
+  tickSchedules(w.ctx, due)
+  await w.idle()
+
+  const call = w.llm.calls[0]!
+  expect(call.system).toContain('<skill name="ops" source="workspace"')
+  expect(call.system).not.toContain("personal_skill_read")
+  expect(toolNames(call)).not.toContain("personal_skill_read")
 })

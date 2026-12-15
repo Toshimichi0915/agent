@@ -345,3 +345,16 @@ test("a change request that switches a schedule to Plan mode drops the credentia
   expect(credentialIds).toEqual([])
   expect(schedule).toMatchObject({ scheduleId: id, mode: "plan" })
 })
+
+test("a scheduled Plan run's system prompt guides submit_plan for real changes instead of telling the agent to finish the task", async () => {
+  const w = engineWorld([say("Nothing to change.")])
+  const { ctx, alice, teamWs } = w
+  const id = createSchedule(ctx, alice, teamWs, { ...DAILY, mode: "plan" })
+  const due = new Date(Date.parse(rowOf(ctx, id).next_fire_at) + 1000)
+  tickSchedules(ctx, due)
+  await w.idle()
+
+  const system = w.llm.calls[0]!.system
+  expect(system).toContain("Call submit_plan if the task needs real changes")
+  expect(system).not.toContain("Finish the task and end with a short report.")
+})

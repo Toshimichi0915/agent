@@ -14,7 +14,7 @@ import {
   type ExecMethods,
   type PageSnapshot,
 } from "../../shared/exec.ts"
-import type { ApprovalReview, ScheduleSpec } from "../../shared/model.ts"
+import type { ApprovalReview, ContextSnapshot, ScheduleSpec } from "../../shared/model.ts"
 import { checkStatusText, scheduleErrorText, webErrorText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess, type Access } from "../core/access.ts"
@@ -1111,7 +1111,7 @@ const REQUEST_WEB_SITE = tool(
 const PERSONAL_SKILL_READ = tool(
   "personal_skill_read",
   'Load one of the personal skills listed in <available-skills> with source="personal", by its name.',
-  z.object({ name: z.string().min(1).max(80).describe("The skill's name, for example tdd.") }),
+  z.object({ name: z.string().min(1).max(80).describe('Exact name of a skill from <available-skills> with source="personal".') }),
   (args, call) => {
     const { ctx } = call
     const session = live(call)
@@ -1129,9 +1129,9 @@ function webTools(ctx: Ctx, session: SessionRow): Tool[] {
   return [WEB_LIST, WEB_LOGS, ...(session.mode === "execution" ? [WEB_RESTART] : []), ...(session.is_scheduled ? [] : [REQUEST_WEB_SITE])]
 }
 
-export function builtinTools(ctx: Ctx, session: SessionRow): Tool[] {
+export function builtinTools(ctx: Ctx, session: SessionRow, snapshot: ContextSnapshot | null = null): Tool[] {
   const schedule = [SCHEDULE_LIST, SCHEDULE_LOGS, ...(session.is_scheduled ? [] : [REQUEST_SCHEDULE])]
-  const personal = session.is_scheduled ? [] : [PERSONAL_SKILL_READ]
+  const personal = !session.is_scheduled && snapshot?.skills.some((skill) => skill.source === "personal") ? [PERSONAL_SKILL_READ] : []
   if (session.mode === "plan") {
     const web = cleanIntent(ctx, session) ? WEB_TOOLS : WEB_TOOLS.filter((tool) => tool.name !== "web_search")
     return [...READ_TOOLS, ...personal, ...DOF_TOOLS, ...web, SUBMIT_PLAN, ...schedule, ...webTools(ctx, session)]

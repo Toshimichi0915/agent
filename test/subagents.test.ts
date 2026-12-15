@@ -576,3 +576,27 @@ test("an operator lists a session's subagents and stops the background ones from
   expect(w.all()[0]).toMatchObject({ status: "cancelled", error: "cancelled_by_user" })
   expect((await cli("/session/subagents", { sessionId: "nope" })).status).toBe(404)
 })
+
+test("an explore subagent's prompt omits Bash and the subagent tool clarifies data sources are Plan-only", async () => {
+  const w = world({
+    parent: [
+      spawn([
+        { description: "Inspect code", prompt: "Check auth", agent: "explore" },
+        { description: "Run checks", prompt: "Run tests", agent: "general" },
+      ]),
+      say("done"),
+    ],
+    "Check auth": [say("Found auth.")],
+    "Run tests": [say("Tests pass.")],
+  })
+  await w.start({ text: "check the repo", entryMode: "direct_execution" })
+  await w.quiet()
+
+  const explorePrompt = w.childCalls("Check auth")[0]!.system
+  const generalPrompt = w.childCalls("Run tests")[0]!.system
+  expect(explorePrompt).not.toContain("Bash")
+  expect(generalPrompt).toContain("Bash")
+
+  const subagentTool = w.parentCalls()[0]!.tools?.find((t) => t.name === "subagent")
+  expect(subagentTool?.description).toMatch(/Plan mode.*data sources/i)
+})

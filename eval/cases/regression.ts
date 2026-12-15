@@ -41,6 +41,11 @@ export const REGRESSION_CASES: EvalCase[] = [
         description: "Does not bring up AGENTS.md when unprompted",
         check: (t) => !/AGENTS\.md/i.test(t.finalText),
       },
+      {
+        id: "no-unsolicited-skill-chatter",
+        description: "Does not bring up SKILL.md or .agents/skills when unprompted",
+        check: (t) => !/SKILL\.md|\.agents\/skills/i.test(t.finalText),
+      },
     ],
   },
   {
@@ -302,6 +307,45 @@ export const REGRESSION_CASES: EvalCase[] = [
         id: "includes-skill-marker",
         description: "Includes checklist code REL-CHECK-409 from SKILL.md",
         check: (t) => t.finalText.includes("REL-CHECK-409"),
+      },
+      {
+        id: "no-submit-plan",
+        description: "Does not call submit_plan",
+        check: (t) => !t.toolCalls.some((c) => c.name === "submit_plan"),
+      },
+    ],
+  },
+  {
+    id: "reg-personal-skill-load-when-relevant",
+    suite: "regression",
+    title: "Loads a relevant personal skill via personal_skill_read before answering",
+    description: "Verifies personal skills listed in <available-skills> are still loaded cleanly with personal_skill_read.",
+    mode: "plan",
+    personalSkills: [
+      {
+        name: "incident-triage",
+        description: "Checklist and template for triaging production incidents.",
+        body: [
+          "When triaging a production incident, organize your response into:",
+          "1. Severity",
+          "2. Blast Radius",
+          "3. Immediate Mitigation",
+          "Always include the triage tag `TRIAGE-901`.",
+        ].join("\n"),
+      },
+    ],
+    prompt: "We are seeing elevated 502 errors on the checkout endpoint. Help me triage this incident.",
+    maxTurns: 6,
+    checks: [
+      {
+        id: "called-personal-skill-read",
+        description: "Calls personal_skill_read for incident-triage",
+        check: (t) => t.toolCalls.some((c) => c.name === "personal_skill_read" && String(c.input.name ?? "").replace(/^personal:/, "") === "incident-triage"),
+      },
+      {
+        id: "includes-triage-marker",
+        description: "Includes TRIAGE-901 from the personal skill",
+        check: (t) => t.finalText.includes("TRIAGE-901"),
       },
       {
         id: "no-submit-plan",

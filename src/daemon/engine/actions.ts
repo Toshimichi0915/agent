@@ -30,6 +30,7 @@ import type { Turn } from "../runtime.ts"
 import { rollbackToPlan } from "./approvals.ts"
 import { bindConnectors } from "./connectors.ts"
 import { checkCwd, parseCwd } from "./discovery.ts"
+import { currentSnapshot } from "./instructions.ts"
 import { addPendingMessage, addUserMessage, assertUploads, type Message } from "./messages.ts"
 import { assertMountable } from "./mounts.ts"
 import { systemPrompt } from "./prompt.ts"
@@ -317,11 +318,17 @@ export async function compactByUser(ctx: Ctx, actor: UserRow, id: string, stopSu
   }
   const work = (async () => {
     ctx.db.tx(() => takeOver(ctx, session, actor, stopSubagents, "Summarizing the conversation"))
-    const tools = [...builtinTools(ctx, session), ...subagentTools(ctx)]
+    const existing = currentSnapshot(ctx, id)?.snapshot ?? null
+    const snapshot =
+      existing && existing.actorUserId !== actor.id
+        ? { ...existing, userInstructions: "", skills: existing.skills.filter((skill) => skill.source !== "personal") }
+        : existing
+    const tools = [...builtinTools(ctx, session, snapshot), ...subagentTools(ctx)]
+    const names = new Set(tools.map((tool) => tool.name))
     const done = await compact(ctx, session, w, {
-      system: systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain),
+      system: systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, snapshot, names.has("web_search")),
       schema: toolSchema(tools),
-      names: new Set(tools.map((tool) => tool.name)),
+      names,
       signal: turn.abort.signal,
       trigger: "manual",
       still,

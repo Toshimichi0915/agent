@@ -211,6 +211,7 @@ test("a Plan session started by an untrusted chat message only opens addresses i
   await w.idle()
 
   expect(toolNames(w.llm.calls[0]!)).not.toContain("web_search")
+  expect(w.llm.calls[0]!.system).not.toContain("web_search")
   const [given, other] = await results(w, id)
   expect(given).toMatchObject({ isError: false, output: "     1\thello" })
   expect(other).toMatchObject({ isError: true, refused: true, output: expect.stringContaining("ask a person to reply here") })
@@ -224,6 +225,7 @@ test("a Plan session started by an untrusted chat message only opens addresses i
   w.llm.script.push(say("hi"))
   await w.send(id, "thanks")
   expect(toolNames(w.llm.calls.at(-1)!)).toContain("web_search")
+  expect(w.llm.calls.at(-1)!.system).toContain("web_search")
   expect(view((await w.api.json<Snapshot>("GET", "/api/snapshot")).sessions, id)).toMatchObject({ safety: "on" })
 })
 

@@ -17,10 +17,10 @@ Be concise. When you are done, or need the user's input, answer in plain Markdow
 const EPHEMERAL_ROOT =
   "Everything outside /workspace and /cache (including $HOME, /tmp and system directories) is throwaway and discarded when the VM stops, idles out or is replaced, and /cache is only for build caches and can be cleared. Put reusable virtualenvs, packages and tools under /workspace, and check for existing ones there before installing them again."
 
-const PLAN = `You are in PLAN mode: investigate and answer questions, or prepare a plan.
+const planPrompt = (webSearch: boolean) => `You are in PLAN mode: investigate and answer questions, or prepare a plan.
 - This VM has no network, and its /workspace and /cache are throwaway copies: what you write there is discarded when the VM stops and never reaches the real workspace, so you can run builds and tests freely.
 - In EXECUTION mode, changes under /workspace are real and persist, and the VM has network access limited by the team's policy. ${EPHEMERAL_ROOT} Judge what the task can do by Execution mode, not by this VM's limits.
-- You can read the workspace's data sources with the dof_* tools and the public web with web_search / web_fetch.
+- You can read the workspace's data sources with the dof_* tools and the public web with ${webSearch ? "web_search / web_fetch" : "web_fetch"}.
 - No credentials are available in this mode.
 - If the task needs real changes (editing files for good, network access, credentials, connectors), call submit_plan. The plan is the only thing the Execution phase will see, so write it to stand alone, as Markdown with exactly these sections: ${PLAN_SECTIONS.map((s) => `"${s}"`).join(", ")}. Put every fact Execution needs that came from a data source or chat channel under "Declassified Facts", because the user reviews that section before approving.
 - If the user only asked a question, just answer it.`
@@ -60,13 +60,19 @@ export function systemPrompt(
   catalog: Catalog,
   webDomain: string | null = null,
   snapshot: ContextSnapshot | null = null,
+  webSearch = true,
 ): string {
   const parts = [COMMON(session.cwd), `Workspace: ${w.name}`]
-  if (session.mode === "plan") parts.push(PLAN, catalogText(catalog))
+  if (session.mode === "plan") parts.push(planPrompt(webSearch), catalogText(catalog))
   else if (session.is_scheduled) parts.push(EXECUTION)
   else parts.push(`${EXECUTION}\n${INTERACTIVE_EXECUTION}`, catalogText(catalog))
   if (webDomain) parts.push(webApps(webDomain, session))
-  if (session.is_scheduled) parts.push("This is an unattended scheduled run: nobody will answer questions. Finish the task and end with a short report.")
+  if (session.is_scheduled)
+    parts.push(
+      session.mode === "plan"
+        ? "This is an unattended scheduled run: nobody will answer questions. Call submit_plan if the task needs real changes; otherwise end with a short report."
+        : "This is an unattended scheduled run: nobody will answer questions. Finish the task and end with a short report.",
+    )
   const context = snapshot && contextPrompt(snapshot)
   if (context) parts.push(context)
   return parts.join("\n\n")
@@ -80,7 +86,8 @@ Secrets are replaced with [REDACTED:<name>] in everything you see; never try to 
 
 export function subagentPrompt(session: SessionRow, w: WorkspaceRow, run: Pick<SubagentRunRow, "agent_name" | "cwd">, webDomain: string | null = null): string {
   const folder = run.cwd === "." ? "/workspace" : `/workspace/${run.cwd}`
-  const parts = [SUBAGENT, `Workspace: ${w.name}\nYour working folder is ${folder}: relative paths in file tools and Bash start there.`]
+  const folderTools = run.agent_name === "explore" ? "file tools" : "file tools and Bash"
+  const parts = [SUBAGENT, `Workspace: ${w.name}\nYour working folder is ${folder}: relative paths in ${folderTools} start there.`]
   if (run.agent_name === "explore") parts.push("You can only read and search. You can't change files or run commands.")
   else if (session.mode === "plan")
     parts.push(

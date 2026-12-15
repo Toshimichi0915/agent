@@ -234,11 +234,23 @@ export function contextPrompt(snapshot: ContextSnapshot): string {
   if (snapshot.index.length)
     instructionLines.push(`These folders have their own AGENTS.md, shown when you work in them:\n${snapshot.index.map((path) => `- ${path}`).join("\n")}`)
   parts.push(instructionLines.join("\n"))
+  const skillIntro =
+    "Skills are reusable task instructions; workspace skills live in .agents/skills/<name>/SKILL.md (with optional YAML frontmatter for name and description) at /workspace or a repo root."
   if (snapshot.skills.length) {
+    const hasPersonal = snapshot.skills.some((skill) => skill.source === "personal")
+    const hasWorkspace = snapshot.skills.some((skill) => skill.source === "workspace")
+    const howToLoad =
+      hasPersonal && hasWorkspace
+        ? "call personal_skill_read for a personal skill, or Read the SKILL.md of a workspace skill (files it mentions sit next to it)"
+        : hasPersonal
+          ? "call personal_skill_read with its name"
+          : "Read its SKILL.md (files it mentions sit next to it)"
     const omitted = snapshot.skillsOmitted ? `\n(${snapshot.skillsOmitted} more skills are not listed.)` : ""
     parts.push(
-      `Skills are instructions for particular tasks. When one fits the task, load it before you start: call personal_skill_read for a personal skill, or Read the SKILL.md of a workspace skill (files it mentions sit next to it).\n<available-skills>\n${snapshot.skills.map(catalogLine).join("\n")}\n</available-skills>${omitted}`,
+      `${skillIntro} When one below fits the task, load it before you start: ${howToLoad}.\n<available-skills>\n${snapshot.skills.map(catalogLine).join("\n")}\n</available-skills>${omitted}`,
     )
+  } else {
+    parts.push(skillIntro)
   }
   return parts.join("\n\n")
 }
