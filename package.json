@@ -18,6 +18,7 @@
     "build:web": "pnpm --dir web build",
     "start": "node src/daemon/main.ts",
     "hortus": "node src/cli/main.ts",
+    "eval": "node eval/run.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && pnpm --dir web typecheck",
     "lint": "eslint .",

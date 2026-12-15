@@ -156,6 +156,7 @@ With the Vite dev server, set `console.base_url` to `http://localhost:5173` in t
 | Script           | What it runs                                                                                         |
 | ---------------- | ---------------------------------------------------------------------------------------------------- |
 | `pnpm test`      | Vitest suite in `test/`. Tests that boot real VMs run only when `/dev/kvm` is usable and an image exists at `HORTUS_TEST_IMAGE` (default `.tmp/vmhome/images/current`). |
+| `pnpm eval`      | Behavioral LLM test harness in `eval/`: runs target and regression scenarios through the real engine across any number of `--model` or `--config` providers (`pnpm eval --help`, `--print-config-example`). Prompt length, consistency, contradiction audits and baseline comparisons live in `.agents/skills/verify-prompts/SKILL.md`. |
 | `pnpm typecheck` | `tsc` for the server and the Console                                                                 |
 | `pnpm lint`      | ESLint                                                                                               |
 | `pnpm format`    | Prettier over the server, tests and Console (`pnpm format:check` only checks)                        |
@@ -181,6 +182,7 @@ src/
 web/                 Console (React, Vite, Tailwind, shadcn)
 image/               Dockerfile and init scripts for the guest image
 test/                Vitest tests
+eval/                Behavioral LLM evaluation harness (target & regression scenarios)
 ```
 
 ## Known limits
