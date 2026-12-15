@@ -1,9 +1,9 @@
 import { generateKeyPairSync } from "node:crypto"
 import { expect, test } from "vitest"
 
-import { createDof } from "../src/daemon/core/dofs.ts"
+import { createDataSource } from "../src/daemon/core/data-sources.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
-import { syncDof } from "../src/daemon/core/sync.ts"
+import { syncDataSource } from "../src/daemon/core/sync.ts"
 import { world } from "./helpers.ts"
 import { API_BASE, fakePlatform, type PlatformRequest } from "./platform.ts"
 
@@ -41,7 +41,7 @@ test("a GitHub source eventually stores every issue even when more than ten page
     platform: "github",
     config: { app_id: "1", private_key: privateKey, api_base: API_BASE },
   })
-  const { id } = createDof(ctx, w.root, {
+  const { id } = createDataSource(ctx, w.root, {
     kind: "github",
     name: "gh",
     integrationId,
@@ -51,7 +51,7 @@ test("a GitHub source eventually stores every issue even when more than ten page
     acl: [],
   })
 
-  for (let run = 0; run < 3; run++) await syncDof(ctx, id)
+  for (let run = 0; run < 3; run++) await syncDataSource(ctx, id)
 
-  expect(ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM dof_documents WHERE dof_id = ?", id)!.n).toBe(1050)
+  expect(ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM data_source_documents WHERE data_source_id = ?", id)!.n).toBe(1050)
 }, 30_000)

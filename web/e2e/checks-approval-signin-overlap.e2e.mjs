@@ -40,7 +40,7 @@ await run("r5c-signin-overlap", async (t) => {
     checkCredentialIds: [viewer, editor],
     checkConfig: null,
     checkWebSiteId: null,
-    checkDofId: null,
+    checkDataSourceId: null,
     triggerAfterFailures: 1,
     cooldownMin: 15,
     retriggerPolicy: "cooldown",

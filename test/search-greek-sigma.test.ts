@@ -1,11 +1,11 @@
 import { expect, test } from "vitest"
 
-import { createDof, getDof, searchDocuments, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { createDataSource, getDataSource, searchDocuments, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { world } from "./helpers.ts"
 
 function wiki() {
   const { ctx, root } = world()
-  const { id } = createDof(ctx, root, {
+  const { id } = createDataSource(ctx, root, {
     kind: "push",
     name: "wiki",
     integrationId: null,
@@ -14,7 +14,7 @@ function wiki() {
     sourceConfig: "{}",
     acl: [],
   })
-  upsertDocument(ctx, getDof(ctx, id)!, { docId: "d1", body: `${"lorem ipsum ".repeat(40)}ΤΟ ΣΥΣΤΗΜΑ v2 ΕΙΝΑΙ ΕΤΟΙΜΟ. ${"tail ".repeat(100)}` })
+  upsertDocument(ctx, getDataSource(ctx, id)!, { docId: "d1", body: `${"lorem ipsum ".repeat(40)}ΤΟ ΣΥΣΤΗΜΑ v2 ΕΙΝΑΙ ΕΤΟΙΜΟ. ${"tail ".repeat(100)}` })
   return { ctx, id }
 }
 

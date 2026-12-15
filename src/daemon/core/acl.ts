@@ -3,7 +3,7 @@ import type { Ctx } from "../context.ts"
 import type { UserRow, WorkspaceRow } from "../db/rows.ts"
 import { forbidden, notFound } from "../errors.ts"
 
-export type AclKind = "dof" | "trigger_channel" | "credential" | "mcp_server"
+export type AclKind = "data_source" | "trigger_channel" | "credential" | "mcp_server"
 export type Labeled = { id: string; confidentiality: Confidentiality; scope?: string; owner_workspace_id?: string | null }
 
 export const isSysAdmin = (user: UserRow) => user.role === "system_admin"
@@ -120,11 +120,16 @@ export function ineligibility(ctx: Ctx, w: WorkspaceRow, kind: AclKind, resource
 
 export const eligible = (ctx: Ctx, w: WorkspaceRow, kind: AclKind, resource: Labeled) => ineligibility(ctx, w, kind, resource) === null
 
-export const RESOURCE_TABLES = { dof: "dofs", credential: "credentials", mcp_server: "mcp_servers", trigger_channel: "trigger_channels" } as const
+export const RESOURCE_TABLES = {
+  data_source: "data_sources",
+  credential: "credentials",
+  mcp_server: "mcp_servers",
+  trigger_channel: "trigger_channels",
+} as const
 
 export function getLabeled(ctx: Ctx, kind: AclKind, id: string): (Labeled & { name: string }) | undefined {
   const columns =
-    kind === "dof"
+    kind === "data_source"
       ? "id, name, confidentiality, owner_workspace_id"
       : kind === "trigger_channel"
         ? "id, name, confidentiality"
@@ -132,7 +137,7 @@ export function getLabeled(ctx: Ctx, kind: AclKind, id: string): (Labeled & { na
   return ctx.db.get(`SELECT ${columns} FROM ${RESOURCE_TABLES[kind]} WHERE id = ?`, id)
 }
 
-export function usable(ctx: Ctx, w: WorkspaceRow, kind: "dof" | "credential" | "mcp_server", id: string): boolean {
+export function usable(ctx: Ctx, w: WorkspaceRow, kind: "data_source" | "credential" | "mcp_server", id: string): boolean {
   const resource = getLabeled(ctx, kind, id)
   if (!resource || !eligible(ctx, w, kind, resource)) return false
   return !!ctx.db.get("SELECT 1 FROM workspace_resources WHERE workspace_id = ? AND resource_kind = ? AND resource_id = ?", w.id, kind, id)

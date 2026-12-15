@@ -4,7 +4,7 @@ import { errorText, toolSummary } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { nowIso } from "../crypto.ts"
 import type { SessionRow } from "../db/rows.ts"
-import { fitBody } from "./dofs.ts"
+import { fitBody } from "./data-sources.ts"
 
 type EventRow = { kind: string; payload: string }
 
@@ -66,17 +66,17 @@ export function upsertWorkspaceLog(ctx: Ctx, sessionId: string): void {
   ctx.db.tx(() => {
     const session = ctx.db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", sessionId)
     if (!session) return
-    const dof = ctx.db.get<{ id: string }>("SELECT id FROM dofs WHERE owner_workspace_id = ?", session.workspace_id)
-    if (!dof) return
+    const dataSource = ctx.db.get<{ id: string }>("SELECT id FROM data_sources WHERE owner_workspace_id = ?", session.workspace_id)
+    if (!dataSource) return
     const events = ctx.db.all<EventRow>(
       "SELECT kind, payload FROM session_events WHERE session_id = ? AND kind IN ('user_msg', 'trigger_msg', 'skill_invocation', 'assistant_msg', 'tool_call', 'tool_result', 'classifier_decision') ORDER BY seq",
       sessionId,
     )
     ctx.db.run(
-      `INSERT INTO dof_documents (dof_id, doc_id, title, author, ts, integrity, body, metadata, updated)
+      `INSERT INTO data_source_documents (data_source_id, doc_id, title, author, ts, integrity, body, metadata, updated)
        VALUES (?, ?, ?, '', ?, 'TAINTED', ?, ?, ?)
-       ON CONFLICT(dof_id, doc_id) DO UPDATE SET title = excluded.title, ts = excluded.ts, body = excluded.body, metadata = excluded.metadata, updated = excluded.updated`,
-      dof.id,
+       ON CONFLICT(data_source_id, doc_id) DO UPDATE SET title = excluded.title, ts = excluded.ts, body = excluded.body, metadata = excluded.metadata, updated = excluded.updated`,
+      dataSource.id,
       session.id,
       session.title,
       session.created,

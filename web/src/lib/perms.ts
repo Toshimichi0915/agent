@@ -58,7 +58,7 @@ function aclUsers(db: Db, acl: Principal[]): Set<ID> {
 
 export function uncoveredFor(db: Db, w: Workspace, userId: ID): string[] {
   return [
-    ...db.dofs.filter((d) => d.ownerWorkspaceId === null && w.enabledDofIds.includes(d.id)),
+    ...db.dataSources.filter((d) => d.ownerWorkspaceId === null && w.enabledDataSourceIds.includes(d.id)),
     ...db.credentials.filter((c) => w.enabledCredentialIds.includes(c.id)),
     ...db.mcpServers.filter((m) => w.enabledMcpServerIds.includes(m.id)),
     ...db.triggerChannels.filter((t) => t.workspaceId === w.id),

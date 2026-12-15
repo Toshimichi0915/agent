@@ -19,8 +19,8 @@ import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
 import * as auth from "../core/auth.ts"
 import * as channels from "../core/channels.ts"
+import * as dataSources from "../core/data-sources.ts"
 import { workspaceUsage } from "../core/disk.ts"
-import * as dofs from "../core/dofs.ts"
 import * as egress from "../core/egress.ts"
 import * as files from "../core/files.ts"
 import * as groups from "../core/groups.ts"
@@ -115,7 +115,7 @@ function sendFile(c: C, fd: number, opts: { type: string; attachment?: string; m
 
 const stopsSubagents = (c: C) => c.req.query("cancel_subagents") === "true"
 
-const LARGE_BODY_ROUTE = /^\/api\/(dofs\/[^/]+\/documents|workspaces\/[^/]+\/uploads)$/
+const LARGE_BODY_ROUTE = /^\/api\/(data-sources\/[^/]+\/documents|workspaces\/[^/]+\/uploads)$/
 
 const body = <T extends z.ZodType>(s: T) => {
   const validate = zValidator("json", s, (result) => {
@@ -202,14 +202,14 @@ export function createApp(ctx: Ctx, webDist?: string) {
       throw new ApiError(413, "document_too_large", "That request is too large.")
     },
   })
-  app.use("/api/dofs/:id/documents", async (c, next) => {
-    dofs.dofForToken(ctx, c.req.param("id"), c.req.header("authorization"))
+  app.use("/api/data-sources/:id/documents", async (c, next) => {
+    dataSources.dataSourceForToken(ctx, c.req.param("id"), c.req.header("authorization"))
     await next()
   })
-  app.post("/api/dofs/:id/documents", pushLimit, body(schema.pushDocumentBody), (c) => {
-    const dof = dofs.dofForToken(ctx, c.req.param("id"), c.req.header("authorization"))
+  app.post("/api/data-sources/:id/documents", pushLimit, body(schema.pushDocumentBody), (c) => {
+    const dataSource = dataSources.dataSourceForToken(ctx, c.req.param("id"), c.req.header("authorization"))
     const doc = c.req.valid("json")
-    dofs.upsertDocument(ctx, dof, {
+    dataSources.upsertDocument(ctx, dataSource, {
       docId: doc.doc_id,
       title: doc.title,
       author: doc.author,
@@ -221,9 +221,9 @@ export function createApp(ctx: Ctx, webDist?: string) {
     })
     return c.json({ ok: true })
   })
-  app.delete("/api/dofs/:id/documents/:docId{.+}", (c) => {
-    const dof = dofs.dofForToken(ctx, c.req.param("id"), c.req.header("authorization"))
-    if (!dofs.deleteDocument(ctx, dof.id, c.req.param("docId").trim())) throw notFound("Document")
+  app.delete("/api/data-sources/:id/documents/:docId{.+}", (c) => {
+    const dataSource = dataSources.dataSourceForToken(ctx, c.req.param("id"), c.req.header("authorization"))
+    if (!dataSources.deleteDocument(ctx, dataSource.id, c.req.param("docId").trim())) throw notFound("Document")
     return c.json({ ok: true })
   })
 
@@ -670,11 +670,15 @@ export function createApp(ctx: Ctx, webDist?: string) {
     (c) => (integrations.updateIntegration(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
   )
   app.delete("/api/integrations/:id", (c) => (integrations.deleteIntegration(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
-  app.post("/api/dofs", body(schema.createDofBody), (c) => c.json(dofs.createDof(ctx, c.var.user, c.req.valid("json"))))
-  app.put("/api/dofs/:id", body(schema.dofBody), (c) => (dofs.updateDof(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })))
-  app.delete("/api/dofs/:id", (c) => (dofs.deleteDof(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
-  app.post("/api/dofs/:id/token", (c) => c.json({ token: dofs.rotateDofToken(ctx, c.var.user, c.req.param("id")) }))
-  app.post("/api/dofs/:id/sync", async (c) => (await syncNow(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/data-sources", body(schema.createDataSourceBody), (c) => c.json(dataSources.createDataSource(ctx, c.var.user, c.req.valid("json"))))
+  app.put(
+    "/api/data-sources/:id",
+    body(schema.dataSourceBody),
+    (c) => (dataSources.updateDataSource(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
+  )
+  app.delete("/api/data-sources/:id", (c) => (dataSources.deleteDataSource(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/data-sources/:id/token", (c) => c.json({ token: dataSources.rotateDataSourceToken(ctx, c.var.user, c.req.param("id")) }))
+  app.post("/api/data-sources/:id/sync", async (c) => (await syncNow(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/trigger-channels", body(schema.triggerChannelBody), (c) => c.json({ id: triggers.createTrigger(ctx, c.var.user, c.req.valid("json")) }))
   app.put(
     "/api/trigger-channels/:id",
@@ -695,7 +699,7 @@ export function createApp(ctx: Ctx, webDist?: string) {
 
   const resourceKind = (c: C): ResourceKind => {
     const kind = c.req.param("kind")
-    if (kind !== "dof" && kind !== "credential" && kind !== "mcp_server") throw notFound("Resource kind")
+    if (kind !== "data_source" && kind !== "credential" && kind !== "mcp_server") throw notFound("Resource kind")
     return kind
   }
   app.put("/api/workspaces/:id/resources/:kind/:rid", (c) => {

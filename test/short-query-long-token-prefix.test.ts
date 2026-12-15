@@ -1,11 +1,11 @@
 import { expect, test } from "vitest"
 
-import { createDof, getDof, searchDocuments, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { createDataSource, getDataSource, searchDocuments, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { world } from "./helpers.ts"
 
 test("a longer non-ASCII word next to a short word must match the whole word, not just its first two letters", () => {
   const { ctx, root } = world()
-  const { id } = createDof(ctx, root, {
+  const { id } = createDataSource(ctx, root, {
     kind: "push",
     name: "wiki",
     integrationId: null,
@@ -14,9 +14,9 @@ test("a longer non-ASCII word next to a short word must match the whole word, no
     sourceConfig: "{}",
     acl: [],
   })
-  const dof = getDof(ctx, id)!
-  upsertDocument(ctx, dof, { docId: "cafe", body: "We go to the Café every Friday." })
-  upsertDocument(ctx, dof, { docId: "cache", body: "We go and clear the cache every Friday." })
+  const dataSource = getDataSource(ctx, id)!
+  upsertDocument(ctx, dataSource, { docId: "cafe", body: "We go to the Café every Friday." })
+  upsertDocument(ctx, dataSource, { docId: "cache", body: "We go and clear the cache every Friday." })
 
   expect(searchDocuments(ctx, [id], { q: "go café" }).map((hit) => hit.docId)).toEqual(["cafe"])
 })

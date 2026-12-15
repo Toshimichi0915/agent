@@ -49,19 +49,19 @@ test("after a restart, interrupted interactive sessions wait with their open too
     { id: "sch_a", active_session_id: null },
     { id: "sch_b", active_session_id: approval },
   ])
-  expect(ctx.db.get<{ body: string }>("SELECT body FROM dof_documents WHERE doc_id = ?", running)!.body).toContain("Status: waiting")
+  expect(ctx.db.get<{ body: string }>("SELECT body FROM data_source_documents WHERE doc_id = ?", running)!.body).toContain("Status: waiting")
 })
 
 test("startup removes stored screenshots and attachments whose session or data source no longer exists", async () => {
   const { ctx, alice, teamWs } = world()
   const kept = addSession(ctx, teamWs, { actor: alice, status: "waiting" })
-  for (const dir of [join(ctx.paths.sessionBlobs, kept), join(ctx.paths.sessionBlobs, "s_gone"), join(ctx.paths.dofBlobs, "dof_gone")]) {
+  for (const dir of [join(ctx.paths.sessionBlobs, kept), join(ctx.paths.sessionBlobs, "s_gone"), join(ctx.paths.dataSourceBlobs, "ds_gone")]) {
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, "blob"), "x")
   }
   recoverSessions(ctx)
   await expect.poll(() => existsSync(join(ctx.paths.sessionBlobs, "s_gone"))).toBe(false)
-  await expect.poll(() => existsSync(join(ctx.paths.dofBlobs, "dof_gone"))).toBe(false)
+  await expect.poll(() => existsSync(join(ctx.paths.dataSourceBlobs, "ds_gone"))).toBe(false)
   expect(existsSync(join(ctx.paths.sessionBlobs, kept, "blob"))).toBe(true)
 })
 

@@ -102,7 +102,7 @@ CREATE TABLE integrations (
 );
 -- Single-resource deletion atomically removes polymorphic resource_acls & workspace_resources rows
 CREATE TABLE resource_acls (
-  resource_kind TEXT NOT NULL CHECK (resource_kind IN ('dof', 'trigger_channel', 'credential', 'mcp_server')),
+  resource_kind TEXT NOT NULL CHECK (resource_kind IN ('data_source', 'trigger_channel', 'credential', 'mcp_server')),
   resource_id TEXT NOT NULL,
   principal_kind TEXT NOT NULL CHECK (principal_kind IN ('user', 'group')),
   principal_id TEXT NOT NULL,
@@ -186,9 +186,9 @@ CREATE TABLE workspace_web_sites (
 );
 CREATE INDEX workspace_web_sites_ws ON workspace_web_sites(workspace_id, enabled);
 
--- DOFs, External-Content FTS5 & Trigger Channels
--- Pinned workspace_logs DOF uses name = 'workspace-logs:' || owner_workspace_id; write-time check ensures synced dofs.kind matches integrations.platform
-CREATE TABLE dofs (
+-- Data Sources, External-Content FTS5 & Trigger Channels
+-- Pinned workspace_logs data source uses name = 'workspace-logs:' || owner_workspace_id; write-time check ensures synced data_sources.kind matches integrations.platform
+CREATE TABLE data_sources (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL UNIQUE,
   kind TEXT NOT NULL CHECK (kind IN ('slack','discord','github','push','workspace_logs')),
@@ -205,11 +205,11 @@ CREATE TABLE dofs (
   CHECK ((kind IN ('slack', 'discord', 'github')) = (integration_id IS NOT NULL)),
   CHECK ((kind = 'push') = (ingest_token_hash IS NOT NULL))
 );
-CREATE UNIQUE INDEX dofs_workspace_logs_unique ON dofs(owner_workspace_id) WHERE owner_workspace_id IS NOT NULL;
--- Upserts MUST use INSERT ... ON CONFLICT(dof_id, doc_id) DO UPDATE (never INSERT OR REPLACE, which cascade-deletes dof_attachments and desyncs FTS5 under default recursive_triggers=OFF)
-CREATE TABLE dof_documents (
+CREATE UNIQUE INDEX data_sources_workspace_logs_unique ON data_sources(owner_workspace_id) WHERE owner_workspace_id IS NOT NULL;
+-- Upserts MUST use INSERT ... ON CONFLICT(data_source_id, doc_id) DO UPDATE (never INSERT OR REPLACE, which cascade-deletes data_source_attachments and desyncs FTS5 under default recursive_triggers=OFF)
+CREATE TABLE data_source_documents (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  dof_id TEXT NOT NULL REFERENCES dofs(id) ON DELETE CASCADE,
+  data_source_id TEXT NOT NULL REFERENCES data_sources(id) ON DELETE CASCADE,
   doc_id TEXT NOT NULL,
   title TEXT NOT NULL DEFAULT '',
   author TEXT NOT NULL DEFAULT '',
@@ -218,23 +218,23 @@ CREATE TABLE dof_documents (
   body TEXT NOT NULL,
   metadata TEXT NOT NULL DEFAULT '{}',
   updated TEXT NOT NULL,
-  UNIQUE(dof_id, doc_id)
+  UNIQUE(data_source_id, doc_id)
 );
-CREATE INDEX dof_documents_cursor ON dof_documents(dof_id, updated, id);
-CREATE VIRTUAL TABLE dof_search_fts USING fts5(title, author, body, content='dof_documents', content_rowid='id', tokenize='trigram');
-CREATE TRIGGER dof_documents_ai AFTER INSERT ON dof_documents BEGIN
-  INSERT INTO dof_search_fts(rowid, title, author, body) VALUES (new.id, new.title, new.author, new.body);
+CREATE INDEX data_source_documents_cursor ON data_source_documents(data_source_id, updated, id);
+CREATE VIRTUAL TABLE data_source_search_fts USING fts5(title, author, body, content='data_source_documents', content_rowid='id', tokenize='trigram');
+CREATE TRIGGER data_source_documents_ai AFTER INSERT ON data_source_documents BEGIN
+  INSERT INTO data_source_search_fts(rowid, title, author, body) VALUES (new.id, new.title, new.author, new.body);
 END;
-CREATE TRIGGER dof_documents_ad AFTER DELETE ON dof_documents BEGIN
-  INSERT INTO dof_search_fts(dof_search_fts, rowid, title, author, body) VALUES ('delete', old.id, old.title, old.author, old.body);
+CREATE TRIGGER data_source_documents_ad AFTER DELETE ON data_source_documents BEGIN
+  INSERT INTO data_source_search_fts(data_source_search_fts, rowid, title, author, body) VALUES ('delete', old.id, old.title, old.author, old.body);
 END;
-CREATE TRIGGER dof_documents_au AFTER UPDATE OF title, author, body ON dof_documents BEGIN
-  INSERT INTO dof_search_fts(dof_search_fts, rowid, title, author, body) VALUES ('delete', old.id, old.title, old.author, old.body);
-  INSERT INTO dof_search_fts(rowid, title, author, body) VALUES (new.id, new.title, new.author, new.body);
+CREATE TRIGGER data_source_documents_au AFTER UPDATE OF title, author, body ON data_source_documents BEGIN
+  INSERT INTO data_source_search_fts(data_source_search_fts, rowid, title, author, body) VALUES ('delete', old.id, old.title, old.author, old.body);
+  INSERT INTO data_source_search_fts(rowid, title, author, body) VALUES (new.id, new.title, new.author, new.body);
 END;
-CREATE TABLE dof_attachments (
+CREATE TABLE data_source_attachments (
   id TEXT PRIMARY KEY,
-  dof_id TEXT NOT NULL,
+  data_source_id TEXT NOT NULL,
   doc_id TEXT NOT NULL,
   filename TEXT NOT NULL,
   mime_type TEXT NOT NULL,
@@ -242,7 +242,7 @@ CREATE TABLE dof_attachments (
   sha256 TEXT NOT NULL,
   blob_path TEXT NOT NULL,
   created TEXT NOT NULL,
-  FOREIGN KEY (dof_id, doc_id) REFERENCES dof_documents(dof_id, doc_id) ON DELETE CASCADE
+  FOREIGN KEY (data_source_id, doc_id) REFERENCES data_source_documents(data_source_id, doc_id) ON DELETE CASCADE
 );
 -- Trigger Channel binding (workspace_id) is System Admin only (max 1 workspace per channel, BLP-checked); write-time check ensures trigger_channels.platform equals its referenced integrations.platform
 CREATE TABLE trigger_channels (
@@ -298,7 +298,7 @@ CREATE TABLE mcp_servers (
 );
 CREATE TABLE workspace_resources (
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  resource_kind TEXT NOT NULL CHECK (resource_kind IN ('dof', 'credential', 'mcp_server')),
+  resource_kind TEXT NOT NULL CHECK (resource_kind IN ('data_source', 'credential', 'mcp_server')),
   resource_id TEXT NOT NULL,
   PRIMARY KEY (workspace_id, resource_kind, resource_id)
 );
@@ -314,7 +314,7 @@ CREATE TABLE schedules (
   prompt TEXT CHECK (prompt IS NULL OR length(CAST(prompt AS BLOB)) <= 32768), -- non-blank for plan/execution; NULL or empty for script
   credential_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(credential_ids) AND json_type(credential_ids) = 'array'),
   mcp_server_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(mcp_server_ids) AND json_type(mcp_server_ids) = 'array'),
-  check_kind TEXT NOT NULL DEFAULT 'none' CHECK (check_kind IN ('none', 'command', 'http', 'web_site', 'dof')),
+  check_kind TEXT NOT NULL DEFAULT 'none' CHECK (check_kind IN ('none', 'command', 'http', 'web_site', 'data_source')),
   check_command TEXT CHECK (check_command IS NULL OR (length(trim(check_command, char(9, 10, 13, 32))) > 0 AND length(CAST(check_command AS BLOB)) <= 4096 AND instr(check_command, char(0)) = 0)),
   check_cwd TEXT NOT NULL DEFAULT '.' CHECK (
     length(trim(check_cwd, char(9, 10, 13, 32))) > 0
@@ -330,8 +330,8 @@ CREATE TABLE schedules (
   check_credential_ids TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(check_credential_ids) AND json_type(check_credential_ids) = 'array'),
   check_config TEXT CHECK (check_config IS NULL OR (json_valid(check_config) AND json_type(check_config) = 'object' AND length(CAST(check_config AS BLOB)) <= 4096)),
   check_web_site_id TEXT REFERENCES workspace_web_sites(id) ON DELETE SET NULL,
-  check_dof_id TEXT REFERENCES dofs(id) ON DELETE SET NULL,
-  check_cursor TEXT,                -- dof checks: JSON {updated, id} of the last document already acted on
+  check_data_source_id TEXT REFERENCES data_sources(id) ON DELETE SET NULL,
+  check_cursor TEXT,                -- data_source checks: JSON {updated, id} of the last document already acted on
   trigger_after_failures INTEGER NOT NULL DEFAULT 1 CHECK (trigger_after_failures >= 1),
   cooldown_min INTEGER NOT NULL DEFAULT 15 CHECK (cooldown_min >= 0),
   retrigger_policy TEXT NOT NULL DEFAULT 'cooldown' CHECK (retrigger_policy IN ('cooldown', 'on_transition')),
@@ -369,18 +369,18 @@ CREATE TABLE schedules (
   CHECK (mode != 'script' OR (json_array_length(credential_ids) = 0 AND json_array_length(mcp_server_ids) = 0)),
   CHECK ((check_kind = 'command') = (check_command IS NOT NULL)),
   CHECK (check_kind = 'command' OR json_array_length(check_credential_ids) = 0),
-  CHECK ((check_kind IN ('http', 'web_site', 'dof')) = (check_config IS NOT NULL)),
+  CHECK ((check_kind IN ('http', 'web_site', 'data_source')) = (check_config IS NOT NULL)),
   CHECK (check_kind = 'web_site' OR check_web_site_id IS NULL),
-  CHECK (check_kind = 'dof' OR check_dof_id IS NULL),
-  CHECK (check_kind = 'dof' OR check_cursor IS NULL),
-  CHECK (check_kind != 'dof' OR (retrigger_policy = 'cooldown' AND trigger_after_failures = 1))
+  CHECK (check_kind = 'data_source' OR check_data_source_id IS NULL),
+  CHECK (check_kind = 'data_source' OR check_cursor IS NULL),
+  CHECK (check_kind != 'data_source' OR (retrigger_policy = 'cooldown' AND trigger_after_failures = 1))
 );
 -- The last 50 checks of each schedule; repeated identical skips update the newest row instead of adding one
 CREATE TABLE schedule_check_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  check_kind TEXT NOT NULL CHECK (check_kind IN ('command', 'http', 'web_site', 'dof')),
+  check_kind TEXT NOT NULL CHECK (check_kind IN ('command', 'http', 'web_site', 'data_source')),
   mode TEXT NOT NULL CHECK (mode IN ('plan', 'execution', 'script')),
   status TEXT NOT NULL CHECK (status IN (
     'ok', 'failed', 'triggered',
@@ -477,7 +477,7 @@ CREATE INDEX session_events_kind ON session_events(session_id, kind);
 -- Monotonic upsert: PRIVATE wins over PUBLIC, TAINTED wins over CLEAN, MAX(pi_flagged)
 CREATE TABLE session_accesses (
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  source_kind TEXT NOT NULL CHECK (source_kind IN ('dof', 'web', 'web_logs', 'trigger_channel', 'rollback', 'upload', 'browser', 'mcp', 'schedule_check', 'schedule_logs')),
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('data_source', 'web', 'web_logs', 'trigger_channel', 'rollback', 'upload', 'browser', 'mcp', 'schedule_check', 'schedule_logs')),
   source_ref TEXT NOT NULL,
   confidentiality TEXT NOT NULL CHECK (confidentiality IN ('PUBLIC', 'PRIVATE')),
   integrity TEXT NOT NULL CHECK (integrity IN ('CLEAN', 'TAINTED')),

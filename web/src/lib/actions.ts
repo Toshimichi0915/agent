@@ -9,7 +9,7 @@ import { api, encodePath, type Result } from "./api"
 import { disconnect, refresh, signedOut } from "./store"
 import type {
   CreateCredentialBody,
-  CreateDofBody,
+  CreateDataSourceBody,
   CreateIntegrationBody,
   CreateMcpServerBody,
   CreateModelPresetBody,
@@ -17,8 +17,8 @@ import type {
   CreateProviderBody,
   CreateSessionBody,
   CredentialBody,
+  DataSourceBody,
   DecideApprovalBody,
-  DofBody,
   EnrollBody,
   EnterExecutionBody,
   ID,
@@ -196,15 +196,15 @@ export function saveIntegration({ id, platform, ...body }: IntegrationBody & { i
 }
 export const deleteIntegration = (id: ID) => call("DELETE", `/api/integrations/${id}`)
 
-export function saveDof({ id, kind, ...body }: DofBody & { id: ID | null; kind: CreateDofBody["kind"] }) {
+export function saveDataSource({ id, kind, ...body }: DataSourceBody & { id: ID | null; kind: CreateDataSourceBody["kind"] }) {
   return id
-    ? call<{ id?: ID; token?: string | null }>("PUT", `/api/dofs/${id}`, body)
-    : call<{ id?: ID; token?: string | null }>("POST", "/api/dofs", { ...body, kind } satisfies CreateDofBody)
+    ? call<{ id?: ID; token?: string | null }>("PUT", `/api/data-sources/${id}`, body)
+    : call<{ id?: ID; token?: string | null }>("POST", "/api/data-sources", { ...body, kind } satisfies CreateDataSourceBody)
 }
-export const deleteDof = (id: ID) => call("DELETE", `/api/dofs/${id}`)
-export const rotateDofToken = (id: ID) => field(call<{ token: string }>("POST", `/api/dofs/${id}/token`), "token")
-export async function syncDof(id: ID): Promise<Result> {
-  const r = await api("POST", `/api/dofs/${id}/sync`)
+export const deleteDataSource = (id: ID) => call("DELETE", `/api/data-sources/${id}`)
+export const rotateDataSourceToken = (id: ID) => field(call<{ token: string }>("POST", `/api/data-sources/${id}/token`), "token")
+export async function syncDataSource(id: ID): Promise<Result> {
+  const r = await api("POST", `/api/data-sources/${id}/sync`)
   await refresh()
   return r
 }

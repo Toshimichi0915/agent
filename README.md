@@ -137,7 +137,7 @@ Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or w
 ├── PAUSED            present while `hortus pause` is in effect
 ├── images/current    symlink to the active VM image build
 ├── workspaces/       workspace folders; .shell_homes/<workspace>/<user> holds SSH home folders
-├── dof_blobs/, session_blobs/
+├── data_source_blobs/, session_blobs/
 └── run/              CLI socket and per-VM runtime files
 ```
 

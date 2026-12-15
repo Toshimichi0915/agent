@@ -389,7 +389,7 @@ export function setResourceEnabled(ctx: Ctx, actor: UserRow, workspaceId: string
     if (enabled) {
       const reason = ineligibility(ctx, w, kind, resource)
       if (reason) throw conflict(`"${resource.name}" can't be used on this workspace: ${reason}`)
-      if (kind !== "dof") assertNameFreeWhereEnabled(ctx, kind, resource.name, { workspaceId, resourceId })
+      if (kind !== "data_source") assertNameFreeWhereEnabled(ctx, kind, resource.name, { workspaceId, resourceId })
       ctx.db.run("INSERT OR IGNORE INTO workspace_resources (workspace_id, resource_kind, resource_id) VALUES (?, ?, ?)", workspaceId, kind, resourceId)
     } else {
       if (resource.owner_workspace_id === workspaceId) throw conflict("Past session logs are always available to their own workspace.")

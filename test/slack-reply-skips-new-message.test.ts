@@ -1,8 +1,8 @@
 import { expect, test } from "vitest"
 
-import { createDof } from "../src/daemon/core/dofs.ts"
+import { createDataSource } from "../src/daemon/core/data-sources.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
-import { syncDof } from "../src/daemon/core/sync.ts"
+import { syncDataSource } from "../src/daemon/core/sync.ts"
 import { world } from "./helpers.ts"
 import { API_BASE, fakePlatform, type PlatformRequest } from "./platform.ts"
 
@@ -30,7 +30,7 @@ test("a message posted while a multi-page Slack pass runs is stored by a later s
     "GET /users.info": (request: PlatformRequest) => ({ ok: true, user: { name: request.query.user } }),
   })
   const integrationId = createIntegration(ctx, root, { name: "slack", platform: "slack", config: { bot_token: "t", signing_secret: "s", api_base: API_BASE } })
-  const { id } = createDof(ctx, root, {
+  const { id } = createDataSource(ctx, root, {
     kind: "slack",
     name: "chat",
     integrationId,
@@ -40,9 +40,9 @@ test("a message posted while a multi-page Slack pass runs is stored by a later s
     acl: [{ kind: "group", id: team }],
   })
 
-  await syncDof(ctx, id)
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
+  await syncDataSource(ctx, id)
 
-  const ids = ctx.db.all<{ doc_id: string }>("SELECT doc_id FROM dof_documents WHERE dof_id = ?", id).map((row) => row.doc_id)
+  const ids = ctx.db.all<{ doc_id: string }>("SELECT doc_id FROM data_source_documents WHERE data_source_id = ?", id).map((row) => row.doc_id)
   expect(ids).toContain(`C0123ABCD/${posted.ts}`)
 })

@@ -222,7 +222,7 @@ for (const [action, description, done] of [
 
 const SANDBOX_STATE: Record<CheckSandbox["status"], string> = { starting: "starting", running: "running", draining: "shutting down" }
 const MODE: Record<ScheduleMode, string> = { plan: "plan", execution: "execution", script: "notify only" }
-const CHECK_KIND: Record<Exclude<CheckKind, "none">, string> = { command: "command", http: "web address", web_site: "web app", dof: "data source" }
+const CHECK_KIND: Record<Exclude<CheckKind, "none">, string> = { command: "command", http: "web address", web_site: "web app", data_source: "data source" }
 
 const check = program.command("check").description("check sandboxes, which run the command checks of schedules")
 check

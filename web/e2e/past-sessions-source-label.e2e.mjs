@@ -6,7 +6,7 @@ await run("r21-logsrc", async (t) => {
   await t.login(A, "admin", ADMIN_PW)
   const me = (await t.api(A, "GET", "/api/snapshot")).body.me
   const wid = (await t.api(A, "POST", "/api/workspaces", { name: "ws", ownerKind: "user", ownerId: me.id })).body.id
-  const logs = t.db((db) => db.prepare("SELECT id FROM dofs WHERE owner_workspace_id = ?").get(wid).id)
+  const logs = t.db((db) => db.prepare("SELECT id FROM data_sources WHERE owner_workspace_id = ?").get(wid).id)
   t.db((db) => {
     seedSchedule(db, { id: "sc_rep", workspaceId: wid, userId: me.id, name: "Weekly report" })
     seedSession(db, {
@@ -27,11 +27,11 @@ await run("r21-logsrc", async (t) => {
       title: "What did we do last week?",
       events: [
         ["plan", "user_msg", { text: "What did we do last week?", userId: me.id, attachmentIds: [] }],
-        ["plan", "tool_call", { callId: "c1", name: "dof_search", args: { q: "last week" } }],
-        ["plan", "tool_result", { callId: "c1", name: "dof_search", output: "2 results", isError: false }],
+        ["plan", "tool_call", { callId: "c1", name: "data_source_search", args: { q: "last week" } }],
+        ["plan", "tool_result", { callId: "c1", name: "data_source_search", output: "2 results", isError: false }],
         ["plan", "assistant_msg", { text: "Two sessions ran last week." }],
       ],
-      accesses: [{ source_kind: "dof", source_ref: logs, confidentiality: "PRIVATE", integrity: "TAINTED" }],
+      accesses: [{ source_kind: "data_source", source_ref: logs, confidentiality: "PRIVATE", integrity: "TAINTED" }],
     })
   })
   const sources = async () => {

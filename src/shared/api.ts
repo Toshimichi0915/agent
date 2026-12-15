@@ -188,7 +188,7 @@ export const loginVmSaveBody = z.object({
 const platform = z.enum(["slack", "discord", "github"])
 export const integrationBody = z.object({ name: z.string(), config: z.record(z.string(), z.string().nullable()) })
 export const createIntegrationBody = integrationBody.extend({ platform })
-export const dofBody = z.object({
+export const dataSourceBody = z.object({
   name: z.string(),
   integrationId: z.string().nullable().default(null),
   confidentiality,
@@ -196,7 +196,7 @@ export const dofBody = z.object({
   sourceConfig: z.string().max(16384).default("{}"),
   acl: z.array(principal).default([]),
 })
-export const createDofBody = dofBody.extend({ kind: z.enum(["slack", "discord", "github", "push"]) })
+export const createDataSourceBody = dataSourceBody.extend({ kind: z.enum(["slack", "discord", "github", "push"]) })
 export const pushDocumentBody = z.object({
   doc_id: z.string().min(1).max(512),
   title: z.string().optional(),
@@ -286,7 +286,7 @@ export const scheduleUpdateBody = z.object({
   tzid: z.string().max(64),
   maxRuntimeMin,
   enabled: z.boolean(),
-  checkKind: z.enum(["none", "command", "http", "web_site", "dof"]).default("none"),
+  checkKind: z.enum(["none", "command", "http", "web_site", "data_source"]).default("none"),
   checkCommand: z
     .string()
     .max(16 * 1024)
@@ -296,7 +296,7 @@ export const scheduleUpdateBody = z.object({
   checkCredentialIds: idList,
   checkConfig: checkConfigBody.nullable().default(null),
   checkWebSiteId: z.string().max(64).nullable().default(null),
-  checkDofId: z.string().max(64).nullable().default(null),
+  checkDataSourceId: z.string().max(64).nullable().default(null),
   triggerAfterFailures: count.default(1),
   cooldownMin: count.default(15),
   retriggerPolicy: z.enum(["cooldown", "on_transition"]).default("cooldown"),
@@ -342,8 +342,8 @@ export type NotificationChannelBody = z.input<typeof notificationChannelBody>
 export type CreateNotificationChannelBody = z.input<typeof createNotificationChannelBody>
 export type IntegrationBody = z.input<typeof integrationBody>
 export type CreateIntegrationBody = z.input<typeof createIntegrationBody>
-export type DofBody = z.input<typeof dofBody>
-export type CreateDofBody = z.input<typeof createDofBody>
+export type DataSourceBody = z.input<typeof dataSourceBody>
+export type CreateDataSourceBody = z.input<typeof createDataSourceBody>
 export type LoginBody = z.input<typeof loginBody>
 export type EnrollBody = z.input<typeof enrollBody>
 export type WorkspaceBody = z.input<typeof workspaceBody>

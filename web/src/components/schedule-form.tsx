@@ -59,7 +59,7 @@ type Form = {
   checkTimeoutS: string
   checkCredentialIds: ID[]
   checkWebSiteId: ID
-  checkDofId: ID
+  checkDataSourceId: ID
   url: string
   method: "GET" | "HEAD"
   path: string
@@ -91,7 +91,7 @@ const KINDS: readonly (readonly [CheckKind, string, string])[] = [
   ["none", CHECK_KIND_LABEL.none, "Each run starts at the set times."],
   ["http", CHECK_KIND_LABEL.http, "Checks that a web address answers as expected."],
   ["web_site", CHECK_KIND_LABEL.web_site, "Checks that a web app hosted in this workspace answers as expected."],
-  ["dof", CHECK_KIND_LABEL.dof, "Acts when new or changed items arrive, such as issues or messages."],
+  ["data_source", CHECK_KIND_LABEL.data_source, "Acts when new or changed items arrive, such as issues or messages."],
   ["command", CHECK_KIND_LABEL.command, "Runs a command in the workspace. Exit code 0 means all good."],
 ]
 const NOTIFY = ["script", "Notify only", "The AI never runs. Instead, the Workspace Admins get a notification."] as const
@@ -125,7 +125,7 @@ function initial(schedule: Schedule | null): Form {
     checkTimeoutS: String(schedule?.checkTimeoutS ?? 30),
     checkCredentialIds: schedule?.checkCredentialIds ?? [],
     checkWebSiteId: schedule?.checkWebSiteId ?? "",
-    checkDofId: schedule?.checkDofId ?? "",
+    checkDataSourceId: schedule?.checkDataSourceId ?? "",
     url: c.url ?? "",
     method: c.method ?? "GET",
     path: c.path ?? "/",
@@ -169,7 +169,7 @@ function initial(schedule: Schedule | null): Form {
   }
 }
 
-const dataSources = (db: Snapshot, w: Workspace) => db.dofs.filter((d) => w.enabledDofIds.includes(d.id) && d.kind !== "workspace_logs")
+const dataSources = (db: Snapshot, w: Workspace) => db.dataSources.filter((d) => w.enabledDataSourceIds.includes(d.id) && d.kind !== "workspace_logs")
 
 function checkProblems(f: Form) {
   const status = !whole(f.statusFrom, 100, 599) || !whole(f.statusTo, 100, 599) || Number(f.statusFrom) > Number(f.statusTo)
@@ -178,7 +178,8 @@ function checkProblems(f: Form) {
     path: f.checkKind === "web_site" && !/^\/[^\s\p{Cc}]*$/u.test(f.path) ? "Type a path that starts with /, without spaces." : null,
     status:
       (f.checkKind === "http" || f.checkKind === "web_site") && status ? "Type two status codes from 100 to 599, the first no higher than the second." : null,
-    query: f.checkKind === "dof" && bytes(f.query) > MAX_QUERY_BYTES ? "Use at most 512 bytes. Letters outside English can take 2 to 4 bytes each." : null,
+    query:
+      f.checkKind === "data_source" && bytes(f.query) > MAX_QUERY_BYTES ? "Use at most 512 bytes. Letters outside English can take 2 to 4 bytes each." : null,
     command:
       f.checkKind === "command" && (!f.checkCommand.trim() || bytes(f.checkCommand) > MAX_COMMAND_BYTES)
         ? f.checkCommand.trim()
@@ -187,11 +188,13 @@ function checkProblems(f: Form) {
         : null,
     cwd: f.checkKind === "command" ? cwdProblem(f.checkCwd) : null,
     pick:
-      (f.checkKind === "web_site" && !f.checkWebSiteId) || (f.checkKind === "dof" && !f.checkDofId)
-        ? `Choose a ${f.checkKind === "dof" ? "data source" : "web app"}.`
+      (f.checkKind === "web_site" && !f.checkWebSiteId) || (f.checkKind === "data_source" && !f.checkDataSourceId)
+        ? `Choose a ${f.checkKind === "data_source" ? "data source" : "web app"}.`
         : null,
-    timeout: f.checkKind !== "none" && f.checkKind !== "dof" && !whole(f.checkTimeoutS, 5, 300) ? "Type a whole number of seconds from 5 to 300." : null,
-    after: f.checkKind !== "none" && f.checkKind !== "dof" && !whole(f.triggerAfterFailures, 1, MAX_COUNT) ? "Type a whole number of at least 1." : null,
+    timeout:
+      f.checkKind !== "none" && f.checkKind !== "data_source" && !whole(f.checkTimeoutS, 5, 300) ? "Type a whole number of seconds from 5 to 300." : null,
+    after:
+      f.checkKind !== "none" && f.checkKind !== "data_source" && !whole(f.triggerAfterFailures, 1, MAX_COUNT) ? "Type a whole number of at least 1." : null,
     cooldown: f.checkKind !== "none" && !whole(f.cooldownMin, 0, MAX_COUNT) ? "Type a whole number of minutes, or 0 to act without waiting." : null,
     cap: f.checkKind !== "none" && !whole(f.maxTriggersPerDay, 1, MAX_COUNT) ? "Type a whole number of at least 1." : null,
   }
@@ -206,7 +209,7 @@ function checkFields(f: Form) {
       ? { url: f.url.trim(), method: f.method, expectStatus: statusRange, ...texts }
       : kind === "web_site"
         ? { path: f.path, expectStatus: statusRange, ...texts }
-        : kind === "dof"
+        : kind === "data_source"
           ? f.query
             ? { query: f.query }
             : {}
@@ -216,14 +219,14 @@ function checkFields(f: Form) {
     checkKind: kind,
     checkCommand: kind === "command" ? f.checkCommand : "",
     checkCwd: kind === "command" ? f.checkCwd : ".",
-    checkTimeoutS: none || kind === "dof" ? 30 : Number(f.checkTimeoutS),
+    checkTimeoutS: none || kind === "data_source" ? 30 : Number(f.checkTimeoutS),
     checkCredentialIds: kind === "command" ? f.checkCredentialIds : [],
     checkConfig,
     checkWebSiteId: kind === "web_site" ? f.checkWebSiteId : null,
-    checkDofId: kind === "dof" ? f.checkDofId : null,
-    triggerAfterFailures: none || kind === "dof" ? 1 : Number(f.triggerAfterFailures),
+    checkDataSourceId: kind === "data_source" ? f.checkDataSourceId : null,
+    triggerAfterFailures: none || kind === "data_source" ? 1 : Number(f.triggerAfterFailures),
     cooldownMin: none ? 15 : Number(f.cooldownMin),
-    retriggerPolicy: none || kind === "dof" ? "cooldown" : f.retriggerPolicy,
+    retriggerPolicy: none || kind === "data_source" ? "cooldown" : f.retriggerPolicy,
     maxTriggersPerDay: none ? 20 : Number(f.maxTriggersPerDay),
   } as const
 }
@@ -346,9 +349,9 @@ function CheckFields({
   const db = useDb()
   const sites = sitesOf(db, workspace.id)
   const sources = dataSources(db, workspace)
-  const offDof =
-    f.checkKind === "dof" && f.checkDofId && !sources.some((d) => d.id === f.checkDofId)
-      ? (db.dofs.find((d) => d.id === f.checkDofId)?.name ?? "A data source you can't see")
+  const offSource =
+    f.checkKind === "data_source" && f.checkDataSourceId && !sources.some((d) => d.id === f.checkDataSourceId)
+      ? (db.dataSources.find((d) => d.id === f.checkDataSourceId)?.name ?? "A data source you can't see")
       : null
   const gone = unavailableAccess(db, workspace, f.checkCredentialIds, [])
   if (f.checkKind === "http")
@@ -421,27 +424,27 @@ function CheckFields({
         </p>
       </>
     )
-  if (f.checkKind === "dof")
+  if (f.checkKind === "data_source")
     return (
       <>
-        {offDof && (
+        {offSource && (
           <Callout tone="amber" title="No longer available in this workspace">
-            “{offDof}” is turned off for this workspace, so the check can't run. Choose another data source, or turn it back on in Workspace settings.
+            “{offSource}” is turned off for this workspace, so the check can't run. Choose another data source, or turn it back on in Workspace settings.
           </Callout>
         )}
         <div className="flex flex-wrap items-start gap-3">
           <FieldBlock
             label="Data source"
-            htmlFor="schedule-dof"
+            htmlFor="schedule-data-source"
             className="min-w-48 flex-1"
             hint={sources.length ? undefined : "No data sources are turned on for this workspace. Turn one on in Workspace settings, under Data & access."}
             error={sources.length ? problems.pick : null}
           >
-            <NativeSelect id="schedule-dof" className="w-full" value={f.checkDofId} onChange={(e) => set({ checkDofId: e.target.value })}>
+            <NativeSelect id="schedule-data-source" className="w-full" value={f.checkDataSourceId} onChange={(e) => set({ checkDataSourceId: e.target.value })}>
               <NativeSelectOption value="" disabled>
                 Choose a data source
               </NativeSelectOption>
-              {offDof && <NativeSelectOption value={f.checkDofId}>{offDof} (turned off for this workspace)</NativeSelectOption>}
+              {offSource && <NativeSelectOption value={f.checkDataSourceId}>{offSource} (turned off for this workspace)</NativeSelectOption>}
               {sources.map((d) => (
                 <NativeSelectOption key={d.id} value={d.id}>
                   {d.name}
@@ -520,11 +523,11 @@ function CheckFields({
 }
 
 function TriggerFields({ f, set, problems }: { f: Form; set: (patch: Partial<Form>) => void; problems: ReturnType<typeof checkProblems> }) {
-  const dof = f.checkKind === "dof"
+  const dataSource = f.checkKind === "data_source"
   return (
     <fieldset className="space-y-4 rounded-lg border px-3.5 py-3">
       <legend className="px-1 text-sm font-medium">When to act</legend>
-      {!dof && (
+      {!dataSource && (
         <>
           <FieldBlock
             label="Act after this many failed checks in a row"
@@ -560,7 +563,7 @@ function TriggerFields({ f, set, problems }: { f: Form; set: (patch: Partial<For
           label="Wait between actions (minutes)"
           htmlFor="schedule-cooldown"
           error={problems.cooldown}
-          hint={dof ? "Items that arrive sooner are handled together after the wait." : undefined}
+          hint={dataSource ? "Items that arrive sooner are handled together after the wait." : undefined}
           className="w-56"
         >
           <Input id="schedule-cooldown" type="number" min={0} value={f.cooldownMin} onChange={(e) => set({ cooldownMin: e.target.value })} />
@@ -568,7 +571,7 @@ function TriggerFields({ f, set, problems }: { f: Form; set: (patch: Partial<For
         <FieldBlock label="Act at most (times a day)" htmlFor="schedule-cap" error={problems.cap} hint="Days are counted in UTC." className="w-56">
           <Input id="schedule-cap" type="number" min={1} value={f.maxTriggersPerDay} onChange={(e) => set({ maxTriggersPerDay: e.target.value })} />
         </FieldBlock>
-        {!dof && (
+        {!dataSource && (
           <FieldBlock
             label="Give up on a check after (seconds)"
             htmlFor="schedule-timeout"
@@ -739,7 +742,7 @@ export function ScheduleForm({ workspace, schedule, onDone }: { workspace: Works
     const patch: Partial<Form> = { checkKind }
     if (checkKind === "none" && script) patch.mode = "plan"
     if (checkKind === "web_site" && !f.checkWebSiteId) patch.checkWebSiteId = sitesOf(db, workspace.id)[0]?.id ?? ""
-    if (checkKind === "dof" && !f.checkDofId) patch.checkDofId = dataSources(db, workspace)[0]?.id ?? ""
+    if (checkKind === "data_source" && !f.checkDataSourceId) patch.checkDataSourceId = dataSources(db, workspace)[0]?.id ?? ""
     set(patch)
   }
   const save = async () => {
@@ -766,7 +769,7 @@ export function ScheduleForm({ workspace, schedule, onDone }: { workspace: Works
     !f.name.trim() && "a name",
     f.checkKind === "http" && !f.url.trim() && "the address to check",
     f.checkKind === "command" && !f.checkCommand.trim() && "the command to run",
-    problems.pick && (f.checkKind === "dof" ? "a data source" : "a web app"),
+    problems.pick && (f.checkKind === "data_source" ? "a data source" : "a web app"),
     !script && !f.prompt.trim() && "what each run should do",
   ].filter((x) => typeof x === "string")
   return (

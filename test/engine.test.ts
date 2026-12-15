@@ -34,11 +34,11 @@ test("a question in Plan mode boots a Plan VM, answers once and waits for the ne
   expect(w.llm.calls[0]!.system).toContain("In EXECUTION mode, changes under /workspace are real and persist")
   expect(w.llm.calls[0]!.system).toContain("Everything outside /workspace and /cache")
   expect(w.llm.calls[0]!.system).toContain("Put reusable virtualenvs, packages and tools under /workspace")
-  expect(toolNames(w.llm.calls[0]!)).toEqual(expect.arrayContaining(["Read", "Bash", "dof_search", "web_fetch", "submit_plan"]))
+  expect(toolNames(w.llm.calls[0]!)).toEqual(expect.arrayContaining(["Read", "Bash", "data_source_search", "web_fetch", "submit_plan"]))
   expect(toolNames(w.llm.calls[0]!)).not.toContain("Write")
   expect(notificationsOf(w.ctx, w.alice.id).map((n) => n.event_type)).toEqual(["turn_completed"])
   expect(w.ctx.db.get<{ usd: number }>("SELECT usd FROM usage_daily WHERE bucket = ?", `workspace:${w.teamWs}`)!.usd).toBeCloseTo(0.01)
-  expect(w.ctx.db.get<{ body: string }>("SELECT body FROM dof_documents WHERE doc_id = ?", id)!.body).toContain("The answer is 42.")
+  expect(w.ctx.db.get<{ body: string }>("SELECT body FROM data_source_documents WHERE doc_id = ?", id)!.body).toContain("The answer is 42.")
 
   const snapshot = await w.api.json<Snapshot>("GET", "/api/snapshot")
   expect(view(snapshot.sessions, id)).toMatchObject({ status: "waiting", vmWarm: true, clean: true, queueReason: null })
@@ -142,7 +142,7 @@ test("an approved plan starts a fresh Execution transcript with the approved cre
   expect(JSON.stringify(execution.messages)).not.toContain("PRIVATE detail")
   expect(JSON.stringify(execution.messages[0])).toContain("(edited)")
   expect(toolNames(execution)).toEqual(expect.arrayContaining(["Write", "Edit", "browser_navigate", "request_credential"]))
-  expect(toolNames(execution)).not.toContain("dof_search")
+  expect(toolNames(execution)).not.toContain("data_source_search")
 
   const events = await w.events(id)
   expect(events.find((e) => e.name === "submit_plan" && e.kind === "tool_result")).toMatchObject({ output: "Plan approved." })

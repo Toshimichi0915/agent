@@ -1,8 +1,8 @@
 import { expect, test } from "vitest"
 
-import { createDof } from "../src/daemon/core/dofs.ts"
+import { createDataSource } from "../src/daemon/core/data-sources.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
-import { syncDof } from "../src/daemon/core/sync.ts"
+import { syncDataSource } from "../src/daemon/core/sync.ts"
 import { world } from "./helpers.ts"
 import { API_BASE, fakePlatform, type PlatformRequest } from "./platform.ts"
 
@@ -21,7 +21,7 @@ test("a Slack channel with more history than one run can page through is complet
     },
   })
   const integrationId = createIntegration(ctx, root, { name: "slack", platform: "slack", config: { bot_token: "t", signing_secret: "s", api_base: API_BASE } })
-  const { id } = createDof(ctx, root, {
+  const { id } = createDataSource(ctx, root, {
     kind: "slack",
     name: "chat",
     integrationId,
@@ -31,8 +31,8 @@ test("a Slack channel with more history than one run can page through is complet
     acl: [{ kind: "group", id: team }],
   })
 
-  await syncDof(ctx, id)
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
+  await syncDataSource(ctx, id)
 
-  expect(ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM dof_documents WHERE dof_id = ?", id)!.n).toBe(pages)
+  expect(ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM data_source_documents WHERE data_source_id = ?", id)!.n).toBe(pages)
 })

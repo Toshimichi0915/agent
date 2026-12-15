@@ -406,8 +406,8 @@ export function followUp(ctx: Ctx, actor: UserRow, id: string): string {
       .find((session) => !isTerminal(session.status))
     if (existing) return existing.id
     const session = createSession(ctx, { workspace: w, actor, entryMode: "plan", title: `Follow-up: ${source.title}`, status: "waiting" })
-    const logs = ctx.db.get<{ id: string }>("SELECT id FROM dofs WHERE owner_workspace_id = ?", w.id)
-    const log = ctx.db.get<{ body: string }>("SELECT body FROM dof_documents WHERE dof_id = ? AND doc_id = ?", logs?.id ?? null, source.id)
+    const logs = ctx.db.get<{ id: string }>("SELECT id FROM data_sources WHERE owner_workspace_id = ?", w.id)
+    const log = ctx.db.get<{ body: string }>("SELECT body FROM data_source_documents WHERE data_source_id = ? AND doc_id = ?", logs?.id ?? null, source.id)
     const flagged = !!ctx.db.get("SELECT 1 FROM session_accesses WHERE session_id = ? AND pi_flagged = 1", source.id)
     const summary = capText(log?.body ?? `Scheduled run "${source.title}" ended as ${source.status}.`, 0, FOLLOW_UP_BYTES)
     appendEvent(ctx, session, "system_notice", { text: summary, followUpOf: source.id, piFlagged: flagged })
@@ -418,7 +418,7 @@ export function followUp(ctx: Ctx, actor: UserRow, id: string): string {
       nowIso(),
       source.id,
     )
-    if (logs) recordAccess(ctx, session.id, { kind: "dof", ref: logs.id, confidentiality: "PRIVATE", integrity: "TAINTED", piFlagged: flagged })
+    if (logs) recordAccess(ctx, session.id, { kind: "data_source", ref: logs.id, confidentiality: "PRIVATE", integrity: "TAINTED", piFlagged: flagged })
     return session.id
   })
 }

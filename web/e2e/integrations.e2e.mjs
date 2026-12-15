@@ -79,7 +79,7 @@ await run("integrations", async (t) => {
   await submit("Save changes", "Integration updated")
   await A.getByText("https://slack.internal.example").waitFor()
 
-  await open("/settings/admin/dofs", "Data sources")
+  await open("/settings/admin/data-sources", "Data sources")
   await A.getByRole("button", { name: "New data source" }).click()
   await form.getByLabel("Name", { exact: true }).fill("handbook")
   await form.getByRole("button", { name: "Create data source" }).click()
@@ -87,9 +87,9 @@ await run("integrations", async (t) => {
   await pickPrincipal("admin")
   await form.getByRole("button", { name: "Create data source" }).click()
   const token = await revealed("Push token")
-  const handbook = (await snapshot()).dofs.find((d) => d.name === "handbook")
+  const handbook = (await snapshot()).dataSources.find((d) => d.name === "handbook")
   const push = (bearer, docId) =>
-    fetch(`${t.BASE}/api/dofs/${handbook.id}/documents`, {
+    fetch(`${t.BASE}/api/data-sources/${handbook.id}/documents`, {
       method: "POST",
       headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
       body: JSON.stringify({ doc_id: docId, body: "Water the tomatoes." }),
@@ -97,7 +97,7 @@ await run("integrations", async (t) => {
   assert((await push(token, "one")) === 200, "the revealed push token was not accepted")
   const row = A.getByRole("listitem").filter({ hasText: "handbook" })
   await row.getByText("1 document").waitFor()
-  await row.getByText(`POST ${t.BASE}/api/dofs/${handbook.id}/documents`).waitFor()
+  await row.getByText(`POST ${t.BASE}/api/data-sources/${handbook.id}/documents`).waitFor()
   await A.reload()
   await row.getByText("The token was shown once and can't be shown again.").waitFor()
   assert(!(await A.content()).includes(token), "the push token came back after a reload")
@@ -115,12 +115,18 @@ await run("integrations", async (t) => {
   await form.getByLabel("Slack channel ID").fill("C0123ABCD")
   await form.getByLabel("Public").click()
   await submit("Create data source", "Data source created")
-  const history = (await snapshot()).dofs.find((d) => d.name === "eng-history")
+  const history = (await snapshot()).dataSources.find((d) => d.name === "eng-history")
   assert(history.sourceConfig === '{"channels":["C0123ABCD"]}', `a channel typed but not added was dropped: ${history.sourceConfig}`)
   await rowMenu("eng-history", "Sync now")
   await A.getByRole("listitem").filter({ hasText: "eng-history" }).getByText("Last sync failed:").waitFor()
 
-  await t.api(A, "POST", "/api/dofs", { kind: "push", name: "bob-notes", confidentiality: "PRIVATE", integrity: "TAINTED", acl: [{ kind: "user", id: bob }] })
+  await t.api(A, "POST", "/api/data-sources", {
+    kind: "push",
+    name: "bob-notes",
+    confidentiality: "PRIVATE",
+    integrity: "TAINTED",
+    acl: [{ kind: "user", id: bob }],
+  })
   await open(`/settings/workspace/${wid}/resources`, "Data & access")
   const pinned = A.getByRole("switch", { name: "Use Past sessions on this workspace" })
   assert((await pinned.isChecked()) && (await pinned.isDisabled()), "the workspace's own session logs must be shown as always on")
@@ -129,7 +135,7 @@ await run("integrations", async (t) => {
   assert(await blocked.getByRole("switch").isDisabled(), "an ineligible data source must not be switchable")
   await A.getByRole("switch", { name: "Use handbook on this workspace" }).click()
   await toast("handbook turned on")
-  assert((await snapshot()).workspaces.find((w) => w.id === wid).enabledDofIds.includes(handbook.id), "the data source was not enabled on the workspace")
+  assert((await snapshot()).workspaces.find((w) => w.id === wid).enabledDataSourceIds.includes(handbook.id), "the data source was not enabled on the workspace")
 
   await open("/settings/admin/triggers", "Chat triggers")
   await A.getByRole("button", { name: "New chat trigger" }).click()
@@ -171,7 +177,7 @@ await run("integrations", async (t) => {
   await rowMenu("eng-chat", "Delete")
   await confirm("Delete chat trigger “eng-chat”?", "Delete chat trigger")
   await toast("Chat trigger deleted")
-  await open("/settings/admin/dofs", "Data sources")
+  await open("/settings/admin/data-sources", "Data sources")
   await rowMenu("eng-history", "Delete")
   await confirm("Delete data source “eng-history”?", "Delete data source")
   await toast("Data source deleted")
@@ -222,7 +228,7 @@ await run("integrations", async (t) => {
 
   await open("/inbox", "Inbox")
   await A.getByText("No notifications yet").waitFor()
-  const invalid = await t.api(A, "PUT", `/api/dofs/${handbook.id}`, {
+  const invalid = await t.api(A, "PUT", `/api/data-sources/${handbook.id}`, {
     name: "handbook",
     confidentiality: "PRIVATE",
     integrity: "TAINTED",

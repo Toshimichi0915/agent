@@ -1,8 +1,8 @@
 import { expect, test } from "vitest"
 
-import { createDof } from "../src/daemon/core/dofs.ts"
+import { createDataSource } from "../src/daemon/core/data-sources.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
-import { syncDof } from "../src/daemon/core/sync.ts"
+import { syncDataSource } from "../src/daemon/core/sync.ts"
 import { world } from "./helpers.ts"
 import { API_BASE, fakePlatform } from "./platform.ts"
 
@@ -19,7 +19,7 @@ test("a failing Slack user lookup is not repeated for every message of the same 
     platform: "slack",
     config: { bot_token: "xoxb", signing_secret: "s", api_base: API_BASE },
   })
-  const { id } = createDof(ctx, w.root, {
+  const { id } = createDataSource(ctx, w.root, {
     kind: "slack",
     name: "slack-source",
     integrationId,
@@ -29,7 +29,7 @@ test("a failing Slack user lookup is not repeated for every message of the same 
     acl: [],
   })
 
-  await syncDof(ctx, id)
-  expect(ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM dof_documents WHERE dof_id = ?", id)!.n).toBe(30)
+  await syncDataSource(ctx, id)
+  expect(ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM data_source_documents WHERE data_source_id = ?", id)!.n).toBe(30)
   expect(slack.calls("GET /users.info").length).toBeLessThanOrEqual(1)
 })

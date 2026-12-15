@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 
-import { createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { createDataSource, getDataSource, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { createCredential } from "../src/daemon/core/resources.ts"
 import { getSession } from "../src/daemon/core/sessions.ts"
 import { rollbackToPlan } from "../src/daemon/engine/approvals.ts"
@@ -45,7 +45,7 @@ test("web_fetch scrubs compact JSON secrets from storage_state localStorage befo
   expect(JSON.stringify(w.llm.calls.at(-1)!.messages)).not.toContain(TOKEN_MARKER)
 })
 
-test("dof_read and dof_read_attachment scrub compact JSON secrets before prettyJson reformats them", async () => {
+test("data_source_read and data_source_read_attachment scrub compact JSON secrets before prettyJson reformats them", async () => {
   const w = engineWorld([say("Ready.")])
   const credential = createCredential(w.ctx, w.alice, {
     scope: `group:${w.team}`,
@@ -59,7 +59,7 @@ test("dof_read and dof_read_attachment scrub compact JSON secrets before prettyJ
   })
   w.enable("credential", credential)
 
-  const { id: dofId } = createDof(w.ctx, w.root, {
+  const { id: dataSourceId } = createDataSource(w.ctx, w.root, {
     name: "incidents",
     kind: "push",
     integrationId: null,
@@ -68,10 +68,10 @@ test("dof_read and dof_read_attachment scrub compact JSON secrets before prettyJ
     sourceConfig: "{}",
     acl: [{ kind: "group", id: w.team }],
   })
-  w.enable("dof", dofId)
+  w.enable("data_source", dataSourceId)
 
   const payload = `{"leaked":${JSON_SECRET}}`
-  upsertDocument(w.ctx, getDof(w.ctx, dofId)!, {
+  upsertDocument(w.ctx, getDataSource(w.ctx, dataSourceId)!, {
     docId: "inc-1",
     title: "Incident dump",
     body: payload,
@@ -88,9 +88,12 @@ test("dof_read and dof_read_attachment scrub compact JSON secrets before prettyJ
     return origLlm(call)
   }
 
-  const attRow = w.ctx.db.get<{ id: string }>("SELECT id FROM dof_attachments WHERE dof_id = ? AND doc_id = 'inc-1'", dofId)!
+  const attRow = w.ctx.db.get<{ id: string }>("SELECT id FROM data_source_attachments WHERE data_source_id = ? AND doc_id = 'inc-1'", dataSourceId)!
   w.llm.script.push(
-    use(["dof_read", { dof_id: dofId, doc_id: "inc-1" }], ["dof_read_attachment", { dof_id: dofId, doc_id: "inc-1", attachment_id: attRow.id }]),
+    use(
+      ["data_source_read", { data_source_id: dataSourceId, doc_id: "inc-1" }],
+      ["data_source_read_attachment", { data_source_id: dataSourceId, doc_id: "inc-1", attachment_id: attRow.id }],
+    ),
     say("Done."),
   )
   await w.send(id, "read incident dump and attachment")

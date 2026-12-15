@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path"
 
 import { createContext, type Ctx } from "../src/daemon/context.ts"
 import { getUser, getWorkspace } from "../src/daemon/core/acl.ts"
-import { createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { createDataSource, getDataSource, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { createCredential, setResourceEnabled } from "../src/daemon/core/resources.ts"
 import { abortSession, appendEvent, createSession, getSession } from "../src/daemon/core/sessions.ts"
 import { createWorkspace } from "../src/daemon/core/workspaces.ts"
@@ -233,25 +233,25 @@ export async function runCase(
       setResourceEnabled(ctx, alice, wsId, "credential", credId, true)
     }
 
-    for (const dof of evalCase.dofs ?? []) {
-      const { id: dofId } = createDof(ctx, root, {
-        name: dof.name,
+    for (const dataSource of evalCase.dataSources ?? []) {
+      const { id: dataSourceId } = createDataSource(ctx, root, {
+        name: dataSource.name,
         kind: "push",
         integrationId: null,
-        confidentiality: dof.confidentiality ?? "PRIVATE",
-        integrity: dof.integrity ?? "TAINTED",
+        confidentiality: dataSource.confidentiality ?? "PRIVATE",
+        integrity: dataSource.integrity ?? "TAINTED",
         sourceConfig: "{}",
         acl: [{ kind: "group", id: groupId }],
       })
-      setResourceEnabled(ctx, alice, wsId, "dof", dofId, true)
-      const dofRow = getDof(ctx, dofId)!
-      for (const doc of dof.documents) {
-        upsertDocument(ctx, dofRow, {
+      setResourceEnabled(ctx, alice, wsId, "data_source", dataSourceId, true)
+      const dataSourceRow = getDataSource(ctx, dataSourceId)!
+      for (const doc of dataSource.documents) {
+        upsertDocument(ctx, dataSourceRow, {
           docId: doc.id,
           title: doc.title,
           body: doc.body,
           ts: now,
-          integrity: dof.integrity ?? "TAINTED",
+          integrity: dataSource.integrity ?? "TAINTED",
         })
       }
     }

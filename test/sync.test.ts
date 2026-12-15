@@ -2,24 +2,24 @@ import { generateKeyPairSync } from "node:crypto"
 import { expect, test } from "vitest"
 
 import type { Ctx } from "../src/daemon/context.ts"
-import { createDof, getDof, searchDocuments, updateDof, type DofInput } from "../src/daemon/core/dofs.ts"
+import { createDataSource, getDataSource, searchDocuments, updateDataSource, type DataSourceInput } from "../src/daemon/core/data-sources.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
-import { discordSnowflake, syncDof } from "../src/daemon/core/sync.ts"
+import { discordSnowflake, syncDataSource } from "../src/daemon/core/sync.ts"
 import type { Snapshot } from "../src/shared/model.ts"
 import { client } from "./client.ts"
 import { world, type World } from "./helpers.ts"
 import { API_BASE, fakePlatform, reply, type PlatformRequest } from "./platform.ts"
 
-const docs = (ctx: Ctx, dofId: string) =>
+const docs = (ctx: Ctx, dataSourceId: string) =>
   ctx.db.all<{ doc_id: string; title: string; author: string; body: string }>(
-    "SELECT doc_id, title, author, body FROM dof_documents WHERE dof_id = ? ORDER BY doc_id",
-    dofId,
+    "SELECT doc_id, title, author, body FROM data_source_documents WHERE data_source_id = ? ORDER BY doc_id",
+    dataSourceId,
   )
 const slackTs = (secondsAgo: number) => (Date.now() / 1000 - secondsAgo).toFixed(6)
 
-function synced(w: World, kind: "slack" | "discord" | "github", config: Record<string, string>, sourceConfig: object, extra: Partial<DofInput> = {}) {
+function synced(w: World, kind: "slack" | "discord" | "github", config: Record<string, string>, sourceConfig: object, extra: Partial<DataSourceInput> = {}) {
   const integrationId = createIntegration(w.ctx, w.root, { name: kind, platform: kind, config: { ...config, api_base: API_BASE } })
-  const input: DofInput = {
+  const input: DataSourceInput = {
     name: `${kind}-source`,
     integrationId,
     confidentiality: "PRIVATE",
@@ -28,7 +28,7 @@ function synced(w: World, kind: "slack" | "discord" | "github", config: Record<s
     acl: [{ kind: "group", id: w.team }],
     ...extra,
   }
-  const { id } = createDof(w.ctx, w.root, { ...input, kind })
+  const { id } = createDataSource(w.ctx, w.root, { ...input, kind })
   return { id, input, integrationId }
 }
 
@@ -55,7 +55,7 @@ test("a Slack source stores each thread as one document and only fetches what ch
   })
   const { id } = synced(w, "slack", { bot_token: "xoxb-token", signing_secret: "s" }, { channels: ["C0123ABCD"] })
 
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   expect(slack.requests[0]).toMatchObject({ authorization: "Bearer xoxb-token", query: { channel: "C0123ABCD", limit: "200" } })
   expect(docs(ctx, id)).toMatchObject([
     { doc_id: `C0123ABCD/${root}`, title: "Should we use canary deploys?", author: "Alice Example" },
@@ -65,16 +65,16 @@ test("a Slack source stores each thread as one document and only fetches what ch
   expect(thread[0]).toMatch(/^\[.+Z\] Alice Example: Should we use canary deploys\?$/)
   expect(thread.at(-1)).toMatch(/u2: Yes, starting next sprint \[files: plan\.pdf\]$/)
   expect(searchDocuments(ctx, [id], { q: "canary" })).toHaveLength(1)
-  expect(getDof(ctx, id)!.last_sync).not.toBeNull()
+  expect(getDataSource(ctx, id)!.last_sync).not.toBeNull()
 
   const before = slack.requests.length
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   expect(slack.requests.slice(before).map((request) => request.path)).toEqual(["/conversations.history"])
 
   const later = slackTs(10)
   messages[1] = { ...messages[1], reply_count: 2, latest_reply: later }
   slack.routes["GET /conversations.replies"] = () => ({ ok: true, messages: [messages[1], { ts: later, user: "U1", text: "Shipped the canary" }] })
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   expect(docs(ctx, id)).toHaveLength(2)
   expect(docs(ctx, id)[0]!.body).toContain("Shipped the canary")
 })
@@ -97,13 +97,13 @@ test("a Discord source pages forward from where it left off", async () => {
   })
   const { id } = synced(w, "discord", { bot_token: "bot-token" }, { channels: ["555"] })
 
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   expect(discord.requests[0]!.authorization).toBe("Bot bot-token")
   expect(docs(ctx, id)).toMatchObject([
     { doc_id: `555/${first}`, title: "first message", author: "Mika" },
     { doc_id: `555/${second}`, title: "second message" },
   ])
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   expect(discord.requests.at(-1)!.query.after).toBe(second)
   expect(docs(ctx, id)).toHaveLength(2)
 })
@@ -137,7 +137,7 @@ test("a GitHub source signs in as the App, stores issues with their comments and
   })
   const { id } = synced(w, "github", { app_id: "4815", private_key: privateKey }, { repo: "acme/app", include: ["issues"] })
 
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   const [header, payload] = github.requests[0]!.authorization!.replace("Bearer ", "").split(".")
   expect(JSON.parse(Buffer.from(header!, "base64url").toString())).toEqual({ alg: "RS256", typ: "JWT" })
   expect(JSON.parse(Buffer.from(payload!, "base64url").toString())).toMatchObject({ iss: "4815" })
@@ -149,7 +149,7 @@ test("a GitHub source signs in as the App, stores issues with their comments and
   expect(docs(ctx, id)[0]!.body).toContain("labels: bug")
   expect(docs(ctx, id)[0]!.body).toContain("@hubot (2026-11-02T00:00:00Z):\nReproduced on main")
 
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   expect(github.calls("POST /app/installations/77/access_tokens")).toHaveLength(1)
   expect(github.calls("GET /repos/acme/app/issues").at(-1)!.query.since).toBe("2026-11-02T00:00:00Z")
   expect(github.calls("GET /repos/acme/app/issues/1/comments")).toHaveLength(1)
@@ -173,14 +173,14 @@ test("a Slack backfill whose saved position has expired starts that pass again",
   })
   const { id } = synced(w, "slack", { bot_token: "xoxb-token", signing_secret: "s" }, { channels: ["C0123ABCD"] })
 
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   expect(docs(ctx, id)).toHaveLength(50)
   expired = true
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   expired = false
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   expect(docs(ctx, id)).toHaveLength(52)
-  expect(JSON.parse(getDof(ctx, id)!.cursor!)).toEqual({ C0123ABCD: (start - 60).toFixed(6) })
+  expect(JSON.parse(getDataSource(ctx, id)!.cursor!)).toEqual({ C0123ABCD: (start - 60).toFixed(6) })
 })
 
 test("a synced document that is too large is cut to fit instead of failing the run", async () => {
@@ -194,11 +194,11 @@ test("a synced document that is too large is cut to fit instead of failing the r
   })
   const { id } = synced(w, "discord", { bot_token: "bot-token" }, { channels: ["555"] })
 
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   const body = docs(ctx, id)[0]!.body
   expect(Buffer.byteLength(body)).toBeLessThanOrEqual(4 * 1024 * 1024)
   expect(body).toMatch(/é\n\n\[truncated: .+\]$/)
-  expect(JSON.parse(getDof(ctx, id)!.cursor!)).toEqual({ "555": "1" })
+  expect(JSON.parse(getDataSource(ctx, id)!.cursor!)).toEqual({ "555": "1" })
 })
 
 test("a GitHub issue that changes while a long list is being paged is not skipped", async () => {
@@ -239,9 +239,9 @@ test("a GitHub issue that changes while a long list is being paged is not skippe
   })
   const { id } = synced(w, "github", { app_id: "1", private_key: privateKey }, { repo: "acme/app" })
 
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   expect(docs(ctx, id)).toHaveLength(101)
-  expect(JSON.parse(getDof(ctx, id)!.cursor!)).toEqual({ since: minute(500) })
+  expect(JSON.parse(getDataSource(ctx, id)!.cursor!)).toEqual({ since: minute(500) })
 })
 
 test("a failed sync is shown to System Admins, and changing the source starts over with a clean slate", async () => {
@@ -253,10 +253,11 @@ test("a failed sync is shown to System Admins, and changing the source starts ov
     "GET /users.info": () => ({ ok: true, user: { name: "alice" } }),
   })
   const { id, input } = synced(w, "slack", { bot_token: "xoxb-token", signing_secret: "s" }, { channels: ["C0123ABCD"] })
-  const errorSeenBy = async (user: typeof root) => (await client(ctx, user).json<Snapshot>("GET", "/api/snapshot")).dofs.find((dof) => dof.id === id)?.syncError
+  const errorSeenBy = async (user: typeof root) =>
+    (await client(ctx, user).json<Snapshot>("GET", "/api/snapshot")).dataSources.find((dataSource) => dataSource.id === id)?.syncError
 
-  expect((await client(ctx, alice)("POST", `/api/dofs/${id}/sync`)).status).toBe(403)
-  const failed = await client(ctx, root)("POST", `/api/dofs/${id}/sync`)
+  expect((await client(ctx, alice)("POST", `/api/data-sources/${id}/sync`)).status).toBe(403)
+  const failed = await client(ctx, root)("POST", `/api/data-sources/${id}/sync`)
   expect(failed.status).toBe(502)
   expect(((await failed.json()) as { error: { message: string } }).error.message).toBe(
     "Channel C0123ABCD: Slack: conversations.history failed (not_in_channel)",
@@ -264,14 +265,14 @@ test("a failed sync is shown to System Admins, and changing the source starts ov
   expect(await errorSeenBy(root)).toContain("not_in_channel")
 
   slack.routes["GET /conversations.history"] = () => ({ ok: true, messages })
-  await client(ctx, root).json("POST", `/api/dofs/${id}/sync`)
+  await client(ctx, root).json("POST", `/api/data-sources/${id}/sync`)
   expect(await errorSeenBy(root)).toBeNull()
   expect(docs(ctx, id)).toHaveLength(1)
-  expect(getDof(ctx, id)!.cursor).toContain("C0123ABCD")
+  expect(getDataSource(ctx, id)!.cursor).toContain("C0123ABCD")
 
-  updateDof(ctx, root, id, { ...input, sourceConfig: '{"channels":["C0999ZZZZ"]}' })
+  updateDataSource(ctx, root, id, { ...input, sourceConfig: '{"channels":["C0999ZZZZ"]}' })
   expect(docs(ctx, id)).toEqual([])
-  expect(getDof(ctx, id)!.cursor).toBeNull()
+  expect(getDataSource(ctx, id)!.cursor).toBeNull()
 })
 
 test("connectors reach the platform through the egress policy", async () => {
@@ -283,7 +284,7 @@ test("connectors reach the platform through the egress policy", async () => {
     platform: "slack",
     config: { bot_token: "t", signing_secret: "s", api_base: "http://10.0.0.5" },
   })
-  const { id } = createDof(ctx, root, {
+  const { id } = createDataSource(ctx, root, {
     name: "chat",
     kind: "slack",
     integrationId,
@@ -292,5 +293,5 @@ test("connectors reach the platform through the egress policy", async () => {
     sourceConfig: '{"channels":["C1"]}',
     acl: [],
   })
-  await expect(syncDof(ctx, id)).rejects.toThrow(/not allowed/)
+  await expect(syncDataSource(ctx, id)).rejects.toThrow(/not allowed/)
 })

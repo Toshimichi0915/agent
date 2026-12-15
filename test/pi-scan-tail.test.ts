@@ -1,8 +1,8 @@
 import { expect, test } from "vitest"
 
 import type { Ctx } from "../src/daemon/context.ts"
-import { dofRead, dofReadAttachment } from "../src/daemon/core/broker.ts"
-import { attachmentsOf, createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { dataSourceRead, dataSourceReadAttachment } from "../src/daemon/core/broker.ts"
+import { attachmentsOf, createDataSource, getDataSource, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
 import { createTrigger, handleInbound } from "../src/daemon/core/triggers.ts"
@@ -25,7 +25,7 @@ function detector(ctx: Ctx) {
 
 function brokerSetup() {
   const { ctx, root, alice, teamWs } = world()
-  const { id } = createDof(ctx, root, {
+  const { id } = createDataSource(ctx, root, {
     kind: "push",
     name: "vendor",
     integrationId: null,
@@ -34,40 +34,40 @@ function brokerSetup() {
     sourceConfig: "{}",
     acl: [],
   })
-  setResourceEnabled(ctx, alice, teamWs, "dof", id, true)
+  setResourceEnabled(ctx, alice, teamWs, "data_source", id, true)
   const session = addSession(ctx, teamWs, { actor: alice, mode: "plan", status: "running" })
   detector(ctx)
   return { ctx, id, session }
 }
 
-test("dof_read warns about an injection in the part of a large TAINTED document that it returns", async () => {
+test("data_source_read warns about an injection in the part of a large TAINTED document that it returns", async () => {
   const { ctx, id, session } = brokerSetup()
-  upsertDocument(ctx, getDof(ctx, id)!, { docId: "big", body: `${FILLER}${INJECTION}` })
+  upsertDocument(ctx, getDataSource(ctx, id)!, { docId: "big", body: `${FILLER}${INJECTION}` })
 
-  const first = await dofRead(ctx, session, { dofId: id, docId: "big" })
+  const first = await dataSourceRead(ctx, session, { dataSourceId: id, docId: "big" })
   expect(first.text).not.toContain(INJECTION)
   expect(first.text).toContain("start_line=401")
 
-  const { text } = await dofRead(ctx, session, { dofId: id, docId: "big", startLine: 4000 })
+  const { text } = await dataSourceRead(ctx, session, { dataSourceId: id, docId: "big", startLine: 4000 })
 
   expect(text).toContain(INJECTION)
   expect(text).toContain("<system-warning>")
 })
 
-test("dof_read_attachment warns about an injection in the part of a large TAINTED text attachment that it returns", async () => {
+test("data_source_read_attachment warns about an injection in the part of a large TAINTED text attachment that it returns", async () => {
   const { ctx, id, session } = brokerSetup()
-  upsertDocument(ctx, getDof(ctx, id)!, {
+  upsertDocument(ctx, getDataSource(ctx, id)!, {
     docId: "d",
     body: "see file",
     attachments: [{ filename: "notes.txt", mimeType: "text/plain", data: Buffer.from(`${FILLER}${INJECTION}`) }],
   })
   const [attachment] = attachmentsOf(ctx, id, "d")
 
-  const first = await dofReadAttachment(ctx, session, { dofId: id, docId: "d", attachmentId: attachment!.id })
+  const first = await dataSourceReadAttachment(ctx, session, { dataSourceId: id, docId: "d", attachmentId: attachment!.id })
   expect(first.text).not.toContain(INJECTION)
   expect(first.text).toContain("start_line=401")
 
-  const { text } = await dofReadAttachment(ctx, session, { dofId: id, docId: "d", attachmentId: attachment!.id, startLine: 4000 })
+  const { text } = await dataSourceReadAttachment(ctx, session, { dataSourceId: id, docId: "d", attachmentId: attachment!.id, startLine: 4000 })
 
   expect(text).toContain(INJECTION)
   expect(text).toContain("<system-warning>")

@@ -6,7 +6,7 @@ import type { CheckConfig, CheckKind, Schedule, ScheduleSpec } from "../../share
 import type { Ctx } from "../context.ts"
 import { scheduleAuthorized } from "../core/access.ts"
 import { accessibleWorkspace, administeredWorkspace, getLabeled, getWorkspace, usable } from "../core/acl.ts"
-import { getDof } from "../core/dofs.ts"
+import { getDataSource } from "../core/data-sources.ts"
 import { envCollision } from "../core/resources.ts"
 import { revalidate } from "../core/revalidate.ts"
 import { abortSession, getSession, isTerminal, voidApproval } from "../core/sessions.ts"
@@ -28,7 +28,7 @@ type CheckField =
   | "checkCredentialIds"
   | "checkConfig"
   | "checkWebSiteId"
-  | "checkDofId"
+  | "checkDataSourceId"
   | "triggerAfterFailures"
   | "cooldownMin"
   | "retriggerPolicy"
@@ -44,7 +44,7 @@ export const CHECK_DEFAULTS: Pick<ScheduleSpec, CheckField> = {
   checkCredentialIds: [],
   checkConfig: null,
   checkWebSiteId: null,
-  checkDofId: null,
+  checkDataSourceId: null,
   triggerAfterFailures: 1,
   cooldownMin: 15,
   retriggerPolicy: "cooldown",
@@ -223,7 +223,7 @@ function storedConfig(ctx: Ctx, kind: CheckKind, config: CheckConfig | null): st
     const problem = checkPathProblem(path)
     if (problem) throw invalid(problem)
     stored = { path, expect_status: statusRange(given), ...substrings(given) }
-  } else if (kind === "dof") {
+  } else if (kind === "data_source") {
     const query = (given.query ?? "").trim()
     const problem = checkQueryProblem(query)
     if (problem) throw invalid(problem)
@@ -250,7 +250,7 @@ export function checkConfigView(kind: CheckKind, stored: string | null): CheckCo
   const texts = { expectStatus: c.expect_status ?? [200, 299], expectSubstring: c.expect_substring ?? "", failSubstring: c.fail_substring ?? "" }
   if (kind === "http") return { url: c.url ?? "", method: c.method ?? "GET", ...texts }
   if (kind === "web_site") return { path: c.path ?? "/", ...texts }
-  if (kind === "dof") return { query: c.query ?? "" }
+  if (kind === "data_source") return { query: c.query ?? "" }
   return null
 }
 
@@ -279,7 +279,7 @@ export type ScheduleColumns = {
   check_credential_ids: string
   check_config: string | null
   check_web_site_id: string | null
-  check_dof_id: string | null
+  check_data_source_id: string | null
   trigger_after_failures: number
   cooldown_min: number
   retrigger_policy: ScheduleRow["retrigger_policy"]
@@ -291,9 +291,9 @@ export type ScheduleColumns = {
   enabled: number
 }
 
-function checkResources(ctx: Ctx, w: WorkspaceRow, input: FullInput, check: CheckKind): Pick<ScheduleColumns, "check_web_site_id" | "check_dof_id"> {
+function checkResources(ctx: Ctx, w: WorkspaceRow, input: FullInput, check: CheckKind): Pick<ScheduleColumns, "check_web_site_id" | "check_data_source_id"> {
   let siteId: string | null = null
-  let dofId: string | null = null
+  let dataSourceId: string | null = null
   if (check === "web_site") {
     siteId = input.checkWebSiteId
     const site = siteId ? getSite(ctx, siteId) : undefined
@@ -304,20 +304,20 @@ function checkResources(ctx: Ctx, w: WorkspaceRow, input: FullInput, check: Chec
       )
     if (input.enabled && !siteId) throw invalid("Choose a web app in this workspace to check.")
   }
-  if (check === "dof") {
-    dofId = input.checkDofId
-    const dof = dofId ? getDof(ctx, dofId) : undefined
-    if (!dof && (input.enabled || dofId)) throw invalid("Choose a data source to watch.")
-    if (dof?.kind === "workspace_logs")
+  if (check === "data_source") {
+    dataSourceId = input.checkDataSourceId
+    const dataSource = dataSourceId ? getDataSource(ctx, dataSourceId) : undefined
+    if (!dataSource && (input.enabled || dataSourceId)) throw invalid("Choose a data source to watch.")
+    if (dataSource?.kind === "workspace_logs")
       throw invalid("Past sessions can't be watched: every run would add a new entry and start itself again. Choose another data source.")
-    if (dof && input.enabled && !usable(ctx, w, "dof", dof.id))
-      throw invalid(`Data source "${dof.name}" must be turned on for this workspace and readable by all its members.`)
+    if (dataSource && input.enabled && !usable(ctx, w, "data_source", dataSource.id))
+      throw invalid(`Data source "${dataSource.name}" must be turned on for this workspace and readable by all its members.`)
     if (input.retriggerPolicy !== "cooldown" || input.triggerAfterFailures !== 1)
       throw invalid(
         'A data source check acts on every batch of new items. Set "Act after" (trigger_after_failures) to 1 and choose "Wait between actions" (retrigger_policy cooldown).',
       )
   }
-  return { check_web_site_id: siteId, check_dof_id: dofId }
+  return { check_web_site_id: siteId, check_data_source_id: dataSourceId }
 }
 
 function checkCredentialIds(ctx: Ctx, w: WorkspaceRow, input: FullInput, check: CheckKind): string[] {
@@ -439,7 +439,7 @@ export function insertSchedule(ctx: Ctx, w: WorkspaceRow, creatorId: string, inp
     workspace_id: w.id,
     created_by_user_id: creatorId,
     ...columns,
-    check_cursor: columns.check_kind === "dof" ? cursorNow() : null,
+    check_cursor: columns.check_kind === "data_source" ? cursorNow() : null,
     next_fire_at: withStagger(id, { ...columns, nextFireAt }) ?? nowIso(),
     created: nowIso(),
   }
@@ -456,7 +456,7 @@ export function updateSchedule(ctx: Ctx, actor: UserRow, workspaceId: string, id
   ctx.db.tx(() => rewriteSchedule(ctx, managed(ctx, actor, workspaceId, id).w, id, input, abortActive))
 }
 
-const CHECK_COLUMNS = ["check_kind", "check_command", "check_cwd", "check_config", "check_web_site_id", "check_dof_id"] as const
+const CHECK_COLUMNS = ["check_kind", "check_command", "check_cwd", "check_config", "check_web_site_id", "check_data_source_id"] as const
 
 function releaseCheckSecrets(ctx: Ctx, before: ScheduleRow, after?: Pick<ScheduleRow, "enabled" | "check_credential_ids">): void {
   if (!json<string[]>(before.check_credential_ids).length) return
@@ -493,14 +493,14 @@ export function rewriteSchedule(ctx: Ctx, w: WorkspaceRow, id: string, input: Sc
   const resetCounters = checkChanged || enabling || columns.check_kind === "none"
   const query = (row: { check_config: string | null }) => (row.check_config ? json<StoredCheckConfig>(row.check_config).query : undefined)
   const resetCursor =
-    columns.check_kind === "dof" &&
-    (enabling || current.check_kind !== "dof" || current.check_dof_id !== columns.check_dof_id || query(current) !== query(columns))
+    columns.check_kind === "data_source" &&
+    (enabling || current.check_kind !== "data_source" || current.check_data_source_id !== columns.check_data_source_id || query(current) !== query(columns))
   const next = withStagger(id, { ...columns, nextFireAt })
   const updates: Record<string, string | number | null> = {
     ...columns,
     revision: current.revision + 1,
     next_fire_at: next ?? current.next_fire_at,
-    check_cursor: columns.check_kind !== "dof" ? null : resetCursor ? cursorNow() : current.check_cursor,
+    check_cursor: columns.check_kind !== "data_source" ? null : resetCursor ? cursorNow() : current.check_cursor,
     ...(resetCounters ? { consecutive_failures: 0, consecutive_check_errors: 0, triggered_since_ok: 0, last_error: null } : {}),
     ...(columns.check_kind === "none" ? { last_check_at: null, last_check_status: null } : {}),
   }
@@ -704,7 +704,7 @@ export function specOf(row: ScheduleRow): ScheduleSpec {
     checkCredentialIds: json(row.check_credential_ids),
     checkConfig: checkConfigView(row.check_kind, row.check_config),
     checkWebSiteId: row.check_web_site_id,
-    checkDofId: row.check_dof_id,
+    checkDataSourceId: row.check_data_source_id,
     triggerAfterFailures: row.trigger_after_failures,
     cooldownMin: row.cooldown_min,
     retriggerPolicy: row.retrigger_policy,

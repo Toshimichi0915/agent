@@ -19,8 +19,8 @@ await run("r14-furec", async (t) => {
       schedule_id: "sc_rep",
       schedule_prompt: "Summarize last week's incidents from the incident data source.",
       events: [
-        ["plan", "tool_call", { callId: "c1", name: "dof_search", args: { q: "incidents last week" } }],
-        ["plan", "tool_result", { callId: "c1", name: "dof_search", output: "3 results", isError: false }],
+        ["plan", "tool_call", { callId: "c1", name: "data_source_search", args: { q: "incidents last week" } }],
+        ["plan", "tool_result", { callId: "c1", name: "data_source_search", output: "3 results", isError: false }],
         ["plan", "tool_call", { callId: "c2", name: "browser_navigate", args: { url: "https://status.example.com" } }],
       ],
     })
@@ -33,7 +33,7 @@ await run("r14-furec", async (t) => {
   const record = A.locator("#conversation pre").first()
   await record.waitFor()
   const text = await record.innerText()
-  const leaks = ["daemon_restarted", "dof_search", "browser_navigate"].filter((s) => text.includes(s))
+  const leaks = ["daemon_restarted", "data_source_search", "browser_navigate"].filter((s) => text.includes(s))
   assert(
     !leaks.length,
     `the follow-up of a failed scheduled run opens with a "Record of the scheduled run" written in internal names (${leaks.join(", ")}) although the run's own page says "failed because hortus restarted while it was running" and "Searched data sources for …":\n${text}`,

@@ -1,16 +1,17 @@
 import { expect, test } from "vitest"
 
 import type { Ctx } from "../src/daemon/context.ts"
-import { dofList, dofRead, dofSearch } from "../src/daemon/core/broker.ts"
+import { dataSourceList, dataSourceRead, dataSourceSearch } from "../src/daemon/core/broker.ts"
 import { abortSession, appendEvent, evictSession, getSession } from "../src/daemon/core/sessions.ts"
 import { addSession, world } from "./helpers.ts"
 import { fakeLlm } from "./platform.ts"
 
-const logsDof = (ctx: Ctx, workspaceId: string) => ctx.db.get<{ id: string }>("SELECT id FROM dofs WHERE owner_workspace_id = ?", workspaceId)!.id
+const logsDataSource = (ctx: Ctx, workspaceId: string) =>
+  ctx.db.get<{ id: string }>("SELECT id FROM data_sources WHERE owner_workspace_id = ?", workspaceId)!.id
 const logDocs = (ctx: Ctx, workspaceId: string) =>
   ctx.db.all<{ doc_id: string; title: string; body: string; metadata: string }>(
-    "SELECT doc_id, title, body, metadata FROM dof_documents WHERE dof_id = ?",
-    logsDof(ctx, workspaceId),
+    "SELECT doc_id, title, body, metadata FROM data_source_documents WHERE data_source_id = ?",
+    logsDataSource(ctx, workspaceId),
   )
 
 test("a session's log is rebuilt from its events and kept as one document", () => {
@@ -64,10 +65,10 @@ test("a scheduled run's log keeps its prompt, and later Plan sessions of the sam
   expect(logDocs(ctx, teamWs)[0]!.body).toContain("Scheduled prompt:\nnightly task")
 
   const followUp = addSession(ctx, teamWs, { actor: bob })
-  expect((JSON.parse(dofList(ctx, followUp).text) as { kind: string }[]).map((dof) => dof.kind)).toContain("workspace_logs")
-  const found = await dofSearch(ctx, followUp, { q: "dependency audit" })
+  expect((JSON.parse(dataSourceList(ctx, followUp).text) as { kind: string }[]).map((dataSource) => dataSource.kind)).toContain("workspace_logs")
+  const found = await dataSourceSearch(ctx, followUp, { q: "dependency audit" })
   expect(found.text).toContain(scheduled)
-  const read = await dofRead(ctx, followUp, { dofId: logsDof(ctx, teamWs), docId: scheduled })
+  const read = await dataSourceRead(ctx, followUp, { dataSourceId: logsDataSource(ctx, teamWs), docId: scheduled })
   expect(read.text).toContain("Nightly dependency audit found nothing.")
   expect(llm.length).toBeGreaterThan(0)
   expect(ctx.db.all("SELECT DISTINCT confidentiality, integrity FROM session_accesses WHERE session_id = ?", followUp)).toEqual([
@@ -75,8 +76,8 @@ test("a scheduled run's log keeps its prompt, and later Plan sessions of the sam
   ])
 
   const elsewhere = addSession(ctx, aliceWs, { actor: alice })
-  expect((await dofSearch(ctx, elsewhere, { q: "dependency audit" })).text).toBe("No documents matched.")
-  await expect(dofRead(ctx, elsewhere, { dofId: logsDof(ctx, teamWs), docId: scheduled })).rejects.toMatchObject({ code: "broker_denied" })
+  expect((await dataSourceSearch(ctx, elsewhere, { q: "dependency audit" })).text).toBe("No documents matched.")
+  await expect(dataSourceRead(ctx, elsewhere, { dataSourceId: logsDataSource(ctx, teamWs), docId: scheduled })).rejects.toMatchObject({ code: "broker_denied" })
 })
 
 test("the log says what became of each action: blocked, refused, never started or stopped part-way", () => {

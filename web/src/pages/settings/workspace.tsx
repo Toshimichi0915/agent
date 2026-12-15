@@ -12,7 +12,7 @@ import {
   Callout,
   CommitInput,
   ConfBadge,
-  DOF_KIND_NAME,
+  DATA_SOURCE_KIND_NAME,
   EmptyState,
   IntegrityBadge,
   KindBadge,
@@ -284,8 +284,8 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
   const [busy, run] = useBusy()
   const creds = db.credentials.filter((c) => scopeOk(w, c.scope) || w.enabledCredentialIds.includes(c.id))
   const mcp = db.mcpServers.filter((m) => scopeOk(w, m.scope) || w.enabledMcpServerIds.includes(m.id))
-  const dofs = db.dofs.filter((d) => d.ownerWorkspaceId === null)
-  const logs = db.dofs.find((d) => d.ownerWorkspaceId === w.id)
+  const dataSources = db.dataSources.filter((d) => d.ownerWorkspaceId === null)
+  const logs = db.dataSources.find((d) => d.ownerWorkspaceId === w.id)
   const toggle = (kind: ResourceKind, id: string, name: string) => (v: boolean) =>
     void run(async () => {
       const apps = kind === "credential" && !v ? db.webSites.filter((s) => s.workspaceId === w.id && s.enabled && s.credentialIds.includes(id)) : []
@@ -299,7 +299,7 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
                 ? s.credentialIds.includes(id) || s.checkCredentialIds.includes(id)
                 : kind === "mcp_server"
                   ? s.mcpServerIds.includes(id)
-                  : s.checkDofId === id),
+                  : s.checkDataSourceId === id),
           )
       const uses = (count: number, what: string, names: string[]) =>
         `${plural(count, what)} use${count === 1 ? "s" : ""} it and will be turned off: ${names.join(", ")}.`
@@ -350,7 +350,7 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
           {logs && (
             <ToggleRow
               icon={<DatabaseIcon />}
-              name={DOF_KIND_NAME[logs.kind]}
+              name={DATA_SOURCE_KIND_NAME[logs.kind]}
               badges={
                 <>
                   <ConfBadge value={logs.confidentiality} />
@@ -365,8 +365,8 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
               why={null}
             />
           )}
-          {dofs.map((d) => {
-            const on = w.enabledDofIds.includes(d.id)
+          {dataSources.map((d) => {
+            const on = w.enabledDataSourceIds.includes(d.id)
             const why = whyIneligible(db, w, d)
             return (
               <ToggleRow
@@ -375,7 +375,7 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
                 name={d.name}
                 badges={
                   <>
-                    <Pill>{DOF_KIND_NAME[d.kind]}</Pill>
+                    <Pill>{DATA_SOURCE_KIND_NAME[d.kind]}</Pill>
                     <ConfBadge value={d.confidentiality} />
                     <IntegrityBadge value={d.integrity} />
                   </>
@@ -386,12 +386,12 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
                 disabled={!admin || (!on && !!why)}
                 busy={busy}
                 why={why}
-                onChange={toggle("dof", d.id, d.name)}
+                onChange={toggle("data_source", d.id, d.name)}
               />
             )
           })}
         </ul>
-        {dofs.length === 0 && <p className="mt-2 text-xs text-muted-foreground">No other data sources exist yet.</p>}
+        {dataSources.length === 0 && <p className="mt-2 text-xs text-muted-foreground">No other data sources exist yet.</p>}
       </Section>
 
       <Section

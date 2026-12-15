@@ -77,7 +77,7 @@ export class Runtime {
   readonly dispatchers = new Map<string, Agent>()
   readonly platformTokens = new Map<string, { token: string; expires: number }>()
   readonly platformNames = new Map<string, string>()
-  readonly dofGenerations = new Map<string, number>()
+  readonly dataSourceGenerations = new Map<string, number>()
   readonly threadAliases = new Map<string, string>()
   readonly triggerCursors = new Map<string, string>()
   readonly syncErrors = new Map<string, string>()

@@ -149,13 +149,13 @@ test("a web lookup in Plan is judged by its own instructions, with only earlier 
   const s = setup({ classifier_stage1: ["no", "no"] })
   s.event("user_msg", { text: "compare the two libraries" }, "plan")
   s.event("tool_call", { callId: "1", name: "web_fetch", args: { url: "https://plan-fetch.example/" } }, "plan")
-  s.event("tool_call", { callId: "2", name: "dof_read", args: { dof_id: "PLAN-DOF" } }, "plan")
+  s.event("tool_call", { callId: "2", name: "data_source_read", args: { data_source_id: "PLAN-DATA-SOURCE" } }, "plan")
   s.event("classifier_decision", { name: "web_search", args: { query: "PLAN-OVERRIDE" }, override: "allow_once" }, "plan")
   s.event("classifier_decision", { name: "Bash", args: { command: "EXECUTION-OVERRIDE" }, override: "allow_once" }, "execution")
 
   await classify(s.ctx, s.session(), "A", { name: "web_fetch", args: { url: "https://candidate.example/" } }, s.signal)
   for (const shown of ["compare the two libraries", "plan-fetch.example", "PLAN-OVERRIDE", "candidate.example"]) expect(s.sent(0)).toContain(shown)
-  for (const hidden of ["PLAN-DOF", "EXECUTION-OVERRIDE"]) expect(s.sent(0)).not.toContain(hidden)
+  for (const hidden of ["PLAN-DATA-SOURCE", "EXECUTION-OVERRIDE"]) expect(s.sent(0)).not.toContain(hidden)
   expect(s.calls[0]!.system).toContain("Plan mode")
 
   await classify(s.ctx, s.session(), "C", { name: "Bash", args: { command: "ls" } }, s.signal)
@@ -186,7 +186,7 @@ test("web lookups in Plan and risky tools in Execution are checked, and only whi
   const s = setup()
   const plan = { mode: "plan" as const }
   const execution = { mode: "execution" as const }
-  expect(["web_search", "web_fetch", "Bash", "Read", "dof_search"].map((name) => gateFor(plan, name))).toEqual(["A", "A", null, null, null])
+  expect(["web_search", "web_fetch", "Bash", "Read", "data_source_search"].map((name) => gateFor(plan, name))).toEqual(["A", "A", null, null, null])
   expect(["Bash", "browser_click", "browser_eval", "mcp__tracker__lookup", "web_fetch", "web_search"].map((name) => gateFor(execution, name))).toEqual([
     "C",
     "C",
@@ -208,7 +208,7 @@ test("web lookups in Plan and risky tools in Execution are checked, and only whi
   )
   expect(reasons()).toEqual([])
   s.ctx.db.run(
-    "INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'dof', 'd1', 'PRIVATE', 'CLEAN', '')",
+    "INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'data_source', 'd1', 'PRIVATE', 'CLEAN', '')",
     s.id,
   )
   expect(reasons()).toEqual(["private_data"])
@@ -249,8 +249,8 @@ test("a page counts as given when its address appeared in a person's or public m
   s.event("tool_result", { name: "web_fetch", output: "https://failed.example.com/", isError: true }, "plan")
   s.event("tool_result", { name: "web_fetch", output: "https://refused.example.com/", isError: true, refused: true }, "plan")
   s.event("tool_result", { name: "web_fetch", output: "https://execution.example.com/" }, "execution")
-  s.event("tool_result", { name: "dof_read", output: "internal https://wiki.internal.example/secret" }, "plan")
-  s.event("tool_result", { name: "dof_read", output: "public https://blog.example.com/post", public: true }, "plan")
+  s.event("tool_result", { name: "data_source_read", output: "internal https://wiki.internal.example/secret" }, "plan")
+  s.event("tool_result", { name: "data_source_read", output: "public https://blog.example.com/post", public: true }, "plan")
   s.event("tool_result", { name: "Bash", output: "https://from-bash.example.com/" }, "plan")
   s.event("system_notice", { text: "follow-up of https://notice.example.com/" }, "plan")
   const given = (url: string) => urlGiven(s.ctx, { ...s.session(), schedule_prompt: "Check https://status.example.com/ daily" }, url)

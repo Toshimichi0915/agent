@@ -19,7 +19,7 @@ import { checkStatusText, scheduleErrorText, webErrorText } from "../../shared/w
 import type { Ctx } from "../context.ts"
 import { recordAccess, type Access } from "../core/access.ts"
 import { getLabeled, getWorkspace, usable } from "../core/acl.ts"
-import { dofList, dofRead, dofReadAttachment, dofSearch } from "../core/broker.ts"
+import { dataSourceList, dataSourceRead, dataSourceReadAttachment, dataSourceSearch } from "../core/broker.ts"
 import { piFlagged, piWarning } from "../core/pi.ts"
 import { envCollision } from "../core/resources.ts"
 import { appendEvent, getSession, subagentsBusy } from "../core/sessions.ts"
@@ -323,26 +323,27 @@ const WRITE_TOOLS: Tool[] = [
   ),
 ]
 
-const DOF_TOOLS: Tool[] = [
-  tool("dof_list", "List the data sources available in this workspace.", z.object({}), (_args, call) => dofList(call.ctx, call.sessionId)),
+const DATA_SOURCE_TOOLS: Tool[] = [
+  tool("data_source_list", "List the data sources available in this workspace.", z.object({}), (_args, call) => dataSourceList(call.ctx, call.sessionId)),
   tool(
-    "dof_search",
+    "data_source_search",
     "Full-text search across data sources. Returns document ids with snippets.",
     z.object({
       q: z.string().max(1000).describe("Words to look for; at most 16 different words are used."),
-      dof_id: z.string().optional().describe("Limit the search to one data source (id or name)."),
+      data_source_id: z.string().optional().describe("Limit the search to one data source (id or name)."),
       since: z.string().optional().describe("ISO date: only documents at or after it."),
       until: z.string().optional().describe("ISO date: only documents at or before it."),
       limit: z.number().int().min(1).max(50).optional(),
     }),
-    (args, call) => dofSearch(call.ctx, call.sessionId, { q: args.q, dofId: args.dof_id, since: args.since, until: args.until, limit: args.limit }),
+    (args, call) =>
+      dataSourceSearch(call.ctx, call.sessionId, { q: args.q, dataSourceId: args.data_source_id, since: args.since, until: args.until, limit: args.limit }),
   ),
   tool(
-    "dof_read",
+    "data_source_read",
     "Read a document from a data source. Returns numbered lines, up to 400 lines / ~20 KB per call.",
     z
       .object({
-        dof_id: z.string(),
+        data_source_id: z.string(),
         doc_id: z.string(),
         start_line: z.number().int().min(1).optional().describe("First line to return (1-based)."),
         end_line: z.number().int().min(1).optional().describe("Last line to return (inclusive)."),
@@ -350,14 +351,20 @@ const DOF_TOOLS: Tool[] = [
       })
       .refine((a) => a.end_line === undefined || a.start_line === undefined || a.end_line >= a.start_line, "end_line must be at least start_line."),
     (args, call) =>
-      dofRead(call.ctx, call.sessionId, { dofId: args.dof_id, docId: args.doc_id, startLine: args.start_line, endLine: args.end_line, limit: args.limit }),
+      dataSourceRead(call.ctx, call.sessionId, {
+        dataSourceId: args.data_source_id,
+        docId: args.doc_id,
+        startLine: args.start_line,
+        endLine: args.end_line,
+        limit: args.limit,
+      }),
   ),
   tool(
-    "dof_read_attachment",
+    "data_source_read_attachment",
     "Read an attachment of a document. Images are shown to you; text attachments return numbered lines (up to 400 lines / ~20 KB per call); other binary files return metadata only.",
     z
       .object({
-        dof_id: z.string(),
+        data_source_id: z.string(),
         doc_id: z.string(),
         attachment_id: z.string(),
         start_line: z.number().int().min(1).optional().describe("First line to return for text attachments (1-based)."),
@@ -366,8 +373,8 @@ const DOF_TOOLS: Tool[] = [
       })
       .refine((a) => a.end_line === undefined || a.start_line === undefined || a.end_line >= a.start_line, "end_line must be at least start_line."),
     (args, call) =>
-      dofReadAttachment(call.ctx, call.sessionId, {
-        dofId: args.dof_id,
+      dataSourceReadAttachment(call.ctx, call.sessionId, {
+        dataSourceId: args.data_source_id,
         docId: args.doc_id,
         attachmentId: args.attachment_id,
         startLine: args.start_line,
@@ -607,13 +614,13 @@ const resourceNames = (ctx: Ctx, w: WorkspaceRow, kind: "credential" | "mcp_serv
     return !name ? "(deleted)" : usable(ctx, w, kind, id) ? name : `${name} (no longer available in this workspace)`
   })
 
-const watchableDofs = (ctx: Ctx, w: WorkspaceRow) =>
+const watchableDataSources = (ctx: Ctx, w: WorkspaceRow) =>
   ctx.db
     .all<{ id: string; name: string; kind: string }>(
-      "SELECT d.id, d.name, d.kind FROM workspace_resources wr JOIN dofs d ON d.id = wr.resource_id WHERE wr.workspace_id = ? AND wr.resource_kind = 'dof' AND d.kind != 'workspace_logs' ORDER BY d.name",
+      "SELECT d.id, d.name, d.kind FROM workspace_resources wr JOIN data_sources d ON d.id = wr.resource_id WHERE wr.workspace_id = ? AND wr.resource_kind = 'data_source' AND d.kind != 'workspace_logs' ORDER BY d.name",
       w.id,
     )
-    .filter((dof) => usable(ctx, w, "dof", dof.id))
+    .filter((dataSource) => usable(ctx, w, "data_source", dataSource.id))
 
 const MODE_TEXT = {
   plan: "plan (each run plans, then waits for approval)",
@@ -629,7 +636,7 @@ function checkSummary(ctx: Ctx, w: WorkspaceRow, spec: ScheduleSpec): string[] {
       config.expectSubstring ? `, containing "${config.expectSubstring}"` : "",
       config.failSubstring ? `, not containing "${config.failSubstring}"` : "",
     ].join("")
-  const acts = `${spec.checkKind === "dof" ? "acts on new items" : `acts after ${spec.triggerAfterFailures} failed check${spec.triggerAfterFailures === 1 ? "" : "s"} in a row`}, then ${spec.retriggerPolicy === "on_transition" ? "not again until a check passes" : spec.cooldownMin ? `at most once every ${spec.cooldownMin} min` : "every time"}, at most ${spec.maxTriggersPerDay} times a day`
+  const acts = `${spec.checkKind === "data_source" ? "acts on new items" : `acts after ${spec.triggerAfterFailures} failed check${spec.triggerAfterFailures === 1 ? "" : "s"} in a row`}, then ${spec.retriggerPolicy === "on_transition" ? "not again until a check passes" : spec.cooldownMin ? `at most once every ${spec.cooldownMin} min` : "every time"}, at most ${spec.maxTriggersPerDay} times a day`
   switch (spec.checkKind) {
     case "command":
       return [
@@ -644,9 +651,9 @@ function checkSummary(ctx: Ctx, w: WorkspaceRow, spec: ScheduleSpec): string[] {
         `check: web app ${(spec.checkWebSiteId && getSite(ctx, spec.checkWebSiteId)?.name) || "(not chosen)"} at path ${config.path ?? "/"}, ${expecting()}`,
         acts,
       ]
-    case "dof":
+    case "data_source":
       return [
-        `check: new items in data source ${(spec.checkDofId && getLabeled(ctx, "dof", spec.checkDofId)?.name) || "(not chosen)"}${config.query ? ` matching "${config.query}"` : ""}`,
+        `check: new items in data source ${(spec.checkDataSourceId && getLabeled(ctx, "data_source", spec.checkDataSourceId)?.name) || "(not chosen)"}${config.query ? ` matching "${config.query}"` : ""}`,
         acts,
       ]
     default:
@@ -729,7 +736,7 @@ const SCHEDULE_LOGS = tool(
       .join("\n\n---\n\n")
     const checkPrivate =
       json<string[]>(row.check_credential_ids).some((id) => getLabeled(ctx, "credential", id)?.confidentiality === "PRIVATE") ||
-      (!!row.check_dof_id && getLabeled(ctx, "dof", row.check_dof_id)?.confidentiality === "PRIVATE")
+      (!!row.check_data_source_id && getLabeled(ctx, "data_source", row.check_data_source_id)?.confidentiality === "PRIVATE")
     const access = {
       kind: "schedule_logs" as const,
       ref: row.id,
@@ -770,9 +777,9 @@ const checkConfigArg = z
       .describe("http, web_site: lowest and highest status that means healthy (default [200, 299])."),
     expect_substring: z.string().optional().describe("http, web_site: text the response must contain."),
     fail_substring: z.string().optional().describe("http, web_site: text that means a problem when the response contains it."),
-    query: z.string().optional().describe("dof: words new items must contain; leave out to act on every new item."),
+    query: z.string().optional().describe("data_source: words new items must contain; leave out to act on every new item."),
   })
-  .describe("Settings of an http, web_site or dof check.")
+  .describe("Settings of an http, web_site or data_source check.")
 
 const REQUEST_SCHEDULE = tool(
   "request_schedule",
@@ -793,29 +800,29 @@ const REQUEST_SCHEDULE = tool(
     credentials: z.array(z.string()).optional().describe("Names of credentials each run needs (execution mode only). A new schedule has none unless listed."),
     mcp_servers: z.array(z.string()).optional().describe("Names of connectors each run needs (execution mode only). A new schedule has none unless listed."),
     check_kind: z
-      .enum(["none", "command", "http", "web_site", "dof"])
+      .enum(["none", "command", "http", "web_site", "data_source"])
       .optional()
       .describe(
-        "What to check before starting a run (default none: run every time). command: run check_command in a sandbox with /workspace; exit code 0 is healthy, 1 to 125 is a problem. http: request check_config.url. web_site: request a web app hosted from this workspace. dof: look for new items in a data source.",
+        "What to check before starting a run (default none: run every time). command: run check_command in a sandbox with /workspace; exit code 0 is healthy, 1 to 125 is a problem. http: request check_config.url. web_site: request a web app hosted from this workspace. data_source: look for new items in a data source.",
       ),
     check_command: z.string().optional().describe("command check: the shell command to run."),
     check_cwd: z.string().optional().describe("command check: folder inside /workspace to run it in (default .)."),
     check_timeout_s: z.number().int().min(5).max(300).optional().describe("command, http and web_site checks: time limit in seconds (default 30)."),
     check_config: checkConfigArg.optional(),
     check_web_site: z.string().optional().describe("web_site check: the web app's name or id, from web_list."),
-    check_dof: z.string().optional().describe("dof check: the data source's name."),
+    check_data_source: z.string().optional().describe("data_source check: the data source's name."),
     check_credentials: z.array(z.string()).optional().describe("command check: names of credentials the check command needs."),
     trigger_after_failures: z
       .number()
       .int()
       .min(1)
       .optional()
-      .describe("Act only after this many failed checks in a row (default 1; must be 1 for dof checks)."),
+      .describe("Act only after this many failed checks in a row (default 1; must be 1 for data_source checks)."),
     cooldown_min: z.number().int().min(0).optional().describe("Minutes to wait before acting again while the problem lasts (default 15)."),
     retrigger_policy: z
       .enum(["cooldown", "on_transition"])
       .optional()
-      .describe("cooldown (default): act again after cooldown_min. on_transition: act once, then not again until a check passes (not for dof checks)."),
+      .describe("cooldown (default): act again after cooldown_min. on_transition: act once, then not again until a check passes (not for data_source checks)."),
     max_triggers_per_day: z.number().int().min(1).optional().describe("Most times to act per day, counted in UTC (default 20)."),
     rrule: z
       .string()
@@ -847,8 +854,8 @@ const REQUEST_SCHEDULE = tool(
     const mcpServerIds = args.mcp_servers ? byName(available.mcpServers, args.mcp_servers, "connector").map((row) => row.id) : keep(base?.mcpServerIds)
     const site = args.check_web_site ? findSite(ctx, w.id, args.check_web_site) : undefined
     if (args.check_web_site && !site) return fail(`This workspace hosts no web app named "${args.check_web_site}". Use web_list to find it.`)
-    const dofs = watchableDofs(ctx, w)
-    const dof = args.check_dof ? byName(dofs, [args.check_dof], "data source")[0] : undefined
+    const dataSources = watchableDataSources(ctx, w)
+    const dataSource = args.check_data_source ? byName(dataSources, [args.check_data_source], "data source")[0] : undefined
     const prior = { ...CHECK_DEFAULTS, maxRuntimeMin: 30, ...base }
     const checkKind = args.check_kind ?? prior.checkKind
     const given = args.check_config
@@ -881,7 +888,7 @@ const REQUEST_SCHEDULE = tool(
         : prior.checkCredentialIds,
       checkConfig: config ? { ...keptConfig, ...Object.fromEntries(Object.entries(config).filter(([, value]) => value !== undefined)) } : keptConfig,
       checkWebSiteId: site?.id ?? prior.checkWebSiteId,
-      checkDofId: dof?.id ?? prior.checkDofId,
+      checkDataSourceId: dataSource?.id ?? prior.checkDataSourceId,
       triggerAfterFailures: args.trigger_after_failures ?? prior.triggerAfterFailures,
       cooldownMin: args.cooldown_min ?? prior.cooldownMin,
       retriggerPolicy: args.retrigger_policy ?? prior.retriggerPolicy,
@@ -889,8 +896,8 @@ const REQUEST_SCHEDULE = tool(
     }
     if (mode === "script" && args.prompt?.trim()) return fail('A "script" schedule never starts the agent, so leave out the prompt.')
     if (mode !== "script" && !spec.prompt.trim()) return fail("Write a prompt saying what each run should do.")
-    if (spec.checkKind === "dof" && !spec.checkDofId)
-      return fail(`Name the data source to watch in check_dof. Available: ${dofs.map((d) => `${d.name} (${d.kind})`).join(", ") || "none"}.`)
+    if (spec.checkKind === "data_source" && !spec.checkDataSourceId)
+      return fail(`Name the data source to watch in check_data_source. Available: ${dataSources.map((d) => `${d.name} (${d.kind})`).join(", ") || "none"}.`)
     const sameName = ctx.db.get<ScheduleRow>(
       "SELECT * FROM schedules WHERE workspace_id = ? AND name = ? AND id IS NOT ?",
       w.id,
@@ -909,7 +916,7 @@ const REQUEST_SCHEDULE = tool(
       checkConfig: checkConfigView(checked.check_kind, checked.check_config),
       checkCredentialIds: json(checked.check_credential_ids),
       checkWebSiteId: checked.check_web_site_id,
-      checkDofId: checked.check_dof_id,
+      checkDataSourceId: checked.check_data_source_id,
     }
     const review = await reviewed(call, available, {
       kind: "schedule",
@@ -1134,7 +1141,7 @@ export function builtinTools(ctx: Ctx, session: SessionRow, snapshot: ContextSna
   const personal = !session.is_scheduled && snapshot?.skills.some((skill) => skill.source === "personal") ? [PERSONAL_SKILL_READ] : []
   if (session.mode === "plan") {
     const web = cleanIntent(ctx, session) ? WEB_TOOLS : WEB_TOOLS.filter((tool) => tool.name !== "web_search")
-    return [...READ_TOOLS, ...personal, ...DOF_TOOLS, ...web, SUBMIT_PLAN, ...schedule, ...webTools(ctx, session)]
+    return [...READ_TOOLS, ...personal, ...DATA_SOURCE_TOOLS, ...web, SUBMIT_PLAN, ...schedule, ...webTools(ctx, session)]
   }
   return [
     ...READ_TOOLS,

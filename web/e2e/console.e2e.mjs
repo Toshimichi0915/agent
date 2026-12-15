@@ -173,7 +173,7 @@ async function tour(page, theme, wid) {
     ["/settings/admin/groups", "Groups"],
     ["/settings/admin/workspaces", "Workspaces"],
     ["/settings/admin/integrations", "Integrations"],
-    ["/settings/admin/dofs", "Data sources"],
+    ["/settings/admin/data-sources", "Data sources"],
     ["/settings/admin/triggers", "Chat triggers"],
     ["/settings/admin/credentials", "Credentials"],
     ["/settings/admin/mcp", "Connectors"],

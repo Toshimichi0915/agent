@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync } from "node:fs"
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from "node:fs"
+import { join } from "node:path"
 
 import { loadConfig, type Config } from "./config.ts"
 import { createAuthState, type AuthState } from "./core/auth.ts"
@@ -26,6 +27,44 @@ export type Ctx = {
   workspacesRoot(): string
 }
 
+function mergeDir(from: string, to: string): void {
+  const fromLstat = lstatSync(from, { throwIfNoEntry: false })
+  if (!fromLstat) return
+  const toLstat = lstatSync(to, { throwIfNoEntry: false })
+  if (!toLstat) {
+    renameSync(from, to)
+    return
+  }
+  const fromStat = statSync(from, { throwIfNoEntry: false })
+  const toStat = statSync(to, { throwIfNoEntry: false })
+  if (fromStat && toStat && fromStat.dev === toStat.dev && fromStat.ino === toStat.ino) {
+    if (fromLstat.isSymbolicLink()) unlinkSync(from)
+    else if (toLstat.isSymbolicLink()) {
+      unlinkSync(to)
+      renameSync(from, to)
+    }
+    return
+  }
+  if (!fromStat?.isDirectory() || !toStat?.isDirectory()) {
+    throw new Error(`Cannot migrate ${from} into ${to}: expected both to be directories.`)
+  }
+  if (fromLstat.isSymbolicLink() && toLstat.isDirectory() && readdirSync(to).length === 0) {
+    rmdirSync(to)
+    renameSync(from, to)
+    return
+  }
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    const src = join(from, entry.name)
+    const dst = join(to, entry.name)
+    const dstLstat = lstatSync(dst, { throwIfNoEntry: false })
+    if (!dstLstat) renameSync(src, dst)
+    else if (entry.isFile() && dstLstat.isFile()) unlinkSync(src)
+    else mergeDir(src, dst)
+  }
+  if (fromLstat.isSymbolicLink()) unlinkSync(from)
+  else rmdirSync(from)
+}
+
 export function createContext(home?: string): Ctx {
   const paths = resolvePaths(home)
   process.umask(0o077)
@@ -33,9 +72,16 @@ export function createContext(home?: string): Ctx {
   chmodSync(paths.home, 0o700)
   mkdirSync(paths.vmRun, { recursive: true, mode: 0o700 })
   const key = loadOrCreateMasterKey(paths.masterKey, !existsSync(paths.db))
+  const db = new Db(paths.db)
+  try {
+    mergeDir(join(paths.home, "dof_blobs"), paths.dataSourceBlobs)
+  } catch (error) {
+    db.close()
+    throw error
+  }
   const ctx: Ctx = {
     paths,
-    db: new Db(paths.db),
+    db,
     key,
     config: loadConfig(paths),
     runtime: new Runtime(),

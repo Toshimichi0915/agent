@@ -1,15 +1,15 @@
 import { expect, test } from "vitest"
 
-import { dofRead, dofReadAttachment } from "../src/daemon/core/broker.ts"
-import { createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { dataSourceRead, dataSourceReadAttachment } from "../src/daemon/core/broker.ts"
+import { createDataSource, getDataSource, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
 import { addSession, world } from "./helpers.ts"
 import { fakeLlm } from "./platform.ts"
 
-test("dof_read and dof_read_attachment reject end_line < start_line before PI scanning or recording a PRIVATE/TAINTED access", async () => {
+test("data_source_read and data_source_read_attachment reject end_line < start_line before PI scanning or recording a PRIVATE/TAINTED access", async () => {
   const w = engineWorld([])
-  const { id: dofId } = createDof(w.ctx, w.root, {
+  const { id: dataSourceId } = createDataSource(w.ctx, w.root, {
     name: "private-notes",
     kind: "push",
     integrationId: null,
@@ -18,15 +18,15 @@ test("dof_read and dof_read_attachment reject end_line < start_line before PI sc
     sourceConfig: "{}",
     acl: [{ kind: "group", id: w.team }],
   })
-  w.enable("dof", dofId)
+  w.enable("data_source", dataSourceId)
 
-  upsertDocument(w.ctx, getDof(w.ctx, dofId)!, {
+  upsertDocument(w.ctx, getDataSource(w.ctx, dataSourceId)!, {
     docId: "spec",
     title: "Spec",
     body: Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join("\n"),
     attachments: [{ filename: "notes.txt", mimeType: "text/plain", data: Buffer.from(Array.from({ length: 20 }, (_, i) => `att ${i + 1}`).join("\n")) }],
   })
-  const attRow = w.ctx.db.get<{ id: string }>("SELECT id FROM dof_attachments WHERE dof_id = ? AND doc_id = 'spec'", dofId)!
+  const attRow = w.ctx.db.get<{ id: string }>("SELECT id FROM data_source_attachments WHERE data_source_id = ? AND doc_id = 'spec'", dataSourceId)!
 
   let piCalls = 0
   const origLlm = w.ctx.llm
@@ -37,8 +37,8 @@ test("dof_read and dof_read_attachment reject end_line < start_line before PI sc
 
   w.llm.script.push(
     use(
-      ["dof_read", { dof_id: dofId, doc_id: "spec", start_line: 10, end_line: 5 }],
-      ["dof_read_attachment", { dof_id: dofId, doc_id: "spec", attachment_id: attRow.id, start_line: 10, end_line: 5 }],
+      ["data_source_read", { data_source_id: dataSourceId, doc_id: "spec", start_line: 10, end_line: 5 }],
+      ["data_source_read_attachment", { data_source_id: dataSourceId, doc_id: "spec", attachment_id: attRow.id, start_line: 10, end_line: 5 }],
     ),
     say("Fixed."),
   )
@@ -51,14 +51,14 @@ test("dof_read and dof_read_attachment reject end_line < start_line before PI sc
     expect(result.output).not.toContain("lines: 10-5")
   }
   expect(piCalls).toBe(0)
-  const accesses = w.ctx.db.all("SELECT * FROM session_accesses WHERE session_id = ? AND source_kind = 'dof'", id)
+  const accesses = w.ctx.db.all("SELECT * FROM session_accesses WHERE session_id = ? AND source_kind = 'data_source'", id)
   expect(accesses).toHaveLength(0)
 })
 
-test("dof_read and dof_read_attachment do not report inverted lines: 1-0 of 0 for empty documents or attachments", async () => {
+test("data_source_read and data_source_read_attachment do not report inverted lines: 1-0 of 0 for empty documents or attachments", async () => {
   const { ctx, root, alice, team, teamWs } = world()
   fakeLlm(ctx)
-  const { id: dofId } = createDof(ctx, root, {
+  const { id: dataSourceId } = createDataSource(ctx, root, {
     name: "docs",
     kind: "push",
     integrationId: null,
@@ -67,18 +67,18 @@ test("dof_read and dof_read_attachment do not report inverted lines: 1-0 of 0 fo
     sourceConfig: "{}",
     acl: [{ kind: "group", id: team }],
   })
-  setResourceEnabled(ctx, alice, teamWs, "dof", dofId, true)
-  upsertDocument(ctx, getDof(ctx, dofId)!, {
+  setResourceEnabled(ctx, alice, teamWs, "data_source", dataSourceId, true)
+  upsertDocument(ctx, getDataSource(ctx, dataSourceId)!, {
     docId: "empty",
     title: "Empty doc",
     body: "",
     attachments: [{ filename: "empty.txt", mimeType: "text/plain", data: Buffer.alloc(0) }],
   })
-  const attRow = ctx.db.get<{ id: string }>("SELECT id FROM dof_attachments WHERE dof_id = ? AND doc_id = 'empty'", dofId)!
+  const attRow = ctx.db.get<{ id: string }>("SELECT id FROM data_source_attachments WHERE data_source_id = ? AND doc_id = 'empty'", dataSourceId)!
   const sessionId = addSession(ctx, teamWs, { actor: alice })
 
-  const docRes = await dofRead(ctx, sessionId, { dofId, docId: "empty" })
-  const attRes = await dofReadAttachment(ctx, sessionId, { dofId, docId: "empty", attachmentId: attRow.id })
+  const docRes = await dataSourceRead(ctx, sessionId, { dataSourceId, docId: "empty" })
+  const attRes = await dataSourceReadAttachment(ctx, sessionId, { dataSourceId, docId: "empty", attachmentId: attRow.id })
 
   expect(docRes.text).not.toContain("lines: 1-0 of 0")
   expect(attRes.text).not.toContain("lines: 1-0 of 0")

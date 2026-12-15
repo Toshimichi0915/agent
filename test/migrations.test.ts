@@ -1,9 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import Database from "better-sqlite3"
 import { afterEach, expect, test } from "vitest"
 
+import { createContext } from "../src/daemon/context.ts"
+import { dataSourceForToken } from "../src/daemon/core/data-sources.ts"
+import { loadOrCreateMasterKey, sha256hex } from "../src/daemon/crypto.ts"
 import { Db, loadMigrations, OLDEST_SCHEMA_VERSION, type Migration } from "../src/daemon/db/index.ts"
 
 const oldestSchema = readFileSync(new URL(`./fixtures/schema-${OLDEST_SCHEMA_VERSION}.sql`, import.meta.url), "utf8")
@@ -223,4 +226,111 @@ test("migration files must be numbered one after another from the oldest support
   expect(loadMigrations(pathToFileURL(`${dir}/`)).map((m) => [m.version, m.file])).toEqual([[OLDEST_SCHEMA_VERSION + 1, name(1, "add-nickname")]])
   writeFileSync(join(dir, name(3, "skipped-one")), "")
   expect(() => loadMigrations(pathToFileURL(`${dir}/`))).toThrow(`Rename the migration ${name(3, "skipped-one")} to ${name(2, "<what-it-changes>")}`)
+})
+
+test("upgrading from schema 20 renames dof tables, values, FTS index, event payloads, and legacy dof_blobs directory", () => {
+  const dir = tempDir()
+  const path = join(dir, "db.sqlite")
+  const raw = new Database(path)
+  raw.exec(oldestSchema)
+  raw.pragma(`user_version = ${OLDEST_SCHEMA_VERSION}`)
+  raw.close()
+  new Db(
+    path,
+    loadMigrations().filter((m) => m.version <= 20),
+  ).close()
+
+  const legacyToken = "hortus_dof_legacytoken123"
+  const legacy = new Database(path)
+  legacy.exec(`
+    INSERT INTO users (id, username, role, created) VALUES ('u1', 'alice', 'system_admin', '');
+    INSERT INTO workspaces (id, name, owner_kind, owner_id, fs_path, created) VALUES ('w1', 'team', 'user', 'u1', '${join(dir, "ws")}', '');
+    INSERT INTO dofs (id, name, kind, confidentiality, integrity, ingest_token_hash, created)
+      VALUES ('dof_1', 'handbook', 'push', 'PRIVATE', 'CLEAN', '${sha256hex(legacyToken)}', '');
+    INSERT INTO dof_documents (dof_id, doc_id, title, author, ts, integrity, body, metadata, updated)
+      VALUES ('dof_1', 'doc-1', 'Runbook', 'alice', '2026-01-01T00:00:00Z', 'CLEAN', 'Restart the widget service cleanly.', '{}', '2026-01-01T00:00:00Z');
+    INSERT INTO dof_attachments (id, dof_id, doc_id, filename, mime_type, size_bytes, sha256, blob_path, created)
+      VALUES ('att_1', 'dof_1', 'doc-1', 'notes.txt', 'text/plain', 5, 'abc123', 'dof_1/abc123', '');
+    INSERT INTO resource_acls (resource_kind, resource_id, principal_kind, principal_id) VALUES ('dof', 'dof_1', 'user', 'u1');
+    INSERT INTO workspace_resources (workspace_id, resource_kind, resource_id) VALUES ('w1', 'dof', 'dof_1');
+    INSERT INTO schedules (id, workspace_id, name, mode, prompt, check_kind, check_config, check_dof_id, check_cursor, rrule, dtstart, tzid, next_fire_at, created)
+      VALUES ('sch_1', 'w1', 'watch', 'plan', 'Summarize.', 'dof', '{"query":"widget"}', 'dof_1', '{"updated":"2026-01-01T00:00:00Z","id":1}', 'FREQ=HOURLY', '2026-01-01T00:00:00', 'UTC', '2026-01-02T00:00:00Z', '');
+    INSERT INTO schedule_check_runs (schedule_id, workspace_id, check_kind, mode, status, last_seen_at, exit_code, confidentiality, created)
+      VALUES ('sch_1', 'w1', 'dof', 'plan', 'triggered', '2026-01-01T00:00:00Z', 1, 'PRIVATE', '2026-01-01T00:00:00Z');
+    INSERT INTO sessions (id, workspace_id, initiator_user_id, current_actor_user_id, entry_mode, mode, status, title, created, updated)
+      VALUES ('s1', 'w1', 'u1', 'u1', 'plan', 'plan', 'waiting', 'check', '', ''),
+             ('s2', 'w1', 'u1', 'u1', 'plan', 'plan', 'waiting', 'http check', '', '');
+    INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, pi_flagged, first_seen)
+      VALUES ('s1', 'dof', 'dof_1', 'PRIVATE', 'CLEAN', 0, '');
+    INSERT INTO approvals (id, kind, session_id, payload, status, created) VALUES
+      ('a1', 'schedule_register', 's1', '{"schedule":{"checkKind":"dof","checkDofId":"dof_1"}}', 'pending', ''),
+      ('a2', 'schedule_register', 's2', '{"schedule":{"checkKind":"http","checkDofId":null}}', 'pending', '');
+    INSERT INTO session_events (session_id, seq, mode, kind, payload, created) VALUES
+      ('s1', 1, 'plan', 'tool_call', '{"callId":"c1","name":"dof_read","args":{"dof_id":"dof_1","doc_id":"doc-1"}}', ''),
+      ('s1', 2, 'plan', 'tool_result', '{"callId":"c1","name":"dof_read","output":"ok"}', ''),
+      ('s1', 3, 'plan', 'tool_call', '{"callId":"c2","name":"request_schedule","args":{"check_kind":"dof","check_dof":"handbook"}}', ''),
+      ('s1', 4, 'plan', 'system_notice', '{"subtype":"schedule_check_output","check":{"checkKind":"dof"}}', '');
+    INSERT INTO subagent_runs (id, session_id, workspace_id, created_parent_event_seq, last_parent_tool_call_id, mode, agent_name, description, prompt, model_tier, status, delivered_at, created, started, updated)
+      VALUES ('sa1', 's1', 'w1', 1, 'c0', 'plan', 'explore', 'look up', 'read doc', 'fast', 'completed', '', '', '', '');
+    INSERT INTO subagent_events (run_id, session_id, seq, mode, kind, payload, created) VALUES
+      ('sa1', 's1', 1, 'plan', 'tool_call', '{"callId":"sc1","name":"dof_search","args":{"dof_id":"dof_1","q":"widget"}}', ''),
+      ('sa1', 's1', 2, 'plan', 'tool_result', '{"callId":"sc1","name":"dof_search","output":"ok"}', '');
+  `)
+  legacy.close()
+
+  mkdirSync(join(dir, "dof_blobs", "dof_1"), { recursive: true })
+  writeFileSync(join(dir, "dof_blobs", "dof_1", "abc123"), "hello")
+  loadOrCreateMasterKey(join(dir, "master.key"), true)
+
+  const ctx = createContext(dir)
+  try {
+    expect(ctx.db.get("SELECT id, name FROM data_sources WHERE id = 'dof_1'")).toEqual({ id: "dof_1", name: "handbook" })
+    expect(ctx.db.get("SELECT data_source_id, doc_id FROM data_source_documents WHERE doc_id = 'doc-1'")).toEqual({
+      data_source_id: "dof_1",
+      doc_id: "doc-1",
+    })
+    expect(ctx.db.all("SELECT rowid FROM data_source_search_fts WHERE data_source_search_fts MATCH '\"widget\"'")).toHaveLength(1)
+    expect(ctx.db.get("SELECT data_source_id, blob_path FROM data_source_attachments WHERE id = 'att_1'")).toEqual({
+      data_source_id: "dof_1",
+      blob_path: "dof_1/abc123",
+    })
+    expect(ctx.db.get("SELECT resource_kind FROM resource_acls WHERE resource_id = 'dof_1'")).toEqual({ resource_kind: "data_source" })
+    expect(ctx.db.get("SELECT resource_kind FROM workspace_resources WHERE resource_id = 'dof_1'")).toEqual({ resource_kind: "data_source" })
+    expect(ctx.db.get("SELECT check_kind, check_data_source_id FROM schedules WHERE id = 'sch_1'")).toEqual({
+      check_kind: "data_source",
+      check_data_source_id: "dof_1",
+    })
+    expect(ctx.db.get("SELECT check_kind FROM schedule_check_runs WHERE schedule_id = 'sch_1'")).toEqual({ check_kind: "data_source" })
+    expect(ctx.db.get("SELECT source_kind FROM session_accesses WHERE session_id = 's1'")).toEqual({ source_kind: "data_source" })
+    expect(JSON.parse(ctx.db.get<{ payload: string }>("SELECT payload FROM approvals WHERE id = 'a1'")!.payload)).toEqual({
+      schedule: { checkKind: "data_source", checkDataSourceId: "dof_1" },
+    })
+    expect(JSON.parse(ctx.db.get<{ payload: string }>("SELECT payload FROM approvals WHERE id = 'a2'")!.payload)).toEqual({
+      schedule: { checkKind: "http", checkDataSourceId: null },
+    })
+    expect(dataSourceForToken(ctx, "dof_1", `Bearer ${legacyToken}`).id).toBe("dof_1")
+    const events = ctx.db.all<{ seq: number; payload: string }>("SELECT seq, payload FROM session_events WHERE session_id = 's1' ORDER BY seq")
+    expect(events.map((e) => JSON.parse(e.payload))).toEqual([
+      { callId: "c1", name: "data_source_read", args: { data_source_id: "dof_1", doc_id: "doc-1" } },
+      { callId: "c1", name: "data_source_read", output: "ok" },
+      { callId: "c2", name: "request_schedule", args: { check_kind: "data_source", check_data_source: "handbook" } },
+      { subtype: "schedule_check_output", check: { checkKind: "data_source" } },
+    ])
+    const subEvents = ctx.db.all<{ seq: number; payload: string }>("SELECT seq, payload FROM subagent_events WHERE run_id = 'sa1' ORDER BY seq")
+    expect(subEvents.map((e) => JSON.parse(e.payload))).toEqual([
+      { callId: "sc1", name: "data_source_search", args: { data_source_id: "dof_1", q: "widget" } },
+      { callId: "sc1", name: "data_source_search", output: "ok" },
+    ])
+    expect(existsSync(join(dir, "dof_blobs"))).toBe(false)
+    expect(readFileSync(join(ctx.paths.dataSourceBlobs, "dof_1", "abc123"), "utf8")).toBe("hello")
+
+    ctx.db.run("UPDATE data_source_documents SET body = 'Updated gadget runbook.' WHERE data_source_id = 'dof_1' AND doc_id = 'doc-1'")
+    expect(ctx.db.all("SELECT rowid FROM data_source_search_fts WHERE data_source_search_fts MATCH '\"widget\"'")).toEqual([])
+    expect(ctx.db.all("SELECT rowid FROM data_source_search_fts WHERE data_source_search_fts MATCH '\"gadget\"'")).toHaveLength(1)
+    ctx.db.run("DELETE FROM data_source_documents WHERE data_source_id = 'dof_1' AND doc_id = 'doc-1'")
+    expect(ctx.db.all("SELECT rowid FROM data_source_search_fts WHERE data_source_search_fts MATCH '\"gadget\"'")).toEqual([])
+    expect(ctx.db.all("SELECT id FROM data_source_attachments WHERE data_source_id = 'dof_1'")).toEqual([])
+  } finally {
+    ctx.db.close()
+  }
 })

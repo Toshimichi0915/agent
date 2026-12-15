@@ -169,7 +169,7 @@ export type ScheduleRow = {
   check_credential_ids: string
   check_config: string | null
   check_web_site_id: string | null
-  check_dof_id: string | null
+  check_data_source_id: string | null
   check_cursor: string | null
   trigger_after_failures: number
   cooldown_min: number

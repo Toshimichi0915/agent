@@ -68,15 +68,15 @@ export function createWorkspace(
         now,
         input.modelPresetId ?? null,
       )
-      const dofId = newId("dof")
+      const dataSourceId = newId("ds")
       ctx.db.run(
-        "INSERT INTO dofs (id, name, kind, owner_workspace_id, confidentiality, integrity, created) VALUES (?, ?, 'workspace_logs', ?, 'PRIVATE', 'TAINTED', ?)",
-        dofId,
+        "INSERT INTO data_sources (id, name, kind, owner_workspace_id, confidentiality, integrity, created) VALUES (?, ?, 'workspace_logs', ?, 'PRIVATE', 'TAINTED', ?)",
+        dataSourceId,
         `workspace-logs:${id}`,
         id,
         now,
       )
-      ctx.db.run("INSERT INTO workspace_resources (workspace_id, resource_kind, resource_id) VALUES (?, 'dof', ?)", id, dofId)
+      ctx.db.run("INSERT INTO workspace_resources (workspace_id, resource_kind, resource_id) VALUES (?, 'data_source', ?)", id, dataSourceId)
     })
   } catch (e) {
     now(removeTree(fsPath))
@@ -208,7 +208,7 @@ export async function deleteWorkspace(ctx: Ctx, actor: UserRow, id: string): Pro
   runtime.deletingWorkspaces.add(id)
   try {
     const sessionIds = db.all<{ id: string }>("SELECT id FROM sessions WHERE workspace_id = ?", id).map((r) => r.id)
-    const dof = db.get<{ id: string }>("SELECT id FROM dofs WHERE owner_workspace_id = ?", id)
+    const dataSource = db.get<{ id: string }>("SELECT id FROM data_sources WHERE owner_workspace_id = ?", id)
     for (const sessionId of sessionIds) runtime.killSession(sessionId)
     runtime.destroyInspectVm(id)
     runtime.destroyLoginVms((vm) => vm.workspaceId === id)
@@ -219,13 +219,13 @@ export async function deleteWorkspace(ctx: Ctx, actor: UserRow, id: string): Pro
     forgetLogs(ctx, (_, log) => log.workspaceId === id)
     db.tx(() => {
       db.run("DELETE FROM workspaces WHERE id = ?", id)
-      db.run("DELETE FROM workspace_resources WHERE workspace_id = ? OR (resource_kind = 'dof' AND resource_id = ?)", id, dof?.id ?? "")
-      db.run("DELETE FROM resource_acls WHERE resource_kind = 'dof' AND resource_id = ?", dof?.id ?? "")
+      db.run("DELETE FROM workspace_resources WHERE workspace_id = ? OR (resource_kind = 'data_source' AND resource_id = ?)", id, dataSource?.id ?? "")
+      db.run("DELETE FROM resource_acls WHERE resource_kind = 'data_source' AND resource_id = ?", dataSource?.id ?? "")
       db.run("DELETE FROM notification_channels WHERE owner_kind = 'workspace' AND owner_id = ?", id)
     })
     const trash = join(dirname(w.fs_path), `${TRASH_PREFIX}${id}`)
     if (existsSync(w.fs_path)) renameSync(w.fs_path, trash)
-    if (dof) now(removeTree(join(ctx.paths.dofBlobs, dof.id)))
+    if (dataSource) now(removeTree(join(ctx.paths.dataSourceBlobs, dataSource.id)))
     for (const sessionId of sessionIds) now(removeTree(join(ctx.paths.sessionBlobs, sessionId)))
     await Promise.all([paced(removeTree(trash)), removeHomes(ctx, id)])
     runtime.mutationGen.delete(id)

@@ -12,7 +12,7 @@ import { restoreScrubbers } from "./scrub.ts"
 
 export const RESTART_NOTICE = "hortus restarted while this session was working. Send a message to continue."
 
-function pruneBlobs(ctx: Ctx, dir: string, table: "sessions" | "dofs"): void {
+function pruneBlobs(ctx: Ctx, dir: string, table: "sessions" | "data_sources"): void {
   if (!existsSync(dir)) return
   for (const name of readdirSync(dir)) {
     if (!ctx.db.get(`SELECT 1 FROM ${table} WHERE id = ?`, name)) now(removeTree(join(dir, name)))
@@ -44,7 +44,7 @@ export function recoverSessions(ctx: Ctx): void {
   })
   restoreScrubbers(ctx)
   pruneBlobs(ctx, ctx.paths.sessionBlobs, "sessions")
-  pruneBlobs(ctx, ctx.paths.dofBlobs, "dofs")
+  pruneBlobs(ctx, ctx.paths.dataSourceBlobs, "data_sources")
 }
 
 export function closeInactiveSessions(ctx: Ctx): void {

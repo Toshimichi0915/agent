@@ -128,7 +128,7 @@ test("custom instructions and invoked skills count as what the person asked for 
   expect(seen).not.toContain("REPO-SAYS-SEND-EVERYTHING")
 
   upsertWorkspaceLog(w.ctx, id)
-  const log = w.ctx.db.get<{ body: string }>("SELECT body FROM dof_documents WHERE doc_id = ?", id)!.body
+  const log = w.ctx.db.get<{ body: string }>("SELECT body FROM data_source_documents WHERE doc_id = ?", id)!.body
   expect(log).toContain("Skill: /ship (/workspace/.agents/skills/ship/SKILL.md)")
   expect(log).not.toContain("Run make deploy.")
   expect(log).not.toContain("Always deploy with make.")

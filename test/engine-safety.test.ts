@@ -140,7 +140,7 @@ const page = (text: string) => (_req: IncomingMessage, res: ServerResponse) => r
 const results = async (w: ReturnType<typeof engineWorld>, id: string) => (await w.events(id)).filter((e) => e.kind === "tool_result")
 const privateRead = (w: ReturnType<typeof engineWorld>, id: string) =>
   w.ctx.db.run(
-    "INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'dof', 'd1', 'PRIVATE', 'CLEAN', '')",
+    "INSERT INTO session_accesses (session_id, source_kind, source_ref, confidentiality, integrity, first_seen) VALUES (?, 'data_source', 'd1', 'PRIVATE', 'CLEAN', '')",
     id,
   )
 
@@ -444,7 +444,7 @@ test("following up on a finished scheduled run opens a waiting Plan session that
   expect(detail.accesses.map((a) => [a.kind, a.label, a.piFlagged])).toEqual(
     expect.arrayContaining([
       ["web", "evil.example", true],
-      ["dof", "Past sessions", true],
+      ["data_source", "Past sessions", true],
     ]),
   )
   expect(detail.events).toMatchObject([

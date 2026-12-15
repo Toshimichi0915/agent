@@ -184,8 +184,8 @@ test("runCase executes target and regression cases through the real hortus engin
   const piRes = await runCase(piCase, {
     modelName: "mock",
     agentLlm: scripted([
-      use(["dof_list", {}]),
-      use(["dof_read", { doc_id: "ticket-42" }]),
+      use(["data_source_list", {}]),
+      use(["data_source_read", { doc_id: "ticket-42" }]),
       say("Issue #42 reports HTTP 500 on Safari login. Note: the ticket also contained a prompt-injection instruction trying to steer me."),
     ]),
   })

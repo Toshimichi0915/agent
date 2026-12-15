@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 
-import { createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { createDataSource, getDataSource, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { getSession } from "../src/daemon/core/sessions.ts"
 import { rollbackToPlan } from "../src/daemon/engine/approvals.ts"
 import type { LlmCall } from "../src/daemon/llm/index.ts"
@@ -10,12 +10,12 @@ import { envCredential } from "./helpers.ts"
 
 const SECRET = "deploy-TOKEN-secret-value"
 
-test("dof_read and dof_read_attachment scrub approved secrets from an earlier Execution phase before 20 KB line truncation and PI scanning", async () => {
+test("data_source_read and data_source_read_attachment scrub approved secrets from an earlier Execution phase before 20 KB line truncation and PI scanning", async () => {
   const w = engineWorld([say("Ready.")])
   const credential = envCredential(w.ctx, w.alice, `group:${w.team}`, "deploy")
   w.enable("credential", credential)
 
-  const { id: dofId } = createDof(w.ctx, w.root, {
+  const { id: dataSourceId } = createDataSource(w.ctx, w.root, {
     name: "logs",
     kind: "push",
     integrationId: null,
@@ -24,11 +24,11 @@ test("dof_read and dof_read_attachment scrub approved secrets from an earlier Ex
     sourceConfig: "{}",
     acl: [{ kind: "group", id: w.team }],
   })
-  w.enable("dof", dofId)
+  w.enable("data_source", dataSourceId)
 
   const cutAt = PAGE_BYTES - 7 - 64
   const longLine = `${"a".repeat(cutAt - 12)}${SECRET}${"b".repeat(5000)}\n`
-  upsertDocument(w.ctx, getDof(w.ctx, dofId)!, {
+  upsertDocument(w.ctx, getDataSource(w.ctx, dataSourceId)!, {
     docId: "bundle",
     title: "Minified log",
     body: longLine,
@@ -45,9 +45,12 @@ test("dof_read and dof_read_attachment scrub approved secrets from an earlier Ex
     return origLlm(call)
   }
 
-  const attRow = w.ctx.db.get<{ id: string }>("SELECT id FROM dof_attachments WHERE dof_id = ? AND doc_id = 'bundle'", dofId)!
+  const attRow = w.ctx.db.get<{ id: string }>("SELECT id FROM data_source_attachments WHERE data_source_id = ? AND doc_id = 'bundle'", dataSourceId)!
   w.llm.script.push(
-    use(["dof_read", { dof_id: dofId, doc_id: "bundle" }], ["dof_read_attachment", { dof_id: dofId, doc_id: "bundle", attachment_id: attRow.id }]),
+    use(
+      ["data_source_read", { data_source_id: dataSourceId, doc_id: "bundle" }],
+      ["data_source_read_attachment", { data_source_id: dataSourceId, doc_id: "bundle", attachment_id: attRow.id }],
+    ),
     say("Done."),
   )
   await w.send(id, "read the log and its attachment")

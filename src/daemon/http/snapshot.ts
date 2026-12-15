@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import type {
   ConsoleSession,
   Credential,
-  Dof,
+  DataSource,
   EnrollCode,
   EventType,
   Group,
@@ -22,7 +22,7 @@ import type { Ctx } from "../context.ts"
 import { aclPrincipals, canWriteScoped, eligible, isMember, isSysAdmin, isWorkspaceAdmin, RESOURCE_TABLES, type Labeled } from "../core/acl.ts"
 import { IDLE_MS } from "../core/auth.ts"
 import { channelView, type ChannelRow } from "../core/channels.ts"
-import type { DofRow } from "../core/dofs.ts"
+import type { DataSourceRow } from "../core/data-sources.ts"
 import { integrationView, type IntegrationRow } from "../core/integrations.ts"
 import { skillSummary } from "../core/library.ts"
 import { credentialEnv, mcpHeaders, storageSummary, type StorageState } from "../core/resources.ts"
@@ -134,10 +134,10 @@ function workspaceView(ctx: Ctx, w: WorkspaceRow): Workspace {
     created: w.created,
     spentTodayUsd: spentToday(ctx, `workspace:${w.id}`),
     budgetAddableTodayUsd: budgetAddableToday(ctx, w),
-    enabledDofIds: enabled("dof"),
+    enabledDataSourceIds: enabled("data_source"),
     enabledCredentialIds: enabled("credential"),
     enabledMcpServerIds: enabled("mcp_server"),
-    ineligibleIds: (["dof", "credential", "mcp_server"] as const).flatMap((kind) =>
+    ineligibleIds: (["data_source", "credential", "mcp_server"] as const).flatMap((kind) =>
       ctx.db
         .all<Labeled>(`SELECT * FROM ${RESOURCE_TABLES[kind]}`)
         .filter((resource) => !eligible(ctx, w, kind, resource))
@@ -222,26 +222,26 @@ function mcpServerView(ctx: Ctx, row: McpServerRow, readable: boolean): McpServe
   }
 }
 
-function dofs(ctx: Ctx, me: UserRow, mine: WorkspaceRow[]): Dof[] {
+function dataSources(ctx: Ctx, me: UserRow, mine: WorkspaceRow[]): DataSource[] {
   const admin = isSysAdmin(me)
   return ctx.db
-    .all<DofRow>("SELECT * FROM dofs ORDER BY name")
-    .filter((dof) => admin || mine.some((w) => eligible(ctx, w, "dof", dof) || linked(ctx, w, "dof", dof.id)))
-    .map((dof) => ({
-      id: dof.id,
-      name: dof.name,
-      kind: dof.kind,
-      ownerWorkspaceId: dof.owner_workspace_id,
-      integrationId: dof.integration_id,
-      confidentiality: dof.confidentiality,
-      integrity: dof.integrity,
-      sourceConfig: admin ? dof.source_config : "{}",
-      tokenHint: admin ? (dof.ingest_token_hash?.slice(0, 8) ?? null) : null,
-      lastSync: dof.last_sync,
-      syncError: admin ? (ctx.runtime.syncErrors.get(dof.id) ?? null) : null,
-      docCount: ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM dof_documents WHERE dof_id = ?", dof.id)!.n,
-      acl: aclPrincipals(ctx, "dof", dof.id),
-      created: dof.created,
+    .all<DataSourceRow>("SELECT * FROM data_sources ORDER BY name")
+    .filter((dataSource) => admin || mine.some((w) => eligible(ctx, w, "data_source", dataSource) || linked(ctx, w, "data_source", dataSource.id)))
+    .map((dataSource) => ({
+      id: dataSource.id,
+      name: dataSource.name,
+      kind: dataSource.kind,
+      ownerWorkspaceId: dataSource.owner_workspace_id,
+      integrationId: dataSource.integration_id,
+      confidentiality: dataSource.confidentiality,
+      integrity: dataSource.integrity,
+      sourceConfig: admin ? dataSource.source_config : "{}",
+      tokenHint: admin ? (dataSource.ingest_token_hash?.slice(0, 8) ?? null) : null,
+      lastSync: dataSource.last_sync,
+      syncError: admin ? (ctx.runtime.syncErrors.get(dataSource.id) ?? null) : null,
+      docCount: ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM data_source_documents WHERE data_source_id = ?", dataSource.id)!.n,
+      acl: aclPrincipals(ctx, "data_source", dataSource.id),
+      created: dataSource.created,
     }))
 }
 
@@ -252,8 +252,8 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
   const userViews = users(ctx, me)
   const credentials = visibleScoped(ctx, me, "credential", ctx.db.all<CredentialRow>("SELECT * FROM credentials ORDER BY name"), mine)
   const mcpServers = visibleScoped(ctx, me, "mcp_server", ctx.db.all<McpServerRow>("SELECT * FROM mcp_servers ORDER BY name"), mine)
-  const dofViews = dofs(ctx, me, mine)
-  const visibleIds = new Set([...credentials.map((c) => c.row), ...mcpServers.map((m) => m.row), ...dofViews].map((resource) => resource.id))
+  const dataSourceViews = dataSources(ctx, me, mine)
+  const visibleIds = new Set([...credentials.map((c) => c.row), ...mcpServers.map((m) => m.row), ...dataSourceViews].map((resource) => resource.id))
   return {
     consoleUrl: ctx.config.console.base_url.replace(/\/$/, ""),
     me: userViews.find((u) => u.id === me.id)!,
@@ -296,7 +296,7 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
       })),
     credentials: credentials.map(({ row, readable }) => credentialView(ctx, row, readable)),
     mcpServers: mcpServers.map(({ row, readable }) => mcpServerView(ctx, row, readable)),
-    dofs: dofViews,
+    dataSources: dataSourceViews,
     integrations: ctx.db.all<IntegrationRow>("SELECT * FROM integrations ORDER BY name").map((row) => integrationView(ctx, row, isSysAdmin(me))),
     triggerChannels: ctx.db
       .all<TriggerRow>("SELECT * FROM trigger_channels ORDER BY name")

@@ -10,7 +10,7 @@ export type Role = "system_admin" | "member"
 export type Mode = "plan" | "execution"
 export type Scope = "global" | `group:${string}` | `user:${string}`
 export type Principal = { kind: "user" | "group"; id: ID }
-export type ResourceKind = "dof" | "credential" | "mcp_server"
+export type ResourceKind = "data_source" | "credential" | "mcp_server"
 
 export type User = {
   id: ID
@@ -56,7 +56,7 @@ export type Workspace = {
   created: string
   spentTodayUsd: number
   budgetAddableTodayUsd: number
-  enabledDofIds: ID[]
+  enabledDataSourceIds: ID[]
   enabledCredentialIds: ID[]
   enabledMcpServerIds: ID[]
   ineligibleIds: ID[]
@@ -201,11 +201,11 @@ export type Limits = {
   maxPersonalSkills: number
 }
 
-export type DofKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
-export type Dof = {
+export type DataSourceKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
+export type DataSource = {
   id: ID
   name: string
-  kind: DofKind
+  kind: DataSourceKind
   ownerWorkspaceId: ID | null
   integrationId: ID | null
   confidentiality: Confidentiality
@@ -465,7 +465,7 @@ export type SessionEvent = {
 }
 
 export type SessionAccess = {
-  kind: "dof" | "web" | "web_logs" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp" | "schedule_check" | "schedule_logs"
+  kind: "data_source" | "web" | "web_logs" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp" | "schedule_check" | "schedule_logs"
   ref: string
   label: string
   confidentiality: Confidentiality
@@ -512,7 +512,7 @@ export type Approval = {
 }
 
 export type ScheduleMode = Mode | "script"
-export type CheckKind = "none" | "command" | "http" | "web_site" | "dof"
+export type CheckKind = "none" | "command" | "http" | "web_site" | "data_source"
 export type CheckedKind = Exclude<CheckKind, "none">
 export type RetriggerPolicy = "cooldown" | "on_transition"
 export const CHECK_STATUSES = [
@@ -561,7 +561,7 @@ export type ScheduleSpec = {
   checkCredentialIds: ID[]
   checkConfig: CheckConfig | null
   checkWebSiteId: ID | null
-  checkDofId: ID | null
+  checkDataSourceId: ID | null
   triggerAfterFailures: number
   cooldownMin: number
   retriggerPolicy: RetriggerPolicy
@@ -693,7 +693,7 @@ export type Snapshot = {
   workspaces: Workspace[]
   credentials: Credential[]
   mcpServers: McpServer[]
-  dofs: Dof[]
+  dataSources: DataSource[]
   integrations: Integration[]
   triggerChannels: TriggerChannel[]
   notificationChannels: NotificationChannel[]

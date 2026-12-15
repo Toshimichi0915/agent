@@ -4,7 +4,7 @@ import { newId, nowIso, openJson, sealJson } from "../crypto.ts"
 import type { UserRow } from "../db/rows.ts"
 import { conflict, invalid, notFound } from "../errors.ts"
 import { requireSysAdmin } from "./acl.ts"
-import { discardDocuments } from "./dofs.ts"
+import { discardDocuments } from "./data-sources.ts"
 
 export type IntegrationRow = { id: string; name: string; platform: Platform; encrypted_config: Buffer; created: string; updated: string }
 export type IntegrationConfig = Record<string, string>
@@ -94,7 +94,7 @@ export function updateIntegration(ctx: Ctx, actor: UserRow, id: string, input: I
       id,
     )
     if (config.api_base !== previous.api_base) {
-      for (const dof of ctx.db.all<{ id: string }>("SELECT id FROM dofs WHERE integration_id = ?", id)) discardDocuments(ctx, dof.id)
+      for (const dataSource of ctx.db.all<{ id: string }>("SELECT id FROM data_sources WHERE integration_id = ?", id)) discardDocuments(ctx, dataSource.id)
     }
     ctx.db.after(() => ctx.runtime.forgetPlatform(id))
   })
@@ -105,7 +105,7 @@ export function deleteIntegration(ctx: Ctx, actor: UserRow, id: string): void {
     requireSysAdmin(ctx, actor)
     if (!getIntegration(ctx, id)) throw notFound("Integration")
     const blockers = [
-      ...ctx.db.all<{ name: string }>("SELECT name FROM dofs WHERE integration_id = ? ORDER BY name", id).map((d) => `data source "${d.name}"`),
+      ...ctx.db.all<{ name: string }>("SELECT name FROM data_sources WHERE integration_id = ? ORDER BY name", id).map((d) => `data source "${d.name}"`),
       ...ctx.db.all<{ name: string }>("SELECT name FROM trigger_channels WHERE integration_id = ? ORDER BY name", id).map((t) => `chat trigger "${t.name}"`),
     ]
     if (blockers.length) throw conflict(`This integration is still used by ${blockers.join(", ")}. Delete those first.`, { blockers })

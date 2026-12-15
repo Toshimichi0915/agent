@@ -57,10 +57,10 @@ const EXPLORE_TOOLS = new Set([
   "schedule_logs",
   "web_list",
   "web_logs",
-  "dof_list",
-  "dof_search",
-  "dof_read",
-  "dof_read_attachment",
+  "data_source_list",
+  "data_source_search",
+  "data_source_read",
+  "data_source_read_attachment",
 ])
 const PATH_METHODS = new Set(["read", "ls", "glob", "grep", "write", "edit"])
 const HALTED_SKIP = "skipped: the subagent was stopped by the safety check before this call started"

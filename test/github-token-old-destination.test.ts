@@ -3,9 +3,9 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { afterEach, expect, test } from "vitest"
 
-import { createDof } from "../src/daemon/core/dofs.ts"
+import { createDataSource } from "../src/daemon/core/data-sources.ts"
 import { createIntegration, updateIntegration } from "../src/daemon/core/integrations.ts"
-import { syncDof } from "../src/daemon/core/sync.ts"
+import { syncDataSource } from "../src/daemon/core/sync.ts"
 import { world } from "./helpers.ts"
 
 const OLD_BASE = "http://151.101.1.1"
@@ -64,7 +64,7 @@ test("an installation token minted by the new api_base is never sent to the old 
   ctx.runtime.egressOverrides = { route: () => ({ host: "127.0.0.1", port }) }
 
   const integrationId = createIntegration(ctx, root, { name: "gh", platform: "github", config: { app_id: "1", private_key: pem(), api_base: OLD_BASE } })
-  const { id } = createDof(ctx, root, {
+  const { id } = createDataSource(ctx, root, {
     kind: "github",
     name: "gh",
     integrationId,
@@ -74,10 +74,10 @@ test("an installation token minted by the new api_base is never sent to the old 
     acl: [],
   })
 
-  const running = syncDof(ctx, id).catch(() => {})
+  const running = syncDataSource(ctx, id).catch(() => {})
   await listed
   updateIntegration(ctx, root, integrationId, { name: "gh", config: { app_id: "1", private_key: pem(), api_base: NEW_BASE } })
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
   release()
   await running
 

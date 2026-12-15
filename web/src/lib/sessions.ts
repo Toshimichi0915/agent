@@ -81,7 +81,7 @@ export function triedText(name: string, args: unknown): string {
 export const wasRead = (a: SessionAccess) => a.kind !== "rollback" || a.ref !== "privileged"
 
 export const SOURCE_LABEL: Record<Exclude<SessionAccess["kind"], "rollback">, string> = {
-  dof: "data source",
+  data_source: "data source",
   web: "web page",
   web_logs: "web app logs",
   upload: "uploaded file",

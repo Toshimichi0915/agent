@@ -1,12 +1,12 @@
 import { expect, test } from "vitest"
 
-import { createDof, getDof, searchDocuments, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { createDataSource, getDataSource, searchDocuments, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { fold } from "../src/daemon/db/index.ts"
 import { world } from "./helpers.ts"
 
 test("a search for one hit case-folds only the bodies it returns, not every matching document", () => {
   const { ctx, root } = world()
-  const { id } = createDof(ctx, root, {
+  const { id } = createDataSource(ctx, root, {
     kind: "push",
     name: "wiki",
     integrationId: null,
@@ -15,9 +15,9 @@ test("a search for one hit case-folds only the bodies it returns, not every matc
     sourceConfig: "{}",
     acl: [],
   })
-  const dof = getDof(ctx, id)!
+  const dataSource = getDataSource(ctx, id)!
   const body = "the quick brown fox jumps over the lazy dog. ".repeat(4000)
-  for (let i = 0; i < 300; i++) upsertDocument(ctx, dof, { docId: `d${i}`, body })
+  for (let i = 0; i < 300; i++) upsertDocument(ctx, dataSource, { docId: `d${i}`, body })
   let folded = 0
   ctx.db.raw.function("fold", { deterministic: true }, (text: unknown) => {
     if (typeof text !== "string") return text

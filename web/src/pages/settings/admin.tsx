@@ -1003,7 +1003,7 @@ export function AdminSection({ section }: { section: string }) {
       return <AiModels />
     case "integrations":
       return <Integrations />
-    case "dofs":
+    case "data-sources":
       return <DataSources />
     case "triggers":
       return <ChatTriggers />

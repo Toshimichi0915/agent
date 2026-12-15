@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 
-import { MAX_BODY_BYTES } from "../src/daemon/core/dofs.ts"
+import { MAX_BODY_BYTES } from "../src/daemon/core/data-sources.ts"
 import { upsertWorkspaceLog } from "../src/daemon/core/logs.ts"
 import { appendEvent, getSession } from "../src/daemon/core/sessions.ts"
 import { addSession, world } from "./helpers.ts"
@@ -13,6 +13,6 @@ test("a past-session log stays within the 4 MB document limit every other writer
 
   upsertWorkspaceLog(ctx, id)
 
-  const { n } = ctx.db.get<{ n: number }>("SELECT max(length(CAST(body AS BLOB))) AS n FROM dof_documents WHERE doc_id = ?", id)!
+  const { n } = ctx.db.get<{ n: number }>("SELECT max(length(CAST(body AS BLOB))) AS n FROM data_source_documents WHERE doc_id = ?", id)!
   expect(n).toBeLessThanOrEqual(MAX_BODY_BYTES)
 })

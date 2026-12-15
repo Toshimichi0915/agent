@@ -113,7 +113,7 @@ await run("ss-rule", async (t) => {
   await A.getByText("Schedule turned off").first().waitFor()
   assert(
     Object.keys(body).sort().join() ===
-      "checkCommand,checkConfig,checkCredentialIds,checkCwd,checkDofId,checkKind,checkTimeoutS,checkWebSiteId,cooldownMin,credentialIds,dtstart,enabled,maxRuntimeMin,maxTriggersPerDay,mcpServerIds,mode,name,prompt,retriggerPolicy,rrule,triggerAfterFailures,tzid" &&
+      "checkCommand,checkConfig,checkCredentialIds,checkCwd,checkDataSourceId,checkKind,checkTimeoutS,checkWebSiteId,cooldownMin,credentialIds,dtstart,enabled,maxRuntimeMin,maxTriggersPerDay,mcpServerIds,mode,name,prompt,retriggerPolicy,rrule,triggerAfterFailures,tzid" &&
       body.enabled === false,
     `the toggle should send only the schedule's own fields, got ${JSON.stringify(body)}`,
   )

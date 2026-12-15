@@ -1,8 +1,8 @@
 import { expect, test } from "vitest"
 
-import { createDof, getDof, updateDof } from "../src/daemon/core/dofs.ts"
+import { createDataSource, getDataSource, updateDataSource } from "../src/daemon/core/data-sources.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
-import { syncDof } from "../src/daemon/core/sync.ts"
+import { syncDataSource } from "../src/daemon/core/sync.ts"
 import { world } from "./helpers.ts"
 import { API_BASE, fakePlatform } from "./platform.ts"
 
@@ -18,16 +18,16 @@ test("a sync that was running while the source was reconfigured does not leave a
     sourceConfig: JSON.stringify({ channels: ["111"] }),
     acl: [],
   }
-  const { id } = createDof(ctx, w.root, { kind: "discord", ...input })
+  const { id } = createDataSource(ctx, w.root, { kind: "discord", ...input })
   await fakePlatform(ctx, {
     "GET /channels/111/messages": () => {
-      updateDof(ctx, w.root, id, { ...input, sourceConfig: JSON.stringify({ channels: ["222"] }) })
+      updateDataSource(ctx, w.root, id, { ...input, sourceConfig: JSON.stringify({ channels: ["222"] }) })
       return [{ id: "1300000000000000000", content: "hello", timestamp: "2026-12-01T00:00:00Z", author: { id: "9", username: "u" } }]
     },
   })
 
-  await syncDof(ctx, id).catch(() => undefined)
+  await syncDataSource(ctx, id).catch(() => undefined)
 
-  expect(JSON.parse(getDof(ctx, id)!.source_config)).toEqual({ channels: ["222"] })
+  expect(JSON.parse(getDataSource(ctx, id)!.source_config)).toEqual({ channels: ["222"] })
   expect(ctx.runtime.syncErrors.get(id)).toBeUndefined()
 })

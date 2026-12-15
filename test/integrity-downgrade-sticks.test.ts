@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 
-import { dofRead } from "../src/daemon/core/broker.ts"
-import { createDof, getDof, updateDof, upsertDocument, type DofInput } from "../src/daemon/core/dofs.ts"
+import { dataSourceRead } from "../src/daemon/core/broker.ts"
+import { createDataSource, getDataSource, updateDataSource, upsertDocument, type DataSourceInput } from "../src/daemon/core/data-sources.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
 import { addSession, world } from "./helpers.ts"
@@ -14,7 +14,7 @@ test("a synced source an admin changes from TAINTED back to CLEAN is read as CLE
     platform: "slack",
     config: { bot_token: "xoxb", signing_secret: "s", api_base: API_BASE },
   })
-  const input: DofInput = {
+  const input: DataSourceInput = {
     name: "eng",
     integrationId,
     confidentiality: "PRIVATE",
@@ -22,14 +22,14 @@ test("a synced source an admin changes from TAINTED back to CLEAN is read as CLE
     sourceConfig: JSON.stringify({ channels: ["C0123ABCD"] }),
     acl: [{ kind: "group", id: team }],
   }
-  const { id } = createDof(ctx, root, { ...input, kind: "slack" })
-  upsertDocument(ctx, getDof(ctx, id)!, { docId: "C0123ABCD/1700000000.000100", title: "deploy", body: "the deploy script moved to ops/deploy.sh" })
-  setResourceEnabled(ctx, alice, teamWs, "dof", id, true)
+  const { id } = createDataSource(ctx, root, { ...input, kind: "slack" })
+  upsertDocument(ctx, getDataSource(ctx, id)!, { docId: "C0123ABCD/1700000000.000100", title: "deploy", body: "the deploy script moved to ops/deploy.sh" })
+  setResourceEnabled(ctx, alice, teamWs, "data_source", id, true)
 
-  updateDof(ctx, root, id, { ...input, integrity: "CLEAN" })
+  updateDataSource(ctx, root, id, { ...input, integrity: "CLEAN" })
   const llm = fakeLlm(ctx)
   const session = addSession(ctx, teamWs, { actor: alice, mode: "plan", status: "running" })
-  await dofRead(ctx, session, { dofId: id, docId: "C0123ABCD/1700000000.000100" })
+  await dataSourceRead(ctx, session, { dataSourceId: id, docId: "C0123ABCD/1700000000.000100" })
 
   expect(llm).toHaveLength(0)
   expect(ctx.db.get("SELECT integrity FROM session_accesses WHERE session_id = ?", session)).toEqual({ integrity: "CLEAN" })

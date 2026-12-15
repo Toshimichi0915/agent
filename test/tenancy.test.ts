@@ -54,17 +54,20 @@ test("a new workspace gets its directories, default ceilings and a pinned log da
   for (const dir of ["workspace", "uploads", "cache/xdg", "cache/cargo", "cache/gomod", "cache/npm", "cache/pip"])
     expect(existsSync(join(w.fs_path, dir))).toBe(true)
   expect(w).toMatchObject({ quota_mb: 10240, max_daily_usd: 100, daily_usd: 100 })
-  const dof = ctx.db.get<{ id: string; name: string; confidentiality: string; integrity: string }>("SELECT * FROM dofs WHERE owner_workspace_id = ?", aliceWs)!
-  expect(dof).toMatchObject({ name: `workspace-logs:${aliceWs}`, confidentiality: "PRIVATE", integrity: "TAINTED" })
-  expect(ctx.db.get("SELECT 1 FROM workspace_resources WHERE workspace_id = ? AND resource_id = ?", aliceWs, dof.id)).toBeTruthy()
+  const dataSource = ctx.db.get<{ id: string; name: string; confidentiality: string; integrity: string }>(
+    "SELECT * FROM data_sources WHERE owner_workspace_id = ?",
+    aliceWs,
+  )!
+  expect(dataSource).toMatchObject({ name: `workspace-logs:${aliceWs}`, confidentiality: "PRIVATE", integrity: "TAINTED" })
+  expect(ctx.db.get("SELECT 1 FROM workspace_resources WHERE workspace_id = ? AND resource_id = ?", aliceWs, dataSource.id)).toBeTruthy()
 })
 
 test("the workspace-logs data source is pinned to its own workspace", () => {
   const w = world()
   const { ctx, alice, aliceWs, teamWs } = w
-  const dof = ctx.db.get<{ id: string }>("SELECT id FROM dofs WHERE owner_workspace_id = ?", aliceWs)!
-  expect(() => setResourceEnabled(ctx, alice, teamWs, "dof", dof.id, true)).toThrow(/can't be used on this workspace/)
-  expect(() => setResourceEnabled(ctx, alice, aliceWs, "dof", dof.id, false)).toThrow(/always available/)
+  const dataSource = ctx.db.get<{ id: string }>("SELECT id FROM data_sources WHERE owner_workspace_id = ?", aliceWs)!
+  expect(() => setResourceEnabled(ctx, alice, teamWs, "data_source", dataSource.id, true)).toThrow(/can't be used on this workspace/)
+  expect(() => setResourceEnabled(ctx, alice, aliceWs, "data_source", dataSource.id, false)).toThrow(/always available/)
 })
 
 test("budget ceilings belong to System Admins; Workspace Admins adjust within them", () => {
@@ -274,7 +277,7 @@ test("deleting a workspace removes its rows, files and blobs but leaves the rest
   const session = addSession(ctx, teamWs, { actor: alice })
   let killed = 0
   ctx.runtime.sessionVms.set(session, { destroy: () => killed++ })
-  const dof = ctx.db.get<{ id: string }>("SELECT id FROM dofs WHERE owner_workspace_id = ?", teamWs)!
+  const dataSource = ctx.db.get<{ id: string }>("SELECT id FROM data_sources WHERE owner_workspace_id = ?", teamWs)!
 
   await expect(deleteWorkspace(ctx, alice, teamWs)).rejects.toThrow(/Only a System Admin/)
   await expect(deleteWorkspace(ctx, bob, aliceWs)).rejects.toThrow(/not found/)
@@ -282,11 +285,11 @@ test("deleting a workspace removes its rows, files and blobs but leaves the rest
 
   expect(killed).toBe(1)
   expect(existsSync(w.fs_path)).toBe(false)
-  for (const table of ["sessions", "workspace_resources", "dofs"]) {
-    const column = table === "dofs" ? "owner_workspace_id" : "workspace_id"
+  for (const table of ["sessions", "workspace_resources", "data_sources"]) {
+    const column = table === "data_sources" ? "owner_workspace_id" : "workspace_id"
     expect(ctx.db.all(`SELECT * FROM ${table} WHERE ${column} = ?`, teamWs)).toEqual([])
   }
-  expect(ctx.db.all("SELECT * FROM workspace_resources WHERE resource_id = ?", dof.id)).toEqual([])
+  expect(ctx.db.all("SELECT * FROM workspace_resources WHERE resource_id = ?", dataSource.id)).toEqual([])
   expect(ctx.db.get("SELECT 1 FROM credentials WHERE id = ?", cred)).toBeTruthy()
   await deleteWorkspace(ctx, alice, aliceWs)
   expect(ctx.db.all("SELECT * FROM workspaces")).toEqual([])

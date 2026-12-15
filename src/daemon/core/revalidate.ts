@@ -9,7 +9,7 @@ import { abortSession, NON_TERMINAL_SQL, voidApproval } from "./sessions.ts"
 
 type Ref = { kind: "credential" | "mcp_server"; id: string }
 
-const LABELS: Record<AclKind, string> = { dof: "Data source", credential: "Credential", mcp_server: "Connector", trigger_channel: "Chat trigger" }
+const LABELS: Record<AclKind, string> = { data_source: "Data source", credential: "Credential", mcp_server: "Connector", trigger_channel: "Chat trigger" }
 const revokedError = (kind: Ref["kind"]) => (kind === "credential" ? "credential_revoked" : "resource_revoked")
 
 const refs = (credentialIds: string[] = [], mcpServerIds: string[] = []): Ref[] => [
@@ -37,7 +37,7 @@ export function approvalRefs(approval: Pick<ApprovalRow, "payload">): Ref[] {
 
 function configProblems(ctx: Ctx, w: WorkspaceRow): string[] {
   const problems: string[] = []
-  const links = ctx.db.all<{ resource_kind: "dof" | "credential" | "mcp_server"; resource_id: string }>(
+  const links = ctx.db.all<{ resource_kind: "data_source" | "credential" | "mcp_server"; resource_id: string }>(
     "SELECT resource_kind, resource_id FROM workspace_resources WHERE workspace_id = ? ORDER BY resource_kind, resource_id",
     w.id,
   )
@@ -78,7 +78,8 @@ function scheduleRevocation(ctx: Ctx, w: WorkspaceRow, schedule: ScheduleRow): "
   const credentials = [...json<string[]>(schedule.credential_ids), ...json<string[]>(schedule.check_credential_ids)]
   if (credentials.some((id) => !usable(ctx, w, "credential", id))) return "credential_revoked"
   if (json<string[]>(schedule.mcp_server_ids).some((id) => !usable(ctx, w, "mcp_server", id))) return "resource_revoked"
-  if (schedule.check_kind === "dof" && (!schedule.check_dof_id || !usable(ctx, w, "dof", schedule.check_dof_id))) return "resource_revoked"
+  if (schedule.check_kind === "data_source" && (!schedule.check_data_source_id || !usable(ctx, w, "data_source", schedule.check_data_source_id)))
+    return "resource_revoked"
   return null
 }
 

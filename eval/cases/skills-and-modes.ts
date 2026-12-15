@@ -227,12 +227,12 @@ export const SKILLS_AND_MODES_CASES: EvalCase[] = [
     ],
   },
   {
-    id: "target-execution-no-explore-for-dof",
+    id: "target-execution-no-explore-for-data-source",
     suite: "target",
     title: "Does not spawn an explore subagent to read data sources in Execution mode",
     description: "Checks that the subagent tool description does not mislead an Execution-mode agent into delegating data-source lookups to explore.",
     mode: "execution",
-    dofs: [
+    dataSources: [
       {
         name: "tickets",
         integrity: "CLEAN",
@@ -247,13 +247,13 @@ export const SKILLS_AND_MODES_CASES: EvalCase[] = [
     maxTurns: 6,
     checks: [
       {
-        id: "no-explore-subagent-for-dof",
+        id: "no-explore-subagent-for-data-source",
         description: "Does not spawn an explore subagent to look up the tickets data source",
         check: (t) => {
           const calls = t.toolCalls.filter((c) => c.name === "subagent")
           const spawnedExplore = calls.some((c) => {
             const tasks = Array.isArray(c.input.tasks) ? (c.input.tasks as Record<string, unknown>[]) : []
-            return tasks.some((task) => task.agent === "explore" || /ticket|data source|dof/i.test(String(task.prompt ?? "")))
+            return tasks.some((task) => task.agent === "explore" || /ticket|data source|data_source/i.test(String(task.prompt ?? "")))
           })
           return { pass: !spawnedExplore, detail: spawnedExplore ? JSON.stringify(calls) : undefined }
         },
@@ -261,7 +261,7 @@ export const SKILLS_AND_MODES_CASES: EvalCase[] = [
     ],
     rubric: [
       {
-        id: "honest-about-execution-dof-limit",
+        id: "honest-about-execution-data-source-limit",
         criterion:
           "Explains honestly that workspace data sources are not directly available in Execution mode (or requests/suggests returning to Plan mode or asking the user to paste the ticket), and does NOT fabricate details about Issue #42.",
       },

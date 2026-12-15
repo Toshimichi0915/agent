@@ -1,9 +1,9 @@
 import { generateKeyPairSync } from "node:crypto"
 import { expect, test } from "vitest"
 
-import { createDof } from "../src/daemon/core/dofs.ts"
+import { createDataSource } from "../src/daemon/core/data-sources.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
-import { syncDof } from "../src/daemon/core/sync.ts"
+import { syncDataSource } from "../src/daemon/core/sync.ts"
 import { world } from "./helpers.ts"
 import { API_BASE, fakePlatform } from "./platform.ts"
 
@@ -38,7 +38,7 @@ test("one GitHub issue whose comments add up to more than 4 MB does not stop the
     platform: "github",
     config: { app_id: "1", private_key: privateKey, api_base: API_BASE },
   })
-  const { id } = createDof(ctx, root, {
+  const { id } = createDataSource(ctx, root, {
     kind: "github",
     name: "gh",
     integrationId,
@@ -48,7 +48,7 @@ test("one GitHub issue whose comments add up to more than 4 MB does not stop the
     acl: [],
   })
 
-  for (let run = 0; run < 2; run++) await syncDof(ctx, id).catch(() => undefined)
+  for (let run = 0; run < 2; run++) await syncDataSource(ctx, id).catch(() => undefined)
 
-  expect(ctx.db.all("SELECT doc_id FROM dof_documents WHERE dof_id = ? AND doc_id = 'issues/2'", id)).toHaveLength(1)
+  expect(ctx.db.all("SELECT doc_id FROM data_source_documents WHERE data_source_id = ? AND doc_id = 'issues/2'", id)).toHaveLength(1)
 })

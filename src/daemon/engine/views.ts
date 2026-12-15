@@ -14,7 +14,7 @@ import { runsOf } from "./subagents.ts"
 const MAX_EVENTS = 500
 const MAX_EVENT_BYTES = 2 * 1024 * 1024
 const SOURCE_TABLES: Partial<Record<SessionAccess["kind"], string>> = {
-  dof: "dofs",
+  data_source: "data_sources",
   trigger_channel: "trigger_channels",
   mcp: "mcp_servers",
   upload: "workspace_uploads",
@@ -117,7 +117,7 @@ function accessLabel(ctx: Ctx, kind: SessionAccess["kind"], ref: string): string
       : "The agent's reason for going back to Plan mode"
   const table = SOURCE_TABLES[kind]
   if (!table) return ref
-  if (kind === "dof" && ctx.db.get("SELECT 1 FROM dofs WHERE id = ? AND kind = 'workspace_logs'", ref)) return "Past sessions"
+  if (kind === "data_source" && ctx.db.get("SELECT 1 FROM data_sources WHERE id = ? AND kind = 'workspace_logs'", ref)) return "Past sessions"
   const row = ctx.db.get<{ name: string }>(`SELECT ${kind === "upload" ? "filename" : "name"} AS name FROM ${table} WHERE id = ?`, ref)
   return row?.name ?? "(removed)"
 }

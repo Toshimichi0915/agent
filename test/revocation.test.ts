@@ -80,7 +80,7 @@ test("turning a credential off aborts every Execution session using it and tells
   expect(toolEvents(ctx, running)).toMatchObject([{ callId: "c1", output: "interrupted", synthetic: true }])
   expect(notificationsOf(ctx, alice.id).map((n) => n.event_type)).toEqual(["credential_revoked", "credential_revoked"])
   expect(notificationsOf(ctx, bob.id).map((n) => n.event_type)).toEqual(["credential_revoked", "credential_revoked"])
-  expect(ctx.db.get<{ body: string }>("SELECT body FROM dof_documents WHERE doc_id = ?", running)!.body).toContain(
+  expect(ctx.db.get<{ body: string }>("SELECT body FROM data_source_documents WHERE doc_id = ?", running)!.body).toContain(
     "Status: aborted, because a credential it used was removed or is no longer allowed",
   )
 })

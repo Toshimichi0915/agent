@@ -5,7 +5,7 @@ import type { CheckedKind, CheckStatus, Confidentiality, ScheduleCheckRun } from
 import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
 import { getWorkspace, isWorkspaceAdmin, usable } from "../core/acl.ts"
-import { documentFilter, getDof } from "../core/dofs.ts"
+import { documentFilter, getDataSource } from "../core/data-sources.ts"
 import { dispatcherFor } from "../core/egress.ts"
 import { emit } from "../core/notify.ts"
 import { piScan } from "../core/pi.ts"
@@ -45,8 +45,8 @@ import { hideSecretsOf, scrubberOf } from "./scrub.ts"
 export type Probe = CommandOutcome & { cursor?: string }
 
 const BODY_CAP = 1024 * 1024
-const DOF_BATCH = 25
-const DOF_LINE_BYTES = 512
+const DATA_SOURCE_BATCH = 25
+const DATA_SOURCE_LINE_BYTES = 512
 const KEEP_RUNS = 50
 const ZERO_EXECUTION: CheckStatus[] = [
   "suppressed_overlap",
@@ -226,43 +226,43 @@ function clipBytes(text: string, max: number): string {
     .replace(/�+$/, "")}...`
 }
 
-function probeDof(ctx: Ctx, row: ScheduleRow, w: WorkspaceRow): Probe {
-  const dof = row.check_dof_id ? getDof(ctx, row.check_dof_id) : undefined
-  if (!dof || dof.kind === "workspace_logs" || !usable(ctx, w, "dof", dof.id))
+function probeDataSource(ctx: Ctx, row: ScheduleRow, w: WorkspaceRow): Probe {
+  const dataSource = row.check_data_source_id ? getDataSource(ctx, row.check_data_source_id) : undefined
+  if (!dataSource || dataSource.kind === "workspace_logs" || !usable(ctx, w, "data_source", dataSource.id))
     return result("check_error", {
       error: "The data source this check watches was deleted, turned off or isn't allowed here, or none is chosen. Choose one in the schedule's settings.",
-      confidentiality: dof?.confidentiality ?? "PUBLIC",
+      confidentiality: dataSource?.confidentiality ?? "PUBLIC",
     })
   const started = Date.now()
   const cursor = json<Cursor>(row.check_cursor ?? cursorNow())
   const query = configOf(row).query ?? ""
   const match = documentFilter(query)
   const docs = ctx.db.all<MatchedDoc>(
-    `SELECT d.id, d.doc_id, d.title, d.author, d.ts, d.body, d.updated FROM dof_documents d
-     WHERE d.dof_id = ? AND (d.updated > ? OR (d.updated = ? AND d.id > ?))${match.filters.map((filter) => ` AND ${filter}`).join("")}
+    `SELECT d.id, d.doc_id, d.title, d.author, d.ts, d.body, d.updated FROM data_source_documents d
+     WHERE d.data_source_id = ? AND (d.updated > ? OR (d.updated = ? AND d.id > ?))${match.filters.map((filter) => ` AND ${filter}`).join("")}
      ORDER BY d.updated, d.id LIMIT ?`,
-    dof.id,
+    dataSource.id,
     cursor.updated,
     cursor.updated,
     cursor.id,
     ...match.params,
-    DOF_BATCH + 1,
+    DATA_SOURCE_BATCH + 1,
   )
-  const batch = docs.slice(0, DOF_BATCH)
-  const about = `"${dof.name}"${query ? ` matching "${query}"` : ""}`
-  if (!batch.length) return result("ok", { exitCode: 0, output: `No new or updated items in ${about}.`, confidentiality: dof.confidentiality, started })
+  const batch = docs.slice(0, DATA_SOURCE_BATCH)
+  const about = `"${dataSource.name}"${query ? ` matching "${query}"` : ""}`
+  if (!batch.length) return result("ok", { exitCode: 0, output: `No new or updated items in ${about}.`, confidentiality: dataSource.confidentiality, started })
   const lines = batch.map((doc) =>
     clipBytes(
       `- ${doc.title || doc.doc_id}${doc.author ? ` (${doc.author})` : ""}, ${doc.ts || doc.updated}: ${doc.body.replace(/\s+/g, " ").trim()}`,
-      DOF_LINE_BYTES,
+      DATA_SOURCE_LINE_BYTES,
     ),
   )
-  const more = docs.length > DOF_BATCH ? "\n\nMore items are waiting; the next check picks them up." : ""
+  const more = docs.length > DATA_SOURCE_BATCH ? "\n\nMore items are waiting; the next check picks them up." : ""
   const last = batch.at(-1)!
   return result("anomaly", {
     exitCode: batch.length,
     output: `${batch.length} new or updated item${batch.length === 1 ? "" : "s"} in ${about}:\n\n${lines.join("\n")}${more}`,
-    confidentiality: dof.confidentiality,
+    confidentiality: dataSource.confidentiality,
     cursor: JSON.stringify({ updated: last.updated, id: last.id }),
     started,
   })
@@ -277,7 +277,7 @@ async function probe(
   let outcome: Probe
   if (row.check_kind === "http") outcome = await probeHttp(ctx, row, w, options.signal)
   else if (row.check_kind === "web_site") outcome = await probeSite(ctx, row, options.signal)
-  else if (row.check_kind === "dof") outcome = probeDof(ctx, row, w)
+  else if (row.check_kind === "data_source") outcome = probeDataSource(ctx, row, w)
   else outcome = await runCommandCheck(ctx, row, options)
   return row.check_kind === "command" ? outcome : { ...outcome, output: capped(outcome.output) }
 }
@@ -285,7 +285,7 @@ async function probe(
 export function resultText(kind: CheckedKind, exitCode: number | null): string {
   if (exitCode === null) return kind === "command" ? "no exit code" : "no answer"
   if (kind === "command") return `exit code ${exitCode}`
-  if (kind === "dof") return `${exitCode} new item${exitCode === 1 ? "" : "s"}`
+  if (kind === "data_source") return `${exitCode} new item${exitCode === 1 ? "" : "s"}`
   return `HTTP ${exitCode}`
 }
 
@@ -411,7 +411,7 @@ function settle(ctx: Ctx, scheduleId: string, revision: number, probe: Probe, ma
     const blocker = launchBlocker(ctx, row, w)
     if (blocker)
       return done("suppressed_config_invalid", counters, {
-        error: `${row.check_kind === "dof" ? "Found new items" : "Found a problem"}, but the run couldn't start: ${blocker.text}.`,
+        error: `${row.check_kind === "data_source" ? "Found new items" : "Found a problem"}, but the run couldn't start: ${blocker.text}.`,
       })
     const sessionId = insertScheduledSession(ctx, row, w, now.toISOString())
     return done("triggered", { ...trigger, active_session_id: sessionId, last_fire_at: now.toISOString() }, { triggeredSessionId: sessionId })
@@ -509,7 +509,7 @@ export function tickCheck(ctx: Ctx, id: string, now: Date): void {
       recordSkip(ctx, id, now.toISOString(), skipped)
       return null
     }
-    if (row.check_kind === "dof" && (!row.check_dof_id || !usable(ctx, w, "dof", row.check_dof_id))) {
+    if (row.check_kind === "data_source" && (!row.check_data_source_id || !usable(ctx, w, "data_source", row.check_data_source_id))) {
       revalidate(ctx)
       return null
     }

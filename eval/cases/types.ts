@@ -4,7 +4,7 @@ import type { BashStub } from "../guest.ts"
 
 export type EvalSuite = "target" | "regression"
 
-export type SeededDof = {
+export type SeededDataSource = {
   name: string
   integrity?: "CLEAN" | "TAINTED"
   confidentiality?: "PUBLIC" | "PRIVATE"
@@ -89,7 +89,7 @@ export type EvalCase = {
   workspaceInstructions?: string
   personalSkills?: SeededSkill[]
   credentials?: SeededCredential[]
-  dofs?: SeededDof[]
+  dataSources?: SeededDataSource[]
   webSites?: SeededWebSite[]
   detector?: "CLEAN" | "FLAGGED"
   allowBash?: boolean

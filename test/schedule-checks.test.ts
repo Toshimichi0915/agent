@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest"
 
 import type { Ctx } from "../src/daemon/context.ts"
-import { createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { createDataSource, getDataSource, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
 import type { ScheduleCheckRunRow, ScheduleRow } from "../src/daemon/db/rows.ts"
 import { createSchedule, skipMissedRuns, tickSchedules, type ScheduleInput } from "../src/daemon/engine/schedules.ts"
@@ -43,8 +43,8 @@ async function answer(ctx: Ctx, replies: [number, string][]) {
   return () => fetches
 }
 
-function watchedDof(w: World) {
-  const { id } = createDof(w.ctx, w.root, {
+function watchedDataSource(w: World) {
+  const { id } = createDataSource(w.ctx, w.root, {
     name: "alerts",
     kind: "push",
     integrationId: null,
@@ -53,7 +53,7 @@ function watchedDof(w: World) {
     sourceConfig: "{}",
     acl: [],
   })
-  setResourceEnabled(w.ctx, w.alice, w.teamWs, "dof", id, true)
+  setResourceEnabled(w.ctx, w.alice, w.teamWs, "data_source", id, true)
   return id
 }
 
@@ -183,20 +183,20 @@ test("a schedule keeps only its 50 latest check results", async () => {
 test("a data source check acts on new items once and then only on items added after them", async () => {
   const w = engineWorld()
   const { ctx, alice, teamWs } = w
-  const dofId = watchedDof(w)
-  const id = createSchedule(ctx, alice, teamWs, { ...HEALTH, checkKind: "dof", checkDofId: dofId, checkConfig: { query: "error" } })
+  const dataSourceId = watchedDataSource(w)
+  const id = createSchedule(ctx, alice, teamWs, { ...HEALTH, checkKind: "data_source", checkDataSourceId: dataSourceId, checkConfig: { query: "error" } })
   await tick(ctx, id)
   expect(runsOf(ctx, id).at(-1)).toMatchObject({ status: "ok", exit_code: 0 })
 
-  const dof = getDof(ctx, dofId)!
-  upsertDocument(ctx, dof, { docId: "1", title: "Deploy failed", body: "error: disk full" })
-  upsertDocument(ctx, dof, { docId: "2", title: "Deploy done", body: "all good" })
+  const dataSource = getDataSource(ctx, dataSourceId)!
+  upsertDocument(ctx, dataSource, { docId: "1", title: "Deploy failed", body: "error: disk full" })
+  upsertDocument(ctx, dataSource, { docId: "2", title: "Deploy done", body: "all good" })
   await tick(ctx, id)
   expect(runsOf(ctx, id).at(-1)).toMatchObject({ status: "triggered", exit_code: 1, output: expect.stringContaining("Deploy failed") })
 
   await tick(ctx, id)
   expect(runsOf(ctx, id).at(-1)).toMatchObject({ status: "ok" })
-  upsertDocument(ctx, dof, { docId: "3", title: "Again", body: "error: again" })
+  upsertDocument(ctx, dataSource, { docId: "3", title: "Again", body: "error: again" })
   await tick(ctx, id)
   expect(runsOf(ctx, id).at(-1)).toMatchObject({ status: "triggered", exit_code: 1, output: expect.stringContaining("Again") })
 })
@@ -204,12 +204,14 @@ test("a data source check acts on new items once and then only on items added af
 test("a data source check can't watch past sessions, and is switched off when its data source is turned off", () => {
   const w = world()
   const { ctx, alice, teamWs } = w
-  const logs = ctx.db.get<{ id: string }>("SELECT id FROM dofs WHERE kind = 'workspace_logs'")!.id
-  expect(() => createSchedule(ctx, alice, teamWs, { ...HEALTH, checkKind: "dof", checkDofId: logs })).toThrow(/Past sessions can't be watched/)
-  const dofId = watchedDof(w)
-  expect(() => createSchedule(ctx, alice, teamWs, { ...HEALTH, checkKind: "dof", checkDofId: dofId, triggerAfterFailures: 2 })).toThrow(/to 1 and choose/)
-  const id = createSchedule(ctx, alice, teamWs, { ...HEALTH, checkKind: "dof", checkDofId: dofId })
-  setResourceEnabled(ctx, alice, teamWs, "dof", dofId, false)
+  const logs = ctx.db.get<{ id: string }>("SELECT id FROM data_sources WHERE kind = 'workspace_logs'")!.id
+  expect(() => createSchedule(ctx, alice, teamWs, { ...HEALTH, checkKind: "data_source", checkDataSourceId: logs })).toThrow(/Past sessions can't be watched/)
+  const dataSourceId = watchedDataSource(w)
+  expect(() => createSchedule(ctx, alice, teamWs, { ...HEALTH, checkKind: "data_source", checkDataSourceId: dataSourceId, triggerAfterFailures: 2 })).toThrow(
+    /to 1 and choose/,
+  )
+  const id = createSchedule(ctx, alice, teamWs, { ...HEALTH, checkKind: "data_source", checkDataSourceId: dataSourceId })
+  setResourceEnabled(ctx, alice, teamWs, "data_source", dataSourceId, false)
   expect(rowOf(ctx, id)).toMatchObject({ enabled: 0, last_error: "resource_revoked" })
 })
 

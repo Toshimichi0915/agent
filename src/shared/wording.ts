@@ -35,10 +35,10 @@ const TOOLS: Record<string, [done: string, now: string, base: string, arg?: stri
   Bash: ["Ran", "Running", "run", "command"],
   Write: ["Wrote", "Writing", "write", "path"],
   Edit: ["Edited", "Editing", "edit", "path"],
-  dof_list: ["Listed data sources", "Listing data sources", "list data sources"],
-  dof_search: ["Searched data sources for", "Searching data sources for", "search data sources for", "q"],
-  dof_read: ["Read document", "Reading document", "read document", "doc_id"],
-  dof_read_attachment: ["Read attachment", "Reading attachment", "read attachment", "attachment_id"],
+  data_source_list: ["Listed data sources", "Listing data sources", "list data sources"],
+  data_source_search: ["Searched data sources for", "Searching data sources for", "search data sources for", "q"],
+  data_source_read: ["Read document", "Reading document", "read document", "doc_id"],
+  data_source_read_attachment: ["Read attachment", "Reading attachment", "read attachment", "attachment_id"],
   web_search: ["Searched the web for", "Searching the web for", "search the web for", "query"],
   web_fetch: ["Fetched", "Fetching", "fetch", "url"],
   browser_navigate: ["Opened", "Opening", "open", "url"],
@@ -89,7 +89,7 @@ export function toolSummary(name: string, args: unknown, form: Form = "done"): {
   const tool = TOOLS[name === "request_schedule" && input?.schedule_id ? "request_schedule_change" : name]
   const value = tool?.[3] ? input?.[tool[3]] : ""
   const target = typeof value === "string" && value ? value : name === "LS" ? "/workspace" : ""
-  const fromLine = name === "Read" ? input?.offset : name === "dof_read" || name === "dof_read_attachment" ? input?.start_line : undefined
+  const fromLine = name === "Read" ? input?.offset : name === "data_source_read" || name === "data_source_read_attachment" ? input?.start_line : undefined
   return { verb: tool ? verb(form, tool) : name, target: withLine(target, fromLine) }
 }
 
@@ -197,7 +197,7 @@ const CHECK_STATUS_TEXT: Record<CheckStatus, (found: string, acted: string) => s
 }
 
 export function checkStatusText(status: CheckStatus, context: { mode?: ScheduleMode; kind?: CheckKind } = {}): string {
-  const found = context.kind === "dof" ? "Found new items" : "Found a problem"
+  const found = context.kind === "data_source" ? "Found new items" : "Found a problem"
   const acted = context.mode === "script" ? "notified the admins" : context.mode ? "started a run" : "acted"
   return CHECK_STATUS_TEXT[status](found, acted)
 }

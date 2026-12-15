@@ -1,7 +1,7 @@
 export type * from "@shared/model"
 export type {
   CreateCredentialBody,
-  CreateDofBody,
+  CreateDataSourceBody,
   CreateIntegrationBody,
   CreateMcpServerBody,
   CreateModelPresetBody,
@@ -9,8 +9,8 @@ export type {
   CreateProviderBody,
   CreateSessionBody,
   CredentialBody,
+  DataSourceBody,
   DecideApprovalBody,
-  DofBody,
   EnrollBody,
   EnterExecutionBody,
   IntegrationBody,

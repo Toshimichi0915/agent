@@ -19,8 +19,8 @@ await run("u5-schprompt", async (t) => {
       status: "done",
       closed: new Date().toISOString(),
       events: [
-        ["plan", "tool_call", { callId: "c1", name: "dof_search", args: { q: "postmortem" } }],
-        ["plan", "tool_result", { callId: "c1", name: "dof_search", output: "3 matches", isError: false }],
+        ["plan", "tool_call", { callId: "c1", name: "data_source_search", args: { q: "postmortem" } }],
+        ["plan", "tool_result", { callId: "c1", name: "data_source_search", output: "3 matches", isError: false }],
         ["plan", "assistant_msg", { text: "Three incidents last week; all resolved." }],
       ],
     })

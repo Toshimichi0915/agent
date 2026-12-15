@@ -20,7 +20,7 @@ await run("plan-safety", async (t) => {
       userId: me.id,
       title: "Read private data",
       events: [asked],
-      accesses: [{ source_kind: "dof", source_ref: "d1", confidentiality: "PRIVATE", integrity: "CLEAN" }],
+      accesses: [{ source_kind: "data_source", source_ref: "d1", confidentiality: "PRIVATE", integrity: "CLEAN" }],
     })
     seedSession(db, { id: "s_free", workspaceId: wid, userId: me.id, title: "Nothing to protect", events: [asked] })
     seedSession(db, {

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 
-import { dofRead, dofReadAttachment } from "../src/daemon/core/broker.ts"
-import { createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { dataSourceRead, dataSourceReadAttachment } from "../src/daemon/core/broker.ts"
+import { createDataSource, getDataSource, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { setResourceEnabled } from "../src/daemon/core/resources.ts"
 import { prettyJson } from "../src/shared/exec.ts"
 import { engineWorld, say, serve, use } from "./engine-helpers.ts"
@@ -32,7 +32,7 @@ test("web_fetch does not falsely flag a UTF-8 BOM text page as prompt injection 
   expect(access.pi_flagged).toBe(0)
 })
 
-test("prettyJson, web_fetch, dof_read, and dof_read_attachment format UTF-8 BOM compact JSON without false prompt-injection warnings", async () => {
+test("prettyJson, web_fetch, data_source_read, and data_source_read_attachment format UTF-8 BOM compact JSON without false prompt-injection warnings", async () => {
   const compact = JSON.stringify({ status: "ok", items: Array.from({ length: 20 }, (_, i) => ({ id: i, name: `item-${i}` })) })
   const bomJson = `\uFEFF${compact}`
   const bomBytes = Buffer.concat([UTF8_BOM, Buffer.from(compact)])
@@ -55,7 +55,7 @@ test("prettyJson, web_fetch, dof_read, and dof_read_attachment format UTF-8 BOM 
 
   const { ctx, root, alice, team, teamWs } = world()
   fakeLlm(ctx)
-  const { id: dofId } = createDof(ctx, root, {
+  const { id: dataSourceId } = createDataSource(ctx, root, {
     name: "exports",
     kind: "push",
     integrationId: null,
@@ -64,18 +64,18 @@ test("prettyJson, web_fetch, dof_read, and dof_read_attachment format UTF-8 BOM 
     sourceConfig: "{}",
     acl: [{ kind: "group", id: team }],
   })
-  setResourceEnabled(ctx, alice, teamWs, "dof", dofId, true)
-  upsertDocument(ctx, getDof(ctx, dofId)!, {
+  setResourceEnabled(ctx, alice, teamWs, "data_source", dataSourceId, true)
+  upsertDocument(ctx, getDataSource(ctx, dataSourceId)!, {
     docId: "bom-json",
     title: "BOM JSON",
     body: bomJson,
     attachments: [{ filename: "data.json", mimeType: "application/json", data: bomBytes }],
   })
-  const attRow = ctx.db.get<{ id: string }>("SELECT id FROM dof_attachments WHERE dof_id = ? AND doc_id = 'bom-json'", dofId)!
+  const attRow = ctx.db.get<{ id: string }>("SELECT id FROM data_source_attachments WHERE data_source_id = ? AND doc_id = 'bom-json'", dataSourceId)!
   const sessionId = addSession(ctx, teamWs, { actor: alice })
 
-  const docRes = await dofRead(ctx, sessionId, { dofId, docId: "bom-json" })
-  const attRes = await dofReadAttachment(ctx, sessionId, { dofId, docId: "bom-json", attachmentId: attRow.id })
+  const docRes = await dataSourceRead(ctx, sessionId, { dataSourceId, docId: "bom-json" })
+  const attRes = await dataSourceReadAttachment(ctx, sessionId, { dataSourceId, docId: "bom-json", attachmentId: attRow.id })
 
   expect(docRes.text.split("\n").length).toBeGreaterThan(10)
   expect(docRes.text).not.toContain("<system-warning>")

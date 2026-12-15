@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 
-import { createDof, getDof, upsertDocument } from "../src/daemon/core/dofs.ts"
+import { createDataSource, getDataSource, upsertDocument } from "../src/daemon/core/data-sources.ts"
 import { createCredential } from "../src/daemon/core/resources.ts"
 import { getSession } from "../src/daemon/core/sessions.ts"
 import { rollbackToPlan } from "../src/daemon/engine/approvals.ts"
@@ -11,7 +11,7 @@ import { engineWorld, say, use } from "./engine-helpers.ts"
 const SECRET = "db-pass&token-secret-val"
 const JSON_ESCAPED_SECRET = SECRET.replace("&", "\\u0026")
 
-test("dof_read and dof_read_attachment scrub JSON-escaped secrets decoded by prettyJson before 20 KB line truncation and PI scanning", async () => {
+test("data_source_read and data_source_read_attachment scrub JSON-escaped secrets decoded by prettyJson before 20 KB line truncation and PI scanning", async () => {
   const w = engineWorld([say("Ready.")])
   const credential = createCredential(w.ctx, w.alice, {
     scope: `group:${w.team}`,
@@ -25,7 +25,7 @@ test("dof_read and dof_read_attachment scrub JSON-escaped secrets decoded by pre
   })
   w.enable("credential", credential)
 
-  const { id: dofId } = createDof(w.ctx, w.root, {
+  const { id: dataSourceId } = createDataSource(w.ctx, w.root, {
     name: "api-logs",
     kind: "push",
     integrationId: null,
@@ -34,12 +34,12 @@ test("dof_read and dof_read_attachment scrub JSON-escaped secrets decoded by pre
     sourceConfig: "{}",
     acl: [{ kind: "group", id: w.team }],
   })
-  w.enable("dof", dofId)
+  w.enable("data_source", dataSourceId)
 
   const linePrefixBytes = 7 + '  "payload": "'.length
   const padLen = PAGE_BYTES - 64 - linePrefixBytes - 12
   const compactJson = `{"payload":"${"a".repeat(padLen)}${JSON_ESCAPED_SECRET}${"b".repeat(5000)}"}`
-  upsertDocument(w.ctx, getDof(w.ctx, dofId)!, {
+  upsertDocument(w.ctx, getDataSource(w.ctx, dataSourceId)!, {
     docId: "go-json-dump",
     title: "API JSON dump",
     body: compactJson,
@@ -56,11 +56,11 @@ test("dof_read and dof_read_attachment scrub JSON-escaped secrets decoded by pre
     return origLlm(call)
   }
 
-  const attRow = w.ctx.db.get<{ id: string }>("SELECT id FROM dof_attachments WHERE dof_id = ? AND doc_id = 'go-json-dump'", dofId)!
+  const attRow = w.ctx.db.get<{ id: string }>("SELECT id FROM data_source_attachments WHERE data_source_id = ? AND doc_id = 'go-json-dump'", dataSourceId)!
   w.llm.script.push(
     use(
-      ["dof_read", { dof_id: dofId, doc_id: "go-json-dump", start_line: 2 }],
-      ["dof_read_attachment", { dof_id: dofId, doc_id: "go-json-dump", attachment_id: attRow.id, start_line: 2 }],
+      ["data_source_read", { data_source_id: dataSourceId, doc_id: "go-json-dump", start_line: 2 }],
+      ["data_source_read_attachment", { data_source_id: dataSourceId, doc_id: "go-json-dump", attachment_id: attRow.id, start_line: 2 }],
     ),
     say("Done."),
   )

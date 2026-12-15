@@ -14,11 +14,11 @@ import { principalsExist, requireSysAdmin } from "./acl.ts"
 import { getIntegration } from "./integrations.ts"
 import { revalidate } from "./revalidate.ts"
 
-export type DofKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
-export type DofRow = {
+export type DataSourceKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
+export type DataSourceRow = {
   id: string
   name: string
-  kind: DofKind
+  kind: DataSourceKind
   owner_workspace_id: string | null
   integration_id: string | null
   confidentiality: Confidentiality
@@ -32,7 +32,7 @@ export type DofRow = {
 }
 export type DocumentRow = {
   id: number
-  dof_id: string
+  data_source_id: string
   doc_id: string
   title: string
   author: string
@@ -44,7 +44,7 @@ export type DocumentRow = {
 }
 export type AttachmentRow = {
   id: string
-  dof_id: string
+  data_source_id: string
   doc_id: string
   filename: string
   mime_type: string
@@ -54,7 +54,7 @@ export type AttachmentRow = {
   created: string
 }
 
-export type DofInput = {
+export type DataSourceInput = {
   name: string
   integrationId: string | null
   confidentiality: Confidentiality
@@ -77,7 +77,7 @@ export type DocumentInput = {
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 export const MAX_BODY_BYTES = 4 * 1024 * 1024
 const NAME = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/
-const TOKEN_PREFIX = "hortus_dof_"
+const TOKEN_PREFIX = "hortus_ds_"
 const TRUNCATED = "\n\n[truncated: the rest of this document did not fit in 4 MB]"
 
 export function fitBody(body: string): string {
@@ -114,21 +114,21 @@ const SOURCE_SCHEMAS = {
 }
 export type SourceConfig = { [K in keyof typeof SOURCE_SCHEMAS]: z.infer<(typeof SOURCE_SCHEMAS)[K]> }
 
-const generationOf = (ctx: Ctx, id: string) => ctx.runtime.dofGenerations.get(id) ?? 0
+const generationOf = (ctx: Ctx, id: string) => ctx.runtime.dataSourceGenerations.get(id) ?? 0
 
-export function getDof(ctx: Ctx, id: string): DofRow | undefined {
-  const row = ctx.db.get<DofRow>("SELECT * FROM dofs WHERE id = ?", id)
+export function getDataSource(ctx: Ctx, id: string): DataSourceRow | undefined {
+  const row = ctx.db.get<DataSourceRow>("SELECT * FROM data_sources WHERE id = ?", id)
   return row && { ...row, generation: generationOf(ctx, id) }
 }
 
-export function discardDocuments(ctx: Ctx, dofId: string): void {
-  ctx.db.run("DELETE FROM dof_documents WHERE dof_id = ?", dofId)
-  ctx.db.run("UPDATE dofs SET cursor = NULL, last_sync = NULL WHERE id = ?", dofId)
-  ctx.runtime.syncErrors.delete(dofId)
-  ctx.runtime.dofGenerations.set(dofId, generationOf(ctx, dofId) + 1)
-  ctx.db.after(() => now(removeTree(join(ctx.paths.dofBlobs, dofId))))
+export function discardDocuments(ctx: Ctx, dataSourceId: string): void {
+  ctx.db.run("DELETE FROM data_source_documents WHERE data_source_id = ?", dataSourceId)
+  ctx.db.run("UPDATE data_sources SET cursor = NULL, last_sync = NULL WHERE id = ?", dataSourceId)
+  ctx.runtime.syncErrors.delete(dataSourceId)
+  ctx.runtime.dataSourceGenerations.set(dataSourceId, generationOf(ctx, dataSourceId) + 1)
+  ctx.db.after(() => now(removeTree(join(ctx.paths.dataSourceBlobs, dataSourceId))))
 }
-export const sourceConfigOf = <K extends keyof SourceConfig>(dof: DofRow) => JSON.parse(dof.source_config) as SourceConfig[K]
+export const sourceConfigOf = <K extends keyof SourceConfig>(dataSource: DataSourceRow) => JSON.parse(dataSource.source_config) as SourceConfig[K]
 
 function parseSource(kind: keyof typeof SOURCE_SCHEMAS, text: string): string {
   let raw: unknown
@@ -142,10 +142,10 @@ function parseSource(kind: keyof typeof SOURCE_SCHEMAS, text: string): string {
   return JSON.stringify(parsed.data)
 }
 
-function validated(ctx: Ctx, kind: keyof typeof SOURCE_SCHEMAS, input: DofInput, exceptId = "") {
+function validated(ctx: Ctx, kind: keyof typeof SOURCE_SCHEMAS, input: DataSourceInput, exceptId = "") {
   const name = input.name.trim()
   if (!NAME.test(name)) throw invalid("Names use letters, digits, ., - and _ (up to 64 characters).")
-  if (ctx.db.get("SELECT 1 FROM dofs WHERE name = ? AND id != ?", name, exceptId)) throw conflict(`A data source named "${name}" already exists.`)
+  if (ctx.db.get("SELECT 1 FROM data_sources WHERE name = ? AND id != ?", name, exceptId)) throw conflict(`A data source named "${name}" already exists.`)
   const acl = input.confidentiality === "PUBLIC" ? [] : [...new Map(input.acl.map((p) => [`${p.kind}:${p.id}`, p])).values()]
   if (input.confidentiality === "PRIVATE" && !acl.length) throw invalid("Choose who can read this data source.")
   if (!principalsExist(ctx, acl)) throw invalid("Someone on the access list no longer exists.")
@@ -160,27 +160,31 @@ function validated(ctx: Ctx, kind: keyof typeof SOURCE_SCHEMAS, input: DofInput,
 }
 
 function writeAcl(ctx: Ctx, id: string, acl: Principal[]): void {
-  ctx.db.run("DELETE FROM resource_acls WHERE resource_kind = 'dof' AND resource_id = ?", id)
+  ctx.db.run("DELETE FROM resource_acls WHERE resource_kind = 'data_source' AND resource_id = ?", id)
   for (const p of acl)
-    ctx.db.run("INSERT INTO resource_acls (resource_kind, resource_id, principal_kind, principal_id) VALUES ('dof', ?, ?, ?)", id, p.kind, p.id)
+    ctx.db.run("INSERT INTO resource_acls (resource_kind, resource_id, principal_kind, principal_id) VALUES ('data_source', ?, ?, ?)", id, p.kind, p.id)
 }
 
-function managed(ctx: Ctx, actor: UserRow, id: string): DofRow & { kind: keyof typeof SOURCE_SCHEMAS } {
+function managed(ctx: Ctx, actor: UserRow, id: string): DataSourceRow & { kind: keyof typeof SOURCE_SCHEMAS } {
   requireSysAdmin(ctx, actor)
-  const dof = getDof(ctx, id)
-  if (!dof) throw notFound("Data source")
-  if (dof.kind === "workspace_logs") throw conflict("Past session logs belong to their workspace and can't be changed.")
-  return dof as DofRow & { kind: keyof typeof SOURCE_SCHEMAS }
+  const dataSource = getDataSource(ctx, id)
+  if (!dataSource) throw notFound("Data source")
+  if (dataSource.kind === "workspace_logs") throw conflict("Past session logs belong to their workspace and can't be changed.")
+  return dataSource as DataSourceRow & { kind: keyof typeof SOURCE_SCHEMAS }
 }
 
-export function createDof(ctx: Ctx, actor: UserRow, input: DofInput & { kind: keyof typeof SOURCE_SCHEMAS }): { id: string; token: string | null } {
+export function createDataSource(
+  ctx: Ctx,
+  actor: UserRow,
+  input: DataSourceInput & { kind: keyof typeof SOURCE_SCHEMAS },
+): { id: string; token: string | null } {
   return ctx.db.tx(() => {
     requireSysAdmin(ctx, actor)
     const { name, acl, integrationId, source } = validated(ctx, input.kind, input)
-    const id = newId("dof")
+    const id = newId("ds")
     const token = input.kind === "push" ? TOKEN_PREFIX + randomToken() : null
     ctx.db.run(
-      "INSERT INTO dofs (id, name, kind, integration_id, confidentiality, integrity, source_config, ingest_token_hash, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO data_sources (id, name, kind, integration_id, confidentiality, integrity, source_config, ingest_token_hash, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       id,
       name,
       input.kind,
@@ -196,13 +200,13 @@ export function createDof(ctx: Ctx, actor: UserRow, input: DofInput & { kind: ke
   })
 }
 
-export function updateDof(ctx: Ctx, actor: UserRow, id: string, input: DofInput): void {
+export function updateDataSource(ctx: Ctx, actor: UserRow, id: string, input: DataSourceInput): void {
   ctx.db.tx(() => {
-    const dof = managed(ctx, actor, id)
-    const { name, acl, integrationId, source } = validated(ctx, dof.kind, input, id)
-    if (source !== dof.source_config || integrationId !== dof.integration_id) discardDocuments(ctx, id)
+    const dataSource = managed(ctx, actor, id)
+    const { name, acl, integrationId, source } = validated(ctx, dataSource.kind, input, id)
+    if (source !== dataSource.source_config || integrationId !== dataSource.integration_id) discardDocuments(ctx, id)
     ctx.db.run(
-      "UPDATE dofs SET name = ?, integration_id = ?, confidentiality = ?, integrity = ?, source_config = ? WHERE id = ?",
+      "UPDATE data_sources SET name = ?, integration_id = ?, confidentiality = ?, integrity = ?, source_config = ? WHERE id = ?",
       name,
       integrationId,
       input.confidentiality,
@@ -210,50 +214,51 @@ export function updateDof(ctx: Ctx, actor: UserRow, id: string, input: DofInput)
       source,
       id,
     )
-    if (input.integrity === "TAINTED" || dof.kind !== "push") ctx.db.run("UPDATE dof_documents SET integrity = ? WHERE dof_id = ?", input.integrity, id)
+    if (input.integrity === "TAINTED" || dataSource.kind !== "push")
+      ctx.db.run("UPDATE data_source_documents SET integrity = ? WHERE data_source_id = ?", input.integrity, id)
     writeAcl(ctx, id, acl)
     revalidate(ctx)
   })
 }
 
-export function rotateDofToken(ctx: Ctx, actor: UserRow, id: string): string {
+export function rotateDataSourceToken(ctx: Ctx, actor: UserRow, id: string): string {
   return ctx.db.tx(() => {
-    const dof = managed(ctx, actor, id)
-    if (dof.kind !== "push") throw conflict("Only push data sources have an ingest token.")
+    const dataSource = managed(ctx, actor, id)
+    if (dataSource.kind !== "push") throw conflict("Only push data sources have an ingest token.")
     const token = TOKEN_PREFIX + randomToken()
-    ctx.db.run("UPDATE dofs SET ingest_token_hash = ? WHERE id = ?", sha256hex(token), id)
+    ctx.db.run("UPDATE data_sources SET ingest_token_hash = ? WHERE id = ?", sha256hex(token), id)
     return token
   })
 }
 
-export function deleteDof(ctx: Ctx, actor: UserRow, id: string): void {
+export function deleteDataSource(ctx: Ctx, actor: UserRow, id: string): void {
   ctx.db.tx(() => {
     managed(ctx, actor, id)
-    ctx.db.run("DELETE FROM dofs WHERE id = ?", id)
-    ctx.db.run("DELETE FROM resource_acls WHERE resource_kind = 'dof' AND resource_id = ?", id)
-    ctx.db.run("DELETE FROM workspace_resources WHERE resource_kind = 'dof' AND resource_id = ?", id)
-    ctx.db.after(() => now(removeTree(join(ctx.paths.dofBlobs, id))))
+    ctx.db.run("DELETE FROM data_sources WHERE id = ?", id)
+    ctx.db.run("DELETE FROM resource_acls WHERE resource_kind = 'data_source' AND resource_id = ?", id)
+    ctx.db.run("DELETE FROM workspace_resources WHERE resource_kind = 'data_source' AND resource_id = ?", id)
+    ctx.db.after(() => now(removeTree(join(ctx.paths.dataSourceBlobs, id))))
     revalidate(ctx)
   })
 }
 
-export function dofForToken(ctx: Ctx, id: string, authorization: string | undefined): DofRow {
+export function dataSourceForToken(ctx: Ctx, id: string, authorization: string | undefined): DataSourceRow {
   const token = /^Bearer (\S+)$/i.exec(authorization ?? "")?.[1]
-  const dof = getDof(ctx, id)
-  const expected = Buffer.from(dof?.ingest_token_hash ?? sha256hex(""), "hex")
+  const dataSource = getDataSource(ctx, id)
+  const expected = Buffer.from(dataSource?.ingest_token_hash ?? sha256hex(""), "hex")
   const ok = timingSafeEqual(Buffer.from(sha256hex(token ?? ""), "hex"), expected)
-  if (!dof || dof.kind !== "push" || !token || !ok) throw unauthorized("That ingest token is not valid for this data source.")
-  return dof
+  if (!dataSource || dataSource.kind !== "push" || !token || !ok) throw unauthorized("That ingest token is not valid for this data source.")
+  return dataSource
 }
 
-function dropUnusedBlobs(ctx: Ctx, dofId: string, hashes: string[]): void {
+function dropUnusedBlobs(ctx: Ctx, dataSourceId: string, hashes: string[]): void {
   for (const hash of new Set(hashes)) {
-    if (!ctx.db.get("SELECT 1 FROM dof_attachments WHERE dof_id = ? AND sha256 = ?", dofId, hash))
-      rmSync(join(ctx.paths.dofBlobs, dofId, hash), { force: true })
+    if (!ctx.db.get("SELECT 1 FROM data_source_attachments WHERE data_source_id = ? AND sha256 = ?", dataSourceId, hash))
+      rmSync(join(ctx.paths.dataSourceBlobs, dataSourceId, hash), { force: true })
   }
 }
 
-export function upsertDocument(ctx: Ctx, dof: DofRow, doc: DocumentInput): void {
+export function upsertDocument(ctx: Ctx, dataSource: DataSourceRow, doc: DocumentInput): void {
   const docId = doc.docId.trim()
   if (!docId || docId.length > 512) throw invalid("doc_id is required (up to 512 characters).")
   const ts = doc.ts ? instant("ts", doc.ts) : undefined
@@ -262,23 +267,23 @@ export function upsertDocument(ctx: Ctx, dof: DofRow, doc: DocumentInput): void 
   for (const attachment of doc.attachments ?? []) {
     if (attachment.data.length > MAX_ATTACHMENT_BYTES) throw new ApiError(413, "attachment_too_large", `"${attachment.filename}" is larger than 20 MB.`)
   }
-  const dir = join(ctx.paths.dofBlobs, dof.id)
+  const dir = join(ctx.paths.dataSourceBlobs, dataSource.id)
   const attachments = (doc.attachments ?? []).map((attachment) => ({ ...attachment, sha256: sha256hex(attachment.data) }))
   if (attachments.length) mkdirSync(dir, { recursive: true, mode: 0o700 })
   for (const attachment of attachments) writeFileSync(join(dir, attachment.sha256), attachment.data, { mode: 0o600 })
 
   try {
     ctx.db.tx(() => {
-      const current = getDof(ctx, dof.id)
+      const current = getDataSource(ctx, dataSource.id)
       if (!current) throw notFound("Data source")
-      if (dof.generation !== undefined && current.generation !== dof.generation)
+      if (dataSource.generation !== undefined && current.generation !== dataSource.generation)
         throw conflict("The data source's settings changed while it was being updated. Try again.")
       const now = nowIso()
       ctx.db.run(
-        `INSERT INTO dof_documents (dof_id, doc_id, title, author, ts, integrity, body, metadata, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(dof_id, doc_id) DO UPDATE SET title = excluded.title, author = excluded.author, ts = excluded.ts, integrity = excluded.integrity,
+        `INSERT INTO data_source_documents (data_source_id, doc_id, title, author, ts, integrity, body, metadata, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(data_source_id, doc_id) DO UPDATE SET title = excluded.title, author = excluded.author, ts = excluded.ts, integrity = excluded.integrity,
            body = excluded.body, metadata = excluded.metadata, updated = excluded.updated`,
-        dof.id,
+        dataSource.id,
         docId,
         (doc.title ?? "").slice(0, 500),
         (doc.author ?? "").slice(0, 200),
@@ -288,48 +293,50 @@ export function upsertDocument(ctx: Ctx, dof: DofRow, doc: DocumentInput): void 
         JSON.stringify(doc.metadata ?? {}),
         now,
       )
-      if (dof.kind === "push") ctx.db.run("UPDATE dofs SET last_sync = ? WHERE id = ?", now, dof.id)
+      if (dataSource.kind === "push") ctx.db.run("UPDATE data_sources SET last_sync = ? WHERE id = ?", now, dataSource.id)
       if (!doc.attachments) return
       const previous = ctx.db
-        .all<{ sha256: string }>("SELECT sha256 FROM dof_attachments WHERE dof_id = ? AND doc_id = ?", dof.id, docId)
+        .all<{ sha256: string }>("SELECT sha256 FROM data_source_attachments WHERE data_source_id = ? AND doc_id = ?", dataSource.id, docId)
         .map((row) => row.sha256)
-      ctx.db.run("DELETE FROM dof_attachments WHERE dof_id = ? AND doc_id = ?", dof.id, docId)
+      ctx.db.run("DELETE FROM data_source_attachments WHERE data_source_id = ? AND doc_id = ?", dataSource.id, docId)
       for (const attachment of attachments) {
         ctx.db.run(
-          "INSERT INTO dof_attachments (id, dof_id, doc_id, filename, mime_type, size_bytes, sha256, blob_path, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO data_source_attachments (id, data_source_id, doc_id, filename, mime_type, size_bytes, sha256, blob_path, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
           newId("att"),
-          dof.id,
+          dataSource.id,
           docId,
           attachment.filename.slice(0, 255) || "attachment",
           attachment.mimeType || "application/octet-stream",
           attachment.data.length,
           attachment.sha256,
-          join(dof.id, attachment.sha256),
+          join(dataSource.id, attachment.sha256),
           now,
         )
       }
-      ctx.db.after(() => dropUnusedBlobs(ctx, dof.id, previous))
+      ctx.db.after(() => dropUnusedBlobs(ctx, dataSource.id, previous))
     })
   } catch (error) {
     dropUnusedBlobs(
       ctx,
-      dof.id,
+      dataSource.id,
       attachments.map((attachment) => attachment.sha256),
     )
     throw error
   }
 }
 
-export function deleteDocument(ctx: Ctx, dofId: string, docId: string): boolean {
+export function deleteDocument(ctx: Ctx, dataSourceId: string, docId: string): boolean {
   return ctx.db.tx(() => {
-    const hashes = ctx.db.all<{ sha256: string }>("SELECT sha256 FROM dof_attachments WHERE dof_id = ? AND doc_id = ?", dofId, docId).map((row) => row.sha256)
-    const removed = ctx.db.run("DELETE FROM dof_documents WHERE dof_id = ? AND doc_id = ?", dofId, docId).changes > 0
-    ctx.db.after(() => dropUnusedBlobs(ctx, dofId, hashes))
+    const hashes = ctx.db
+      .all<{ sha256: string }>("SELECT sha256 FROM data_source_attachments WHERE data_source_id = ? AND doc_id = ?", dataSourceId, docId)
+      .map((row) => row.sha256)
+    const removed = ctx.db.run("DELETE FROM data_source_documents WHERE data_source_id = ? AND doc_id = ?", dataSourceId, docId).changes > 0
+    ctx.db.after(() => dropUnusedBlobs(ctx, dataSourceId, hashes))
     return removed
   })
 }
 
-export type SearchHit = { dofId: string; docId: string; title: string; author: string; ts: string; integrity: Integrity; snippet: string }
+export type SearchHit = { dataSourceId: string; docId: string; title: string; author: string; ts: string; integrity: Integrity; snippet: string }
 export type SearchQuery = { q: string; since?: string; until?: string; limit?: number }
 
 const SNIPPET_RADIUS = 120
@@ -342,10 +349,10 @@ function spellings(token: string): string[] {
   return (second === undefined ? heads : heads.flatMap((head) => sameFold(second).map((next) => head + next))).map(likePattern)
 }
 
-type HitRow = Pick<DocumentRow, "dof_id" | "doc_id" | "title" | "author" | "ts" | "integrity"> & { size: number; start: number; slice: string }
+type HitRow = Pick<DocumentRow, "data_source_id" | "doc_id" | "title" | "author" | "ts" | "integrity"> & { size: number; start: number; slice: string }
 
 const SLICE_START = `max(1, instr(fold(d.body), fold(?)) - ${SNIPPET_RADIUS})`
-const HIT_COLUMNS = `d.dof_id, d.doc_id, d.title, d.author, d.ts, d.integrity, length(d.body) AS size, ${SLICE_START} AS start, substr(d.body, ${SLICE_START}, ${3 * SNIPPET_RADIUS}) AS slice`
+const HIT_COLUMNS = `d.data_source_id, d.doc_id, d.title, d.author, d.ts, d.integrity, length(d.body) AS size, ${SLICE_START} AS start, substr(d.body, ${SLICE_START}, ${3 * SNIPPET_RADIUS}) AS slice`
 
 function snippet(row: HitRow, tokens: string[]): string {
   const { slice } = row
@@ -385,15 +392,15 @@ export function documentFilter(q: string): { filters: string[]; params: string[]
   const tokens = searchWords(q)
   if (!tokens.length) return { filters: [], params: [] }
   if (tokens.some((token) => [...token].length < 3)) return likeFilters(tokens)
-  return { filters: ["d.id IN (SELECT rowid FROM dof_search_fts WHERE dof_search_fts MATCH ?)"], params: [ftsMatch(tokens)] }
+  return { filters: ["d.id IN (SELECT rowid FROM data_source_search_fts WHERE data_source_search_fts MATCH ?)"], params: [ftsMatch(tokens)] }
 }
 
-export function searchDocuments(ctx: Ctx, dofIds: string[], query: SearchQuery): SearchHit[] {
+export function searchDocuments(ctx: Ctx, dataSourceIds: string[], query: SearchQuery): SearchHit[] {
   const tokens = searchWords(query.q)
-  if (!tokens.length || !dofIds.length) return []
+  if (!tokens.length || !dataSourceIds.length) return []
   const limit = Math.min(Math.max(Math.trunc(query.limit ?? 20), 1), 100)
-  const filters = [`d.dof_id IN (${dofIds.map(() => "?").join(", ")})`]
-  const params: string[] = [...dofIds]
+  const filters = [`d.data_source_id IN (${dataSourceIds.map(() => "?").join(", ")})`]
+  const params: string[] = [...dataSourceIds]
   for (const [bound, value] of [
     [">=", query.since],
     ["<=", query.until],
@@ -409,13 +416,13 @@ export function searchDocuments(ctx: Ctx, dofIds: string[], query: SearchQuery):
     filters.push(...likes.filters)
     params.push(...likes.params)
     ids = ctx.db
-      .all<{ id: number }>(`SELECT d.id FROM dof_documents d WHERE ${filters.join(" AND ")} ORDER BY d.ts DESC, d.id DESC LIMIT ?`, ...params, limit)
+      .all<{ id: number }>(`SELECT d.id FROM data_source_documents d WHERE ${filters.join(" AND ")} ORDER BY d.ts DESC, d.id DESC LIMIT ?`, ...params, limit)
       .map((row) => row.id)
   } else {
     const match = ftsMatch(tokens)
     ids = ctx.db
       .all<{ id: number }>(
-        `SELECT d.id FROM dof_search_fts f JOIN dof_documents d ON d.id = f.rowid WHERE dof_search_fts MATCH ? AND ${filters.join(" AND ")} ORDER BY f.rank, d.ts DESC LIMIT ?`,
+        `SELECT d.id FROM data_source_search_fts f JOIN data_source_documents d ON d.id = f.rowid WHERE data_source_search_fts MATCH ? AND ${filters.join(" AND ")} ORDER BY f.rank, d.ts DESC LIMIT ?`,
         match,
         ...params,
         limit,
@@ -423,14 +430,14 @@ export function searchDocuments(ctx: Ctx, dofIds: string[], query: SearchQuery):
       .map((row) => row.id)
   }
   const found = ctx.db.all<HitRow & { id: number }>(
-    `SELECT d.id, ${HIT_COLUMNS} FROM dof_documents d WHERE d.id IN (${ids.map(() => "?").join(", ")})`,
+    `SELECT d.id, ${HIT_COLUMNS} FROM data_source_documents d WHERE d.id IN (${ids.map(() => "?").join(", ")})`,
     tokens[0]!,
     tokens[0]!,
     ...ids,
   )
   const rows = ids.flatMap((id) => found.find((row) => row.id === id) ?? [])
   return rows.map((row) => ({
-    dofId: row.dof_id,
+    dataSourceId: row.data_source_id,
     docId: row.doc_id,
     title: row.title,
     author: row.author,
@@ -440,7 +447,7 @@ export function searchDocuments(ctx: Ctx, dofIds: string[], query: SearchQuery):
   }))
 }
 
-export const getDocument = (ctx: Ctx, dofId: string, docId: string) =>
-  ctx.db.get<DocumentRow>("SELECT * FROM dof_documents WHERE dof_id = ? AND doc_id = ?", dofId, docId)
-export const attachmentsOf = (ctx: Ctx, dofId: string, docId: string) =>
-  ctx.db.all<AttachmentRow>("SELECT * FROM dof_attachments WHERE dof_id = ? AND doc_id = ? ORDER BY filename, id", dofId, docId)
+export const getDocument = (ctx: Ctx, dataSourceId: string, docId: string) =>
+  ctx.db.get<DocumentRow>("SELECT * FROM data_source_documents WHERE data_source_id = ? AND doc_id = ?", dataSourceId, docId)
+export const attachmentsOf = (ctx: Ctx, dataSourceId: string, docId: string) =>
+  ctx.db.all<AttachmentRow>("SELECT * FROM data_source_attachments WHERE data_source_id = ? AND doc_id = ? ORDER BY filename, id", dataSourceId, docId)

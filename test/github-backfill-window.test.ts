@@ -1,9 +1,9 @@
 import { generateKeyPairSync } from "node:crypto"
 import { expect, test } from "vitest"
 
-import { createDof } from "../src/daemon/core/dofs.ts"
+import { createDataSource } from "../src/daemon/core/data-sources.ts"
 import { createIntegration } from "../src/daemon/core/integrations.ts"
-import { syncDof } from "../src/daemon/core/sync.ts"
+import { syncDataSource } from "../src/daemon/core/sync.ts"
 import { world } from "./helpers.ts"
 import { API_BASE, fakePlatform } from "./platform.ts"
 
@@ -20,7 +20,7 @@ test("the first GitHub sync goes back integrations.backfill_days like Slack and 
     "GET /repos/acme/app/issues": () => [],
   })
   const integrationId = createIntegration(ctx, root, { name: "gh", platform: "github", config: { app_id: "1", private_key: privateKey, api_base: API_BASE } })
-  const { id } = createDof(ctx, root, {
+  const { id } = createDataSource(ctx, root, {
     kind: "github",
     name: "gh",
     integrationId,
@@ -30,7 +30,7 @@ test("the first GitHub sync goes back integrations.backfill_days like Slack and 
     acl: [],
   })
 
-  await syncDof(ctx, id)
+  await syncDataSource(ctx, id)
 
   const since = github.calls("GET /repos/acme/app/issues")[0]!.query.since
   expect(since).toBeDefined()

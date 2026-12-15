@@ -135,7 +135,7 @@ export function engineWorld(script: Script[] = [], handlers: GuestHandlers = {})
     await client(ctx, as).json("POST", `/api/approvals/${pending(id)!.id}/decide`, body)
     await settled(ctx)
   }
-  const enable = (kind: "credential" | "mcp_server" | "dof", resourceId: string, workspaceId = w.teamWs) =>
+  const enable = (kind: "credential" | "mcp_server" | "data_source", resourceId: string, workspaceId = w.teamWs) =>
     setResourceEnabled(ctx, w.alice, workspaceId, kind, resourceId, true)
   return { ...w, llm, vms, stop, api, row, detail, events, start, send, pending, decide, enable, idle: () => settled(ctx) }
 }
