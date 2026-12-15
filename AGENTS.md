@@ -26,8 +26,9 @@ When a person later confirms or overrides an entry, remove it.
 pnpm install
 pnpm format                      # Prettier over the whole repo, imports sorted too; pnpm format:check only checks
 npx tsc --noEmit                 # server type-check
-npx eslint src test              # server lint
+npx eslint src test eval         # server and eval lint
 npx vitest run                   # backend tests; one file: npx vitest run test/logs.test.ts
+pnpm eval --list                 # list live-LLM prompt eval cases; run with --model or --config / EVAL_CONFIG
 pnpm --dir web typecheck
 pnpm --dir web lint
 pnpm --dir web build             # e2e scripts serve web/dist, so build before running them
@@ -35,7 +36,7 @@ pnpm --dir web e2e               # all Console e2e scripts in parallel, about 30
 node web/e2e/drafts.e2e.mjs      # one e2e script
 ```
 
-Before calling a change done, run `pnpm format`, then the checks for what you touched: `tsc`, `eslint` and `vitest` for `src/` or `test/`, the web ones for `web/`. A change to `src/shared/` or to an API the Console uses needs both.
+Before calling a change done, run `pnpm format`, then the checks for what you touched: `tsc`, `eslint` and `vitest` for `src/`, `test/` or `eval/`, the web ones for `web/`. A change to `src/shared/` or to an API the Console uses needs both.
 
 ### VM image
 
@@ -73,6 +74,10 @@ Text a person reads uses plain words: "sandbox" rather than "VM", "stop" rather 
 - `test/helpers.ts` gives a throwaway context (`testContext`) and builders such as `addUser`. `test/engine-helpers.ts` gives `engineWorld(script, guestHandlers)`, which runs the agent loop against a scripted model and a fake guest. `test/client.ts` calls the HTTP app in-process as a given user.
 - `test/vm-helpers.ts` boots real microVMs for the tests that need one.
 - When you fix a bug, first add a test that fails because of it.
+
+### Prompt evals (`eval/`)
+
+Live-LLM scenarios in `eval/cases/` test system prompts and tool descriptions. Run with `pnpm eval --model <provider:model>` or `EVAL_CONFIG=<file> pnpm eval` (see `pnpm eval --help` and `--print-config-example`). Follow `.agents/skills/verify-prompts/SKILL.md` whenever editing prompts, tool descriptions or `eval/` cases.
 
 ## Console (`web/`)
 

@@ -1,11 +1,11 @@
 ---
 name: verify-prompts
-description: Audit hortus system prompts and tool descriptions for length, structural consistency, and semantic contradictions, run multi-model behavioral LLM test cases, and compare results against baseline. Use before and after editing prompt.ts, instructions.ts, tools.ts, or subagents.ts.
+description: Audit hortus system prompts and tool descriptions for length, structural consistency, and semantic contradictions, run multi-model behavioral LLM test cases, and compare results against baseline. Use before and after editing prompt.ts, instructions.ts, tools.ts, subagents.ts, or eval/cases/.
 ---
 
 # Verify Prompts
 
-Follow this process whenever changing system prompts or tool descriptions in `src/daemon/engine/prompt.ts`, `src/daemon/engine/instructions.ts`, `src/daemon/engine/tools.ts`, or `src/daemon/engine/subagents.ts`.
+Follow this process whenever changing system prompts or tool descriptions in `src/daemon/engine/prompt.ts`, `src/daemon/engine/instructions.ts`, `src/daemon/engine/tools.ts`, or `src/daemon/engine/subagents.ts`, or when adding or editing cases in `eval/cases/`.
 
 Run the checks **before** editing to establish a baseline, apply the edit, then re-run and **grade and compare the baseline against the edited version yourself**.
 
@@ -45,7 +45,8 @@ Use the script harness in `eval/` **only** to execute behavioral test cases that
 1. **Ensure test coverage:**
    - Add target case(s) in `eval/cases/` reproducing the exact real-world task or failure mode being fixed.
    - Ensure regression cases in `eval/cases/regression.ts` cover core behaviors and guard against side effects (such as unsolicited mentions or actions triggered by the new instruction).
-2. **Capture the baseline before editing** across the developer's chosen models (e.g. Claude, GPT, Gemini via `--config` or repeatable `--model`; `--out` defaults to `.tmp/eval/run-<timestamp>.json`):
+   - Write all cases in **English** using **realistic user prompts** that could genuinely occur in real sessions (avoid artificial quizzes or naming internal tools/filenames unless a user naturally would) and generic placeholder names.
+2. **Capture the baseline before editing** across the developer's chosen models (e.g. Claude, GPT, Gemini via `--config` / `EVAL_CONFIG` or repeatable `--model`; see `pnpm eval --help` and `--print-config-example`; `--out` defaults to `.tmp/eval/run-<timestamp>.json`):
    ```sh
    pnpm eval --config .tmp/eval-models.json --runs 3 --out .tmp/eval/baseline.json
    ```
