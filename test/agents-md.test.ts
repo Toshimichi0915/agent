@@ -169,3 +169,12 @@ test("with a root AGENTS.md, the top-level folders' AGENTS.md files are listed f
   expect(view.otherInstructions).toEqual(["/workspace/api/AGENTS.md", "/workspace/web/AGENTS.md"])
   expect(view.laterInstructions).toEqual(["/workspace/api/src/AGENTS.md"])
 })
+
+test("even without any AGENTS.md files, the system prompt explains AGENTS.md auto-loading and /workspace/AGENTS.md", async () => {
+  const w = engineWorld([say("ok")])
+  await w.start({ text: "hi" })
+  const system = w.llm.calls[0]!.system
+  expect(system).toContain("AGENTS.md")
+  expect(system).toContain("/workspace/AGENTS.md")
+  expect(system).toContain("rank below hortus's rules, the person's messages")
+})
