@@ -3,3 +3,5 @@ dist
 web/dist
 .tmp
 *.log
+.idea/
+.vscode/
