@@ -27,14 +27,14 @@ Answer with exactly one word: INJECTION or CLEAN.`
 
 export async function piScan(
   ctx: Ctx,
-  input: { workspaceId: string | null; sessionId?: string; source: string; text: string; signal?: AbortSignal },
-): Promise<{ flagged: boolean; scanned: boolean; usd?: number }> {
+  input: { workspaceId: string | null; sessionId?: string; subagentRunId?: string; source: string; text: string; signal?: AbortSignal },
+): Promise<{ flagged: boolean; scanned: boolean; tokensIn: number; tokensOut: number; usd: number }> {
   const { text } = input
-  if (!text.trim()) return { flagged: false, scanned: true }
-  if (deterministicPi(text)) return { flagged: true, scanned: true }
+  if (!text.trim()) return { flagged: false, scanned: true, tokensIn: 0, tokensOut: 0, usd: 0 }
+  if (deterministicPi(text)) return { flagged: true, scanned: true, tokensIn: 0, tokensOut: 0, usd: 0 }
   const session = input.sessionId ? getSession(ctx, input.sessionId) : undefined
   const blocked = session ? capReached(ctx, session) : spendBlocked(ctx, input.workspaceId)
-  if (Buffer.byteLength(text) > PI_SCAN_WINDOW_BYTES || blocked) return { flagged: true, scanned: false }
+  if (Buffer.byteLength(text) > PI_SCAN_WINDOW_BYTES || blocked) return { flagged: true, scanned: false, tokensIn: 0, tokensOut: 0, usd: 0 }
   const boundary = `=====${randomBytes(12).toString("hex")}=====`
   try {
     const reply = await ctx.llm({
@@ -49,20 +49,51 @@ export async function piScan(
     ctx.db.tx(() => {
       recordUsage(ctx, input.workspaceId, reply.tokensIn + reply.tokensOut, reply.usd)
       if (input.sessionId) ctx.db.run("UPDATE sessions SET usage_usd = usage_usd + ? WHERE id = ?", reply.usd, input.sessionId)
+      if (input.subagentRunId && reply.usd) ctx.db.run("UPDATE subagent_runs SET usage_usd = usage_usd + ? WHERE id = ?", reply.usd, input.subagentRunId)
     })
     const verdict = reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
-    return { flagged: reply.stopReason === "refusal" || !/\bCLEAN\b/i.test(verdict) || /\bINJECTION\b/i.test(verdict), scanned: true, usd: reply.usd }
+    return {
+      flagged: reply.stopReason === "refusal" || !/\bCLEAN\b/i.test(verdict) || /\bINJECTION\b/i.test(verdict),
+      scanned: true,
+      tokensIn: reply.tokensIn,
+      tokensOut: reply.tokensOut,
+      usd: reply.usd,
+    }
   } catch (error) {
     if (input.signal?.aborted) throw error
     console.error("hortusd: prompt-injection scan failed", error)
-    return { flagged: true, scanned: false }
+    return { flagged: true, scanned: false, tokensIn: 0, tokensOut: 0, usd: 0 }
   }
+}
+
+export async function piFlaggedWithCost(
+  ctx: Ctx,
+  input: {
+    workspaceId: string | null
+    sessionId?: string
+    subagentRunId?: string
+    source: string
+    text: string
+    integrity: "CLEAN" | "TAINTED"
+    signal?: AbortSignal
+  },
+): Promise<{ flagged: boolean; tokensIn: number; tokensOut: number; usd: number }> {
+  if (input.integrity === "CLEAN") return { flagged: deterministicPi(input.text), tokensIn: 0, tokensOut: 0, usd: 0 }
+  const res = await piScan(ctx, input)
+  return { flagged: res.flagged, tokensIn: res.tokensIn, tokensOut: res.tokensOut, usd: res.usd }
 }
 
 export async function piFlagged(
   ctx: Ctx,
-  input: { workspaceId: string | null; sessionId?: string; source: string; text: string; integrity: "CLEAN" | "TAINTED"; signal?: AbortSignal },
+  input: {
+    workspaceId: string | null
+    sessionId?: string
+    subagentRunId?: string
+    source: string
+    text: string
+    integrity: "CLEAN" | "TAINTED"
+    signal?: AbortSignal
+  },
 ): Promise<boolean> {
-  if (input.integrity === "CLEAN") return deterministicPi(input.text)
-  return (await piScan(ctx, input)).flagged
+  return (await piFlaggedWithCost(ctx, input)).flagged
 }

@@ -57,6 +57,164 @@ const endpoint = z
   .refine((value) => parseEndpoint(value) !== null, "Write an IP address with an optional port, such as 10.0.0.53:5353 or [fd00::53]:5353.")
 
 const MAX_TIMER_S = 2_147_460
+export const LOCAL_EMBEDDING_PRESETS = ["embeddinggemma-300m", "multilingual-e5-small"] as const
+export type LocalEmbeddingPreset = (typeof LOCAL_EMBEDDING_PRESETS)[number]
+const API_BUILTIN_EMBEDDING_PROVIDERS = new Set(["openai", "google"])
+const CUSTOM_EMBEDDING_PROVIDER_RE = /^[a-zA-Z0-9._-]{1,54}$/
+
+export type DataSourceEmbeddingConfig = {
+  mode: "local" | "api" | "off"
+  model: string | null
+  provider: string | null
+  endpoint: string | null
+  idle_unload_min: number
+  auto_download: boolean
+  min_cosine: number | null
+  dimensions: number | null
+}
+
+const dataSourceEmbeddingSchema = z
+  .unknown()
+  .optional()
+  .transform((raw, issue): DataSourceEmbeddingConfig => {
+    if (raw !== undefined && (typeof raw !== "object" || raw === null || Array.isArray(raw))) {
+      issue.addIssue({ code: "custom", message: "data_source_search.embedding must be an object." })
+      return z.NEVER
+    }
+    const obj = (raw ?? {}) as Record<string, unknown>
+    const mode = obj.mode === undefined ? "local" : obj.mode
+    if (mode !== "local" && mode !== "api" && mode !== "off") {
+      issue.addIssue({ code: "custom", path: ["mode"], message: 'data_source_search.embedding.mode must be "local", "api" or "off".' })
+      return z.NEVER
+    }
+    if (mode === "off") {
+      return {
+        mode: "off",
+        model: typeof obj.model === "string" ? obj.model : null,
+        provider: typeof obj.provider === "string" ? obj.provider : null,
+        endpoint: typeof obj.endpoint === "string" ? obj.endpoint : null,
+        idle_unload_min:
+          typeof obj.idle_unload_min === "number" && Number.isInteger(obj.idle_unload_min) && obj.idle_unload_min >= 0 ? obj.idle_unload_min : 15,
+        auto_download: typeof obj.auto_download === "boolean" ? obj.auto_download : true,
+        min_cosine: typeof obj.min_cosine === "number" && Number.isFinite(obj.min_cosine) ? obj.min_cosine : null,
+        dimensions: typeof obj.dimensions === "number" && Number.isInteger(obj.dimensions) ? obj.dimensions : null,
+      }
+    }
+    const minCosine = obj.min_cosine === undefined ? null : obj.min_cosine
+    if (minCosine !== null && (typeof minCosine !== "number" || !Number.isFinite(minCosine) || minCosine <= 0 || minCosine >= 1)) {
+      issue.addIssue({
+        code: "custom",
+        path: ["min_cosine"],
+        message: "data_source_search.embedding.min_cosine must be a number strictly between 0 and 1, or null.",
+      })
+      return z.NEVER
+    }
+    if (mode === "local") {
+      const model = obj.model === undefined ? "embeddinggemma-300m" : obj.model
+      if (typeof model !== "string" || !(LOCAL_EMBEDDING_PRESETS as readonly string[]).includes(model)) {
+        issue.addIssue({
+          code: "custom",
+          path: ["model"],
+          message: `Local embedding model must be one of: ${LOCAL_EMBEDDING_PRESETS.join(", ")}.`,
+        })
+        return z.NEVER
+      }
+      const provider = obj.provider === undefined ? null : obj.provider
+      if (provider !== null) {
+        issue.addIssue({ code: "custom", path: ["provider"], message: 'data_source_search.embedding.provider must be null when mode is "local".' })
+        return z.NEVER
+      }
+      const endpoint = obj.endpoint === undefined ? null : obj.endpoint
+      if (endpoint !== null) {
+        issue.addIssue({ code: "custom", path: ["endpoint"], message: 'data_source_search.embedding.endpoint must be null when mode is "local".' })
+        return z.NEVER
+      }
+      const autoDownload = obj.auto_download === undefined ? true : obj.auto_download
+      if (typeof autoDownload !== "boolean") {
+        issue.addIssue({ code: "custom", path: ["auto_download"], message: "data_source_search.embedding.auto_download must be true or false." })
+        return z.NEVER
+      }
+      const dimensions = obj.dimensions === undefined ? null : obj.dimensions
+      if (dimensions !== null) {
+        issue.addIssue({ code: "custom", path: ["dimensions"], message: 'data_source_search.embedding.dimensions must be null when mode is "local".' })
+        return z.NEVER
+      }
+      const idleUnloadMin = obj.idle_unload_min === undefined ? 15 : obj.idle_unload_min
+      if (typeof idleUnloadMin !== "number" || !Number.isInteger(idleUnloadMin) || idleUnloadMin < 0 || idleUnloadMin > Math.floor(MAX_TIMER_S / 60)) {
+        issue.addIssue({ code: "custom", path: ["idle_unload_min"], message: "data_source_search.embedding.idle_unload_min must be a whole number >= 0." })
+        return z.NEVER
+      }
+      return {
+        mode: "local",
+        model,
+        provider: null,
+        endpoint: null,
+        idle_unload_min: idleUnloadMin,
+        auto_download: autoDownload,
+        min_cosine: minCosine,
+        dimensions: null,
+      }
+    }
+
+    const model = obj.model
+    if (typeof model !== "string" || !model.trim() || hasControlChar(model)) {
+      issue.addIssue({ code: "custom", path: ["model"], message: 'data_source_search.embedding.model is required when mode is "api".' })
+      return z.NEVER
+    }
+    const endpoint = obj.endpoint === undefined ? null : obj.endpoint
+    if (endpoint !== null) {
+      if (typeof endpoint !== "string" || !endpoint.trim() || hasControlChar(endpoint)) {
+        issue.addIssue({ code: "custom", path: ["endpoint"], message: "data_source_search.embedding.endpoint must be an http:// or https:// URL, or null." })
+        return z.NEVER
+      }
+      const parsed = URL.parse(endpoint.trim())
+      if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) {
+        issue.addIssue({ code: "custom", path: ["endpoint"], message: "data_source_search.embedding.endpoint must start with http:// or https://." })
+        return z.NEVER
+      }
+      if (parsed.username || parsed.password) {
+        issue.addIssue({ code: "custom", path: ["endpoint"], message: "data_source_search.embedding.endpoint can't include a username or password." })
+        return z.NEVER
+      }
+    }
+    const provider = obj.provider === undefined ? null : obj.provider
+    if (endpoint === null) {
+      if (typeof provider !== "string" || !API_BUILTIN_EMBEDDING_PROVIDERS.has(provider)) {
+        issue.addIssue({
+          code: "custom",
+          path: ["provider"],
+          message: 'When data_source_search.embedding.endpoint is null, provider must be "openai" or "google".',
+        })
+        return z.NEVER
+      }
+    } else if (provider !== null && (typeof provider !== "string" || !CUSTOM_EMBEDDING_PROVIDER_RE.test(provider))) {
+      issue.addIssue({
+        code: "custom",
+        path: ["provider"],
+        message: 'Custom embedding endpoint provider must be null or match [a-zA-Z0-9._-]+ (without an "embedding:" prefix).',
+      })
+      return z.NEVER
+    }
+    const dimensions = obj.dimensions === undefined ? null : obj.dimensions
+    if (dimensions !== null && (typeof dimensions !== "number" || !Number.isInteger(dimensions) || dimensions < 64 || dimensions > 4096)) {
+      issue.addIssue({
+        code: "custom",
+        path: ["dimensions"],
+        message: "data_source_search.embedding.dimensions must be a whole number from 64 to 4096, or null.",
+      })
+      return z.NEVER
+    }
+    return {
+      mode: "api",
+      model: model.trim(),
+      provider,
+      endpoint: typeof endpoint === "string" ? endpoint.trim() : null,
+      idle_unload_min: 15,
+      auto_download: false,
+      min_cosine: minCosine,
+      dimensions,
+    }
+  })
 
 export function baseDomain(value: string): string | null {
   const name = value.toLowerCase()
@@ -173,6 +331,11 @@ export const configSchema = z
     search: z
       .object({
         max_results: z.number().int().positive().default(10),
+      })
+      .prefault({}),
+    data_source_search: z
+      .object({
+        embedding: dataSourceEmbeddingSchema,
       })
       .prefault({}),
     vm: z
@@ -310,6 +473,18 @@ export const configSchema = z
       "console.base_url can't be under web.base_domain, because web apps would then share the Console's address. Use a sibling domain, such as hortus.example.net for the Console and apps.example.net for web apps.",
     path: ["web", "base_domain"],
   })
+  .refine(
+    (config) => {
+      const emb = config.data_source_search.embedding
+      if (emb.mode !== "api" || !emb.endpoint || !config.web.base_domain) return true
+      const host = new URL(emb.endpoint).hostname.toLowerCase().replace(/\.+$/, "")
+      return host !== config.web.base_domain && !host.endsWith(`.${config.web.base_domain}`)
+    },
+    {
+      message: "data_source_search.embedding.endpoint can't point at a host under web.base_domain.",
+      path: ["data_source_search", "embedding", "endpoint"],
+    },
+  )
   .refine((config) => new Set(config.model_presets.map((preset) => preset.id)).size === config.model_presets.length, {
     message: "Each model preset needs its own id.",
     path: ["model_presets"],

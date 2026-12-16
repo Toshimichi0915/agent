@@ -3,6 +3,7 @@ import type { z } from "zod"
 import type { createModelPresetBody, modelPresetBody, modelRoleBody } from "../../shared/api.ts"
 import {
   defaultApiForProvider,
+  isEmbeddingProvider,
   isSearchProvider,
   isValidLlmProviderName,
   LLM_ROLE_LABELS,
@@ -90,7 +91,7 @@ function providerStates(ctx: Ctx): { ready: Set<string>; missingApi: Set<string>
   const ready = new Set<string>()
   const missingApi = new Set<string>()
   for (const row of ctx.db.all<{ name: string; encrypted_config: Buffer }>("SELECT name, encrypted_config FROM llm_providers")) {
-    if (isSearchProvider(row.name)) continue
+    if (isSearchProvider(row.name) || isEmbeddingProvider(row.name)) continue
     const cfg = openJson<ProviderConfig>(ctx.key, row.encrypted_config)
     if (cfg.api ?? defaultApiForProvider(row.name)) ready.add(row.name)
     else missingApi.add(row.name)

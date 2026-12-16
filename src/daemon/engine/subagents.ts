@@ -8,6 +8,7 @@ import { subagentOutcomeText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { sessionAuthorized } from "../core/access.ts"
 import { accessibleWorkspace, getUser, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
+import { upsertWorkspaceLog } from "../core/logs.ts"
 import { emit } from "../core/notify.ts"
 import {
   appendEvent,
@@ -276,7 +277,7 @@ function recordResult(ctx: Ctx, run: SubagentRunRow, call: GatedCall, result: To
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
     writeFileSync(file, result.image.data, { mode: 0o600 })
   }
-  appendRunEvent(ctx, run, run.resume_count, "tool_result", payload)
+  appendRunEvent(ctx, run, run.resume_count, "tool_result", payload, result.cost ? { ...result.cost, alreadyBilled: true } : undefined)
   return toolResultBlock(ctx, run.session_id, payload)
 }
 
@@ -331,7 +332,7 @@ async function converseChild(ctx: Ctx, runId: string, live: LiveSubagent, maxTur
     }
     if (gated !== "run") return gated
     try {
-      const result = await found.run(call.input, { ctx, sessionId: run.session_id, callId: call.id, signal, guest } satisfies Call)
+      const result = await found.run(call.input, { ctx, sessionId: run.session_id, callId: call.id, signal, subagentRunId: runId, guest } satisfies Call)
       if (!result.image) return result
       const image = await visionImage(result.image.data)
       return image ? { ...result, image } : { ...result, image: undefined, text: `${result.text}\n[The image can't be shown: ${NOT_SHOWN}.]` }
@@ -458,6 +459,7 @@ function launch(ctx: Ctx, runId: string, maxTurns: number): LiveSubagent {
     if (session && session.status !== "running" && !ctx.runtime.turns.has(session.id) && !ctx.runtime.activeSubagents(session.id)) {
       if (run.mode === "execution") markWorkspaceMutated(ctx, session.workspace_id)
       else evictStalePlanVm(ctx, session.id, session.workspace_id)
+      if (session.status === "waiting") upsertWorkspaceLog(ctx, session.id)
       if (session.status === "waiting" && !ctx.runtime.reportTimers.has(session.id) && ctx.runtime.owedCompletions.delete(session.id))
         ctx.db.tx(() => emit(ctx, "turn_completed", { workspaceId: session.workspace_id, sessionId: session.id }))
     }

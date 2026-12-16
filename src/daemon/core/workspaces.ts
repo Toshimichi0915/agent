@@ -218,6 +218,7 @@ export async function deleteWorkspace(ctx: Ctx, actor: UserRow, id: string): Pro
     destroyCheckVm(ctx, id, "workspace_deleted")
     forgetLogs(ctx, (_, log) => log.workspaceId === id)
     db.tx(() => {
+      if (dataSource) db.run("DELETE FROM data_source_documents WHERE data_source_id = ?", dataSource.id)
       db.run("DELETE FROM workspaces WHERE id = ?", id)
       db.run("DELETE FROM workspace_resources WHERE workspace_id = ? OR (resource_kind = 'data_source' AND resource_id = ?)", id, dataSource?.id ?? "")
       db.run("DELETE FROM resource_acls WHERE resource_kind = 'data_source' AND resource_id = ?", dataSource?.id ?? "")

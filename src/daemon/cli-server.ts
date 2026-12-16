@@ -6,7 +6,7 @@ import Database from "better-sqlite3"
 import { Hono } from "hono"
 import { z } from "zod"
 
-import { createCredentialBody, inviteBody, pausedBody, providerBody } from "../shared/api.ts"
+import { createCredentialBody, dataSourceReindexBody, inviteBody, pausedBody, providerBody } from "../shared/api.ts"
 import { WEB_SERVICES, webServiceOf } from "../shared/search.ts"
 import type { Ctx } from "./context.ts"
 import { getWorkspace } from "./core/acl.ts"
@@ -188,6 +188,16 @@ export function createCliApp(ctx: Ctx) {
   })
   app.post("/paused", async (c) => {
     setPaused(ctx, "operator", pausedBody.parse(await c.req.json()).paused)
+    return c.json({ ok: true })
+  })
+  app.post("/data-source/status", (c) => c.json(ctx.embeddings.status()))
+  app.post("/data-source/reindex", async (c) => {
+    const { dataSourceId, mode } = dataSourceReindexBody.parse(await c.req.json())
+    ctx.embeddings.enqueueReindex({ dataSourceId, mode })
+    return c.json({ ok: true, queued: true })
+  })
+  app.post("/data-source/prefetch-notify", (c) => {
+    ctx.embeddings.wake({ clearBreaker: true })
     return c.json({ ok: true })
   })
   return app

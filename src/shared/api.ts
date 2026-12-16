@@ -197,11 +197,15 @@ export const dataSourceBody = z.object({
   acl: z.array(principal).default([]),
 })
 export const createDataSourceBody = dataSourceBody.extend({ kind: z.enum(["slack", "discord", "github", "push"]) })
+export const dataSourceReindexBody = z.object({
+  dataSourceId: z.string().min(1).max(64).optional(),
+  mode: z.enum(["lexical", "embeddings", "retry_failed", "purge_embeddings"]).default("lexical"),
+})
 export const pushDocumentBody = z.object({
   doc_id: z.string().min(1).max(512),
   title: z.string().optional(),
   author: z.string().optional(),
-  ts: z.iso.datetime({ offset: true }).optional(),
+  ts: z.string().max(64).optional(),
   integrity: z.enum(["CLEAN", "TAINTED"]).optional(),
   body: z.string(),
   metadata: z
@@ -344,6 +348,7 @@ export type IntegrationBody = z.input<typeof integrationBody>
 export type CreateIntegrationBody = z.input<typeof createIntegrationBody>
 export type DataSourceBody = z.input<typeof dataSourceBody>
 export type CreateDataSourceBody = z.input<typeof createDataSourceBody>
+export type DataSourceReindexBody = z.input<typeof dataSourceReindexBody>
 export type LoginBody = z.input<typeof loginBody>
 export type EnrollBody = z.input<typeof enrollBody>
 export type WorkspaceBody = z.input<typeof workspaceBody>

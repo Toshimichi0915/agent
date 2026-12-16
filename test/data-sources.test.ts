@@ -257,11 +257,19 @@ test("listing data sources records nothing, and a search records only the source
   expect(listed.map((d) => d.name)).not.toContain("not-enabled")
   expect(accessesOf(ctx, session)).toEqual([])
 
-  expect((await dataSourceSearch(ctx, session, { q: "nothing-matches-this" })).text).toBe("No documents matched.")
+  const miss = JSON.parse((await dataSourceSearch(ctx, session, { q: "nothing-matches-this" })).text) as {
+    hits: unknown[]
+    match_mode: string
+    matched_terms: string[]
+  }
+  expect(miss.hits).toEqual([])
+  expect(miss.match_mode).toBe("none")
+  expect(miss.matched_terms).toEqual([])
   expect(accessesOf(ctx, session)).toEqual([])
 
   const found = await dataSourceSearch(ctx, session, { q: "canary" })
-  expect(found.text).toContain("doc_id: deploy")
+  const parsed = JSON.parse(found.text) as { hits: { doc_id: string; data_source_id: string }[]; match_mode: string }
+  expect(parsed.hits.map((h) => h.doc_id)).toEqual(["deploy"])
   expect(found.text).not.toContain("secret")
   expect(accessesOf(ctx, session)).toEqual([{ source_ref: handbook.id, confidentiality: "PRIVATE", integrity: "CLEAN", pi_flagged: 0 }])
   await expect(dataSourceSearch(ctx, session, { q: "canary", dataSourceId: hidden.id })).rejects.toMatchObject({ code: "broker_denied" })
@@ -315,7 +323,9 @@ test("a search leaves out a data source that was unlinked while its results were
     return scan(call)
   }
 
-  expect((await dataSourceSearch(ctx, session, { q: "canary" })).text).toBe("No documents matched.")
+  const result = JSON.parse((await dataSourceSearch(ctx, session, { q: "canary" })).text) as { hits: unknown[]; match_mode: string }
+  expect(result.hits).toEqual([])
+  expect(result.match_mode).toBe("none")
   expect(accessesOf(ctx, session)).toEqual([])
 })
 
@@ -427,7 +437,9 @@ test("every broker call re-checks the session, its mode, its driver and the sour
   const alices = addSession(ctx, teamWs, { actor: alice })
   updateDataSource(ctx, root, id, { ...input, acl: [{ kind: "user", id: carol.id }] })
   expect(workspaceOf(ctx, teamWs).config_invalid).toBe(1)
-  await expect(dataSourceSearch(ctx, alices, { q: "canary" })).resolves.toMatchObject({ text: "No documents matched." })
+  const revokedSearch = JSON.parse((await dataSourceSearch(ctx, alices, { q: "canary" })).text) as { hits: unknown[]; match_mode: string }
+  expect(revokedSearch.hits).toEqual([])
+  expect(revokedSearch.match_mode).toBe("none")
   await expect(dataSourceRead(ctx, alices, { dataSourceId: id, docId: "a" })).rejects.toMatchObject(denied)
   expect(accessesOf(ctx, alices)).toEqual([])
 })

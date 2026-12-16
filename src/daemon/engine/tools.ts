@@ -24,7 +24,7 @@ import { piFlagged, piWarning } from "../core/pi.ts"
 import { envCollision } from "../core/resources.ts"
 import { appendEvent, getSession, subagentsBusy } from "../core/sessions.ts"
 import type { UploadRow } from "../core/uploads.ts"
-import { spend } from "../core/usage.ts"
+import { spend, type Cost } from "../core/usage.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, McpServerRow, ScheduleRow, SessionRow, UserSkillRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
@@ -52,12 +52,14 @@ export type ToolResult = {
   paused?: boolean
   public?: boolean
   targets?: string[]
+  cost?: Cost
 }
 export type Call = {
   ctx: Ctx
   sessionId: string
   callId: string
   signal: AbortSignal
+  subagentRunId?: string
   guest<M extends keyof ExecMethods>(method: M, params: ExecMethods[M]["params"]): Promise<ExecMethods[M]["result"]>
 }
 export type Tool = {
@@ -116,6 +118,7 @@ export async function untrusted(
     (await piFlagged(call.ctx, {
       workspaceId: session.workspace_id,
       sessionId: session.id,
+      subagentRunId: call.subagentRunId,
       source,
       text: shown,
       integrity: access.integrity,
@@ -324,19 +327,35 @@ const WRITE_TOOLS: Tool[] = [
 ]
 
 const DATA_SOURCE_TOOLS: Tool[] = [
-  tool("data_source_list", "List the data sources available in this workspace.", z.object({}), (_args, call) => dataSourceList(call.ctx, call.sessionId)),
+  tool("data_source_list", "List the data sources available in this workspace.", z.object({}), (_args, call) =>
+    dataSourceList(call.ctx, call.sessionId, { signal: call.signal, subagentRunId: call.subagentRunId }),
+  ),
   tool(
     "data_source_search",
-    "Full-text search across data sources. Returns document ids with snippets.",
+    'Search data sources by keyword and meaning. Returns JSON hits with line-numbered snippets and a lines range (e.g. "42-50"); pass a line number as start_line to data_source_read (omit end_line or pad the range for full context).',
     z.object({
-      q: z.string().max(1000).describe("Words to look for; at most 16 different words are used."),
+      q: z
+        .string()
+        .min(1)
+        .refine((s) => s.trim().length > 0 && !s.includes("\0") && Buffer.byteLength(s) <= 1024, "q must be 1-1024 bytes, non-blank, without NUL characters.")
+        .describe('2-4 core nouns or identifiers; supports OR (synonyms/bilingual terms), "exact phrase", and -exclude.'),
       data_source_id: z.string().optional().describe("Limit the search to one data source (id or name)."),
-      since: z.string().optional().describe("ISO date: only documents at or after it."),
-      until: z.string().optional().describe("ISO date: only documents at or before it."),
-      limit: z.number().int().min(1).max(50).optional(),
+      author: z
+        .string()
+        .refine((s) => !s.includes("\0") && Buffer.byteLength(s) <= 200, "author can be up to 200 bytes without NUL characters.")
+        .optional()
+        .describe("Exact author filter (case-insensitive)."),
+      since: z.string().optional().describe("ISO date or timestamp: only documents at or after it."),
+      until: z.string().optional().describe("ISO date or timestamp: only documents at or before it."),
+      limit: z.number().int().min(1).max(50).optional().describe("Maximum hits to return (1-50, default 20)."),
     }),
     (args, call) =>
-      dataSourceSearch(call.ctx, call.sessionId, { q: args.q, dataSourceId: args.data_source_id, since: args.since, until: args.until, limit: args.limit }),
+      dataSourceSearch(
+        call.ctx,
+        call.sessionId,
+        { q: args.q, dataSourceId: args.data_source_id, author: args.author, since: args.since, until: args.until, limit: args.limit },
+        { signal: call.signal, subagentRunId: call.subagentRunId },
+      ),
   ),
   tool(
     "data_source_read",
@@ -351,13 +370,18 @@ const DATA_SOURCE_TOOLS: Tool[] = [
       })
       .refine((a) => a.end_line === undefined || a.start_line === undefined || a.end_line >= a.start_line, "end_line must be at least start_line."),
     (args, call) =>
-      dataSourceRead(call.ctx, call.sessionId, {
-        dataSourceId: args.data_source_id,
-        docId: args.doc_id,
-        startLine: args.start_line,
-        endLine: args.end_line,
-        limit: args.limit,
-      }),
+      dataSourceRead(
+        call.ctx,
+        call.sessionId,
+        {
+          dataSourceId: args.data_source_id,
+          docId: args.doc_id,
+          startLine: args.start_line,
+          endLine: args.end_line,
+          limit: args.limit,
+        },
+        { signal: call.signal, subagentRunId: call.subagentRunId },
+      ),
   ),
   tool(
     "data_source_read_attachment",
@@ -373,14 +397,19 @@ const DATA_SOURCE_TOOLS: Tool[] = [
       })
       .refine((a) => a.end_line === undefined || a.start_line === undefined || a.end_line >= a.start_line, "end_line must be at least start_line."),
     (args, call) =>
-      dataSourceReadAttachment(call.ctx, call.sessionId, {
-        dataSourceId: args.data_source_id,
-        docId: args.doc_id,
-        attachmentId: args.attachment_id,
-        startLine: args.start_line,
-        endLine: args.end_line,
-        limit: args.limit,
-      }),
+      dataSourceReadAttachment(
+        call.ctx,
+        call.sessionId,
+        {
+          dataSourceId: args.data_source_id,
+          docId: args.doc_id,
+          attachmentId: args.attachment_id,
+          startLine: args.start_line,
+          endLine: args.end_line,
+          limit: args.limit,
+        },
+        { signal: call.signal, subagentRunId: call.subagentRunId },
+      ),
   ),
 ]
 

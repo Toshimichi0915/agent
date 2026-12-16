@@ -97,6 +97,8 @@ export function updateNetwork(ctx: Ctx, actor: UserRow, input: NetworkInput): vo
   }
   saveConfig(ctx.paths, ctx.config)
   ctx.runtime.connections.reevaluate()
+  ctx.embeddings.abortApiRequests()
+  ctx.embeddings.wake({ clearBreaker: true })
   ctx.runtime.clearWebCache()
   ctx.runtime.broadcast("changed", {})
 }
@@ -106,12 +108,18 @@ export function updateGlobalDailyUsd(ctx: Ctx, actor: UserRow, usd: number): voi
   if (!(Number.isFinite(usd) && usd > 0)) throw invalid("The server-wide daily limit must be greater than zero.")
   ctx.config.limits.global_daily_usd = usd
   saveConfig(ctx.paths, ctx.config)
+  ctx.embeddings.wake({ clearBreaker: true })
   ctx.runtime.broadcast("changed", {})
 }
 
 export function setPaused(ctx: Ctx, actor: UserRow | "operator", paused: boolean): void {
   if (actor !== "operator") requireSysAdmin(ctx, actor)
-  if (paused && !existsSync(ctx.paths.paused)) closeSync(openSync(ctx.paths.paused, "w", 0o600))
-  if (!paused) rmSync(ctx.paths.paused, { force: true })
+  if (paused) {
+    if (!existsSync(ctx.paths.paused)) closeSync(openSync(ctx.paths.paused, "w", 0o600))
+    ctx.embeddings.abortApiRequests("paused")
+  } else {
+    rmSync(ctx.paths.paused, { force: true })
+    ctx.embeddings.wake({ clearBreaker: true })
+  }
   ctx.runtime.broadcast("changed", {})
 }

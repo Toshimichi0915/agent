@@ -10,6 +10,7 @@ export type {
   CreateSessionBody,
   CredentialBody,
   DataSourceBody,
+  DataSourceReindexBody,
   DecideApprovalBody,
   EnrollBody,
   EnterExecutionBody,

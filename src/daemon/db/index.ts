@@ -80,6 +80,7 @@ function upgrade(raw: Database.Database, path: string, version: number, migratio
 type Param = string | number | bigint | Buffer | null
 
 export const fold = (text: string) => text.replaceAll("\u0130", "i").toLowerCase().replaceAll("ς", "σ")
+export const nfkcFold = (text: string) => fold(text.normalize("NFKC"))
 
 const CASED_END = 0x20000
 let foldedFrom: Map<string, string[]> | undefined
@@ -106,9 +107,13 @@ export class Db {
   constructor(path: string, migrations = shippedMigrations) {
     this.raw = new Database(path)
     try {
+      if ((this.raw.pragma("user_version", { simple: true }) as number) === 0 && !this.raw.prepare("SELECT 1 FROM sqlite_master").get()) {
+        this.raw.pragma("auto_vacuum = INCREMENTAL")
+      }
       this.raw.pragma("journal_mode = WAL")
       this.raw.pragma("synchronous = FULL")
       this.raw.function("fold", { deterministic: true }, (text: unknown) => (typeof text === "string" ? fold(text) : text))
+      this.raw.function("nfkc_fold", { deterministic: true }, (text: unknown) => (typeof text === "string" ? nfkcFold(text) : text))
       this.raw.pragma("foreign_keys = OFF")
       this.raw.transaction(() => prepareSchema(this.raw, path, migrations)).immediate()
       this.raw.pragma("foreign_keys = ON")

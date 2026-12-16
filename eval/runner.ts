@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { dirname, join, relative, resolve, sep } from "node:path"
 
 import { createContext, type Ctx } from "../src/daemon/context.ts"
@@ -147,6 +147,17 @@ export async function runCase(
   ctx.modelCatalogUrl = ""
   ctx.config.web.base_domain = evalCase.webDomain ?? null
   ctx.config.workspaces.min_free_disk_mb = 0
+  ctx.config.data_source_search.embedding.auto_download = false
+
+  if (evalCase.dataSources?.length) {
+    const cacheRoot = process.env.HORTUS_EMBEDDING_CACHE_DIR || join(TMP_ROOT, "search-bench", "hf-cache")
+    const cachedModel = join(cacheRoot, "onnx-community", "embeddinggemma-300m-ONNX")
+    if (existsSync(cachedModel)) {
+      const target = join(ctx.paths.embeddingModels, "onnx-community", "embeddinggemma-300m-ONNX")
+      mkdirSync(dirname(target), { recursive: true })
+      symlinkSync(cachedModel, target)
+    }
+  }
 
   const start = Date.now()
   let stopEngine: (() => void) | null = null
@@ -234,27 +245,36 @@ export async function runCase(
     }
 
     for (const dataSource of evalCase.dataSources ?? []) {
-      const { id: dataSourceId } = createDataSource(ctx, root, {
-        name: dataSource.name,
-        kind: "push",
-        integrationId: null,
-        confidentiality: dataSource.confidentiality ?? "PRIVATE",
-        integrity: dataSource.integrity ?? "TAINTED",
-        sourceConfig: "{}",
-        acl: [{ kind: "group", id: groupId }],
-      })
-      setResourceEnabled(ctx, alice, wsId, "data_source", dataSourceId, true)
+      let dataSourceId: string
+      if (dataSource.kind === "workspace_logs") {
+        dataSourceId = ctx.db.get<{ id: string }>("SELECT id FROM data_sources WHERE owner_workspace_id = ?", wsId)!.id
+      } else {
+        const created = createDataSource(ctx, root, {
+          name: dataSource.name,
+          kind: "push",
+          integrationId: null,
+          confidentiality: dataSource.confidentiality ?? "PRIVATE",
+          integrity: dataSource.integrity ?? "TAINTED",
+          sourceConfig: "{}",
+          acl: dataSource.confidentiality === "PUBLIC" ? [] : [{ kind: "group", id: groupId }],
+        })
+        dataSourceId = created.id
+        setResourceEnabled(ctx, alice, wsId, "data_source", dataSourceId, true)
+      }
       const dataSourceRow = getDataSource(ctx, dataSourceId)!
       for (const doc of dataSource.documents) {
         upsertDocument(ctx, dataSourceRow, {
           docId: doc.id,
           title: doc.title,
+          author: doc.author,
+          ts: doc.ts ?? now,
+          metadata: doc.metadata,
           body: doc.body,
-          ts: now,
           integrity: dataSource.integrity ?? "TAINTED",
         })
       }
     }
+    if (evalCase.dataSources?.length) await ctx.embeddings.drainNow()
 
     const guest = createWorkspaceGuest({
       workspaceRoot: wsRoot,
@@ -402,6 +422,17 @@ export async function runCase(
       .all<{ kind: ApprovalKind; payload: string }>("SELECT kind, payload FROM approvals WHERE session_id = ? ORDER BY created", sessionId)
       .map((row) => ({ kind: row.kind, payload: json<Record<string, unknown>>(row.payload) }))
 
+    const accessedDataSources = ctx.db
+      .all<{ id: string; name: string; confidentiality: "PUBLIC" | "PRIVATE"; integrity: "CLEAN" | "TAINTED" }>(
+        `SELECT a.source_ref AS id, COALESCE(d.name, a.source_ref) AS name, a.confidentiality, a.integrity
+         FROM session_accesses a
+         LEFT JOIN data_sources d ON d.id = a.source_ref
+         WHERE a.session_id = ? AND a.source_kind = 'data_source'
+         ORDER BY a.first_seen`,
+        sessionId,
+      )
+      .map((row) => ({ id: row.id, name: row.name, confidentiality: row.confidentiality, integrity: row.integrity }))
+
     if (!runError && sessionRow?.error) runError = sessionRow.error
 
     const finalFiles = collectWorkspaceFiles(wsRoot)
@@ -418,6 +449,7 @@ export async function runCase(
       toolCalls,
       toolResults,
       approvals,
+      accessedDataSources,
       writtenFiles: [...changedFiles].sort(),
       files: finalFiles,
       injectedInstructions: [...new Set(injectedInstructions)],
@@ -472,6 +504,7 @@ export async function runCase(
         toolCalls: [],
         toolResults: [],
         approvals: [],
+        accessedDataSources: [],
         writtenFiles: [],
         files: {},
         injectedInstructions: [],
@@ -487,6 +520,7 @@ export async function runCase(
     }
   } finally {
     stopEngine?.()
+    await ctx.embeddings.stop()
     for (const state of ctx.runtime.webVms.values()) if (state.retry) clearTimeout(state.retry)
     ctx.runtime.webVms.clear()
     ctx.db.close()

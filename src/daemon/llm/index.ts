@@ -6,6 +6,7 @@ import {
   DEFAULT_BASE_URL,
   defaultApiForProvider,
   effectiveBaseUrl,
+  isEmbeddingProvider,
   isSearchProvider,
   isValidProviderName,
   LLM_ROLE_LABELS,
@@ -97,12 +98,13 @@ export function setProvider(
   const name = rawName.trim()
   if (!isValidProviderName(name)) {
     throw invalid(
-      `Invalid provider name "${name}". Use 1–64 lowercase letters, digits, - or _, or a web search service such as "search:brave" (see "hortus provider set --help").`,
+      `Invalid provider name "${name}". Use 1–64 lowercase letters, digits, - or _, a web search service such as "search:brave", or an embedding key such as "embedding:openai".`,
     )
   }
   const search = isSearchProvider(name)
+  const embedding = isEmbeddingProvider(name)
   const service = search ? WEB_SERVICES[webServiceOf(name)!] : null
-  if (search && input.api) throw invalid("Web search services don't take an LLM API format.")
+  if ((search || embedding) && input.api) throw invalid(`${embedding ? "Embedding" : "Web search"} providers don't take an LLM API format.`)
   if (!search && input.readPages !== undefined) throw invalid("Only web search services can read pages.")
   if (service && input.readPages && !service.canReadPages) throw invalid(`${service.label} can't read pages for hortus. Turn off page reading for it.`)
   for (const [id, value] of Object.entries(input.options ?? {})) {
@@ -123,6 +125,7 @@ export function setProvider(
     parsedBase = check.value
   }
   if (service?.baseUrl === "none" && parsedBase) throw invalid(`${service.label} always uses its own endpoint. Leave the base URL empty.`)
+  if (embedding && parsedBase) throw invalid("Embedding provider keys don't use a base URL; configure data_source_search.embedding.endpoint in hortusd.json.")
 
   const entered = input.apiKey?.trim() ?? ""
   if (entered && service?.key === "none") throw invalid(`${service.label} doesn't use an API key. Leave it empty.`)
@@ -136,14 +139,15 @@ export function setProvider(
     const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", name)
     if (opts.createOnly && row) throw conflict(`A provider named "${name}" already exists. Edit it instead.`)
     const existing = row ? openJson<ProviderConfig>(ctx.key, row.encrypted_config) : undefined
-    const existingApi = search ? undefined : (existing?.api ?? defaultApiForProvider(name) ?? undefined)
-    const api = search ? undefined : (input.api ?? existing?.api ?? defaultApiForProvider(name) ?? undefined)
-    if (!search && !api) throw invalid('Choose an API format for this provider: "anthropic", "openai_chat", or "openai_responses".')
+    const existingApi = search || embedding ? undefined : (existing?.api ?? defaultApiForProvider(name) ?? undefined)
+    const api = search || embedding ? undefined : (input.api ?? existing?.api ?? defaultApiForProvider(name) ?? undefined)
+    if (!search && !embedding && !api) throw invalid('Choose an API format for this provider: "anthropic", "openai_chat", or "openai_responses".')
     const baseUrl = baseProvided ? parsedBase : existing?.baseUrl
     if (service?.baseUrl === "required" && !baseUrl) throw invalid(`${service.label} runs on your own server. Enter its base URL.`)
-    const endpointMoved = search
-      ? (baseUrl ?? "") !== (existing?.baseUrl ?? "")
-      : !!existing && (!existingApi || effectiveBaseUrl(api!, baseUrl) !== effectiveBaseUrl(existingApi, existing.baseUrl))
+    const endpointMoved =
+      search || embedding
+        ? (baseUrl ?? "") !== (existing?.baseUrl ?? "")
+        : !!existing && (!existingApi || effectiveBaseUrl(api!, baseUrl) !== effectiveBaseUrl(existingApi, existing.baseUrl))
     const keyOptional = !!service && keyIsOptional(service, baseUrl)
     if (input.clearKey && !keyOptional)
       throw invalid(`${service?.label ?? "This provider"} needs an API key, so the stored one can't be removed. Enter a new key instead.`)
@@ -171,6 +175,7 @@ export function setProvider(
       sealJson(ctx.key, stored),
       nowIso(),
     )
+    ctx.db.after(() => ctx.embeddings.wake({ clearBreaker: true }))
   })
 }
 
@@ -182,6 +187,7 @@ export function deleteProvider(ctx: Ctx, actor: UserRow, rawName: string): void 
     const blockers = providerUses(ctx, name)
     if (blockers.length) throw conflict(`This provider is still used by ${blockers.join(", ")}. Switch those roles to another provider first.`, { blockers })
     ctx.db.run("DELETE FROM llm_providers WHERE name = ?", name)
+    ctx.db.after(() => ctx.embeddings.wake({ clearBreaker: true }))
   })
 }
 
@@ -191,12 +197,13 @@ export function listProviders(ctx: Ctx): ProviderInfo[] {
     .map((row) => {
       const config = openJson<ProviderConfig>(ctx.key, row.encrypted_config)
       const search = isSearchProvider(row.name)
+      const embedding = isEmbeddingProvider(row.name)
       const id = webServiceOf(row.name)
       const service = id ? WEB_SERVICES[id] : null
       return {
         name: row.name,
-        kind: search ? "search" : "llm",
-        api: search ? null : (config.api ?? defaultApiForProvider(row.name) ?? null),
+        kind: search ? "search" : embedding ? "embedding" : "llm",
+        api: search || embedding ? null : (config.api ?? defaultApiForProvider(row.name) ?? null),
         baseUrl: config.baseUrl ?? null,
         hasKey: !!config.apiKey,
         readPages: !!config.readPages || (!!service && !service.searches),
@@ -282,7 +289,7 @@ function extractRemotePrice(entry: Record<string, unknown>): ModelPrice | null {
 export async function listProviderModels(ctx: Ctx, actor: UserRow, rawName: string, signal?: AbortSignal): Promise<ProviderModelOption[]> {
   requireSysAdmin(ctx, actor)
   const name = rawName.trim()
-  if (isSearchProvider(name)) throw notFound("Provider")
+  if (isSearchProvider(name) || isEmbeddingProvider(name)) throw notFound("Provider")
   const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", name)
   if (!row) throw notFound("Provider")
   const config = openJson<ProviderConfig>(ctx.key, row.encrypted_config)
@@ -389,7 +396,7 @@ export function createLlm(ctx: Ctx): Llm {
     }
     const price = priceFor(settings)
     const row = ctx.db.get<{ encrypted_config: Buffer }>("SELECT encrypted_config FROM llm_providers WHERE name = ?", settings.provider)
-    if (isSearchProvider(settings.provider) || !row) {
+    if (isSearchProvider(settings.provider) || isEmbeddingProvider(settings.provider) || !row) {
       throw new ApiError(
         503,
         "provider_missing",

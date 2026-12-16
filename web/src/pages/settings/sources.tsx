@@ -1,4 +1,16 @@
-import { BlocksIcon, DatabaseIcon, HashIcon, PencilIcon, PlusIcon, RefreshCwIcon, RotateCwIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react"
+import {
+  BlocksIcon,
+  ChevronDownIcon,
+  DatabaseIcon,
+  HashIcon,
+  PencilIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  RotateCwIcon,
+  SearchIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from "lucide-react"
 import * as React from "react"
 import { Link } from "react-router"
 
@@ -32,10 +44,11 @@ import {
   SecretInput,
   toastResult,
   type Reveal,
+  type Tone,
 } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner"
@@ -45,6 +58,8 @@ import {
   deleteDataSource,
   deleteIntegration,
   deleteTriggerChannel,
+  getDataSourceSearchStatus,
+  reindexDataSourceSearch,
   rotateDataSourceToken,
   saveDataSource,
   saveIntegration,
@@ -55,7 +70,21 @@ import { plural, relTime } from "@/lib/format"
 import { ownerLabel, principalName } from "@/lib/perms"
 import { confirm, useDb } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { Confidentiality, DataSource, ID, Integration, Integrity, Platform, Principal, Snapshot, TriggerChannel, TriggerMode } from "@/lib/types"
+import type {
+  Confidentiality,
+  DataSource,
+  DataSourceReindexMode,
+  DataSourceSearchState,
+  DataSourceSearchStatus,
+  ID,
+  Integration,
+  Integrity,
+  Platform,
+  Principal,
+  Snapshot,
+  TriggerChannel,
+  TriggerMode,
+} from "@/lib/types"
 
 const accessList = (db: Snapshot, acl: Principal[]) => acl.map((p) => principalName(db, p)).join(", ") || "nobody"
 
@@ -451,14 +480,171 @@ function DataSourceForm({
   )
 }
 
+const SEARCH_STATE: Record<DataSourceSearchState, { label: string; tone: Tone }> = {
+  ready: { label: "Ready", tone: "emerald" },
+  backfilling: { label: "Indexing", tone: "sky" },
+  unloaded: { label: "Idle", tone: "neutral" },
+  lexical_only: { label: "Keyword search only", tone: "neutral" },
+  degraded: { label: "Limited", tone: "amber" },
+}
+
+const SEARCH_MODE: Record<DataSourceSearchStatus["mode"], string> = {
+  local: "Local semantic",
+  api: "External API",
+  off: "Keyword search",
+}
+
+function SearchIndexCard({
+  status,
+  error,
+  busy,
+  onReindex,
+  onRetryStatus,
+}: {
+  status: DataSourceSearchStatus | null
+  error: string | null
+  busy: boolean
+  onReindex: (mode: DataSourceReindexMode) => void
+  onRetryStatus: () => void
+}) {
+  if (!status) {
+    if (!error) return null
+    return (
+      <section aria-label="Search index" className="mb-4 rounded-xl border bg-card px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p role="status" className="text-xs text-amber-800 dark:text-amber-300">
+            Could not load search index status: {error}
+          </p>
+          <Button variant="outline" size="sm" onClick={onRetryStatus}>
+            Try again
+          </Button>
+        </div>
+      </section>
+    )
+  }
+  const badge = SEARCH_STATE[status.state]
+  const hasStoredEmbeddings = status.embeddedChunks > 0 || status.pendingChunks > 0 || status.failedChunks > 0 || status.cacheBytes > 0
+  const pendingDocs = status.lexicalPendingDocs + status.chunkingPendingDocs
+  const reasonTone = status.state === "degraded" ? "text-amber-800 dark:text-amber-300" : "text-muted-foreground"
+  return (
+    <section aria-label="Search index" className="mb-4 rounded-xl border bg-card px-4 py-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <SearchIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <span className="text-sm font-medium">Search index</span>
+            <Pill tone={badge.tone}>{badge.label}</Pill>
+            <Pill>{SEARCH_MODE[status.mode]}</Pill>
+            {status.model && <Mono className="text-xs break-all text-muted-foreground">{status.model}</Mono>}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {pendingDocs > 0
+              ? `${status.lexicalPendingDocs} awaiting keyword indexing, ${status.chunkingPendingDocs} awaiting semantic indexing`
+              : status.mode !== "off" && status.pendingChunks > 0
+                ? "Indexing embeddings"
+                : "All documents indexed"}
+            {(status.mode !== "off" || hasStoredEmbeddings) &&
+              ` · ${status.embeddedChunks} embedded, ${status.pendingChunks} pending, ${status.failedChunks} failed`}
+            {status.cacheBytes > 0 && ` · ${(status.cacheBytes / (1024 * 1024)).toFixed(1)} MB model cache`}
+          </p>
+          {status.reason && (
+            <p role="status" className={`text-xs ${reasonTone}`}>
+              {status.reason}
+            </p>
+          )}
+          {status.note && (
+            <p role="status" className="text-xs text-amber-800 dark:text-amber-300">
+              {status.note}
+            </p>
+          )}
+          {error && (
+            <p role="status" className="text-xs text-amber-800 dark:text-amber-300">
+              Could not refresh search index status: {error}
+            </p>
+          )}
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm" disabled={busy}>
+              <RefreshCwIcon className={busy ? "animate-spin" : undefined} />
+              Reindex
+              <ChevronDownIcon />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => onReindex("lexical")}>Rebuild keyword index</DropdownMenuItem>
+            {status.mode !== "off" && (
+              <>
+                <DropdownMenuItem onSelect={() => onReindex("embeddings")}>Rebuild embeddings</DropdownMenuItem>
+                <DropdownMenuItem disabled={status.failedChunks === 0} onSelect={() => onReindex("retry_failed")}>
+                  Retry failed chunks
+                </DropdownMenuItem>
+              </>
+            )}
+            {status.mode === "off" && hasStoredEmbeddings && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => onReindex("purge_embeddings")}>
+                  Purge stored embeddings
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {status.externalApiTarget && (
+        <div className="mt-2.5">
+          <Callout tone="amber">Private data sources are sent to external API ({status.externalApiTarget}).</Callout>
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function DataSources() {
   const db = useDb()
   const edit = useEdit<ManagedDataSource>()
   const [reveal, setReveal] = React.useState<Reveal>(null)
   const [syncing, setSyncing] = React.useState<ID[]>([])
-  const [, run] = useBusy()
+  const [searchStatus, setSearchStatus] = React.useState<DataSourceSearchStatus | null>(null)
+  const [searchError, setSearchError] = React.useState<string | null>(null)
+  const [busy, run] = useBusy()
   const dataSources = db.dataSources.filter((d): d is ManagedDataSource => d.kind !== "workspace_logs")
   const enabledOn = (d: DataSource) => db.workspaces.filter((w) => w.enabledDataSourceIds.includes(d.id)).map((w) => w.name)
+
+  const statusFetchSeq = React.useRef(0)
+  const refreshSearchStatus = React.useCallback(async () => {
+    const seq = ++statusFetchSeq.current
+    const r = await getDataSourceSearchStatus()
+    if (seq !== statusFetchSeq.current) return
+    if (r.ok) {
+      setSearchStatus(r.value)
+      setSearchError(null)
+    } else {
+      setSearchError(r.error)
+    }
+  }, [])
+
+  React.useEffect(() => {
+    void refreshSearchStatus()
+  }, [db, refreshSearchStatus])
+
+  const reindex = (mode: DataSourceReindexMode, dataSource?: DataSource) =>
+    run(async () => {
+      if (mode === "purge_embeddings") {
+        const okd = await confirm({
+          title: "Purge stored embeddings?",
+          description: "Cached local embedding model files and stored embedding vectors will be removed. Keyword search stays available.",
+          confirmText: "Purge embeddings",
+          destructive: true,
+        })
+        if (!okd) return
+      }
+      const r = await reindexDataSourceSearch({ ...(dataSource ? { dataSourceId: dataSource.id } : {}), mode })
+      if (toastResult(r, dataSource ? `Queued reindex for ${dataSource.name}` : "Search index rebuild queued")) {
+        await refreshSearchStatus()
+      }
+    })
 
   const showToken = (title: string) => (id: ID, name: string, value: string) =>
     setReveal({
@@ -511,6 +697,13 @@ export function DataSources() {
             <PlusIcon /> New data source
           </Button>
         }
+      />
+      <SearchIndexCard
+        status={searchStatus}
+        error={searchError}
+        busy={busy}
+        onReindex={(mode) => void reindex(mode)}
+        onRetryStatus={() => void refreshSearchStatus()}
       />
       {dataSources.length === 0 ? (
         <EmptyState
@@ -577,6 +770,9 @@ export function DataSources() {
                       <RefreshCwIcon /> Sync now
                     </DropdownMenuItem>
                   )}
+                  <DropdownMenuItem onSelect={() => void reindex("lexical", d)}>
+                    <SearchIcon /> Reindex
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem variant="destructive" onSelect={() => void remove(d)}>
                     <Trash2Icon /> Delete

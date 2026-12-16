@@ -194,6 +194,29 @@ function writtenForms(url: string): RegExp | null {
   return new RegExp(`${anyCase(start)}(?:${hosts.map(anyCase).join("|")})${port}(?:${rests.map(tail).join("|")})(?:#[^\\s"'<>]*)?${URL_END}`, "u")
 }
 
+function extractDataSourceSearchPublicTexts(output: string): string[] {
+  let raw = output
+  while (raw.startsWith("<system-warning>")) {
+    const nl = raw.indexOf("\n")
+    if (nl < 0) return []
+    raw = raw.slice(nl + 1)
+  }
+  try {
+    const parsed = JSON.parse(raw) as { hits?: unknown }
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.hits) || parsed.hits.length === 0) return []
+    const texts: string[] = []
+    for (const hit of parsed.hits) {
+      if (!hit || typeof hit !== "object") continue
+      const row = hit as { title?: unknown; snippet?: unknown }
+      if (typeof row.title === "string" && row.title) texts.push(row.title)
+      if (typeof row.snippet === "string" && row.snippet) texts.push(row.snippet)
+    }
+    return texts
+  } catch {
+    return []
+  }
+}
+
 export function urlGiven(ctx: Ctx, session: SessionRow, url: string): boolean {
   const pattern = writtenForms(url)
   if (!pattern) return false
@@ -211,6 +234,7 @@ export function urlGiven(ctx: Ctx, session: SessionRow, url: string): boolean {
     if (kind === "trigger_msg") return payload.confidentiality === "PUBLIC" || payload.integrity === "CLEAN" ? [payload.text ?? ""] : []
     if (kind !== "tool_result" || payload.isError || payload.refused) return []
     if (payload.name === "web_fetch" && payload.callId && prompted.has(payload.callId)) return []
+    if (payload.name === "data_source_search") return payload.public ? extractDataSourceSearchPublicTexts(payload.output ?? "") : []
     return payload.public || (mode === "plan" && WEB.includes(payload.name ?? "")) ? [payload.output ?? ""] : []
   })
   return [session.schedule_prompt ?? "", snapshot?.userInstructions ?? "", snapshot?.workspaceInstructions ?? "", ...sources].some((text) => pattern.test(text))

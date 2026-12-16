@@ -15,8 +15,20 @@ const homes: string[] = []
 const contexts: Ctx[] = []
 
 afterEach(() => {
-  for (const ctx of contexts.splice(0)) ctx.db.close()
-  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
+  const pending: Promise<void>[] = []
+  for (const ctx of contexts.splice(0)) {
+    for (const turn of ctx.runtime.turns.values()) turn.abort.abort()
+    if (ctx.embeddings.hasActiveWorker()) pending.push(ctx.embeddings.stop().finally(() => ctx.db.close()))
+    else {
+      void ctx.embeddings.stop()
+      ctx.db.close()
+    }
+  }
+  const cleanup = () => {
+    for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true })
+  }
+  if (pending.length) return Promise.all(pending).then(cleanup)
+  cleanup()
 })
 
 export function testContext(): Ctx {
@@ -24,6 +36,7 @@ export function testContext(): Ctx {
   homes.push(home)
   const ctx = createContext(home)
   ctx.modelCatalogUrl = ""
+  ctx.config.data_source_search.embedding.auto_download = false
   contexts.push(ctx)
   return ctx
 }

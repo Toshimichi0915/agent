@@ -46,6 +46,7 @@ export const DEFAULT_BASE_URL: Record<LlmApi, string> = {
 }
 
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
+const EMBEDDING_PROVIDER_NAME = /^embedding:[a-zA-Z0-9._-]+$/
 
 export function hasControlChar(text: string): boolean {
   for (let i = 0; i < text.length; i++) {
@@ -56,8 +57,9 @@ export function hasControlChar(text: string): boolean {
 }
 
 export const isSearchProvider = (name: string): boolean => webServiceOf(name) !== null
+export const isEmbeddingProvider = (name: string): boolean => name.length <= 64 && EMBEDDING_PROVIDER_NAME.test(name)
 export const isValidLlmProviderName = (name: string): boolean => PROVIDER_NAME.test(name)
-export const isValidProviderName = (name: string): boolean => isSearchProvider(name) || isValidLlmProviderName(name)
+export const isValidProviderName = (name: string): boolean => isSearchProvider(name) || isEmbeddingProvider(name) || isValidLlmProviderName(name)
 
 export function defaultApiForProvider(name: string): LlmApi | null {
   if (name === "anthropic") return "anthropic"

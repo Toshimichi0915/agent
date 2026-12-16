@@ -76,7 +76,7 @@ test("a scheduled run's log keeps its prompt, and later Plan sessions of the sam
   ])
 
   const elsewhere = addSession(ctx, aliceWs, { actor: alice })
-  expect((await dataSourceSearch(ctx, elsewhere, { q: "dependency audit" })).text).toBe("No documents matched.")
+  expect(JSON.parse((await dataSourceSearch(ctx, elsewhere, { q: "dependency audit" })).text)).toMatchObject({ hits: [], match_mode: "none" })
   await expect(dataSourceRead(ctx, elsewhere, { dataSourceId: logsDataSource(ctx, teamWs), docId: scheduled })).rejects.toMatchObject({ code: "broker_denied" })
 })
 

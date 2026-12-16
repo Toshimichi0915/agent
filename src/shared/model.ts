@@ -152,7 +152,7 @@ export type DnsZone = { zone: string; resolver: string }
 export type NetworkSettings = { dnsResolvers: string[]; internalDnsZones: DnsZone[]; egressDenyCidrs: string[]; egressAllowCidrs: CidrRule[] }
 export type ProviderInfo = {
   name: string
-  kind: "llm" | "search"
+  kind: "llm" | "search" | "embedding"
   api: LlmApi | null
   baseUrl: string | null
   hasKey: boolean
@@ -202,6 +202,24 @@ export type Limits = {
 }
 
 export type DataSourceKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
+export type DataSourceReindexMode = "lexical" | "embeddings" | "retry_failed" | "purge_embeddings"
+export type DataSourceSearchState = "ready" | "backfilling" | "unloaded" | "lexical_only" | "degraded"
+export type DataSourceSearchStatus = {
+  mode: "local" | "api" | "off"
+  model: string | null
+  provider: string | null
+  endpointHost: string | null
+  state: DataSourceSearchState
+  reason: string | null
+  note: string | null
+  lexicalPendingDocs: number
+  chunkingPendingDocs: number
+  embeddedChunks: number
+  pendingChunks: number
+  failedChunks: number
+  cacheBytes: number
+  externalApiTarget: string | null
+}
 export type DataSource = {
   id: ID
   name: string

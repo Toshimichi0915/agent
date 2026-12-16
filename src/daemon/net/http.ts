@@ -93,18 +93,23 @@ export type SafeFetchOptions = {
   body?: string | Buffer
   signal?: AbortSignal
   redirects: { max: number; sameOrigin?: boolean }
+  httpsOnly?: boolean
 }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308])
 
-function httpUrl(input: string | URL, base?: URL): URL {
+function httpUrl(input: string | URL, base?: URL, httpsOnly = false): URL {
   let url: URL
   try {
     url = new URL(input, base)
   } catch {
     throw new ApiError(400, "invalid_url", "That is not a valid URL.")
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new ApiError(400, "invalid_url", "Only http:// and https:// URLs are allowed.")
+  if (httpsOnly) {
+    if (url.protocol !== "https:") throw new ApiError(400, "invalid_url", "Only https:// URLs are allowed.")
+  } else if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new ApiError(400, "invalid_url", "Only http:// and https:// URLs are allowed.")
+  }
   return url
 }
 
@@ -116,7 +121,7 @@ function unwrapFetchError(error: unknown): never {
 }
 
 export async function safeFetch(input: string | URL, options: SafeFetchOptions): Promise<Response> {
-  let url = httpUrl(input)
+  let url = httpUrl(input, undefined, options.httpsOnly)
   let { method = "GET", body } = options
   const headers = { ...options.headers }
   for (let hop = 0; ; hop++) {
@@ -133,7 +138,7 @@ export async function safeFetch(input: string | URL, options: SafeFetchOptions):
         options.redirects.max ? "The server redirected too many times." : "The server answered with a redirect, which is not followed here.",
       )
     }
-    const next = httpUrl(location, url)
+    const next = httpUrl(location, url, options.httpsOnly)
     if (next.origin !== url.origin) {
       if (options.redirects.sameOrigin) throw new ApiError(502, "cross_origin_redirect", "The server redirected to a different origin.")
       for (const name of Object.keys(headers)) if (/^(authorization|cookie|proxy-authorization)$/i.test(name)) delete headers[name]

@@ -245,7 +245,7 @@ function record(ctx: Ctx, session: SessionRow, call: GatedCall, result: ToolResu
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
     writeFileSync(file, result.image.data, { mode: 0o600 })
   }
-  appendEvent(ctx, session, "tool_result", payload)
+  appendEvent(ctx, session, "tool_result", payload, result.cost)
   return toolResultBlock(ctx, session.id, payload)
 }
 
@@ -454,6 +454,7 @@ async function prepareContext(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow)
   if (!queued) return
   const gone = (await checkCwd(w, ctx.config.instructions, queued.cwd)) === "missing"
   const scan = snapshotNeeded(ctx, queued) ? await scanWorkspace(w, ctx.config.instructions, queued.cwd) : null
+  if (turn.abort.signal.aborted) return
   ctx.db.tx(() => {
     const live = holds(ctx, id, turn, ["queued"])
     if (!live) return

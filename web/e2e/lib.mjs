@@ -107,7 +107,13 @@ export async function setup(name, { model = false, vm = false, config = {}, cata
   const presetSeed = (model || vm) && !config.model_presets && !config.models ? E2E_MODEL_PRESETS : {}
   const daemon = await hortusd(
     HOME,
-    { ...presetSeed, ...(vm ? { vm: { mem_mb: 1024, scratch_mb: 1024 } } : {}), schedules: { tick_s: 1 }, ...config },
+    {
+      ...presetSeed,
+      data_source_search: { embedding: { auto_download: false } },
+      ...(vm ? { vm: { mem_mb: 1024, scratch_mb: 1024 } } : {}),
+      schedules: { tick_s: 1 },
+      ...config,
+    },
     { HORTUS_MODEL_CATALOG_URL: catalogUrl },
   )
   const cli = (path, body) =>

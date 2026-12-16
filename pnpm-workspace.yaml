@@ -9,3 +9,5 @@ allowBuilds:
   ssh2: false
   cpu-features: false
   node-pty: true
+  onnxruntime-node: true
+  protobufjs: false

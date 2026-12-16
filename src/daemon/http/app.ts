@@ -16,7 +16,7 @@ import * as schema from "../../shared/api.ts"
 import type { ApiErrorBody, DiskUsage, Platform, ResourceKind } from "../../shared/model.ts"
 import { validReturnTo } from "../../shared/web.ts"
 import type { Ctx } from "../context.ts"
-import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
+import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin, requireSysAdmin } from "../core/acl.ts"
 import * as auth from "../core/auth.ts"
 import * as channels from "../core/channels.ts"
 import * as dataSources from "../core/data-sources.ts"
@@ -206,10 +206,10 @@ export function createApp(ctx: Ctx, webDist?: string) {
     dataSources.dataSourceForToken(ctx, c.req.param("id"), c.req.header("authorization"))
     await next()
   })
-  app.post("/api/data-sources/:id/documents", pushLimit, body(schema.pushDocumentBody), (c) => {
+  app.post("/api/data-sources/:id/documents", pushLimit, body(schema.pushDocumentBody), async (c) => {
     const dataSource = dataSources.dataSourceForToken(ctx, c.req.param("id"), c.req.header("authorization"))
     const doc = c.req.valid("json")
-    dataSources.upsertDocument(ctx, dataSource, {
+    await dataSources.upsertDocumentAsync(ctx, dataSource, {
       docId: doc.doc_id,
       title: doc.title,
       author: doc.author,
@@ -617,6 +617,16 @@ export function createApp(ctx: Ctx, webDist?: string) {
     (c) => (egress.updateGlobalDailyUsd(ctx, c.var.user, c.req.valid("json").globalDailyUsd), c.json({ ok: true })),
   )
   app.put("/api/admin/paused", body(schema.pausedBody), (c) => (egress.setPaused(ctx, c.var.user, c.req.valid("json").paused), c.json({ ok: true })))
+  app.get("/api/admin/data-source-search/status", (c) => {
+    requireSysAdmin(ctx, c.var.user)
+    return c.json(ctx.embeddings.status())
+  })
+  app.post("/api/admin/data-source-search/reindex", body(schema.dataSourceReindexBody), (c) => {
+    requireSysAdmin(ctx, c.var.user)
+    const { dataSourceId, mode } = c.req.valid("json")
+    ctx.embeddings.enqueueReindex({ dataSourceId, mode })
+    return c.json({ ok: true, queued: true }, 202)
+  })
   app.post("/api/admin/providers", body(schema.createProviderBody), (c) => {
     const { name, ...rest } = c.req.valid("json")
     llm.setProvider(ctx, name, rest, { actor: c.var.user, createOnly: true })

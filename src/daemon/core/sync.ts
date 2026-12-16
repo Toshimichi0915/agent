@@ -4,7 +4,7 @@ import type { UserRow } from "../db/rows.ts"
 import { ApiError, notFound } from "../errors.ts"
 import { cached, discord, github, slack } from "../platforms.ts"
 import { requireSysAdmin } from "./acl.ts"
-import { fitBody, getDataSource, getDocument, sourceConfigOf, upsertDocument, type DataSourceRow, type DocumentInput } from "./data-sources.ts"
+import { fitBody, getDataSource, getDocument, sourceConfigOf, upsertDocumentAsync, type DataSourceRow, type DocumentInput } from "./data-sources.ts"
 import { getIntegration, type IntegrationRow } from "./integrations.ts"
 
 type Cursor = Record<string, string>
@@ -37,7 +37,7 @@ const firstLine = (text: string) => text.trim().split("\n")[0]!.slice(0, 120)
 const slackIso = (ts: string) => new Date(Number(ts) * 1000).toISOString()
 export const discordSnowflake = (ms: number) => String((BigInt(ms) - DISCORD_EPOCH_MS) << 22n)
 
-const store = (ctx: Ctx, dataSource: DataSourceRow, doc: DocumentInput) => upsertDocument(ctx, dataSource, { ...doc, body: fitBody(doc.body) })
+const store = (ctx: Ctx, dataSource: DataSourceRow, doc: DocumentInput) => upsertDocumentAsync(ctx, dataSource, { ...doc, body: fitBody(doc.body) })
 
 type SlackMessage = {
   ts: string
@@ -101,7 +101,7 @@ const syncSlack: Connector = async (ctx, dataSource, integration, cursor) => {
           const files = entry.files?.length ? ` [files: ${entry.files.map((file) => file.name).join(", ")}]` : ""
           lines.push(`[${slackIso(entry.ts)}] ${entry.username ?? (await userName(entry.user))}: ${entry.text ?? ""}${files}`)
         }
-        store(ctx, dataSource, {
+        await store(ctx, dataSource, {
           docId: `${channel}/${message.ts}`,
           title: firstLine(message.text ?? ""),
           author: message.username ?? (await userName(message.user)),
@@ -138,7 +138,7 @@ const syncDiscord: Connector = async (ctx, dataSource, integration, cursor) => {
       messages.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))
       for (const message of messages) {
         const files = (message.attachments ?? []).map((file) => `\n[file: ${file.filename}]`).join("")
-        store(ctx, dataSource, {
+        await store(ctx, dataSource, {
           docId: `${channel}/${message.id}`,
           title: firstLine(message.content),
           author: message.author.global_name ?? message.author.username,
@@ -193,7 +193,7 @@ const syncGithub: Connector = async (ctx, dataSource, integration, cursor) => {
       const thread = [{ body: issue.body, created_at: issue.created_at, user: issue.user }, ...comments].map(
         (entry) => `@${entry.user?.login ?? "ghost"} (${entry.created_at}):\n${entry.body ?? ""}`,
       )
-      store(ctx, dataSource, {
+      await store(ctx, dataSource, {
         docId,
         title: `#${issue.number} ${issue.title}`,
         author: issue.user?.login ?? "ghost",

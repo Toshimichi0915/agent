@@ -210,7 +210,7 @@ export function appendRunEvent(
   invocation: number,
   kind: "task_prompt" | "assistant_msg" | "tool_call" | "tool_result" | "classifier_decision" | "system_notice",
   payload: Record<string, unknown>,
-  cost: { tokensIn?: number; tokensOut?: number; usd?: number } = {},
+  cost: { tokensIn?: number; tokensOut?: number; usd?: number; alreadyBilled?: boolean } = {},
 ): void {
   ctx.db.tx(() => {
     const seq = ctx.db.get<{ seq: number }>("SELECT coalesce(max(seq), 0) + 1 AS seq FROM subagent_events WHERE run_id = ?", run.id)!.seq
@@ -230,7 +230,7 @@ export function appendRunEvent(
       cost.usd ?? 0,
       nowIso(),
     )
-    if (cost.usd) ctx.db.run("UPDATE subagent_runs SET usage_usd = usage_usd + ? WHERE id = ?", cost.usd, run.id)
+    if (cost.usd && !cost.alreadyBilled) ctx.db.run("UPDATE subagent_runs SET usage_usd = usage_usd + ? WHERE id = ?", cost.usd, run.id)
   })
 }
 

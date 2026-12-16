@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import { request } from "node:http"
 import { createInterface } from "node:readline/promises"
 import { Writable } from "node:stream"
@@ -7,9 +7,20 @@ import { text } from "node:stream/consumers"
 import { Command } from "commander"
 
 import { loadConfig } from "../daemon/config.ts"
+import { prefetchLocalPreset } from "../daemon/core/embeddings.ts"
 import { expandHome, resolvePaths } from "../daemon/paths.ts"
 import { buildImage } from "../daemon/vm/image.ts"
-import type { CheckKind, CheckSandbox, Schedule, ScheduleCheckRun, ScheduleMode, SubagentRun, WorkspaceSkills } from "../shared/model.ts"
+import type {
+  CheckKind,
+  CheckSandbox,
+  DataSourceReindexMode,
+  DataSourceSearchStatus,
+  Schedule,
+  ScheduleCheckRun,
+  ScheduleMode,
+  SubagentRun,
+  WorkspaceSkills,
+} from "../shared/model.ts"
 import { WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf } from "../shared/search.ts"
 import { workspacePath } from "../shared/skills.ts"
 import { checkStatusText, scheduleErrorText, subagentOutcomeText, webErrorText } from "../shared/wording.ts"
@@ -98,7 +109,7 @@ program
   .description("manage LLM provider API keys")
   .command("set <name>")
   .description(
-    `store an API key (encrypted) for a provider, e.g. anthropic, openai, openrouter, or a web search service: ${WEB_SERVICE_IDS.map((id) => `search:${id}`).join(", ")}`,
+    `store an API key (encrypted) for a provider, e.g. anthropic, openai, openrouter, embedding:openai, or a web search service: ${WEB_SERVICE_IDS.map((id) => `search:${id}`).join(", ")}`,
   )
   .option("--api <format>", "API format: anthropic, openai_chat, or openai_responses")
   .option("--base-url <url>", "override the provider's API endpoint")
@@ -355,6 +366,64 @@ session
     if (cancelled.length) console.log(`Stopped ${cancelled.length === 1 ? "1 subagent" : `${cancelled.length} subagents`}.`)
     else if (notRunning.length) console.log(`${notRunning[0]} isn't working in the background.`)
     else console.log("No subagent is working in the background in this session.")
+  })
+
+const dataSource = program.command("data-source").description("data source search index and local embedding models")
+dataSource
+  .command("status")
+  .description("show the data source search index mode, state, queue counts and local model cache size")
+  .action(async () => {
+    const s = await call<DataSourceSearchStatus>("/data-source/status", {})
+    console.log(`Mode: ${s.mode}${s.model ? ` (${s.model})` : ""}`)
+    console.log(`State: ${s.state}${s.reason ? ` — ${s.reason}` : ""}`)
+    console.log(`Pending documents: ${s.lexicalPendingDocs} for keyword search, ${s.chunkingPendingDocs} for semantic search`)
+    console.log(`Chunks: ${s.embeddedChunks} embedded, ${s.pendingChunks} pending, ${s.failedChunks} failed`)
+    if (s.cacheBytes > 0) console.log(`Model cache: ${(s.cacheBytes / (1024 * 1024)).toFixed(1)} MB`)
+    if (s.externalApiTarget) console.log(`Notice: private data sources are sent to external API (${s.externalApiTarget}).`)
+    if (s.note) console.log(`Note: ${s.note}`)
+  })
+dataSource
+  .command("prefetch")
+  .description("download and verify the configured local embedding model so hortusd can run offline")
+  .action(async () => {
+    const paths = resolvePaths()
+    mkdirSync(paths.home, { recursive: true, mode: 0o700 })
+    const config = loadConfig(paths)
+    if (config.data_source_search.embedding.mode !== "local") {
+      throw new Error(`data_source_search.embedding.mode is "${config.data_source_search.embedding.mode}". Prefetch is only for "local" mode.`)
+    }
+    const result = await prefetchLocalPreset(paths, config, { onProgress: (line) => console.log(line) })
+    try {
+      await call("/data-source/prefetch-notify", {})
+    } catch {
+      /* offline prefetch before hortusd starts is supported */
+    }
+    console.log(
+      result.downloaded > 0
+        ? `Downloaded and verified ${result.preset.id} (${result.downloaded} file${result.downloaded === 1 ? "" : "s"}) in ${result.dir}.`
+        : `${result.preset.id} is already cached and verified in ${result.dir}.`,
+    )
+  })
+const REINDEX_MESSAGE: Record<DataSourceReindexMode, string> = {
+  lexical: "Queued keyword index rebuild",
+  embeddings: "Queued embeddings rebuild",
+  retry_failed: "Queued retry of failed chunks",
+  purge_embeddings: "Queued removal of stored embeddings",
+}
+dataSource
+  .command("reindex [data_source_id]")
+  .description("queue a background rebuild of the search index")
+  .option("--embeddings", "clear and rebuild embeddings (requires embedding mode local or api)")
+  .option("--retry-failed", "retry chunks that reached the failure limit (requires embedding mode local or api)")
+  .option("--purge-embeddings", 'remove cached model files and stored embeddings (requires embedding mode "off")')
+  .action(async (dataSourceId: string | undefined, opts: { embeddings?: boolean; retryFailed?: boolean; purgeEmbeddings?: boolean }) => {
+    const flags = [opts.embeddings && "embeddings", opts.retryFailed && "retry_failed", opts.purgeEmbeddings && "purge_embeddings"].filter(
+      Boolean,
+    ) as DataSourceReindexMode[]
+    if (flags.length > 1) throw new Error("Pass at most one of --embeddings, --retry-failed, or --purge-embeddings.")
+    const mode: DataSourceReindexMode = flags[0] ?? "lexical"
+    await call("/data-source/reindex", { ...(dataSourceId ? { dataSourceId } : {}), mode })
+    console.log(`${REINDEX_MESSAGE[mode]}${dataSourceId ? ` for ${dataSourceId}` : " for all data sources"}.`)
   })
 
 program

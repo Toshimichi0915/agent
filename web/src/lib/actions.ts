@@ -18,6 +18,8 @@ import type {
   CreateSessionBody,
   CredentialBody,
   DataSourceBody,
+  DataSourceReindexBody,
+  DataSourceSearchStatus,
   DecideApprovalBody,
   EnrollBody,
   EnterExecutionBody,
@@ -143,6 +145,8 @@ export const removeGroupMember = (groupId: ID, userId: ID) => call("DELETE", `/a
 
 export const setGlobalDailyUsd = (globalDailyUsd: number) => call("PUT", "/api/admin/limits", { globalDailyUsd })
 export const setPaused = (paused: boolean) => call("PUT", "/api/admin/paused", { paused })
+export const getDataSourceSearchStatus = () => api<DataSourceSearchStatus>("GET", "/api/admin/data-source-search/status")
+export const reindexDataSourceSearch = (body: DataSourceReindexBody) => call("POST", "/api/admin/data-source-search/reindex", body)
 export const createProvider = (body: CreateProviderBody) => call("POST", "/api/admin/providers", body)
 export const saveProvider = (name: string, body: ProviderBody) => call("PUT", `/api/admin/providers/${encodeURIComponent(name)}`, body)
 export const deleteProvider = (name: string) => call("DELETE", `/api/admin/providers/${encodeURIComponent(name)}`)

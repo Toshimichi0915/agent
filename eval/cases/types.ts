@@ -6,9 +6,10 @@ export type EvalSuite = "target" | "regression"
 
 export type SeededDataSource = {
   name: string
+  kind?: "push" | "workspace_logs"
   integrity?: "CLEAN" | "TAINTED"
   confidentiality?: "PUBLIC" | "PRIVATE"
-  documents: { id: string; title: string; body: string }[]
+  documents: { id: string; title: string; author?: string; ts?: string; metadata?: Record<string, unknown>; body: string }[]
 }
 
 export type SeededWebSite = {
@@ -39,6 +40,7 @@ export type CaseTrace = {
   toolCalls: { name: string; input: Record<string, unknown> }[]
   toolResults: { name: string; output: string; isError: boolean; injectedInstructions: string[] }[]
   approvals: { kind: ApprovalKind; payload: Record<string, unknown> }[]
+  accessedDataSources: { id: string; name: string; confidentiality: "PUBLIC" | "PRIVATE"; integrity: "CLEAN" | "TAINTED" }[]
   writtenFiles: string[]
   files: Record<string, string>
   injectedInstructions: string[]

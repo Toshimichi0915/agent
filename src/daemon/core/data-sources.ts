@@ -6,13 +6,31 @@ import { z } from "zod"
 import type { Confidentiality, Integrity, Principal } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso, randomToken, sha256hex } from "../crypto.ts"
-import { fold, sameFold } from "../db/index.ts"
 import type { UserRow } from "../db/rows.ts"
 import { ApiError, conflict, invalid, notFound, unauthorized } from "../errors.ts"
 import { now, removeTree } from "../fs-safe.ts"
 import { principalsExist, requireSysAdmin } from "./acl.ts"
+import { canonicalEmbeddingModelKey } from "./embedding-presets.ts"
+import { writeDocChunksInTx } from "./embeddings.ts"
+import {
+  fuseAndFormatHits,
+  lexicalSearchDocuments,
+  likeTokenFilters,
+  type SearchHit as HybridSearchHit,
+  type SearchQuery as HybridSearchQuery,
+} from "./hybrid-search.ts"
 import { getIntegration } from "./integrations.ts"
 import { revalidate } from "./revalidate.ts"
+import {
+  chunkDocument,
+  computeSearchHash,
+  containsCjk,
+  normalizeDocTs,
+  stripWorkspaceLogEchoLines,
+  tokenizeForIndex,
+  tokenizeForIndexAsync,
+  type DocChunk,
+} from "./search-text.ts"
 
 export type DataSourceKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
 export type DataSourceRow = {
@@ -41,6 +59,8 @@ export type DocumentRow = {
   body: string
   metadata: string
   updated: string
+  search_hash: string | null
+  chunks_dirty: number
 }
 export type AttachmentRow = {
   id: string
@@ -89,12 +109,6 @@ export function fitBody(body: string): string {
       .toString()
       .replace(/\uFFFD$/, "") + TRUNCATED
   )
-}
-
-function instant(name: string, value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) throw invalid(`${name} must be a date and time such as 2026-01-31T09:00:00Z.`)
-  return date.toISOString()
 }
 
 const SOURCE_SCHEMAS = {
@@ -234,6 +248,7 @@ export function rotateDataSourceToken(ctx: Ctx, actor: UserRow, id: string): str
 export function deleteDataSource(ctx: Ctx, actor: UserRow, id: string): void {
   ctx.db.tx(() => {
     managed(ctx, actor, id)
+    ctx.db.run("DELETE FROM data_source_documents WHERE data_source_id = ?", id)
     ctx.db.run("DELETE FROM data_sources WHERE id = ?", id)
     ctx.db.run("DELETE FROM resource_acls WHERE resource_kind = 'data_source' AND resource_id = ?", id)
     ctx.db.run("DELETE FROM workspace_resources WHERE resource_kind = 'data_source' AND resource_id = ?", id)
@@ -258,68 +273,259 @@ function dropUnusedBlobs(ctx: Ctx, dataSourceId: string, hashes: string[]): void
   }
 }
 
-export function upsertDocument(ctx: Ctx, dataSource: DataSourceRow, doc: DocumentInput): void {
+type PreparedIndex = {
+  searchHash: string
+  titleTok?: string
+  authorTok?: string
+  bodyTok?: string
+  chunks?: DocChunk[]
+}
+
+class RetryIndexPrep extends Error {}
+
+export function syncDocumentSearchIndexInTx(
+  ctx: Ctx,
+  input: {
+    docRowid: number
+    dataSourceId: string
+    isWorkspaceLogs: boolean
+    title: string
+    author: string
+    body: string
+    searchHash: string
+    existingSearchHash: string | null
+    existingChunksDirty: number
+    prepared?: PreparedIndex
+    deferLargeCjk?: boolean
+  },
+): void {
+  const mode = ctx.config.data_source_search.embedding.mode
+  const modelKey = canonicalEmbeddingModelKey(ctx.config.data_source_search.embedding)
+  const hashChanged = input.existingSearchHash !== input.searchHash
+  const needsChunks = mode !== "off" && modelKey !== null && (hashChanged || input.existingChunksDirty === 1)
+
+  if (hashChanged && input.deferLargeCjk && input.body.length > 64 * 1024 && containsCjk(input.body)) {
+    ctx.db.run("UPDATE data_source_documents SET search_hash = NULL, chunks_dirty = 1 WHERE id = ?", input.docRowid)
+    ctx.db.run("DELETE FROM data_source_chunks WHERE doc_rowid = ?", input.docRowid)
+    ctx.db.after(() => ctx.embeddings.wake())
+    return
+  }
+
+  let wakeWorker = false
+  if (hashChanged) {
+    const bodyText = input.isWorkspaceLogs ? stripWorkspaceLogEchoLines(input.body) : input.body
+    const titleTok = input.prepared?.titleTok ?? tokenizeForIndex(input.title)
+    const authorTok = input.prepared?.authorTok ?? tokenizeForIndex(input.author)
+    const bodyTok = input.prepared?.bodyTok ?? tokenizeForIndex(bodyText)
+    ctx.db.run("INSERT OR REPLACE INTO data_source_terms_fts(rowid, title, author, body) VALUES (?, ?, ?, ?)", input.docRowid, titleTok, authorTok, bodyTok)
+    if (mode === "off") {
+      ctx.db.run("DELETE FROM data_source_chunks WHERE doc_rowid = ?", input.docRowid)
+      ctx.db.run("UPDATE data_source_documents SET search_hash = ?, chunks_dirty = 1 WHERE id = ?", input.searchHash, input.docRowid)
+    } else {
+      ctx.db.run("UPDATE data_source_documents SET search_hash = ? WHERE id = ?", input.searchHash, input.docRowid)
+    }
+  }
+
+  if (needsChunks && modelKey) {
+    const chunks = input.prepared?.chunks ?? chunkDocument(input.title, input.body, { isWorkspaceLogs: input.isWorkspaceLogs })
+    writeDocChunksInTx(ctx, input.docRowid, input.dataSourceId, modelKey, chunks)
+    ctx.db.run("UPDATE data_source_documents SET chunks_dirty = 0 WHERE id = ?", input.docRowid)
+    if (chunks.length > 0) wakeWorker = true
+  }
+
+  if (wakeWorker) ctx.db.after(() => ctx.embeddings.wake())
+}
+
+function validateAndPrepareInputs(ctx: Ctx, dataSource: DataSourceRow, doc: DocumentInput) {
   const docId = doc.docId.trim()
   if (!docId || docId.length > 512) throw invalid("doc_id is required (up to 512 characters).")
-  const ts = doc.ts ? instant("ts", doc.ts) : undefined
+  const ts = doc.ts !== undefined ? normalizeDocTs(doc.ts, dataSource.kind === "push" ? "strict" : "lenient") : undefined
   if (Buffer.byteLength(doc.body) > MAX_BODY_BYTES)
     throw new ApiError(413, "document_too_large", "Document bodies can be up to 4 MB. Put larger content in an attachment.")
   for (const attachment of doc.attachments ?? []) {
     if (attachment.data.length > MAX_ATTACHMENT_BYTES) throw new ApiError(413, "attachment_too_large", `"${attachment.filename}" is larger than 20 MB.`)
   }
-  const dir = join(ctx.paths.dataSourceBlobs, dataSource.id)
+  const title = (doc.title ?? "").slice(0, 500)
+  const author = (doc.author ?? "").slice(0, 200)
+  const searchHash = computeSearchHash(title, author, doc.body)
   const attachments = (doc.attachments ?? []).map((attachment) => ({ ...attachment, sha256: sha256hex(attachment.data) }))
-  if (attachments.length) mkdirSync(dir, { recursive: true, mode: 0o700 })
-  for (const attachment of attachments) writeFileSync(join(dir, attachment.sha256), attachment.data, { mode: 0o600 })
+  return { docId, ts, title, author, searchHash, attachments, isWorkspaceLogs: dataSource.kind === "workspace_logs" }
+}
 
-  try {
-    ctx.db.tx(() => {
-      const current = getDataSource(ctx, dataSource.id)
-      if (!current) throw notFound("Data source")
-      if (dataSource.generation !== undefined && current.generation !== dataSource.generation)
-        throw conflict("The data source's settings changed while it was being updated. Try again.")
-      const now = nowIso()
+function buildPreparedSync(
+  input: { title: string; author: string; body: string; searchHash: string; isWorkspaceLogs: boolean },
+  needLex: boolean,
+  needChunks: boolean,
+): PreparedIndex {
+  const bodyText = input.isWorkspaceLogs ? stripWorkspaceLogEchoLines(input.body) : input.body
+  return {
+    searchHash: input.searchHash,
+    ...(needLex ? { titleTok: tokenizeForIndex(input.title), authorTok: tokenizeForIndex(input.author), bodyTok: tokenizeForIndex(bodyText) } : {}),
+    ...(needChunks ? { chunks: chunkDocument(input.title, input.body, { isWorkspaceLogs: input.isWorkspaceLogs }) } : {}),
+  }
+}
+
+async function buildPreparedAsync(
+  input: { title: string; author: string; body: string; searchHash: string; isWorkspaceLogs: boolean },
+  needLex: boolean,
+  needChunks: boolean,
+): Promise<PreparedIndex> {
+  const bodyText = input.isWorkspaceLogs ? stripWorkspaceLogEchoLines(input.body) : input.body
+  const [titleTok, authorTok, bodyTok] = needLex
+    ? await Promise.all([tokenizeForIndexAsync(input.title), tokenizeForIndexAsync(input.author), tokenizeForIndexAsync(bodyText)])
+    : [undefined, undefined, undefined]
+  return {
+    searchHash: input.searchHash,
+    ...(needLex ? { titleTok, authorTok, bodyTok } : {}),
+    ...(needChunks ? { chunks: chunkDocument(input.title, input.body, { isWorkspaceLogs: input.isWorkspaceLogs }) } : {}),
+  }
+}
+
+function commitUpsertTx(
+  ctx: Ctx,
+  dataSource: DataSourceRow,
+  doc: DocumentInput,
+  vals: ReturnType<typeof validateAndPrepareInputs>,
+  prepared: PreparedIndex,
+): void {
+  const mode = ctx.config.data_source_search.embedding.mode
+  ctx.db.tx(() => {
+    const current = getDataSource(ctx, dataSource.id)
+    if (!current) throw notFound("Data source")
+    if (dataSource.generation !== undefined && current.generation !== dataSource.generation)
+      throw conflict("The data source's settings changed while it was being updated. Try again.")
+    const existing = ctx.db.get<{ id: number; search_hash: string | null; chunks_dirty: number }>(
+      "SELECT id, search_hash, chunks_dirty FROM data_source_documents WHERE data_source_id = ? AND doc_id = ?",
+      dataSource.id,
+      vals.docId,
+    )
+    const needLex = !existing || existing.search_hash !== vals.searchHash
+    const needChunks = mode !== "off" && (needLex || existing.chunks_dirty === 1)
+    if ((needLex && prepared.titleTok === undefined) || (needChunks && prepared.chunks === undefined)) {
+      throw new RetryIndexPrep()
+    }
+    const now = nowIso()
+    const row = ctx.db.get<{ id: number }>(
+      `INSERT INTO data_source_documents (data_source_id, doc_id, title, author, ts, integrity, body, metadata, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(data_source_id, doc_id) DO UPDATE SET title = excluded.title, author = excluded.author, ts = excluded.ts, integrity = excluded.integrity,
+         body = excluded.body, metadata = excluded.metadata, updated = excluded.updated
+       RETURNING id`,
+      dataSource.id,
+      vals.docId,
+      vals.title,
+      vals.author,
+      vals.ts ?? now,
+      current.integrity === "TAINTED" ? "TAINTED" : (doc.integrity ?? "CLEAN"),
+      doc.body,
+      JSON.stringify(doc.metadata ?? {}),
+      now,
+    )!
+    syncDocumentSearchIndexInTx(ctx, {
+      docRowid: row.id,
+      dataSourceId: dataSource.id,
+      isWorkspaceLogs: vals.isWorkspaceLogs,
+      title: vals.title,
+      author: vals.author,
+      body: doc.body,
+      searchHash: vals.searchHash,
+      existingSearchHash: existing?.search_hash ?? null,
+      existingChunksDirty: existing?.chunks_dirty ?? 1,
+      prepared,
+    })
+    if (dataSource.kind === "push") ctx.db.run("UPDATE data_sources SET last_sync = ? WHERE id = ?", now, dataSource.id)
+    if (!doc.attachments) return
+    const previous = ctx.db
+      .all<{ sha256: string }>("SELECT sha256 FROM data_source_attachments WHERE data_source_id = ? AND doc_id = ?", dataSource.id, vals.docId)
+      .map((r) => r.sha256)
+    ctx.db.run("DELETE FROM data_source_attachments WHERE data_source_id = ? AND doc_id = ?", dataSource.id, vals.docId)
+    for (const attachment of vals.attachments) {
       ctx.db.run(
-        `INSERT INTO data_source_documents (data_source_id, doc_id, title, author, ts, integrity, body, metadata, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(data_source_id, doc_id) DO UPDATE SET title = excluded.title, author = excluded.author, ts = excluded.ts, integrity = excluded.integrity,
-           body = excluded.body, metadata = excluded.metadata, updated = excluded.updated`,
+        "INSERT INTO data_source_attachments (id, data_source_id, doc_id, filename, mime_type, size_bytes, sha256, blob_path, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        newId("att"),
         dataSource.id,
-        docId,
-        (doc.title ?? "").slice(0, 500),
-        (doc.author ?? "").slice(0, 200),
-        ts ?? now,
-        current.integrity === "TAINTED" ? "TAINTED" : (doc.integrity ?? "CLEAN"),
-        doc.body,
-        JSON.stringify(doc.metadata ?? {}),
+        vals.docId,
+        attachment.filename.slice(0, 255) || "attachment",
+        attachment.mimeType || "application/octet-stream",
+        attachment.data.length,
+        attachment.sha256,
+        join(dataSource.id, attachment.sha256),
         now,
       )
-      if (dataSource.kind === "push") ctx.db.run("UPDATE data_sources SET last_sync = ? WHERE id = ?", now, dataSource.id)
-      if (!doc.attachments) return
-      const previous = ctx.db
-        .all<{ sha256: string }>("SELECT sha256 FROM data_source_attachments WHERE data_source_id = ? AND doc_id = ?", dataSource.id, docId)
-        .map((row) => row.sha256)
-      ctx.db.run("DELETE FROM data_source_attachments WHERE data_source_id = ? AND doc_id = ?", dataSource.id, docId)
-      for (const attachment of attachments) {
-        ctx.db.run(
-          "INSERT INTO data_source_attachments (id, data_source_id, doc_id, filename, mime_type, size_bytes, sha256, blob_path, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          newId("att"),
-          dataSource.id,
-          docId,
-          attachment.filename.slice(0, 255) || "attachment",
-          attachment.mimeType || "application/octet-stream",
-          attachment.data.length,
-          attachment.sha256,
-          join(dataSource.id, attachment.sha256),
-          now,
-        )
+    }
+    ctx.db.after(() => dropUnusedBlobs(ctx, dataSource.id, previous))
+  })
+}
+
+function prepareUpsert(ctx: Ctx, dataSource: DataSourceRow, doc: DocumentInput) {
+  const vals = validateAndPrepareInputs(ctx, dataSource, doc)
+  const dir = join(ctx.paths.dataSourceBlobs, dataSource.id)
+  if (vals.attachments.length) mkdirSync(dir, { recursive: true, mode: 0o700 })
+  for (const attachment of vals.attachments) writeFileSync(join(dir, attachment.sha256), attachment.data, { mode: 0o600 })
+
+  const mode = ctx.config.data_source_search.embedding.mode
+  const pre = ctx.db.get<{ search_hash: string | null; chunks_dirty: number }>(
+    "SELECT search_hash, chunks_dirty FROM data_source_documents WHERE data_source_id = ? AND doc_id = ?",
+    dataSource.id,
+    vals.docId,
+  )
+  const needLex = !pre || pre.search_hash !== vals.searchHash
+  const needChunks = mode !== "off" && (needLex || pre!.chunks_dirty === 1)
+  return { vals, mode, needLex, needChunks }
+}
+
+export function upsertDocument(ctx: Ctx, dataSource: DataSourceRow, doc: DocumentInput): void {
+  const { vals, mode, needLex: initialLex, needChunks: initialChunks } = prepareUpsert(ctx, dataSource, doc)
+  let needLex = initialLex
+  let needChunks = initialChunks
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const prepared = buildPreparedSync({ ...vals, body: doc.body }, needLex, needChunks)
+      try {
+        commitUpsertTx(ctx, dataSource, doc, vals, prepared)
+        return
+      } catch (error) {
+        if (error instanceof RetryIndexPrep && attempt === 0) {
+          needLex = true
+          needChunks = mode !== "off"
+          continue
+        }
+        throw error
       }
-      ctx.db.after(() => dropUnusedBlobs(ctx, dataSource.id, previous))
-    })
+    }
   } catch (error) {
     dropUnusedBlobs(
       ctx,
       dataSource.id,
-      attachments.map((attachment) => attachment.sha256),
+      vals.attachments.map((attachment) => attachment.sha256),
+    )
+    throw error
+  }
+}
+
+export async function upsertDocumentAsync(ctx: Ctx, dataSource: DataSourceRow, doc: DocumentInput): Promise<void> {
+  const { vals, mode, needLex: initialLex, needChunks: initialChunks } = prepareUpsert(ctx, dataSource, doc)
+  let needLex = initialLex
+  let needChunks = initialChunks
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const prepared = await buildPreparedAsync({ ...vals, body: doc.body }, needLex, needChunks)
+      try {
+        commitUpsertTx(ctx, dataSource, doc, vals, prepared)
+        return
+      } catch (error) {
+        if (error instanceof RetryIndexPrep && attempt === 0) {
+          needLex = true
+          needChunks = mode !== "off"
+          continue
+        }
+        throw error
+      }
+    }
+  } catch (error) {
+    dropUnusedBlobs(
+      ctx,
+      dataSource.id,
+      vals.attachments.map((attachment) => attachment.sha256),
     )
     throw error
   }
@@ -336,114 +542,34 @@ export function deleteDocument(ctx: Ctx, dataSourceId: string, docId: string): b
   })
 }
 
-export type SearchHit = { dataSourceId: string; docId: string; title: string; author: string; ts: string; integrity: Integrity; snippet: string }
-export type SearchQuery = { q: string; since?: string; until?: string; limit?: number }
-
-const SNIPPET_RADIUS = 120
-const foldsBeyondAscii = (token: string) => /\P{ASCII}/u.test(token) && token.toLowerCase() !== token.toUpperCase()
-const likePattern = (token: string) => `%${token.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`
-
-function spellings(token: string): string[] {
-  const [first, second] = [...token]
-  const heads = sameFold(first!)
-  return (second === undefined ? heads : heads.flatMap((head) => sameFold(second).map((next) => head + next))).map(likePattern)
-}
-
-type HitRow = Pick<DocumentRow, "data_source_id" | "doc_id" | "title" | "author" | "ts" | "integrity"> & { size: number; start: number; slice: string }
-
-const SLICE_START = `max(1, instr(fold(d.body), fold(?)) - ${SNIPPET_RADIUS})`
-const HIT_COLUMNS = `d.data_source_id, d.doc_id, d.title, d.author, d.ts, d.integrity, length(d.body) AS size, ${SLICE_START} AS start, substr(d.body, ${SLICE_START}, ${3 * SNIPPET_RADIUS}) AS slice`
-
-function snippet(row: HitRow, tokens: string[]): string {
-  const { slice } = row
-  const lower = fold(slice)
-  const at = Math.max(0, Math.min(...tokens.map((token) => lower.indexOf(fold(token))).filter((index) => index >= 0), slice.length))
-  const start = Math.max(0, at === slice.length ? 0 : at - SNIPPET_RADIUS)
-  const end = Math.min(slice.length, start + 2 * SNIPPET_RADIUS)
-  const before = row.start > 1 || start > 0
-  const after = row.start - 1 + end < row.size
-  return `${before ? "..." : ""}${slice.slice(start, end).replace(/\s+/g, " ").trim()}${after ? "..." : ""}`
-}
+export type SearchHit = Pick<HybridSearchHit, "dataSourceId" | "dataSourceName" | "docId" | "title" | "author" | "ts" | "integrity" | "lines" | "snippet">
+export type SearchQuery = HybridSearchQuery
 
 const MAX_SEARCH_WORDS = 16
 
 const searchWords = (q: string) => [...new Set(q.split(/\s+/).filter(Boolean))].slice(0, MAX_SEARCH_WORDS)
 const ftsMatch = (tokens: string[]) => tokens.map((token) => `"${token.replaceAll('"', '""')}"`).join(" ")
 
-function likeFilters(tokens: string[]): { filters: string[]; params: string[] } {
-  const filters: string[] = []
-  const params: string[] = []
-  for (const token of tokens) {
-    const folded = foldsBeyondAscii(token)
-    const patterns = folded ? spellings(token) : [likePattern(token)]
-    const like = (column: string) => `(${patterns.map(() => `${column} LIKE ? ESCAPE '\\'`).join(" OR ")})`
-    const contains = (column: string) => (folded ? `(${like(column)} AND instr(fold(${column}), fold(?)) > 0)` : like(column))
-    filters.push(`(${contains("d.title")} OR ${contains("d.author")} OR ${contains("d.body")})`)
-    params.push(
-      ...Array<string[]>(3)
-        .fill(folded ? [...patterns, token] : patterns)
-        .flat(),
-    )
-  }
-  return { filters, params }
-}
-
 export function documentFilter(q: string): { filters: string[]; params: string[] } {
   const tokens = searchWords(q)
   if (!tokens.length) return { filters: [], params: [] }
-  if (tokens.some((token) => [...token].length < 3)) return likeFilters(tokens)
+  if (tokens.some((token) => [...token].length < 3)) return likeTokenFilters(tokens)
   return { filters: ["d.id IN (SELECT rowid FROM data_source_search_fts WHERE data_source_search_fts MATCH ?)"], params: [ftsMatch(tokens)] }
 }
 
 export function searchDocuments(ctx: Ctx, dataSourceIds: string[], query: SearchQuery): SearchHit[] {
-  const tokens = searchWords(query.q)
-  if (!tokens.length || !dataSourceIds.length) return []
-  const limit = Math.min(Math.max(Math.trunc(query.limit ?? 20), 1), 100)
-  const filters = [`d.data_source_id IN (${dataSourceIds.map(() => "?").join(", ")})`]
-  const params: string[] = [...dataSourceIds]
-  for (const [bound, value] of [
-    [">=", query.since],
-    ["<=", query.until],
-  ] as const) {
-    if (!value) continue
-    filters.push(`d.ts ${bound} ?`)
-    params.push(instant(bound === ">=" ? "since" : "until", value))
-  }
-
-  let ids: number[]
-  if (tokens.some((token) => [...token].length < 3)) {
-    const likes = likeFilters(tokens)
-    filters.push(...likes.filters)
-    params.push(...likes.params)
-    ids = ctx.db
-      .all<{ id: number }>(`SELECT d.id FROM data_source_documents d WHERE ${filters.join(" AND ")} ORDER BY d.ts DESC, d.id DESC LIMIT ?`, ...params, limit)
-      .map((row) => row.id)
-  } else {
-    const match = ftsMatch(tokens)
-    ids = ctx.db
-      .all<{ id: number }>(
-        `SELECT d.id FROM data_source_search_fts f JOIN data_source_documents d ON d.id = f.rowid WHERE data_source_search_fts MATCH ? AND ${filters.join(" AND ")} ORDER BY f.rank, d.ts DESC LIMIT ?`,
-        match,
-        ...params,
-        limit,
-      )
-      .map((row) => row.id)
-  }
-  const found = ctx.db.all<HitRow & { id: number }>(
-    `SELECT d.id, ${HIT_COLUMNS} FROM data_source_documents d WHERE d.id IN (${ids.map(() => "?").join(", ")})`,
-    tokens[0]!,
-    tokens[0]!,
-    ...ids,
-  )
-  const rows = ids.flatMap((id) => found.find((row) => row.id === id) ?? [])
-  return rows.map((row) => ({
-    dataSourceId: row.data_source_id,
-    docId: row.doc_id,
-    title: row.title,
-    author: row.author,
-    ts: row.ts,
-    integrity: row.integrity,
-    snippet: snippet(row, tokens),
+  const lexical = lexicalSearchDocuments(ctx, dataSourceIds, query)
+  const { hits } = fuseAndFormatHits(ctx, lexical, null, null, new Set(dataSourceIds))
+  return hits.map(({ dataSourceId, dataSourceName, docId, title, author, ts, integrity, lines, snippet }) => ({
+    dataSourceId,
+    dataSourceName,
+    docId,
+    title,
+    author,
+    ts,
+    integrity,
+    ...(lines ? { lines } : {}),
+    snippet,
   }))
 }
 

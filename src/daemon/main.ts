@@ -108,6 +108,7 @@ server.listen(port, hostname, () => {
   process.off("uncaughtException", refuseToStart)
   process.on("uncaughtException", (error) => console.error("hortusd: uncaught exception", error))
   process.on("unhandledRejection", (reason) => console.error("hortusd: unhandled rejection", reason))
+  ctx.embeddings.start()
   void autoBootWeb(ctx).catch((error: Error) => console.error(`hortusd: starting web apps failed: ${error.message}`))
 })
 
@@ -117,7 +118,7 @@ async function shutdown() {
   stopping = true
   ssh?.close()
   ctx.runtime.closeStreams(() => true)
-  await Promise.all([shutdownWeb(ctx), shutdownChecks(ctx)])
+  await Promise.all([shutdownWeb(ctx), shutdownChecks(ctx), ctx.embeddings.stop()])
   ctx.runtime.destroyAllVms()
   reapOrphans(ctx.paths)
   server.close()
