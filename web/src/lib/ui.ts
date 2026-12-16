@@ -20,9 +20,13 @@ export function rememberWorkspace(id: ID) {
   }
 }
 
-type UiState = { paletteOpen: boolean; shortcutsOpen: boolean; newWorkspaceOpen: boolean }
-export const useUi = create<UiState>(() => ({ paletteOpen: false, shortcutsOpen: false, newWorkspaceOpen: false }))
-export const openPalette = (open = true) => useUi.setState({ paletteOpen: open })
+type UiState = { paletteMode: "closed" | "open" | "preview"; paletteVisit: number; shortcutsOpen: boolean; newWorkspaceOpen: boolean }
+export const useUi = create<UiState>(() => ({ paletteMode: "closed", paletteVisit: 0, shortcutsOpen: false, newWorkspaceOpen: false }))
+export const openPalette = () =>
+  useUi.setState((s) => ({ paletteMode: "open", paletteVisit: s.paletteMode === "closed" ? s.paletteVisit + 1 : s.paletteVisit }))
+export const closePalette = () => useUi.setState({ paletteMode: "closed" })
+export const previewFromPalette = () => useUi.setState({ paletteMode: "preview" })
+export const togglePalette = () => (useUi.getState().paletteMode === "open" ? closePalette() : openPalette())
 export const openShortcuts = (open = true) => useUi.setState({ shortcutsOpen: open })
 export const openNewWorkspace = (open = true) => useUi.setState({ newWorkspaceOpen: open })
 

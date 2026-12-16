@@ -273,6 +273,7 @@ CREATE INDEX data_source_chunks_pending ON data_source_chunks(retry_after, id DE
 CREATE INDEX data_source_chunks_failed ON data_source_chunks(data_source_id) WHERE embedding IS NULL AND embed_attempts >= 5;
 CREATE INDEX data_source_chunks_dedup ON data_source_chunks(data_source_id, content_sha256, embedding_model);
 CREATE INDEX data_source_chunks_ready ON data_source_chunks(doc_rowid, embedding_model) WHERE embedding IS NOT NULL;
+CREATE INDEX data_source_chunks_ds_ready ON data_source_chunks(data_source_id, embedding_model) WHERE embedding IS NOT NULL;
 CREATE TABLE data_source_attachments (
   id TEXT PRIMARY KEY,
   data_source_id TEXT NOT NULL,
@@ -285,6 +286,7 @@ CREATE TABLE data_source_attachments (
   created TEXT NOT NULL,
   FOREIGN KEY (data_source_id, doc_id) REFERENCES data_source_documents(data_source_id, doc_id) ON DELETE CASCADE
 );
+CREATE INDEX data_source_attachments_doc ON data_source_attachments(data_source_id, doc_id);
 -- Trigger Channel binding (workspace_id) is System Admin only (max 1 workspace per channel, BLP-checked); write-time check ensures trigger_channels.platform equals its referenced integrations.platform
 CREATE TABLE trigger_channels (
   id TEXT PRIMARY KEY,
@@ -500,6 +502,7 @@ CREATE TABLE sessions (
   CHECK (is_scheduled = 0 OR (initiator_user_id IS NULL AND current_actor_user_id IS NULL AND cwd = '' AND status NOT IN ('waiting', 'classifier_halted')))
 );
 CREATE INDEX sessions_thread ON sessions(trigger_channel_id, trigger_thread_ref);
+CREATE INDEX sessions_ws_updated ON sessions(workspace_id, updated DESC, id DESC);
 -- Scrubbed transcript (64 KB tool-result cap), context_compaction checkpoints, classifier decisions, mode transitions & per-event cost (screenshots stored by blob_id)
 CREATE TABLE session_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

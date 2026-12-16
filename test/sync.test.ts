@@ -295,3 +295,35 @@ test("connectors reach the platform through the egress policy", async () => {
   })
   await expect(syncDataSource(ctx, id)).rejects.toThrow(/not allowed/)
 })
+
+test("synced documents link to where they came from", async () => {
+  const w = world()
+  const { ctx } = w
+  const linkOf = (dataSourceId: string) =>
+    ctx.db
+      .all<{ link: string | null }>("SELECT json_extract(metadata, '$.source_url') AS link FROM data_source_documents WHERE data_source_id = ?", dataSourceId)
+      .map((row) => row.link)
+  const ts = slackTs(60)
+  const snowflake = discordSnowflake(Date.now() - 60_000)
+  const platform = await fakePlatform(ctx, {
+    "GET /conversations.history": () => ({ ok: true, messages: [{ ts, user: "U1", text: "hi" }] }),
+    "GET /users.info": () => ({ ok: true, user: { name: "mika" } }),
+    "GET /channels/555/messages": (request: PlatformRequest) =>
+      BigInt(request.query.after!) < BigInt(snowflake)
+        ? [{ id: snowflake, content: "hi", timestamp: new Date().toISOString(), author: { id: "9", username: "mika" }, attachments: [] }]
+        : [],
+  })
+  const slack = synced(w, "slack", { bot_token: "t", signing_secret: "s" }, { channels: ["C1"] })
+  await syncDataSource(ctx, slack.id)
+  expect(linkOf(slack.id)).toEqual([null])
+
+  platform.routes["GET /auth.test"] = () => ({ ok: true, url: "https://acme.slack.com/" })
+  platform.routes["GET /channels/555"] = () => ({ id: "555", guild_id: "777" })
+  ctx.db.run("UPDATE data_sources SET cursor = NULL WHERE id = ?", slack.id)
+  await syncDataSource(ctx, slack.id)
+  expect(linkOf(slack.id)).toEqual([`https://acme.slack.com/archives/C1/p${ts.replace(".", "")}`])
+
+  const looked = synced(w, "discord", { bot_token: "t" }, { channels: ["555"] })
+  await syncDataSource(ctx, looked.id)
+  expect(linkOf(looked.id)).toEqual([`https://discord.com/channels/777/555/${snowflake}`])
+})

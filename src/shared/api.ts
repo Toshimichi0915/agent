@@ -201,6 +201,51 @@ export const dataSourceReindexBody = z.object({
   dataSourceId: z.string().min(1).max(64).optional(),
   mode: z.enum(["lexical", "embeddings", "retry_failed", "purge_embeddings"]).default("lexical"),
 })
+const searchId = (what: string) =>
+  z.string(`${what} is required.`).refine((v) => v.trim() !== "" && !v.includes("\0") && v.length <= 512, `${what} must be 1-512 characters.`)
+const wholeNumber = (max: number, message: string) =>
+  z
+    .string()
+    .refine((v) => /^[1-9]\d{0,9}$/.test(v) && Number(v) <= max, message)
+    .transform(Number)
+const lineNumber = wholeNumber(Number.MAX_SAFE_INTEGER, "Line numbers must be whole numbers from 1.").optional()
+export const MAX_SEARCH_BYTES = 512
+export const searchParams = z
+  .object({
+    q: z
+      .string("Enter something to search for.")
+      .transform((v) => v.replace(/[\t\r\n]/g, " ").trim())
+      .pipe(
+        z
+          .string()
+          .min(1, "Enter something to search for.")
+          .refine((v) => !hasControlChar(v), "The search can't contain control characters.")
+          .refine((v) => new TextEncoder().encode(v).length <= MAX_SEARCH_BYTES, `The search can be up to ${MAX_SEARCH_BYTES} bytes. Shorten it.`),
+      ),
+    scope: z.enum(["all", "workspace"]).default("all"),
+    workspace_id: searchId("workspace_id").optional(),
+    current_workspace_id: z.string().optional(),
+    types: z.enum(["all", "sessions", "data_sources"]).default("all"),
+    limit: wholeNumber(20, "limit must be a whole number from 1 to 20.").optional(),
+  })
+  .refine((v) => v.scope === "all" || v.workspace_id !== undefined, "workspace_id is required when scope is workspace.")
+  .refine((v) => v.scope === "workspace" || v.workspace_id === undefined, "workspace_id can only be used when scope is workspace.")
+export const searchDocumentParams = z
+  .object({
+    data_source_id: searchId("data_source_id"),
+    doc_id: searchId("doc_id"),
+    limit: wholeNumber(400, "limit must be a whole number from 1 to 400.").default(400),
+    start_line: lineNumber,
+    end_line: lineNumber,
+    focus_line: lineNumber,
+    current_workspace_id: z.string().optional(),
+  })
+  .refine((v) => [v.start_line, v.end_line, v.focus_line].filter((n) => n !== undefined).length <= 1, "Use only one of start_line, end_line and focus_line.")
+export const searchAttachmentParams = z.object({
+  data_source_id: searchId("data_source_id"),
+  doc_id: searchId("doc_id"),
+  attachment_id: searchId("attachment_id"),
+})
 export const pushDocumentBody = z.object({
   doc_id: z.string().min(1).max(512),
   title: z.string().optional(),
@@ -348,6 +393,12 @@ export type IntegrationBody = z.input<typeof integrationBody>
 export type CreateIntegrationBody = z.input<typeof createIntegrationBody>
 export type DataSourceBody = z.input<typeof dataSourceBody>
 export type CreateDataSourceBody = z.input<typeof createDataSourceBody>
+export type SearchParams = z.output<typeof searchParams>
+export type SearchDocumentParams = z.output<typeof searchDocumentParams>
+export type SearchAttachmentParams = z.output<typeof searchAttachmentParams>
+export type SearchInput = z.input<typeof searchParams>
+export type SearchDocumentInput = z.input<typeof searchDocumentParams>
+export type SearchAttachmentInput = z.input<typeof searchAttachmentParams>
 export type DataSourceReindexBody = z.input<typeof dataSourceReindexBody>
 export type LoginBody = z.input<typeof loginBody>
 export type EnrollBody = z.input<typeof enrollBody>

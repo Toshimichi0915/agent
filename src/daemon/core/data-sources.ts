@@ -21,6 +21,7 @@ import {
 } from "./hybrid-search.ts"
 import { getIntegration } from "./integrations.ts"
 import { revalidate } from "./revalidate.ts"
+import { recheckSearchRequests } from "./search-requests.ts"
 import {
   chunkDocument,
   computeSearchHash,
@@ -140,7 +141,10 @@ export function discardDocuments(ctx: Ctx, dataSourceId: string): void {
   ctx.db.run("UPDATE data_sources SET cursor = NULL, last_sync = NULL WHERE id = ?", dataSourceId)
   ctx.runtime.syncErrors.delete(dataSourceId)
   ctx.runtime.dataSourceGenerations.set(dataSourceId, generationOf(ctx, dataSourceId) + 1)
-  ctx.db.after(() => now(removeTree(join(ctx.paths.dataSourceBlobs, dataSourceId))))
+  ctx.db.after(() => {
+    recheckSearchRequests(ctx)
+    now(removeTree(join(ctx.paths.dataSourceBlobs, dataSourceId)))
+  })
 }
 export const sourceConfigOf = <K extends keyof SourceConfig>(dataSource: DataSourceRow) => JSON.parse(dataSource.source_config) as SourceConfig[K]
 
@@ -252,7 +256,10 @@ export function deleteDataSource(ctx: Ctx, actor: UserRow, id: string): void {
     ctx.db.run("DELETE FROM data_sources WHERE id = ?", id)
     ctx.db.run("DELETE FROM resource_acls WHERE resource_kind = 'data_source' AND resource_id = ?", id)
     ctx.db.run("DELETE FROM workspace_resources WHERE resource_kind = 'data_source' AND resource_id = ?", id)
-    ctx.db.after(() => now(removeTree(join(ctx.paths.dataSourceBlobs, id))))
+    ctx.db.after(() => {
+      recheckSearchRequests(ctx)
+      now(removeTree(join(ctx.paths.dataSourceBlobs, id)))
+    })
     revalidate(ctx)
   })
 }
@@ -267,6 +274,7 @@ export function dataSourceForToken(ctx: Ctx, id: string, authorization: string |
 }
 
 function dropUnusedBlobs(ctx: Ctx, dataSourceId: string, hashes: string[]): void {
+  recheckSearchRequests(ctx)
   for (const hash of new Set(hashes)) {
     if (!ctx.db.get("SELECT 1 FROM data_source_attachments WHERE data_source_id = ? AND sha256 = ?", dataSourceId, hash))
       rmSync(join(ctx.paths.dataSourceBlobs, dataSourceId, hash), { force: true })

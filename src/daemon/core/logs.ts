@@ -69,6 +69,18 @@ export function buildSessionSummary(session: SessionRow, events: EventRow[]): st
   return lines.join("\n")
 }
 
+export function retitleSession(ctx: Ctx, sessionId: string, title: string): void {
+  ctx.db.tx(() => {
+    ctx.db.run("UPDATE sessions SET title = ? WHERE id = ?", title, sessionId)
+    const logged = ctx.db.get(
+      `SELECT 1 FROM sessions s JOIN data_sources l ON l.owner_workspace_id = s.workspace_id
+       JOIN data_source_documents d ON d.data_source_id = l.id AND d.doc_id = s.id WHERE s.id = ?`,
+      sessionId,
+    )
+    if (logged) upsertWorkspaceLog(ctx, sessionId)
+  })
+}
+
 export function upsertWorkspaceLog(ctx: Ctx, sessionId: string): void {
   ctx.db.tx(() => {
     const session = ctx.db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", sessionId)

@@ -1,6 +1,7 @@
 import { createRequire } from "node:module"
 
 import { prettyJson } from "../../shared/exec.ts"
+import { queryItems, type QueryItem } from "../../shared/search-query.ts"
 import { sha256hex } from "../crypto.ts"
 import { fold, nfkcFold } from "../db/index.ts"
 import { invalid } from "../errors.ts"
@@ -445,28 +446,11 @@ export function parseSearchQuery(rawQuery: string, opts: { rejectEmpty?: boolean
     return { raw: "", positiveQueryText: "", clauses: [], excludes: [], rawHighlights: [], fallbackLikeGroups: [] }
   }
   const nfkc = trimmed.normalize("NFKC")
-  type RawItem = { kind: "term" | "phrase" | "or" | "exclude"; text: string; isPhrase: boolean }
-  const items: RawItem[] = []
-  const tokenRe = /(-?"[^"]+"|\S+)/g
-  let m: RegExpExecArray | null
-  while ((m = tokenRe.exec(nfkc)) !== null) {
-    const piece = m[1]!
-    if (piece === "OR") {
-      items.push({ kind: "or", text: "OR", isPhrase: false })
-    } else if (piece.startsWith('-"') && piece.endsWith('"') && piece.length > 3) {
-      items.push({ kind: "exclude", text: piece.slice(2, -1), isPhrase: true })
-    } else if (piece.startsWith('"') && piece.endsWith('"') && piece.length > 2) {
-      items.push({ kind: "phrase", text: piece.slice(1, -1), isPhrase: true })
-    } else if (piece.startsWith("-") && piece.length > 1 && !piece.startsWith("--") && !/^-\d/.test(piece) && /[\p{L}\p{N}]/u.test(piece.slice(1))) {
-      items.push({ kind: "exclude", text: piece.slice(1), isPhrase: false })
-    } else {
-      items.push({ kind: "term", text: piece, isPhrase: false })
-    }
-  }
+  const items = queryItems(nfkc)
 
   const positiveRawParts: string[] = []
   const excludes: ParsedQuery["excludes"] = []
-  const positiveItems: RawItem[] = []
+  const positiveItems: QueryItem[] = []
   for (const item of items) {
     if (item.kind === "exclude") {
       if (excludes.length < MAX_EXCLUSIONS && item.text.trim()) {
@@ -497,7 +481,7 @@ export function parseSearchQuery(rawQuery: string, opts: { rejectEmpty?: boolean
       i++
       continue
     }
-    const group: RawItem[] = [cur]
+    const group: QueryItem[] = [cur]
     while (
       i + 2 < positiveItems.length &&
       positiveItems[i + 1]!.kind === "or" &&
@@ -763,21 +747,25 @@ export function matchesAllPhrases(doc: { title: string; author: string; body: st
   return true
 }
 
+export const foldedText = (doc: { title: string; author: string; body: string; isWorkspaceLogs: boolean }) =>
+  nfkcFold(`${doc.title}\n${doc.author}\n${doc.isWorkspaceLogs ? stripWorkspaceLogEchoLines(doc.body) : doc.body}`)
+
 export function branchMatchesDoc(
   doc: { title: string; author: string; body: string; isWorkspaceLogs: boolean },
   branch: QueryBranch,
   indexedTokenSet?: Set<string>,
-  preFolded?: string,
+  preFolded?: () => string,
 ): boolean {
-  const rawFolded = preFolded ?? nfkcFold(`${doc.title}\n${doc.author}\n${doc.isWorkspaceLogs ? stripWorkspaceLogEchoLines(doc.body) : doc.body}`)
-  if (branch.isPhrase || branch.literalOnly) return rawFolded.includes(nfkcFold(branch.raw))
-  if (indexedTokenSet) {
+  const literal = branch.isPhrase || branch.literalOnly
+  if (indexedTokenSet && !literal) {
     const hasTok = (t: string) => indexedTokenSet.has(t) || indexedTokenSet.has(foldLatinDiacritics(t))
     if (branch.tokens.every(hasTok)) return true
     if (branch.codeSubparts?.length && branch.codeSubparts.every(hasTok)) return true
     return false
   }
+  const rawFolded = preFolded?.() ?? foldedText(doc)
   const rawNeedle = nfkcFold(branch.raw)
+  if (literal) return rawFolded.includes(rawNeedle)
   if (rawNeedle && rawFolded.includes(rawNeedle)) return true
   if (branch.tokens.every((t) => rawFolded.includes(t))) return true
   if (branch.codeSubparts?.length && branch.codeSubparts.every((t) => rawFolded.includes(t))) return true
@@ -789,9 +777,8 @@ export function clauseMatchesDoc(
   clause: QueryClause,
   indexedTokenSet?: Set<string>,
 ): boolean {
-  const body = doc.isWorkspaceLogs ? stripWorkspaceLogEchoLines(doc.body) : doc.body
-  const rawFolded = nfkcFold(`${doc.title}\n${doc.author}\n${body}`)
-  return clause.branches.some((branch) => branchMatchesDoc(doc, branch, indexedTokenSet, rawFolded))
+  let folded: string | undefined
+  return clause.branches.some((branch) => branchMatchesDoc(doc, branch, indexedTokenSet, () => (folded ??= foldedText(doc))))
 }
 
 export type DocChunk = {
@@ -961,7 +948,7 @@ function isMinifiedJsonBody(body: string): boolean {
   return prettyJson(text) !== text
 }
 
-export type SnippetResult = { snippet: string; lines?: string }
+export type SnippetResult = { snippet: string; lines?: string; fromMatch: boolean }
 
 export function extractLineNumberedSnippets(
   rawBody: string,
@@ -970,11 +957,12 @@ export function extractLineNumberedSnippets(
     title?: string
     isWorkspaceLogs?: boolean
     winningChunk?: { charStart: number; charEnd: number; lineStart: number; lineEnd: number }
+    plain?: boolean
   } = {},
 ): SnippetResult {
   const body = rawBody ?? ""
   if (!body.trim()) {
-    return { snippet: (opts.title ?? "").trim().slice(0, 260) }
+    return { snippet: (opts.title ?? "").trim().slice(0, 260), fromMatch: false }
   }
   const omitLines = isMinifiedJsonBody(body)
   const lineStarts = buildLineStarts(body)
@@ -1039,7 +1027,7 @@ export function extractLineNumberedSnippets(
     if (!compact) return null
     const lineStart = offsetToLine(lineStarts, s)
     const lineEnd = offsetToLine(lineStarts, Math.max(s, e - 1))
-    const prefix = omitLines ? "" : `[L${lineStart}-L${lineEnd}] `
+    const prefix = omitLines || opts.plain ? "" : `[L${lineStart}-L${lineEnd}] `
     return {
       start: s,
       end: e,
@@ -1078,19 +1066,21 @@ export function extractLineNumberedSnippets(
     }
   }
 
-  if (!fragments.length) {
+  const fromMatch = fragments.length > 0
+  if (!fromMatch) {
     const firstNonEcho = lineStarts.find((s) => !inEcho(s)) ?? 0
     const frag = makeFragment(firstNonEcho, firstNonEcho + 260)
     if (frag) fragments.push(frag)
   }
 
-  if (!fragments.length) return { snippet: (opts.title ?? "").trim().slice(0, 260) }
+  if (!fragments.length) return { snippet: (opts.title ?? "").trim().slice(0, 260), fromMatch }
   const primary = fragments[0]!
   return {
     snippet: fragments
       .slice(0, 2)
       .map((f) => f.text)
       .join(" | "),
+    fromMatch,
     ...(omitLines ? {} : { lines: `${primary.lineStart}-${primary.lineEnd}` }),
   }
 }

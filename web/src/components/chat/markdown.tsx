@@ -7,7 +7,10 @@ import remarkGfm from "remark-gfm"
 import { CopyButton } from "@/components/shared"
 import { confirm } from "@/lib/store"
 
-export async function openExternal(href: string): Promise<void> {
+export async function openExternal(
+  href: string,
+  note = "Links in the agent's replies can come from content it read. Check the address before you continue.",
+): Promise<void> {
   const confirmed = await confirm({
     title: "Open external link?",
     description: (
@@ -16,7 +19,7 @@ export async function openExternal(href: string): Promise<void> {
           You are about to leave hortus and open <span className="font-medium text-foreground">{URL.canParse(href) ? new URL(href).host : href}</span>.
         </p>
         <p className="rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all text-foreground">{href}</p>
-        <p>Links in the agent's replies can come from content it read. Check the address before you continue.</p>
+        <p>{note}</p>
       </>
     ),
     confirmText: "Open link",

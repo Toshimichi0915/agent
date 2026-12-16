@@ -16,9 +16,10 @@ import {
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Worker } from "node:worker_threads"
+import { RateLimiterMemory } from "rate-limiter-flexible"
 import type { Agent } from "undici"
 
-import type { DataSourceReindexMode, DataSourceSearchState, DataSourceSearchStatus } from "../../shared/model.ts"
+import type { DataSourceReindexMode, DataSourceSearchState, DataSourceSearchStatus, SearchDegradedReason } from "../../shared/model.ts"
 import type { Config, DataSourceEmbeddingConfig } from "../config.ts"
 import type { Ctx } from "../context.ts"
 import { openJson } from "../crypto.ts"
@@ -49,6 +50,11 @@ const MB = 1024 * 1024
 const MAX_DOWNLOAD_FILE_BYTES = 1024 * MB
 const MAX_API_RESPONSE_BYTES = 16 * MB
 const QUERY_TIMEOUT_MS = 5_000
+const PALETTE_TIMEOUT_MS = 2_500
+const PALETTE_API_CALLS_PER_MIN = 20
+const PALETTE_CACHE_PER_USER = 32
+const PALETTE_CACHE_TOTAL = 256
+const PALETTE_CACHE_TTL_MS = 5 * 60_000
 const BACKFILL_API_TIMEOUT_MS = 30_000
 const RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000]
 const BREAKER_DELAYS_MS = [30_000, 60_000, 120_000, 300_000]
@@ -59,6 +65,8 @@ export type EmbeddingQueryResult = {
   vector: Float32Array
   cost: Cost
 }
+
+export type PaletteEmbedding = { vector: Float32Array } | { failure: SearchDegradedReason }
 
 export type ReindexJob = {
   mode: DataSourceReindexMode
@@ -267,6 +275,8 @@ export async function prefetchLocalPreset(
   }
 }
 
+type WorkerPriority = "query" | "palette" | "backfill"
+
 type WorkerPending = {
   id: number
   texts: string[]
@@ -283,8 +293,9 @@ export class EmbeddingService {
   private idleTimer: NodeJS.Timeout | null = null
   private nextReqId = 1
   private activeReq: WorkerPending | null = null
-  private readonly queryQueue: WorkerPending[] = []
-  private readonly backfillQueue: WorkerPending[] = []
+  private readonly workerQueues: Record<WorkerPriority, WorkerPending[]> = { query: [], palette: [], backfill: [] }
+  private readonly paletteVectors = new Map<string, { userId: string; vector: Float32Array; expires: number }>()
+  private readonly paletteApiCalls = new RateLimiterMemory({ points: PALETTE_API_CALLS_PER_MIN, duration: 60 })
   private readonly activeApiAborts = new Set<AbortController>()
   private downloadPromise: Promise<void> | null = null
   private downloadAbort: AbortController | null = null
@@ -401,6 +412,7 @@ export class EmbeddingService {
     }
     const dup = this.jobs.some((j) => j.mode === job.mode && j.dataSourceId === job.dataSourceId)
     if (!dup) this.jobs.push(job)
+    if (job.mode === "embeddings" || job.mode === "purge_embeddings") this.paletteVectors.clear()
     this.resetGen++
     this.consecutiveFailures = 0
     this.breakerUntil = 0
@@ -419,25 +431,28 @@ export class EmbeddingService {
     await this.runLoop()
   }
 
+  hasWordBacklog(): boolean {
+    return !!this.ctx.db.get("SELECT 1 FROM data_source_documents WHERE search_hash IS NULL LIMIT 1")
+  }
+
+  hasMeaningBacklog(): boolean {
+    return !!(
+      this.ctx.db.get("SELECT 1 FROM data_source_documents WHERE chunks_dirty = 1 LIMIT 1") ||
+      this.ctx.db.get("SELECT 1 FROM data_source_chunks WHERE embedding IS NULL AND embed_attempts < 5 LIMIT 1")
+    )
+  }
+
   runtimeState(): DataSourceSearchState {
     const emb = this.cfg
     const hasPendingJobs = this.jobs.length > 0 || this.startupResetPending || this.startupHashResetPending || this.mismatchedDimBytes !== null
     if (emb.mode === "off") {
       if (hasPendingJobs) return "backfilling"
-      const hasLexPending = !!this.ctx.db.get("SELECT 1 FROM data_source_documents WHERE search_hash IS NULL LIMIT 1")
-      return hasLexPending ? "backfilling" : "lexical_only"
+      return this.hasWordBacklog() ? "backfilling" : "lexical_only"
     }
     if (this.degradedReason) return "degraded"
     if (emb.mode === "api" && !this.hasApiKeyAvailable()) return "degraded"
     if (emb.mode === "local" && !this.ctx.embed && !emb.auto_download && !this.isLocalCached()) return "degraded"
-    if (hasPendingJobs || this.downloadPromise) return "backfilling"
-    if (
-      this.ctx.db.get("SELECT 1 FROM data_source_documents WHERE search_hash IS NULL LIMIT 1") ||
-      this.ctx.db.get("SELECT 1 FROM data_source_documents WHERE chunks_dirty = 1 LIMIT 1") ||
-      this.ctx.db.get("SELECT 1 FROM data_source_chunks WHERE embedding IS NULL AND embed_attempts < 5 LIMIT 1")
-    ) {
-      return "backfilling"
-    }
+    if (hasPendingJobs || this.downloadPromise || this.hasWordBacklog() || this.hasMeaningBacklog()) return "backfilling"
     if (emb.mode === "local" && !this.ctx.embed && !this.worker) return "unloaded"
     return "ready"
   }
@@ -572,6 +587,10 @@ export class EmbeddingService {
     return false
   }
 
+  private workerBusy(): boolean {
+    return !!this.activeReq || Object.values(this.workerQueues).some((queue) => queue.length > 0)
+  }
+
   private resetIdleTimer(): void {
     if (this.idleTimer) {
       clearTimeout(this.idleTimer)
@@ -579,16 +598,16 @@ export class EmbeddingService {
     }
     const mins = this.cfg.idle_unload_min
     if (!this.worker || mins <= 0) return
-    if (this.activeReq || this.queryQueue.length || this.backfillQueue.length) return
+    if (this.workerBusy()) return
     this.idleTimer = setTimeout(() => {
-      if (!this.activeReq && !this.queryQueue.length && !this.backfillQueue.length) {
+      if (!this.workerBusy()) {
         void this.terminateWorker(SHUTDOWN_TIMEOUT_MS).then(() => this.ctx.runtime.broadcast("changed", {}))
       }
     }, mins * 60_000).unref()
   }
 
   private rejectAllWorkerRequests(error: Error): void {
-    const all = [this.activeReq, ...this.queryQueue.splice(0), ...this.backfillQueue.splice(0)]
+    const all = [this.activeReq, ...Object.values(this.workerQueues).flatMap((queue) => queue.splice(0))]
     this.activeReq = null
     for (const req of all) {
       if (!req) continue
@@ -605,7 +624,7 @@ export class EmbeddingService {
       clearTimeout(this.idleTimer)
       this.idleTimer = null
     }
-    if (this.activeReq || this.queryQueue.length || this.backfillQueue.length) {
+    if (this.workerBusy()) {
       this.rejectAllWorkerRequests(new Error("Embedding worker closed."))
     }
     if (!w) return
@@ -659,7 +678,8 @@ export class EmbeddingService {
       this.resetIdleTimer()
       return
     }
-    const next = this.queryQueue.shift() ?? this.backfillQueue.shift()
+    const { query, palette, backfill } = this.workerQueues
+    const next = query.shift() ?? palette.shift() ?? backfill.shift()
     if (!next) {
       this.resetIdleTimer()
       return
@@ -676,13 +696,7 @@ export class EmbeddingService {
     this.worker.postMessage({ id: next.id, texts: next.texts })
   }
 
-  private runLocalWorker(
-    preset: LocalPresetSpec,
-    texts: string[],
-    priority: "query" | "backfill",
-    timeoutMs: number,
-    signal?: AbortSignal,
-  ): Promise<Float32Array[]> {
+  private runLocalWorker(preset: LocalPresetSpec, texts: string[], priority: WorkerPriority, timeoutMs: number, signal?: AbortSignal): Promise<Float32Array[]> {
     return new Promise((resolve, reject) => {
       if (this.stopped) return reject(new Error("hortusd is shutting down."))
       if (signal?.aborted) return reject(new Error("Embedding request was cancelled."))
@@ -698,7 +712,7 @@ export class EmbeddingService {
         if (req.aborted) return
         req.aborted = true
         if (req.timer) clearTimeout(req.timer)
-        const q = priority === "query" ? this.queryQueue : this.backfillQueue
+        const q = this.workerQueues[priority]
         const idx = q.indexOf(req)
         if (idx >= 0) q.splice(idx, 1)
         req.reject(error)
@@ -718,8 +732,7 @@ export class EmbeddingService {
           origReject(e)
         }
       }
-      if (priority === "query") this.queryQueue.push(req)
-      else this.backfillQueue.push(req)
+      this.workerQueues[priority].push(req)
       this.pumpWorkerQueue()
     })
   }
@@ -922,6 +935,94 @@ export class EmbeddingService {
       if (opts.signal?.aborted) throw error
       return null
     }
+  }
+
+  async embedPaletteQuery(text: string, userId: string, signal: AbortSignal): Promise<PaletteEmbedding> {
+    const emb = this.cfg
+    const modelKey = this.modelKey()
+    if (this.stopped || emb.mode === "off" || !modelKey) return { failure: "unavailable" }
+    const cacheKey = JSON.stringify([userId, modelKey, text])
+    const cached = this.paletteVectors.get(cacheKey)
+    this.paletteVectors.delete(cacheKey)
+    if (cached && cached.expires > Date.now()) {
+      this.paletteVectors.set(cacheKey, cached)
+      return { vector: cached.vector }
+    }
+
+    const preset = emb.mode === "local" ? presetFor(emb) : null
+    if (emb.mode === "api") {
+      const gate = this.paletteGate()
+      if (gate) return { failure: gate }
+      try {
+        await this.paletteApiCalls.consume(userId)
+      } catch {
+        return { failure: "rate_limited" }
+      }
+    } else if (!preset) {
+      return { failure: "unavailable" }
+    } else if (!this.ctx.embed && !this.maybeStartLocalDownload()) {
+      return { failure: this.downloadPromise ? "downloading_model" : "unavailable" }
+    }
+
+    const timeout = AbortSignal.timeout(PALETTE_TIMEOUT_MS)
+    const either = AbortSignal.any([signal, timeout])
+    try {
+      const vector = await this.runPaletteEmbed(preset, text, either)
+      if (this.stopped) return { failure: "unavailable" }
+      this.rememberPaletteVector(cacheKey, userId, vector)
+      return { vector }
+    } catch (error) {
+      if (signal.aborted) throw signal.reason
+      if (timeout.aborted) return { failure: "timeout" }
+      if (error instanceof EnvGateError && (error.code === "paused" || error.code === "rate_limited")) return { failure: error.code }
+      return { failure: "unavailable" }
+    }
+  }
+
+  private async runPaletteEmbed(preset: LocalPresetSpec | null, text: string, signal: AbortSignal): Promise<Float32Array> {
+    const input = preset ? preset.formatQuery(text) : text
+    if (preset && !this.ctx.embed) return (await this.runLocalWorker(preset, [input], "palette", PALETTE_TIMEOUT_MS, signal))[0]!
+    const embed = this.ctx.embed
+      ? this.ctx.embed({ texts: [input], mode: "query", signal }).then(({ vectors, tokens = 0, usd = 0 }) => ({
+          vectors: vectors.map((vector) => validateAndNormalizeVector(vector, expectedEmbeddingDim(this.cfg))),
+          tokens,
+          usd,
+        }))
+      : this.runApiEmbed([input], "query", PALETTE_TIMEOUT_MS, signal)
+    const charged = embed.then(({ vectors, tokens, usd }) => {
+      if (!preset && (tokens > 0 || usd > 0)) recordUsage(this.ctx, null, tokens, usd)
+      if (!vectors[0]) throw new Error("The embedding response had no vector.")
+      return vectors[0]
+    })
+    charged.catch(() => {})
+    const aborted = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }))
+    return Promise.race([charged, aborted])
+  }
+
+  private rememberPaletteVector(cacheKey: string, userId: string, vector: Float32Array): void {
+    const now = Date.now()
+    for (const [key, entry] of this.paletteVectors) if (entry.expires <= now) this.paletteVectors.delete(key)
+    const mine = [...this.paletteVectors].filter(([, entry]) => entry.userId === userId)
+    if (mine.length >= PALETTE_CACHE_PER_USER) this.paletteVectors.delete(mine[0]![0])
+    if (this.paletteVectors.size >= PALETTE_CACHE_TOTAL) this.paletteVectors.delete(this.paletteVectors.keys().next().value!)
+    this.paletteVectors.set(cacheKey, { userId, vector, expires: now + PALETTE_CACHE_TTL_MS })
+  }
+
+  forgetPaletteQueries(userId: string): void {
+    for (const [key, entry] of this.paletteVectors) if (entry.userId === userId) this.paletteVectors.delete(key)
+  }
+
+  paletteGate(): SearchDegradedReason | null {
+    const emb = this.cfg
+    if (emb.mode === "off") return null
+    if (emb.mode === "api") {
+      const blocked = spendBlocked(this.ctx, null)
+      if (blocked) return blocked === "paused" ? "paused" : "budget_cap"
+      if (this.breakerUntil > Date.now() || (!this.ctx.embed && !this.hasApiKeyAvailable())) return "unavailable"
+      return null
+    }
+    if (this.downloadPromise) return "downloading_model"
+    return this.degradedReason || (!this.ctx.embed && !emb.auto_download && !this.isLocalCached()) ? "unavailable" : null
   }
 
   private chargeQueryCost(session: Pick<SessionRow, "id" | "workspace_id">, subagentRunId: string | undefined, cost: Cost): void {

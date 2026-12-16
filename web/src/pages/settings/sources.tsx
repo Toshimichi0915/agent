@@ -594,7 +594,7 @@ function SearchIndexCard({
       </div>
       {status.externalApiTarget && (
         <div className="mt-2.5">
-          <Callout tone="amber">Private data sources are sent to external API ({status.externalApiTarget}).</Callout>
+          <Callout tone="amber">Private data sources and what people type in Search are sent to an external API ({status.externalApiTarget}).</Callout>
         </div>
       )}
     </section>
@@ -691,7 +691,7 @@ export function DataSources() {
     <>
       <PageHeader
         title="Data sources"
-        description="Read-only knowledge the agent can search while planning, such as Slack channels, GitHub issues or your own documents. For each source you choose who may read it and whether its content is trusted."
+        description="Read-only knowledge people can find with Search (and agents while planning), such as Slack channels, GitHub issues or your own documents. For each source you choose who may read it and whether its content is trusted."
         actions={
           <Button onClick={() => edit.open()}>
             <PlusIcon /> New data source

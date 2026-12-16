@@ -5,7 +5,7 @@ import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
 import { accessibleWorkspace, getLabeled, getUser, isWorkspaceAdmin } from "../core/acl.ts"
 import { admitWorkspaceVm } from "../core/disk.ts"
-import { upsertWorkspaceLog } from "../core/logs.ts"
+import { retitleSession, upsertWorkspaceLog } from "../core/logs.ts"
 import {
   abortSession,
   appendEvent,
@@ -208,7 +208,7 @@ export function abortByUser(ctx: Ctx, actor: UserRow, id: string): void {
 export function renameSession(ctx: Ctx, actor: UserRow, id: string, title: string): void {
   ctx.db.tx(() => {
     load(ctx, actor, id)
-    ctx.db.run("UPDATE sessions SET title = ? WHERE id = ?", title.trim(), id)
+    retitleSession(ctx, id, title.trim())
     ctx.runtime.untitled.delete(id)
   })
 }

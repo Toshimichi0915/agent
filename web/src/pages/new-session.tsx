@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams } from "react-router"
 
 import { Composer, ComposerNote } from "@/components/chat/composer"
-import { EntrySelect, FolderPicker, ModelsChip, ResourcePicker, type Entry } from "@/components/chat/pickers"
+import { BLANK_SETUP, EntrySelect, FolderPicker, ModelsChip, ResourcePicker } from "@/components/chat/pickers"
 import { TopBar } from "@/components/layout/app-shell"
 import { BlockedNotice, envClashes } from "@/components/sessions"
 import { NeedsSetup } from "@/components/shared"
@@ -12,10 +12,7 @@ import { startBlocked } from "@/lib/sessions"
 import { useWorkspaceFolders } from "@/lib/skills"
 import { setDraft, useDb, useDraft, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { ID } from "@/lib/types"
 import { WorkspaceUnavailable } from "@/pages/workspace"
-
-const BLANK: { entry: Entry; credentialIds: ID[]; mcpServerIds: ID[]; cwd?: string } = { entry: "plan", credentialIds: [], mcpServerIds: [], cwd: "" }
 
 export function NewSessionPage() {
   return <NewSession key={useParams().wid} />
@@ -27,7 +24,7 @@ function NewSession() {
   const navigate = useNavigate()
   const { wid } = useParams()
   const w = db.workspaces.find((x) => x.id === wid)
-  const [setup, setSetup] = useDraft(`${wid}:setup`, BLANK)
+  const [setup, setSetup] = useDraft(`${wid}:setup`, BLANK_SETUP)
   const folders = useWorkspaceFolders(w && isMember(db, me, w) ? w.id : null)
   if (!w || !isMember(db, me, w)) return <WorkspaceUnavailable workspace={w} />
 

@@ -130,8 +130,11 @@ export function authenticateHash(ctx: Ctx, sessionHash: string): { user: UserRow
 
 export const sessionCookieName = (ctx: Ctx) => (new URL(ctx.config.console.base_url).protocol === "https:" ? "__Host-hortus" : "hortus")
 
-export function logout(ctx: Ctx, sessionHash: string): void {
-  ctx.db.tx(() => ctx.db.run("DELETE FROM console_sessions WHERE hash = ?", sessionHash))
+export function logout(ctx: Ctx, sessionHash: string, userId: string): void {
+  ctx.db.tx(() => {
+    ctx.db.run("DELETE FROM console_sessions WHERE hash = ?", sessionHash)
+    ctx.db.after(() => ctx.embeddings.forgetPaletteQueries(userId))
+  })
 }
 
 export async function login(ctx: Ctx, input: { username: string; password: string } & ClientMeta): Promise<string> {
@@ -447,7 +450,10 @@ export async function resetPassword(ctx: Ctx, actor: UserRow | "operator", userI
     if (actor !== "operator") requireSysAdmin(ctx, actor)
     if (!ctx.db.run("UPDATE users SET password_hash = ? WHERE id = ?", passwordHash, userId).changes) throw notFound("User")
     ctx.db.run("DELETE FROM console_sessions WHERE user_id = ?", userId)
-    ctx.db.after(() => ctx.runtime.closeStreams((s) => s.userId === userId))
+    ctx.db.after(() => {
+      ctx.runtime.closeStreams((s) => s.userId === userId)
+      ctx.embeddings.forgetPaletteQueries(userId)
+    })
   })
   const user = getUser(ctx, userId)
   if (!user) return password

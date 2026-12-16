@@ -67,9 +67,17 @@ function slackUsers(ctx: Ctx, integration: IntegrationRow): (id: string | undefi
   }
 }
 
+const once = <T>(load: () => Promise<T>) => {
+  let value: Promise<T> | undefined
+  return () => (value ??= load())
+}
+
 const syncSlack: Connector = async (ctx, dataSource, integration, cursor) => {
   const next = { ...cursor }
   const userName = slackUsers(ctx, integration)
+  const teamUrl = once(() =>
+    cached(ctx, integration, "team-url", async () => (await slack<{ url: string }>(ctx, integration, "auth.test")).url).catch(() => null),
+  )
   return eachChannel(sourceConfigOf<"slack">(dataSource).channels, next, async (channel) => {
     const unfinished = { page: `${channel}/page`, oldest: `${channel}/oldest`, newest: `${channel}/newest` }
     const since = Number(cursor[channel] ?? Date.now() / 1000 - ctx.config.integrations.backfill_days * 86400)
@@ -101,13 +109,19 @@ const syncSlack: Connector = async (ctx, dataSource, integration, cursor) => {
           const files = entry.files?.length ? ` [files: ${entry.files.map((file) => file.name).join(", ")}]` : ""
           lines.push(`[${slackIso(entry.ts)}] ${entry.username ?? (await userName(entry.user))}: ${entry.text ?? ""}${files}`)
         }
+        const team = await teamUrl()
         await store(ctx, dataSource, {
           docId: `${channel}/${message.ts}`,
           title: firstLine(message.text ?? ""),
           author: message.username ?? (await userName(message.user)),
           ts: slackIso(message.ts),
           body: lines.join("\n"),
-          metadata: { channel, thread_ts: message.ts, replies: message.reply_count ?? 0 },
+          metadata: {
+            channel,
+            thread_ts: message.ts,
+            replies: message.reply_count ?? 0,
+            ...(team && { source_url: `${team}archives/${channel}/p${message.ts.replace(".", "")}` }),
+          },
         })
         if (leading) newest = Math.max(newest, latest)
       }
@@ -130,7 +144,13 @@ type DiscordMessage = {
 
 const syncDiscord: Connector = async (ctx, dataSource, integration, cursor) => {
   const next = { ...cursor }
-  return eachChannel(sourceConfigOf<"discord">(dataSource).channels, next, async (channel) => {
+  const { channels, guild_id } = sourceConfigOf<"discord">(dataSource)
+  return eachChannel(channels, next, async (channel) => {
+    const guild = once(async () => {
+      if (guild_id) return guild_id
+      const load = async () => (await discord<{ guild_id?: string }>(ctx, integration, `/channels/${channel}`)).guild_id ?? "@me"
+      return cached(ctx, integration, `guild:${channel}`, load).catch(() => null)
+    })
     let after = cursor[channel] ?? discordSnowflake(Date.now() - ctx.config.integrations.backfill_days * 86400_000)
     for (let pages = 0; pages < MAX_PAGES; pages++) {
       const messages = await discord<DiscordMessage[]>(ctx, integration, `/channels/${channel}/messages`, { query: { after, limit: 100 } })
@@ -138,13 +158,18 @@ const syncDiscord: Connector = async (ctx, dataSource, integration, cursor) => {
       messages.sort((a, b) => (BigInt(a.id) < BigInt(b.id) ? -1 : 1))
       for (const message of messages) {
         const files = (message.attachments ?? []).map((file) => `\n[file: ${file.filename}]`).join("")
+        const server = await guild()
         await store(ctx, dataSource, {
           docId: `${channel}/${message.id}`,
           title: firstLine(message.content),
           author: message.author.global_name ?? message.author.username,
           ts: message.timestamp,
           body: `${message.content}${files}`,
-          metadata: { channel, author_id: message.author.id },
+          metadata: {
+            channel,
+            author_id: message.author.id,
+            ...(server && { source_url: `https://discord.com/channels/${server}/${channel}/${message.id}` }),
+          },
         })
       }
       after = messages.at(-1)!.id
@@ -199,7 +224,7 @@ const syncGithub: Connector = async (ctx, dataSource, integration, cursor) => {
         author: issue.user?.login ?? "ghost",
         ts: issue.created_at,
         body: `${header.join("\n")}\n\n${thread.join("\n\n---\n\n")}`,
-        metadata: { url: issue.html_url, state: issue.state, updated_at: issue.updated_at },
+        metadata: { source_url: issue.html_url, state: issue.state, updated_at: issue.updated_at },
       })
     }
     const last = issues.at(-1)?.updated_at ?? since

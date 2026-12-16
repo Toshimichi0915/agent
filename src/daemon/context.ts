@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { loadConfig, type Config } from "./config.ts"
 import { createAuthState, type AuthState } from "./core/auth.ts"
 import { EmbeddingService } from "./core/embeddings.ts"
+import { recheckSearchRequests } from "./core/search-requests.ts"
 import { loadOrCreateMasterKey } from "./crypto.ts"
 import { Db } from "./db/index.ts"
 import { reconcileCheckVms } from "./engine/checkvm.ts"
@@ -111,6 +112,7 @@ export function createContext(home?: string): Ctx {
       pending = false
       ctx.runtime.broadcast("changed", {})
       recheckWebStreams(ctx)
+      recheckSearchRequests(ctx)
       reconcileWeb(ctx)
       reconcileCheckVms(ctx)
     })

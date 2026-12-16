@@ -7,7 +7,7 @@ await run("rv-mobsearch", async (t) => {
   await A.getByRole("heading", { name: "Profile" }).waitFor()
   await A.getByRole("button", { name: "Toggle sidebar" }).click()
   await A.getByRole("button", { name: "Search" }).click()
-  await A.getByPlaceholder("Search sessions, workspaces, settings…").fill("security")
+  await A.getByPlaceholder("Search sessions, data sources, workspaces, settings…").fill("security")
   await A.keyboard.press("Enter")
   await A.waitForURL((u) => u.pathname === "/settings/security")
   await A.waitForTimeout(600)

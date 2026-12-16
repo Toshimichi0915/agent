@@ -58,6 +58,7 @@ export function onUserDisabled(ctx: Ctx, userId: string): void {
     ctx.db.run("DELETE FROM enroll_codes WHERE created_by = ?", userId)
     ctx.db.after(() => {
       ctx.runtime.closeStreams((s) => s.userId === userId)
+      ctx.embeddings.forgetPaletteQueries(userId)
       ctx.runtime.destroyLoginVms((vm) => vm.startedByUserId === userId)
       stopShells(ctx, (shell) => shell.userId === userId, SAY.disabled)
     })

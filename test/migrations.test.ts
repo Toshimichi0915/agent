@@ -334,3 +334,30 @@ test("upgrading from schema 20 renames dof tables, values, FTS index, event payl
     ctx.db.close()
   }
 })
+
+test("the link of an already synced GitHub issue moves to where the document preview looks for it", () => {
+  const path = join(tempDir(), "db.sqlite")
+  const raw = new Database(path)
+  raw.exec(oldestSchema)
+  raw.pragma(`user_version = ${OLDEST_SCHEMA_VERSION}`)
+  raw.close()
+  new Db(
+    path,
+    loadMigrations().filter((m) => m.version <= 22),
+  ).close()
+  const old = new Database(path)
+  old.exec(`
+    INSERT INTO integrations (id, name, platform, encrypted_config, created, updated) VALUES ('int', 'GitHub', 'github', x'', '', '');
+    INSERT INTO data_sources (id, name, kind, integration_id, ingest_token_hash, confidentiality, integrity, created) VALUES
+      ('gh', 'issues', 'github', 'int', NULL, 'PRIVATE', 'CLEAN', ''), ('push', 'wiki', 'push', NULL, 'hash', 'PRIVATE', 'CLEAN', '');
+    INSERT INTO data_source_documents (data_source_id, doc_id, title, author, ts, integrity, body, metadata, updated) VALUES
+      ('gh', 'o/r#1', 'Crash', '', '', 'CLEAN', '', '{"url":"https://github.com/o/r/issues/1","state":"closed"}', ''),
+      ('gh', 'o/r#2', 'No link', '', '', 'CLEAN', '', '{"state":"open"}', ''),
+      ('push', 'p', 'Page', '', '', 'CLEAN', '', '{"url":"kept as pushed"}', '');
+  `)
+  old.close()
+  const db = new Db(path)
+  const metadata = db.all<{ metadata: string }>("SELECT metadata FROM data_source_documents ORDER BY id").map((row) => JSON.parse(row.metadata))
+  db.close()
+  expect(metadata).toEqual([{ source_url: "https://github.com/o/r/issues/1", state: "closed" }, { state: "open" }, { url: "kept as pushed" }])
+})

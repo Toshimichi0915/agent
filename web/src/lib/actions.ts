@@ -46,6 +46,10 @@ import type {
   ScheduleBody,
   ScheduleCheckRun,
   Scope,
+  SearchAttachmentInput,
+  SearchDocument,
+  SearchDocumentInput,
+  SearchInput,
   SiteLogs,
   SiteProcess,
   SshKeyBody,
@@ -145,6 +149,12 @@ export const removeGroupMember = (groupId: ID, userId: ID) => call("DELETE", `/a
 
 export const setGlobalDailyUsd = (globalDailyUsd: number) => call("PUT", "/api/admin/limits", { globalDailyUsd })
 export const setPaused = (paused: boolean) => call("PUT", "/api/admin/paused", { paused })
+const withQuery = (path: string, params: Record<string, string | undefined>) =>
+  `${path}?${new URLSearchParams(Object.entries(params).filter((entry): entry is [string, string] => entry[1] !== undefined))}`
+export const searchUrl = (params: SearchInput) => withQuery("/api/search", params)
+export const previewDocument = (params: SearchDocumentInput, signal?: AbortSignal) =>
+  api<SearchDocument>("GET", withQuery("/api/search/document", params), undefined, signal)
+export const searchAttachmentUrl = (params: SearchAttachmentInput) => withQuery("/api/search/attachment", params)
 export const getDataSourceSearchStatus = () => api<DataSourceSearchStatus>("GET", "/api/admin/data-source-search/status")
 export const reindexDataSourceSearch = (body: DataSourceReindexBody) => call("POST", "/api/admin/data-source-search/reindex", body)
 export const createProvider = (body: CreateProviderBody) => call("POST", "/api/admin/providers", body)

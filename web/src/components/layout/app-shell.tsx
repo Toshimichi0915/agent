@@ -27,10 +27,10 @@ import * as React from "react"
 import { Link, Outlet, useLocation, useMatch, useNavigate } from "react-router"
 
 import { DialogForm, FieldBlock, FormDialog } from "@/components/editors"
+import { CommandPalette } from "@/components/palette"
 import { StatusIcon } from "@/components/sessions"
 import { toastResult } from "@/components/shared"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   DropdownMenu,
@@ -73,13 +73,12 @@ import { useFocusNet } from "@/lib/focus"
 import { dayBucket, fullTime, initials, shortTime } from "@/lib/format"
 import { atWorkspaceLimit, isSysAdmin, myWorkspaces, ownerLabel, personalWorkspaces } from "@/lib/perms"
 import { liveStatusLabel, workingInBackground } from "@/lib/sessions"
-import { useDb, useMe, useStore } from "@/lib/store"
+import { useConfirm, useDb, useMe, useStore } from "@/lib/store"
 import { useTheme } from "@/lib/theme"
 import { toast } from "@/lib/toast"
 import type { Session, Workspace } from "@/lib/types"
-import { lastWorkspaceId, MOD, openNewWorkspace, openPalette, openShortcuts, rememberWorkspace, useUi } from "@/lib/ui"
+import { lastWorkspaceId, MOD, openNewWorkspace, openPalette, openShortcuts, rememberWorkspace, togglePalette, useUi } from "@/lib/ui"
 import { showWebApps } from "@/lib/web"
-import { ACCOUNT, ADMIN, MINE, workspaceNav } from "@/pages/settings/nav"
 
 function useCurrentWorkspace(): Workspace | undefined {
   const db = useDb()
@@ -475,113 +474,11 @@ function AppSidebar({ current }: { current: Workspace | undefined }) {
   )
 }
 
-function CommandPalette({ current }: { current: Workspace | undefined }) {
-  const db = useDb()
-  const me = useMe()
-  const navigate = useNavigate()
-  const open = useUi((s) => s.paletteOpen)
-  const go = (to: string) => {
-    openPalette(false)
-    navigate(to)
-  }
-  return (
-    <CommandDialog open={open} onOpenChange={openPalette} title="Search" description="Search sessions, workspaces and settings">
-      <Command>
-        <CommandInput placeholder="Search sessions, workspaces, settings…" />
-        <CommandList>
-          <CommandEmpty>No results.</CommandEmpty>
-          {current && (
-            <CommandGroup heading={`Sessions in ${current.name}`}>
-              <CommandItem value="new session start" onSelect={() => go(`/w/${current.id}/new`)}>
-                <SquarePenIcon /> New session
-              </CommandItem>
-              <CommandItem value="schedules scheduled runs" onSelect={() => go(`/w/${current.id}/schedules`)}>
-                <CalendarClockIcon /> Schedules
-              </CommandItem>
-              {workspaceSessions(db.sessions, current).map((s) => (
-                <CommandItem key={s.id} value={`session ${s.title} ${s.id}`} onSelect={() => go(`/w/${s.workspaceId}/s/${s.id}`)}>
-                  <StatusIcon status={s.status} background={workingInBackground(s) > 0} />
-                  <span className="truncate">{s.title}</span>
-                  {s.isScheduled && <span className="shrink-0 text-xs tabular-nums">· {shortTime(s.created)}</span>}
-                  <span className="ml-auto shrink-0 text-xs text-muted-foreground">{liveStatusLabel(s)}</span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          )}
-          <CommandGroup heading="Workspaces">
-            {myWorkspaces(db, me).map((w) => (
-              <CommandItem key={w.id} value={`workspace ${w.name} ${w.id}`} onSelect={() => go(`/w/${w.id}`)}>
-                {w.ownerKind === "group" ? <UsersIcon /> : <UserIcon />} {w.name}
-              </CommandItem>
-            ))}
-            <CommandItem
-              disabled={atWorkspaceLimit(db, me)}
-              onSelect={() => {
-                openPalette(false)
-                openNewWorkspace()
-              }}
-            >
-              <PlusIcon /> New personal workspace
-              {atWorkspaceLimit(db, me) && <span className="text-xs">· limit reached</span>}
-            </CommandItem>
-            <CommandItem value="open inbox notifications" onSelect={() => go("/inbox")}>
-              <InboxIcon /> Open inbox
-            </CommandItem>
-            {current && (
-              <CommandItem value={`browse files ${current.name}`} onSelect={() => go(`/w/${current.id}/files`)}>
-                <FolderIcon /> Browse files <span className="text-muted-foreground">· {current.name}</span>
-              </CommandItem>
-            )}
-            {current && (
-              <CommandItem value={`instructions skills agents.md ${current.name}`} onSelect={() => go(`/w/${current.id}/instructions`)}>
-                <SparklesIcon /> Instructions & skills <span className="text-muted-foreground">· {current.name}</span>
-              </CommandItem>
-            )}
-            {current && (
-              <CommandItem value={`connect ssh sftp terminal code editor ${current.name}`} onSelect={() => go(`/w/${current.id}/ssh`)}>
-                <SquareTerminalIcon /> Connect with SSH or SFTP <span className="text-muted-foreground">· {current.name}</span>
-              </CommandItem>
-            )}
-            {current && showWebApps(db, current) && (
-              <CommandItem value={`web apps hosting sites ${current.name}`} onSelect={() => go(`/w/${current.id}/apps`)}>
-                <GlobeIcon /> Web apps <span className="text-muted-foreground">· {current.name}</span>
-              </CommandItem>
-            )}
-          </CommandGroup>
-          <CommandGroup heading="Settings">
-            {[...ACCOUNT, ...MINE].map((i) => (
-              <CommandItem key={`a-${i.id}`} value={`settings ${i.label}`} onSelect={() => go(`/settings/${i.id}`)}>
-                <i.icon /> {i.label}
-              </CommandItem>
-            ))}
-            {current &&
-              workspaceNav(current).map((i) => (
-                <CommandItem
-                  key={`w-${i.id}`}
-                  value={`settings workspace ${current.name} ${i.label}`}
-                  onSelect={() => go(`/settings/workspace/${current.id}/${i.id}`)}
-                >
-                  <i.icon /> {i.label} <span className="text-muted-foreground">· {current.name}</span>
-                </CommandItem>
-              ))}
-            {isSysAdmin(me) &&
-              ADMIN.map((i) => (
-                <CommandItem key={`s-${i.id}`} value={`settings admin ${i.label}`} onSelect={() => go(`/settings/admin/${i.id}`)}>
-                  <i.icon /> {i.label} <span className="text-muted-foreground">· Admin</span>
-                </CommandItem>
-              ))}
-          </CommandGroup>
-        </CommandList>
-      </Command>
-    </CommandDialog>
-  )
-}
-
 function ShortcutsDialog() {
   const open = useUi((s) => s.shortcutsOpen)
   const phone = touchOnly()
   const rows: [string, string[]][] = [
-    ["Search sessions, workspaces and settings", [MOD, "K"]],
+    ["Search sessions, data sources, workspaces and settings", [MOD, "K"]],
     ["New session", [MOD, "Shift", "O"]],
     ...(phone ? [] : [["Send message", ["Enter"]] satisfies [string, string[]]]),
     ["New line in a message", phone ? ["Enter"] : ["Shift", "Enter"]],
@@ -653,10 +550,11 @@ export function AppShell() {
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229 || e.altKey || useConfirm.getState().current) return
       const mod = e.metaKey || e.ctrlKey
       if (mod && e.key.toLowerCase() === "k") {
         e.preventDefault()
-        openPalette(!useUi.getState().paletteOpen)
+        togglePalette()
       } else if (mod && e.key === "/") {
         e.preventDefault()
         openShortcuts(true)
@@ -699,7 +597,7 @@ export function AppShell() {
           </span>
         )}
       </div>
-      <CommandPalette current={current} />
+      <CommandPalette />
       <ShortcutsDialog />
       <FormDialog className="sm:max-w-md" open={newWorkspaceOpen} onOpenChange={openNewWorkspace}>
         <NewWorkspaceForm />

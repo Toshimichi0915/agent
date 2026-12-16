@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto"
 import { MAX_SESSION_TITLE } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { failureText } from "../llm/index.ts"
+import { retitleSession } from "./logs.ts"
 import { getSession } from "./sessions.ts"
 import { capReached, spend } from "./usage.ts"
 
@@ -46,7 +47,7 @@ export async function nameSession(ctx: Ctx, sessionId: string, prompt: string): 
     const title = reply.stopReason === "end_turn" ? cleanTitle(reply.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")) : ""
     ctx.db.tx(() => {
       spend(ctx, session, reply)
-      if (title && ctx.runtime.untitled.has(sessionId)) ctx.db.run("UPDATE sessions SET title = ? WHERE id = ?", title, sessionId)
+      if (title && ctx.runtime.untitled.has(sessionId)) retitleSession(ctx, sessionId, title)
     })
   } catch (error) {
     console.error(`hortusd: naming session ${sessionId} failed: ${failureText(error)}`)

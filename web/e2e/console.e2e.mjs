@@ -681,7 +681,7 @@ try {
   const awid = await step("admin personal workspace via the sidebar switcher + command palette", async () => {
     await go(A, "/settings/profile", "Profile")
     await A.keyboard.press("Control+k")
-    await A.getByPlaceholder("Search sessions, workspaces, settings…").fill("new")
+    await A.getByPlaceholder("Search sessions, data sources, workspaces, settings…").fill("new")
     await snap(A, "palette")
     await A.keyboard.press("Escape")
     await go(A, "/settings/workspaces", "Workspaces")

@@ -21,6 +21,7 @@ import * as auth from "../core/auth.ts"
 import * as channels from "../core/channels.ts"
 import * as dataSources from "../core/data-sources.ts"
 import { workspaceUsage } from "../core/disk.ts"
+import { openAttachment, previewDocument } from "../core/document-preview.ts"
 import * as egress from "../core/egress.ts"
 import * as files from "../core/files.ts"
 import * as groups from "../core/groups.ts"
@@ -29,7 +30,9 @@ import * as integrations from "../core/integrations.ts"
 import * as library from "../core/library.ts"
 import * as loginVms from "../core/loginvm.ts"
 import { markNotificationsRead } from "../core/notify.ts"
+import { paletteSearch } from "../core/palette-search.ts"
 import * as resources from "../core/resources.ts"
+import { admitSearch, track } from "../core/search-requests.ts"
 import { syncNow } from "../core/sync.ts"
 import * as triggers from "../core/triggers.ts"
 import * as uploads from "../core/uploads.ts"
@@ -90,7 +93,7 @@ const INLINE_IMAGES: Record<string, string> = { ".png": "image/png", ".jpg": "im
 const VIEW_MAX_BYTES = 1024 * 1024
 const UNTRUSTED_CSP = "sandbox; default-src 'none'"
 
-function sendFile(c: C, fd: number, opts: { type: string; attachment?: string; maxBytes?: number }): Response {
+function sendFile(c: C, fd: number, opts: { type: string; attachment?: string; maxBytes?: number; signal?: AbortSignal; onClose?: () => void }): Response {
   const { size } = fstatSync(fd)
   const length = Math.min(size, opts.maxBytes ?? size)
   c.header("Content-Type", opts.type)
@@ -100,29 +103,36 @@ function sendFile(c: C, fd: number, opts: { type: string; attachment?: string; m
   if (opts.attachment !== undefined) c.header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(opts.attachment)}`)
   if (length === 0 || c.req.method === "HEAD") {
     closeSync(fd)
+    opts.onClose?.()
     return c.body(null)
   }
   const whole = async function* () {
     let sent = 0
-    for await (const chunk of createReadStream("", { fd, start: 0, end: length - 1, autoClose: true })) {
+    for await (const chunk of createReadStream("", { fd, start: 0, end: length - 1, autoClose: true, signal: opts.signal })) {
       sent += (chunk as Buffer).length
       yield chunk as Buffer
     }
     if (sent < length) throw new Error("the file became shorter while it was being sent")
   }
-  return c.body(Readable.toWeb(Readable.from(whole())) as ReadableStream)
+  const stream = Readable.from(whole())
+  if (opts.onClose) stream.once("close", opts.onClose)
+  return c.body(Readable.toWeb(stream) as ReadableStream)
 }
 
 const stopsSubagents = (c: C) => c.req.query("cancel_subagents") === "true"
 
 const LARGE_BODY_ROUTE = /^\/api\/(data-sources\/[^/]+\/documents|workspaces\/[^/]+\/uploads)$/
 
+const refuse = (result: { success: boolean; error?: { issues: readonly z.core.$ZodIssue[] } }) => {
+  if (result.success) return
+  const issue = result.error?.issues[0]
+  throw invalid(!issue ? "Invalid request." : issue.code === "custom" ? issue.message : `${issue.path.join(".") || "request"}: ${issue.message}`)
+}
+
+const params = <T extends z.ZodType>(s: T) => zValidator("query", s, refuse)
+
 const body = <T extends z.ZodType>(s: T) => {
-  const validate = zValidator("json", s, (result) => {
-    if (result.success) return
-    const issue = result.error.issues[0]
-    throw invalid(!issue ? "Invalid request." : issue.code === "custom" ? issue.message : `${issue.path.join(".") || "request"}: ${issue.message}`)
-  })
+  const validate = zValidator("json", s, refuse)
   return ((c, next) => {
     if (!/^application\/([\w.-]+\+)?json\b/i.test(c.req.header("content-type") ?? ""))
       throw new ApiError(415, "not_json", "Send the request body as JSON (Content-Type: application/json).")
@@ -176,6 +186,7 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.onError((e, c) => {
     if (e instanceof ApiError) {
       if (e.status === 503) c.header("Retry-After", "10")
+      if (e.code === "too_many_searches") c.header("Retry-After", "1")
       return c.json<ApiErrorBody>({ error: { code: e.code, message: e.message, details: e.details } }, e.status as 400)
     }
     if (e instanceof HTTPException) {
@@ -305,10 +316,47 @@ export function createApp(ctx: Ctx, webDist?: string) {
   })
 
   app.post("/api/auth/logout", (c) => {
-    auth.logout(ctx, c.var.sessionHash)
+    auth.logout(ctx, c.var.sessionHash, c.var.user.id)
     endStreams(c.var.sessionHash)
     deleteCookie(c, cookieName(), { path: "/", secure: base().protocol === "https:" })
     return c.json({ ok: true })
+  })
+
+  app.use("/api/search/*", async (c, next) => {
+    if (!["", "same-origin", "none"].includes(c.req.header("sec-fetch-site")?.toLowerCase() ?? "")) throw forbidden("Cross-site request blocked.")
+    if (c.req.path !== "/api/search/attachment" && c.req.header("x-hortus") !== "1") throw forbidden("Cross-site request blocked.")
+    c.header("Cross-Origin-Resource-Policy", "same-origin")
+    await next()
+  })
+  app.get("/api/search", params(schema.searchParams), async (c) => {
+    const query = c.req.valid("query")
+    const visitor = { userId: c.var.user.id, sessionHash: c.var.sessionHash }
+    const request = await admitSearch(ctx, visitor, query.workspace_id)
+    const closed = c.req.raw.signal
+    try {
+      return c.json(await paletteSearch(ctx, visitor, query, AbortSignal.any([closed, request.abort.signal])))
+    } catch (e) {
+      if (closed.aborted) return c.body(null)
+      throw e
+    } finally {
+      ctx.runtime.searchRequests.delete(request)
+    }
+  })
+  app.get("/api/search/document", params(schema.searchDocumentParams), (c) => c.json(previewDocument(ctx, c.var.user.id, c.req.valid("query"))))
+  app.get("/api/search/attachment", params(schema.searchAttachmentParams), (c) => {
+    const query = c.req.valid("query")
+    const { fd, filename } = openAttachment(ctx, c.var.user.id, query)
+    const request = track(ctx, {
+      userId: c.var.user.id,
+      sessionHash: c.var.sessionHash,
+      attachment: { dataSourceId: query.data_source_id, docId: query.doc_id, attachmentId: query.attachment_id },
+    })
+    return sendFile(c, fd, {
+      type: "application/octet-stream",
+      attachment: filename,
+      signal: request.abort.signal,
+      onClose: () => ctx.runtime.searchRequests.delete(request),
+    })
   })
 
   app.get("/api/snapshot", (c) => c.json(buildSnapshot(ctx, c.var.user, c.var.sessionHash)))

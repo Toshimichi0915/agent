@@ -204,6 +204,7 @@ export type Limits = {
 export type DataSourceKind = "slack" | "discord" | "github" | "push" | "workspace_logs"
 export type DataSourceReindexMode = "lexical" | "embeddings" | "retry_failed" | "purge_embeddings"
 export type DataSourceSearchState = "ready" | "backfilling" | "unloaded" | "lexical_only" | "degraded"
+export type SearchDegradedReason = "paused" | "budget_cap" | "downloading_model" | "unavailable" | "rate_limited" | "timeout" | "backfilling"
 export type DataSourceSearchStatus = {
   mode: "local" | "api" | "off"
   model: string | null
@@ -219,6 +220,77 @@ export type DataSourceSearchStatus = {
   failedChunks: number
   cacheBytes: number
   externalApiTarget: string | null
+}
+export type SearchScope = "all" | "workspace"
+export type SearchTypes = "all" | "sessions" | "data_sources"
+export type SearchMatchMode = "strict" | "partial" | "relaxed" | "like" | "semantic" | "hybrid" | "none"
+export type SearchMatchSource = "lexical" | "semantic" | "hybrid" | "live_session"
+export type SearchSessionHit = {
+  sessionId: ID
+  workspaceId: ID
+  workspaceName: string
+  title: string
+  status: SessionStatus
+  mode: Mode
+  isScheduled: boolean
+  activeBackgroundCount: number
+  updated: string
+  matchSource: SearchMatchSource
+  snippet: string | null
+}
+export type SearchDocumentHit = {
+  dataSourceId: ID
+  dataSourceName: string
+  dataSourceKind: DataSourceKind
+  confidentiality: Confidentiality
+  integrity: Integrity
+  docId: string
+  title: string
+  author: string
+  ts: string
+  hitStartLine: number | null
+  hitEndLine: number | null
+  attachmentCount: number
+  matchSource: SearchMatchSource
+  snippet: string
+}
+export type SearchResult = {
+  scope: SearchScope
+  workspaceId: ID | null
+  types: SearchTypes
+  sessions: SearchSessionHit[]
+  documents: SearchDocumentHit[]
+  sessionsHasMore: boolean
+  documentsHasMore: boolean
+  matchMode: SearchMatchMode
+  matchedTerms: string[]
+  unmatchedTerms: string[]
+  searchMode: "hybrid" | "lexical_only"
+  degradedReason: SearchDegradedReason | null
+  scanCapped: boolean
+}
+export type SearchDocument = {
+  dataSourceId: ID
+  dataSourceName: string
+  dataSourceKind: DataSourceKind
+  confidentiality: Confidentiality
+  integrity: Integrity
+  docId: string
+  title: string
+  author: string
+  ts: string
+  sourceUrl: string | null
+  prettyPrintedJson: boolean
+  startLine: number
+  endLine: number
+  totalLines: number
+  hasMoreBefore: boolean
+  hasMoreAfter: boolean
+  truncatedByBytes: boolean
+  lines: string[]
+  attachments: { id: ID; filename: string; mimeType: string; sizeBytes: number }[]
+  eligibleWorkspaces: { id: ID; name: string; ownerLabel: string }[]
+  paused: boolean
 }
 export type DataSource = {
   id: ID

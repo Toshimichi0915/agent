@@ -40,6 +40,9 @@ function SheetContent({
   children,
   side = "right",
   showCloseButton = true,
+  onEscapeKeyDown,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
@@ -56,6 +59,18 @@ function SheetContent({
           className,
         )}
         {...returnFocus}
+        onEscapeKeyDown={(e) => {
+          returnFocus.onEscapeKeyDown(e)
+          if (!e.defaultPrevented) onEscapeKeyDown?.(e)
+        }}
+        onOpenAutoFocus={(e) => {
+          returnFocus.onOpenAutoFocus(e)
+          onOpenAutoFocus?.(e)
+        }}
+        onCloseAutoFocus={(e) => {
+          onCloseAutoFocus?.(e)
+          if (!e.defaultPrevented) returnFocus.onCloseAutoFocus(e)
+        }}
         {...props}
       >
         {children}

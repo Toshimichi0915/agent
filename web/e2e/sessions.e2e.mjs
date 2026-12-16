@@ -149,7 +149,7 @@ await run(
     await recent.getByRole("link", { name: /Greeting session/ }).waitFor()
     assert((await recent.getByRole("link").count()) === 3, "the overview should list three sessions")
     await A.keyboard.press("Control+k")
-    await A.getByPlaceholder("Search sessions, workspaces, settings…").fill("Greeting")
+    await A.getByPlaceholder("Search sessions, data sources, workspaces, settings…").fill("Greeting")
     await A.getByRole("option", { name: /Greeting session/ }).click()
     await A.waitForURL(new RegExp(`/s/${first}$`))
   },

@@ -2,6 +2,7 @@ import type { Confidentiality, Principal, Scope } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import type { UserRow, WorkspaceRow } from "../db/rows.ts"
 import { forbidden, notFound } from "../errors.ts"
+import type { DataSourceRow } from "./data-sources.ts"
 
 export type AclKind = "data_source" | "trigger_channel" | "credential" | "mcp_server"
 export type Labeled = { id: string; confidentiality: Confidentiality; scope?: string; owner_workspace_id?: string | null }
@@ -32,6 +33,35 @@ export function memberIds(ctx: Ctx, w: WorkspaceRow): string[] {
 }
 
 export const isMember = (ctx: Ctx, userId: string, w: WorkspaceRow) => memberIds(ctx, w).includes(userId)
+
+export function memberWorkspaces(ctx: Ctx, userId: string): WorkspaceRow[] {
+  return ctx.db
+    .all<WorkspaceRow>(
+      `SELECT * FROM workspaces WHERE (owner_kind = 'user' AND owner_id = ?)
+         OR (owner_kind = 'group' AND owner_id IN (SELECT group_id FROM group_members WHERE user_id = ?))
+       ORDER BY name, id`,
+      userId,
+      userId,
+    )
+    .filter((w) => !ctx.runtime.deletingWorkspaces.has(w.id))
+}
+
+export function readableDataSources(ctx: Ctx, userId: string): DataSourceRow[] {
+  return ctx.db.all<DataSourceRow>(
+    `SELECT * FROM data_sources d WHERE d.kind != 'workspace_logs' AND (d.confidentiality = 'PUBLIC' OR EXISTS (
+       SELECT 1 FROM resource_acls a WHERE a.resource_kind = 'data_source' AND a.resource_id = d.id AND (
+         (a.principal_kind = 'user' AND a.principal_id = ?)
+         OR (a.principal_kind = 'group' AND a.principal_id IN (SELECT group_id FROM group_members WHERE user_id = ?)))))`,
+    userId,
+    userId,
+  )
+}
+
+export function readableDataSource(ctx: Ctx, userId: string, id: string): DataSourceRow | undefined {
+  const dataSource = ctx.db.get<DataSourceRow>("SELECT * FROM data_sources WHERE id = ? AND kind != 'workspace_logs'", id)
+  if (!dataSource || dataSource.confidentiality === "PUBLIC") return dataSource
+  return aclUserIds(ctx, aclPrincipals(ctx, "data_source", id)).has(userId) ? dataSource : undefined
+}
 
 export function isGroupAdmin(ctx: Ctx, userId: string, groupId: string): boolean {
   return !!ctx.db.get("SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ? AND is_admin = 1", groupId, userId)

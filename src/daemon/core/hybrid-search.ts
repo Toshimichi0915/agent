@@ -1,4 +1,4 @@
-import type { Integrity } from "../../shared/model.ts"
+import type { Integrity, SearchMatchMode } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { fold, nfkcFold, sameFold } from "../db/index.ts"
 import { invalid } from "../errors.ts"
@@ -23,8 +23,6 @@ import {
   type QueryBranch,
   type QueryClause,
 } from "./search-text.ts"
-
-export type SearchMatchMode = "strict" | "partial" | "relaxed" | "like" | "semantic" | "hybrid" | "none"
 
 export type SearchQuery = {
   q: string
@@ -270,6 +268,20 @@ function queryTermsFts(ctx: Ctx, ftsMatch: string, where: string, params: string
   )
 }
 
+function queryTokensInDocs(ctx: Ctx, clauses: QueryClause[], docRowids: number[]): Map<number, Set<string>> {
+  const found = new Map(docRowids.map((id) => [id, new Set<string>()]))
+  const branches = clauses.flatMap((clause) => clause.branches).filter((branch) => !branch.isPhrase && !branch.literalOnly)
+  for (const token of new Set(branches.flatMap((branch) => [...branch.tokens, ...(branch.codeSubparts ?? [])]))) {
+    const rows = ctx.db.all<{ id: number }>(
+      "SELECT rowid AS id FROM data_source_terms_fts WHERE data_source_terms_fts MATCH ? AND rowid IN (SELECT value FROM json_each(?))",
+      ftsQuote(token),
+      JSON.stringify(docRowids),
+    )
+    for (const { id } of rows) found.get(id)!.add(token)
+  }
+  return found
+}
+
 function queryTrigramFts(ctx: Ctx, trigramMatch: string, where: string, params: string[], fetchLimit: number): RawDocRow[] {
   if (!trigramMatch) return []
   return ctx.db.all<RawDocRow>(
@@ -355,9 +367,14 @@ function runLikeFallback(ctx: Ctx, groups: string[][], parsed: ParsedQuery, wher
     .map((row) => toCandidate(row, "like", groups.length))
 }
 
-export function lexicalSearchDocuments(ctx: Ctx, dataSourceIds: string[], query: SearchQuery, opts: { rejectEmpty?: boolean } = {}): LexicalSearchResult {
+export function lexicalSearchDocuments(
+  ctx: Ctx,
+  dataSourceIds: string[],
+  query: SearchQuery,
+  opts: { rejectEmpty?: boolean; parsed?: ParsedQuery } = {},
+): LexicalSearchResult {
   const filters = normalizeFilters(query)
-  const parsed = parseSearchQuery(query.q, { rejectEmpty: opts.rejectEmpty })
+  const parsed = opts.parsed ?? parseSearchQuery(query.q, { rejectEmpty: opts.rejectEmpty })
   if (!dataSourceIds.length || (!parsed.clauses.length && !parsed.fallbackLikeGroups.length)) {
     return { parsed, hits: [], tier: "none", strongSignal: false, ...filters }
   }
@@ -466,12 +483,15 @@ export function lexicalSearchDocuments(ctx: Ctx, dataSourceIds: string[], query:
       if (extraOr.length > 0) orRows = [...orRows, ...extraOr]
     }
     if (orRows.length > 0) {
-      const docTokens = new Map<number, Set<string>>()
+      const docTokens = queryTokensInDocs(
+        ctx,
+        parsed.clauses,
+        orRows.map((row) => row.id),
+      )
       const scored = orRows.map((row) => {
         const isLogs = row.kind === "workspace_logs"
         const doc = { title: row.title, author: row.author, body: row.body, isWorkspaceLogs: isLogs }
-        const tokSet = buildIndexedTokenSet(doc)
-        docTokens.set(row.id, tokSet)
+        const tokSet = docTokens.get(row.id)!
         const matchedIdx: number[] = []
         for (let ci = 0; ci < parsed.clauses.length; ci++) {
           if (clauseMatchesDoc(doc, parsed.clauses[ci]!, tokSet)) matchedIdx.push(ci)

@@ -379,7 +379,7 @@ dataSource
     console.log(`Pending documents: ${s.lexicalPendingDocs} for keyword search, ${s.chunkingPendingDocs} for semantic search`)
     console.log(`Chunks: ${s.embeddedChunks} embedded, ${s.pendingChunks} pending, ${s.failedChunks} failed`)
     if (s.cacheBytes > 0) console.log(`Model cache: ${(s.cacheBytes / (1024 * 1024)).toFixed(1)} MB`)
-    if (s.externalApiTarget) console.log(`Notice: private data sources are sent to external API (${s.externalApiTarget}).`)
+    if (s.externalApiTarget) console.log(`Notice: private data sources and what people type in Search are sent to an external API (${s.externalApiTarget}).`)
     if (s.note) console.log(`Note: ${s.note}`)
   })
 dataSource

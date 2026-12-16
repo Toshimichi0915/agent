@@ -10,7 +10,7 @@ The package has three programs:
 | `hortus`      | the host       | Admin CLI. It talks to the local `hortusd` over a Unix socket                                    |
 | `hortus-exec` | inside each VM | Guest agent that serves file, shell, browser and git tools to the daemon, and SSH channels in a member's SSH sandbox |
 
-The web Console (`web/`, React + shadcn) is where users sign in, manage workspaces, chat with the agent, approve plans and schedules, and set up credentials and connectors.
+The web Console (`web/`, React + shadcn) is where users sign in, manage workspaces, chat with the agent, approve plans and schedules, and set up credentials and connectors. **Search** (`Ctrl+K`) finds pages, past sessions and the documents in data sources they can read, by keyword and by meaning; a document opens in a read-only preview, from which people can start a Plan session about it.
 
 Members can also open a workspace in their own terminal, code editor or file-transfer app over SSH and SFTP. `hortusd` runs its own SSH server: the user name is the workspace ID and people sign in with the SSH keys they add in the Console. Each person gets a private **SSH sandbox** per workspace, a microVM with the workspace folder at `/workspace`, a home folder of their own that is kept between connections, and none of the workspace's credentials, connectors or data sources.
 

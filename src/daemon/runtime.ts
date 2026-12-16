@@ -1,6 +1,8 @@
+import { RateLimiterMemory } from "rate-limiter-flexible"
 import type { Agent } from "undici"
 
 import type { Mode, Scope } from "../shared/model.ts"
+import type { SearchRequest } from "./core/search-requests.ts"
 import type { CheckVm } from "./engine/checkvm.ts"
 import type { ModelCatalogCache } from "./llm/catalog.ts"
 import type { DnsTransport } from "./net/dns.ts"
@@ -105,6 +107,8 @@ export class Runtime {
   readonly loginVms = new Map<string, LoginVm>()
   readonly loginBoots = new Map<string, string>()
   readonly streams = new Set<Stream>()
+  readonly searchRequests = new Set<SearchRequest>()
+  readonly searchLimiter = new RateLimiterMemory({ points: 60, duration: 60 })
   readonly deletingWorkspaces = new Set<string>()
   readonly shells = new Map<string, Shell>()
   shellSlots = 0

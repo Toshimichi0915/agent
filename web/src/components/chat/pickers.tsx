@@ -24,6 +24,8 @@ import { useDb } from "@/lib/store"
 import type { CreateSessionBody, ID, Workspace, WorkspaceFolder } from "@/lib/types"
 
 export type Entry = NonNullable<CreateSessionBody["entryMode"]>
+export type SessionSetup = { entry: Entry; credentialIds: ID[]; mcpServerIds: ID[]; cwd?: string }
+export const BLANK_SETUP: SessionSetup = { entry: "plan", credentialIds: [], mcpServerIds: [], cwd: "" }
 
 const ENTRY = {
   plan: { label: "Plan first", icon: MapIcon, about: "The agent only reads and researches. Nothing changes until you approve its plan. Best for most tasks." },
