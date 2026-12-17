@@ -5,40 +5,13 @@ import { credentialRefs } from "../services/credentials.ts"
 import { relaunch as relaunchServices, serviceVmOf, stopServiceVm } from "../services/sandbox.ts"
 import { relaunch, stopWebVm, webVmOf } from "../web/sandbox.ts"
 import { eligible, getLabeled, getWorkspace, usable, type AclKind } from "./acl.ts"
+import { payloadRefs, refs, type Ref } from "./approval-records.ts"
 import { enforceLoginVms } from "./loginvm.ts"
 import { emit } from "./notify.ts"
 import { abortSession, NON_TERMINAL_SQL, voidApproval } from "./sessions.ts"
 
-type Ref = { kind: "credential" | "mcp_server"; id: string }
-
 const LABELS: Record<AclKind, string> = { data_source: "Data source", credential: "Credential", mcp_server: "Connector", trigger_channel: "Chat trigger" }
 const revokedError = (kind: Ref["kind"]) => (kind === "credential" ? "credential_revoked" : "resource_revoked")
-
-const refs = (credentialIds: string[] = [], mcpServerIds: string[] = []): Ref[] => [
-  ...credentialIds.map((id) => ({ kind: "credential" as const, id })),
-  ...mcpServerIds.map((id) => ({ kind: "mcp_server" as const, id })),
-]
-
-export function approvalRefs(approval: Pick<ApprovalRow, "payload">): Ref[] {
-  const p = json<{
-    credentialIds?: string[]
-    mcpServerIds?: string[]
-    credentialId?: string
-    mcpServerId?: string
-    schedule?: { credentialIds?: string[]; mcpServerIds?: string[]; checkCredentialIds?: string[] }
-    site?: { credentialIds?: string[] }
-    service?: { credentialIds?: string[]; registryCredentialId?: string | null }
-  }>(approval.payload)
-  return [
-    ...refs(p.credentialIds, p.mcpServerIds),
-    ...refs(p.credentialId ? [p.credentialId] : [], p.mcpServerId ? [p.mcpServerId] : []),
-    ...refs(p.schedule?.credentialIds, p.schedule?.mcpServerIds),
-    ...refs(p.schedule?.checkCredentialIds),
-    ...refs(p.site?.credentialIds),
-    ...refs(p.service?.credentialIds),
-    ...refs(p.service?.registryCredentialId ? [p.service.registryCredentialId] : []),
-  ]
-}
 
 function configProblems(ctx: Ctx, w: WorkspaceRow): string[] {
   const problems: string[] = []
@@ -71,9 +44,9 @@ function enforceSessionResources(ctx: Ctx): void {
       continue
     }
     const approval = ctx.db.get<ApprovalRow>("SELECT * FROM approvals WHERE session_id = ? AND status = 'pending'", session.id)
-    const voided = approval && unusable(approvalRefs(approval))
+    const voided = approval && unusable(payloadRefs(json(approval.payload)))
     if (approval && voided) {
-      const after = voidApproval(ctx, approval.id, revokedError(voided.kind))
+      const after = voidApproval(ctx, approval.id, revokedError(voided.kind), voided.id)
       if (after?.status === "aborted") emit(ctx, revokedError(voided.kind), { workspaceId: w.id, sessionId: session.id })
     }
   }

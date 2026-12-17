@@ -1,20 +1,7 @@
 import { splitFrontmatter, workspacePath, type BrokenSkill } from "@shared/skills"
 import { useRemote } from "@/hooks/use-remote"
 import { encodePath } from "./api"
-import type { DiscoveredSkill, ID, PersonalSkill, SessionContext, WorkspaceFolder, WorkspaceSkills } from "./types"
-
-export function loadedFromWorkspace({ snapshot, invoked, attached }: SessionContext) {
-  const atStart = snapshot?.instructions.map((file) => file.path) ?? []
-  const listed = snapshot?.index ?? []
-  const read = new Set([...atStart, ...attached])
-  return {
-    atStart,
-    listed,
-    read,
-    later: attached.filter((path) => !listed.includes(path) && !atStart.includes(path)),
-    skills: new Set([...(snapshot?.skills ?? []), ...invoked].filter((skill) => skill.source === "workspace").map((skill) => skill.path)).size,
-  }
-}
+import type { DiscoveredSkill, ID, PersonalSkill, WorkspaceFolder, WorkspaceSkills } from "./types"
 
 export const relPath = (path: string) => path.replace(/^\/workspace(\/|$)/, "")
 

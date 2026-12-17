@@ -269,3 +269,31 @@ export const cleanSpec = (spec: ServiceSpec): ServiceSpec => ({
   credentialIds: [...new Set(spec.credentialIds)],
   mounts: spec.mounts.map((mount) => ({ ...mount, newName: mount.volumeId ? "" : mount.newName.trim(), mountPath: mount.mountPath.trim() })),
 })
+
+export const serviceSpecOf = ({
+  name,
+  image,
+  entrypoint,
+  command,
+  ports,
+  env,
+  credentialIds,
+  registryCredentialId,
+  healthcheck,
+  memoryMb,
+  stopGraceS,
+  mounts,
+}: ServiceSpec): ServiceSpec => ({
+  name,
+  image,
+  entrypoint,
+  command,
+  ports,
+  env,
+  credentialIds,
+  registryCredentialId,
+  healthcheck,
+  memoryMb,
+  stopGraceS,
+  mounts,
+})

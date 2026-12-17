@@ -1,7 +1,7 @@
 import { z } from "zod"
 
 import { hasControlChar, LLM_APIS, LLM_EFFORTS, MAX_MODEL_PRICE, parseBaseUrl } from "./llm.ts"
-import { MAX_SESSION_TITLE, MAX_TIME_LIMIT_MIN } from "./model.ts"
+import { APPROVAL_KINDS, MAX_SESSION_TITLE, MAX_TIME_LIMIT_MIN, REQUEST_OUTCOMES } from "./model.ts"
 import { DEFAULT_STOP_GRACE_S } from "./services.ts"
 
 const principal = z.object({ kind: z.enum(["user", "group"]), id: z.string().min(1) })
@@ -407,6 +407,15 @@ export const decideApprovalBody = z.object({
   service: serviceSpec.optional(),
 })
 
+export const requestSearchParams = z.object({
+  q: z.string().max(500, "The search can be up to 500 characters. Shorten it.").default(""),
+  outcome: z.enum(REQUEST_OUTCOMES).optional(),
+  kind: z.enum(APPROVAL_KINDS).optional(),
+  workspace_id: searchId("workspace_id").optional(),
+  decided_by: searchId("decided_by").optional(),
+  limit: wholeNumber(10_000, "limit must be a whole number from 1 to 10000.").default(50),
+})
+
 export const runCheckBody = z.object({ dryRun: z.boolean().default(true) })
 
 export type RunCheckBody = z.input<typeof runCheckBody>
@@ -426,6 +435,8 @@ export type CreateIntegrationBody = z.input<typeof createIntegrationBody>
 export type DataSourceBody = z.input<typeof dataSourceBody>
 export type CreateDataSourceBody = z.input<typeof createDataSourceBody>
 export type SearchParams = z.output<typeof searchParams>
+export type RequestSearchParams = z.output<typeof requestSearchParams>
+export type RequestSearchInput = z.input<typeof requestSearchParams>
 export type SearchDocumentParams = z.output<typeof searchDocumentParams>
 export type SearchAttachmentParams = z.output<typeof searchAttachmentParams>
 export type SearchInput = z.input<typeof searchParams>

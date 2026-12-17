@@ -85,7 +85,8 @@ export default function App() {
         }
       >
         <Route index element={<Home />} />
-        <Route path="/inbox" element={<InboxPage />} />
+        <Route path="/inbox" element={<InboxPage view="updates" />} />
+        <Route path="/inbox/requests" element={<InboxPage view="requests" />} />
         <Route path="/w/:wid" element={<WorkspacePage />} />
         <Route path="/w/:wid/new" element={<NewSessionPage />} />
         <Route

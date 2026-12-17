@@ -55,7 +55,7 @@ await run(
     await A.getByRole("alertdialog").getByRole("button", { name: "Make public" }).click()
     await A.getByText("Approved. The app is starting.", { exact: true }).waitFor()
     await A.locator("#main section", { has: A.getByRole("heading", { name: "Request to host a web app" }) })
-      .getByText(/Approved by admin/)
+      .getByText(/Approved with changes by admin/)
       .waitFor()
 
     const saved = (await t.api(A, "GET", "/api/snapshot")).body.webSites.find((s) => s.name === "report")

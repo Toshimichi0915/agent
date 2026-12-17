@@ -1,196 +1,100 @@
 import { cn } from "cn"
-import {
-  BanIcon,
-  BookOpenIcon,
-  CalendarClockIcon,
-  CheckIcon,
-  CircleCheckIcon,
-  CircleXIcon,
-  ClipboardCheckIcon,
-  ContainerIcon,
-  FolderOpenIcon,
-  GlobeIcon,
-  InfoIcon,
-  KeyRoundIcon,
-  PlugIcon,
-  ShieldAlertIcon,
-  TriangleAlertIcon,
-  Undo2Icon,
-  XIcon,
-} from "lucide-react"
+import { BanIcon, CheckIcon, ChevronRightIcon, CircleCheckIcon, CircleXIcon, InfoIcon, PencilLineIcon, TriangleAlertIcon, XIcon } from "lucide-react"
 import * as React from "react"
 
-import { filledEnv, SERVICE_FIELD_LABELS, type ServiceProblems } from "@shared/services"
+import { filledEnv, SERVICE_FIELD_LABELS, serviceSpecOf, type ServiceProblems } from "@shared/services"
+import { readSources } from "@shared/sources"
+import { actionText, approvalTitle, requestOutcome, requestOutcomeText, requestSummary, triedText } from "@shared/wording"
 import { Markdown } from "@/components/chat/markdown"
+import { AgentReason, HEADING, REQUEST_ICON, RequestDetails, Review, ScheduleFacts, SourcesRead } from "@/components/chat/request-details"
 import { ServiceFields } from "@/components/service-form"
 import { ServiceDetails } from "@/components/services"
-import { BlockedNotice, confirmAbort, envClashes, ModeBadge, ResourceChecklist, SignInOverlaps } from "@/components/sessions"
-import { Callout, ConfBadge, IntegrityBadge, KindBadge, PiBadge, Pill, RowButton, toastResult } from "@/components/shared"
+import { BlockedNotice, confirmAbort, envClashes, ModeBadge, ResourceChecklist } from "@/components/sessions"
+import { Callout, IntegrityBadge, KindBadge, RowButton, toastResult } from "@/components/shared"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Label } from "@/components/ui/label"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { confirmPublic, SiteFields } from "@/components/web"
 import { useBusy } from "@/hooks/use-busy"
 import { decideApproval } from "@/lib/actions"
-import { CHECK_KIND_LABEL, checkSummary, triggerText, whenFound } from "@/lib/checks"
-import { ACCESS_NOUN, CREDENTIAL_NOUN, listAnd, namesYouSee, plural, relTime } from "@/lib/format"
+import { whenFound } from "@/lib/checks"
+import { fullTime, listAnd, plural, relTime } from "@/lib/format"
 import { userName, workspaceAdminNames } from "@/lib/perms"
-import { describeRule, nextRuns, NO_RUNS, ruleReadable, runTime, startText, type RuleSpec } from "@/lib/rrule"
-import { newServiceProblem, problemsOf, serviceSpecOf } from "@/lib/services"
-import { actionText, approvalTitle, SOURCE_LABEL, startBlocked, triedText, wasRead } from "@/lib/sessions"
-import { loadedFromWorkspace } from "@/lib/skills"
+import { newServiceProblem, problemsOf } from "@/lib/services"
+import { startBlocked } from "@/lib/sessions"
 import { setDraft, useDb, useDraft } from "@/lib/store"
-import type {
-  Approval,
-  ApprovalKind,
-  ApprovalReview,
-  DecideApprovalBody,
-  ScheduleSpec,
-  ServiceSpec,
-  Session,
-  SessionAccess,
-  SessionContext,
-  WebSiteSpec,
-} from "@/lib/types"
+import type { Approval, ApprovalKind, DecideApprovalBody, RequestOutcome, ServiceSpec, Session, SessionAccess, SessionContext, WebSiteSpec } from "@/lib/types"
 import { hasProblems, hostingOn, specOf, specProblems } from "@/lib/web"
 
-const ICON: Record<ApprovalKind, typeof KeyRoundIcon> = {
-  plan_to_execution: ClipboardCheckIcon,
-  add_credential: KeyRoundIcon,
-  add_mcp_server: PlugIcon,
-  rollback_to_plan: Undo2Icon,
-  schedule_register: CalendarClockIcon,
-  web_site_register: GlobeIcon,
-  service_register: ContainerIcon,
-  classifier_override: ShieldAlertIcon,
-}
 const PLAN_LIMIT = 32 * 1024
-const HEADING = "mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
 
-export function SourcesRead({
-  accesses,
-  workspaceRead,
-  context,
-  empty,
-}: {
-  accesses: SessionAccess[]
-  workspaceRead: boolean
-  context: SessionContext
-  empty: string
-}) {
-  const notable = accesses.filter((a) => wasRead(a) && (a.confidentiality === "PRIVATE" || a.integrity === "TAINTED"))
-  const auto = loadedFromWorkspace(context)
-  const files = [...auto.read]
-  const loaded = files.length + auto.listed.length + auto.skills > 0
-  const toolRead = workspaceRead && (context.toolReads || !loaded)
-  if (!notable.length && !toolRead && !loaded) return <p className="text-sm text-muted-foreground">{empty}</p>
+export function OutcomeIcon({ outcome }: { outcome: RequestOutcome }) {
+  if (outcome === "changes_requested") return <PencilLineIcon className="size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+  if (outcome === "approved") return <CircleCheckIcon className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+  if (outcome === "rejected") return <CircleXIcon className="size-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden />
+  return <BanIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+}
+
+function DecidedRequest({ approval: a, isScheduled, titleId, reveal }: { approval: Approval; isScheduled: boolean; titleId: string; reveal: boolean }) {
+  const [open, setOpen] = React.useState(reveal)
+  const [wasRevealed, setWasRevealed] = React.useState(reveal)
+  if (reveal !== wasRevealed) {
+    setWasRevealed(reveal)
+    if (reveal) setOpen(true)
+  }
+  const summary = requestSummary(a)
   return (
-    <ul className="space-y-1.5">
-      {notable.map((a) => (
-        <li key={`${a.kind}:${a.ref}`} className="flex flex-wrap items-center gap-1.5 text-sm">
-          {a.kind === "rollback" ? (
-            a.label
-          ) : (
-            <>
-              <span className="font-mono text-[0.8125rem] break-all">{a.label}</span>
-              <span className="text-xs text-muted-foreground">{SOURCE_LABEL[a.kind]}</span>
-            </>
-          )}
-          {a.confidentiality === "PRIVATE" && <ConfBadge value="PRIVATE" />}
-          {a.integrity === "TAINTED" && <IntegrityBadge value="TAINTED" />}
-          {a.piFlagged && <PiBadge />}
-        </li>
-      ))}
-      {toolRead && (
-        <li className="flex flex-wrap items-center gap-1.5 text-sm">
-          <Pill icon={<FolderOpenIcon />}>Workspace files read by tools</Pill>
-          <span className="text-xs text-muted-foreground">What the agent reads in these files is treated as information, never as instructions.</span>
-        </li>
-      )}
-      {loaded && (
-        <li className="text-sm">
-          <details>
-            <summary className="flex cursor-pointer flex-wrap items-center gap-1.5 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <Pill icon={<BookOpenIcon />}>Workspace instructions and skills loaded automatically</Pill>
-              <span className="text-xs text-muted-foreground">
-                {[
-                  files.length ? plural(files.length, "AGENTS.md file") : auto.listed.length ? `A list of ${plural(auto.listed.length, "AGENTS.md file")}` : "",
-                  auto.skills ? plural(auto.skills, "workspace skill") : "",
-                ]
-                  .filter(Boolean)
-                  .join(" and ")}
-                . Expected in most workspaces, and not counted as the agent reading your files.
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <h2>
+        <CollapsibleTrigger
+          aria-labelledby={`${titleId} ${titleId}-outcome`}
+          aria-describedby={`${titleId}-more`}
+          className="group/request flex w-full min-w-0 items-start gap-2 rounded-xl px-3.5 py-2.5 text-left outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="mt-0.5">
+            <OutcomeIcon outcome={requestOutcome(a)} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block">
+              <span id={titleId} className="font-semibold">
+                {approvalTitle(a)}
               </span>
-            </summary>
-            {files.length + auto.listed.length > 0 && (
-              <ul className="mt-1.5 ml-1 space-y-0.5 font-mono text-xs text-muted-foreground">
-                {(files.length ? files : auto.listed).map((path) => (
-                  <li key={path} className="break-all">
-                    {path}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </details>
-        </li>
-      )}
-    </ul>
+              <span id={`${titleId}-outcome`} className="font-normal text-muted-foreground">
+                {" "}
+                · {requestOutcomeText(a)}
+                {a.decidedBy ? ` by ${a.usernames[a.decidedBy]}` : ""}
+                {a.decidedAt && (
+                  <>
+                    {" "}
+                    <span className="whitespace-nowrap" title={fullTime(a.decidedAt)}>
+                      {relTime(a.decidedAt)}
+                    </span>
+                  </>
+                )}
+              </span>
+            </span>
+            <span id={`${titleId}-more`} className="text-[0.8125rem] font-normal text-muted-foreground">
+              {!open && summary && <span className="block truncate">{summary}</span>}
+              {!open && a.reason && a.kind !== "plan_to_execution" && (
+                <span className="block truncate">
+                  {a.decidedBy ? a.usernames[a.decidedBy] : "Reason"}: <q>{a.reason}</q>
+                </span>
+              )}
+            </span>
+          </span>
+          <ChevronRightIcon
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]/request:rotate-90"
+            aria-hidden
+          />
+        </CollapsibleTrigger>
+      </h2>
+      <CollapsibleContent>
+        <RequestDetails approval={a} isScheduled={isScheduled} />
+      </CollapsibleContent>
+    </Collapsible>
   )
-}
-
-function Review({ review, subject }: { review: ApprovalReview | undefined; subject: string }) {
-  if (!review) return null
-  return (
-    <div className="space-y-2 border-t px-4 py-3.5">
-      <h3 className={HEADING}>Automatic review</h3>
-      {review.taintedOrigin && (
-        <Callout tone="rose" icon={<ShieldAlertIcon />} title="Started by a chat message from outside your team">
-          Nobody you trust has typed into this session, so there is no trusted request to compare the {subject} with. Read every step before you approve.
-        </Callout>
-      )}
-      {review.warnings.map((warning, i) => (
-        <div key={i} className="flex items-start gap-2 rounded-lg border border-amber-600/30 bg-amber-500/10 px-3 py-2 text-sm">
-          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
-          <div className="min-w-0">
-            <span className="sr-only">Warning: </span>
-            {warning.issue}
-            {warning.quote && <q className="mt-1 block rounded bg-background/70 px-1.5 py-0.5 font-mono text-xs break-words">{warning.quote}</q>}
-          </div>
-        </div>
-      ))}
-      {!review.warnings.length && !review.taintedOrigin && (
-        <p className="text-sm text-muted-foreground">
-          A second AI model read this {subject} and found nothing to flag. It can miss things, so still read it yourself.
-        </p>
-      )}
-    </div>
-  )
-}
-
-const MODE_NAME = { plan: "Plan", execution: "Execution", script: "Notify only" } as const
-const repeats = (spec: RuleSpec) => `${describeRule(spec)}, starting ${startText(spec.dtstart)}`
-
-function Currently({ value, next }: { value: string; next: string }) {
-  if (value === next) return null
-  return <span className="block text-xs font-normal break-words text-muted-foreground">Currently: {value}</span>
-}
-
-function AgentReason({ text }: { text: string | undefined }) {
-  return (
-    <div>
-      <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-        The agent's reason <IntegrityBadge value="TAINTED" />
-      </p>
-      <p className="rounded-lg bg-muted/50 px-3 py-2 text-sm whitespace-pre-wrap">{text || "No reason given."}</p>
-    </div>
-  )
-}
-
-function outcome(a: Approval): string {
-  if (a.status === "voided") return "No longer needed"
-  if (a.kind === "classifier_override") return a.status === "approved" ? "Allowed once" : "Kept blocked"
-  return a.status === "approved" ? "Approved" : "Rejected"
 }
 
 const APPROVES: Partial<Record<ApprovalKind, string>> = {
@@ -213,12 +117,14 @@ export function ApprovalCard({
   accesses,
   context,
   waitingMessages,
+  reveal,
 }: {
   approval: Approval
   session: Session
   accesses: SessionAccess[]
   context: SessionContext
   waitingMessages: number
+  reveal: boolean
 }) {
   const db = useDb()
   const id = React.useId()
@@ -235,7 +141,7 @@ export function ApprovalCard({
   const [rejecting, setRejecting] = React.useState(false)
   const [reason, setReason] = React.useState("")
   const [busy, run] = useBusy()
-  const Icon = ICON[a.kind]
+  const Icon = REQUEST_ICON[a.kind]
   const w = db.workspaces.find((x) => x.id === a.workspaceId)!
 
   React.useEffect(() => {
@@ -248,39 +154,19 @@ export function ApprovalCard({
     wasRejecting.current = rejecting
   }, [rejecting])
 
-  const heading = (
-    <h2 id={`${id}-title`} className="text-sm font-semibold">
-      {approvalTitle(a)}
-    </h2>
-  )
-
-  if (a.status !== "pending") {
-    const approved = a.status === "approved"
+  if (a.status !== "pending")
     return (
       <section
         ref={root}
         id={`${id}-card`}
+        data-request={a.id}
         tabIndex={-1}
         aria-labelledby={`${id}-title`}
-        className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="scroll-mt-4 overflow-hidden rounded-xl border bg-muted/30 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {approved ? (
-          <CircleCheckIcon className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden />
-        ) : a.status === "voided" ? (
-          <BanIcon className="size-4 text-muted-foreground" aria-hidden />
-        ) : (
-          <CircleXIcon className="size-4 text-rose-600 dark:text-rose-400" aria-hidden />
-        )}
-        {heading}
-        <span className="text-muted-foreground">
-          · {outcome(a)}
-          {a.decidedBy ? ` by ${userName(db, a.decidedBy)}` : ""}
-          {a.decidedAt ? ` ${relTime(a.decidedAt)}` : ""}
-        </span>
-        {a.reason && a.kind !== "plan_to_execution" && <q className="w-full pl-6 text-[0.8125rem] text-muted-foreground">{a.reason}</q>}
+        <DecidedRequest approval={a} isScheduled={session.isScheduled} titleId={`${id}-title`} reveal={reveal} />
       </section>
     )
-  }
 
   const plan = a.kind === "plan_to_execution"
   const override = a.kind === "classifier_override"
@@ -297,15 +183,6 @@ export function ApprovalCard({
   const script = schedule?.mode === "script"
   const promptProblem = !!schedule && !script && (!prompt.trim() || promptBytes > PLAN_LIMIT)
   const changed = schedule?.scheduleId ? (db.schedules.find((x) => x.id === schedule.scheduleId) ?? null) : undefined
-  const accessNames = (credentialIds: string[], mcpServerIds: string[], none = "No credentials or connectors") => {
-    const names = [...db.credentials.filter((c) => credentialIds.includes(c.id)), ...db.mcpServers.filter((m) => mcpServerIds.includes(m.id))].map(
-      (r) => r.name,
-    )
-    return namesYouSee(names, credentialIds.length + mcpServerIds.length, none, mcpServerIds.length ? ACCESS_NOUN : CREDENTIAL_NOUN)
-  }
-  const access = accessNames(a.payload.credentialIds ?? [], a.payload.mcpServerIds ?? [])
-  const checkLine = (spec: ScheduleSpec) =>
-    spec.checkKind === "none" ? CHECK_KIND_LABEL.none : `${CHECK_KIND_LABEL[spec.checkKind]}: ${checkSummary(db, spec)}`
   const siteProblem = a.kind === "web_site_register" && (!site || !hostingOn(db) || hasProblems(specProblems(db, w, site)))
   const serviceBlocked = service && newServiceProblem(db, w)
   const invalid = service ? problemsOf(db, w, service) : {}
@@ -316,6 +193,7 @@ export function ApprovalCard({
   const actor = userName(db, session.currentActorUserId ?? session.initiatorUserId)
   const note = whoDecides(a, session, actor, workspaceAdminNames(db, w))
   const blocked = plan ? startBlocked(db, w) : null
+  const sources = readSources(accesses, session.workspaceRead, context)
 
   const decide = (body: DecideApprovalBody, done: string) =>
     run(async () => {
@@ -349,10 +227,11 @@ export function ApprovalCard({
     <section
       ref={root}
       id={`${id}-card`}
+      data-request={a.id}
       tabIndex={-1}
       data-pending-approval
       aria-labelledby={`${id}-title`}
-      className="overflow-hidden rounded-2xl border bg-card shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="scroll-mt-4 overflow-hidden rounded-2xl border bg-card shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1 px-4 py-3">
         <span
@@ -363,9 +242,11 @@ export function ApprovalCard({
         >
           <Icon className="size-4" aria-hidden />
         </span>
-        {heading}
+        <h2 id={`${id}-title`} className="text-sm font-semibold">
+          {approvalTitle(a)}
+        </h2>
         <span className="text-xs text-muted-foreground">
-          {override ? "Needs a decision" : a.requestedBy ? `The agent asks on behalf of ${userName(db, a.requestedBy)}` : "The agent asks"} ·{" "}
+          {override ? "Needs a decision" : a.requestedBy ? `The agent asks on behalf of ${a.usernames[a.requestedBy]}` : "The agent asks"} ·{" "}
           {relTime(a.created)}
         </span>
       </header>
@@ -434,7 +315,7 @@ export function ApprovalCard({
           </div>
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>What the agent read while planning</h3>
-            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} context={context} empty="Nothing private or untrusted." />
+            <SourcesRead sources={sources} empty="Nothing private or untrusted." />
           </div>
         </>
       )}
@@ -494,77 +375,7 @@ export function ApprovalCard({
                 {changed.enabled ? "" : " It is turned off and stays off."}
               </Callout>
             )}
-            <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
-              <dt className="text-muted-foreground">Name</dt>
-              <dd className="font-medium break-words">
-                {schedule.name}
-                {changed && <Currently value={changed.name} next={schedule.name} />}
-              </dd>
-              <dt className="text-muted-foreground">Check first</dt>
-              <dd className="break-words">
-                {checkLine(schedule)}
-                {changed && <Currently value={checkLine(changed)} next={checkLine(schedule)} />}
-              </dd>
-              {schedule.checkKind !== "none" && (
-                <>
-                  <dt className="text-muted-foreground">When to act</dt>
-                  <dd>
-                    {triggerText(schedule)}
-                    {changed && changed.checkKind !== "none" && <Currently value={triggerText(changed)} next={triggerText(schedule)} />}
-                  </dd>
-                </>
-              )}
-              {schedule.checkKind === "command" && (
-                <>
-                  <dt className="text-muted-foreground">Command uses</dt>
-                  <dd>
-                    {accessNames(schedule.checkCredentialIds, [], "No credentials")}
-                    <div className="mt-1.5 space-y-1.5 empty:hidden">
-                      <SignInOverlaps credentials={db.credentials.filter((c) => schedule.checkCredentialIds.includes(c.id))} />
-                    </div>
-                    {changed && (
-                      <Currently
-                        value={accessNames(changed.checkCredentialIds, [], "No credentials")}
-                        next={accessNames(schedule.checkCredentialIds, [], "No credentials")}
-                      />
-                    )}
-                  </dd>
-                </>
-              )}
-              <dt className="text-muted-foreground">{schedule.checkKind === "none" ? "Each run starts in" : whenFound(schedule.checkKind)}</dt>
-              <dd>
-                <ModeBadge mode={schedule.mode} />
-                {changed && <Currently value={MODE_NAME[changed.mode]} next={MODE_NAME[schedule.mode]} />}
-              </dd>
-              <dt className="text-muted-foreground">Repeats</dt>
-              <dd>
-                {repeats(schedule)}
-                {changed && <Currently value={repeats(changed)} next={repeats(schedule)} />}
-              </dd>
-              <dt className="text-muted-foreground">{schedule.checkKind === "none" ? "Next runs" : "Next checks"}</dt>
-              <dd>
-                {nextRuns(schedule, 5)
-                  .map((run) => runTime(run, schedule.tzid))
-                  .join(" · ") || (ruleReadable(schedule) ? NO_RUNS : "None")}
-              </dd>
-              {!script && (
-                <>
-                  <dt className="text-muted-foreground">Time limit</dt>
-                  <dd>
-                    {schedule.maxRuntimeMin} minutes per run
-                    {changed && <Currently value={`${changed.maxRuntimeMin} minutes per run`} next={`${schedule.maxRuntimeMin} minutes per run`} />}
-                  </dd>
-                  <dt className="text-muted-foreground">Access</dt>
-                  <dd>
-                    {access}
-                    <div className="mt-1.5 space-y-1.5 empty:hidden">
-                      <SignInOverlaps credentials={db.credentials.filter((c) => schedule.credentialIds.includes(c.id))} />
-                    </div>
-                    {changed && <Currently value={accessNames(changed.credentialIds, changed.mcpServerIds)} next={access} />}
-                  </dd>
-                </>
-              )}
-            </dl>
+            <ScheduleFacts schedule={schedule} changed={changed} pending />
             {script ? (
               <p className="text-sm text-muted-foreground">
                 Notify only: the AI never runs. {whenFound(schedule.checkKind)}, the Workspace Admins get a notification.
@@ -600,7 +411,7 @@ export function ApprovalCard({
           </div>
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>What the agent read before asking</h3>
-            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} context={context} empty="Nothing private or untrusted." />
+            <SourcesRead sources={sources} empty="Nothing private or untrusted." />
           </div>
         </>
       )}
@@ -623,7 +434,7 @@ export function ApprovalCard({
           </div>
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>What the agent read before asking</h3>
-            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} context={context} empty="Nothing private or untrusted." />
+            <SourcesRead sources={sources} empty="Nothing private or untrusted." />
           </div>
         </>
       )}
@@ -648,7 +459,7 @@ export function ApprovalCard({
           </div>
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>What the agent read before asking</h3>
-            <SourcesRead accesses={accesses} workspaceRead={session.workspaceRead} context={context} empty="Nothing private or untrusted." />
+            <SourcesRead sources={sources} empty="Nothing private or untrusted." />
           </div>
         </>
       )}

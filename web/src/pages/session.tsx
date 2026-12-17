@@ -24,13 +24,16 @@ import {
   XIcon,
 } from "lucide-react"
 import * as React from "react"
-import { Link, Navigate, useParams } from "react-router"
+import { Link, Navigate, useParams, useSearchParams } from "react-router"
 
 import { MAX_TIME_LIMIT_MIN } from "@shared/model"
 import { workspacePath } from "@shared/skills"
-import { SourcesRead } from "@/components/chat/approval-card"
+import { loadedFromWorkspace, readSources, wasRead } from "@shared/sources"
+import { approvalTitle, requestOutcome, requestOutcomeText, requestSummary } from "@shared/wording"
+import { OutcomeIcon } from "@/components/chat/approval-card"
 import { Composer, ComposerNote, PendingMessageList, type ComposerHandle } from "@/components/chat/composer"
 import { Markdown } from "@/components/chat/markdown"
+import { SourcesRead } from "@/components/chat/request-details"
 import { useSlashSkills } from "@/components/chat/slash-skills"
 import { BackgroundSubagentsBar, hasActiveForeground, progressText, SubagentList, SubagentProvider } from "@/components/chat/subagents"
 import { Transcript } from "@/components/chat/transcript"
@@ -53,6 +56,7 @@ import {
 import { Callout, EmptyState, Pill, RowButton, RowMenu, toastResult, UnavailableMenuItem } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { returnFocus } from "@/components/ui/dialog"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
@@ -76,13 +80,13 @@ import {
   takePendingMessage,
 } from "@/lib/actions"
 import type { Failure, Result } from "@/lib/api"
-import { duration, fullTime, plural, resetTime, truncate, usd } from "@/lib/format"
+import { duration, fullTime, plural, relTime, resetTime, truncate, usd } from "@/lib/format"
 import { isMember, isWorkspaceAdmin, usableConnectors, usableCredentials, userName } from "@/lib/perms"
-import { budgetUsedUp, endedText, isTerminal, queueText, startBlocked, statusLabel, useSessionDetail, wasRead, type Detail } from "@/lib/sessions"
-import { instructionsUrl, loadedFromWorkspace, relPath, workspaceFileUrl } from "@/lib/skills"
+import { budgetUsedUp, endedText, isTerminal, queueText, startBlocked, statusLabel, useSessionDetail, type Detail } from "@/lib/sessions"
+import { instructionsUrl, relPath, workspaceFileUrl } from "@/lib/skills"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { ID, PendingMessage, Session, Workspace } from "@/lib/types"
+import type { Approval, ID, PendingMessage, Session, Workspace } from "@/lib/types"
 import { WorkspaceUnavailable } from "@/pages/workspace"
 
 type DialogKind = "rename" | "execute" | "access" | "budget" | "time"
@@ -502,7 +506,17 @@ function DetailsBlock({ title, children }: { title: string; children: React.Reac
   )
 }
 
-function SessionDetails({ detail, workspace, onAddBudget }: { detail: Detail; workspace: Workspace; onAddBudget: (() => void) | null }) {
+function SessionDetails({
+  detail,
+  workspace,
+  onAddBudget,
+  onShowRequest,
+}: {
+  detail: Detail
+  workspace: Workspace
+  onAddBudget: (() => void) | null
+  onShowRequest: (id: ID) => void
+}) {
   const db = useDb()
   const s = detail.session
   const schedule = db.schedules.find((x) => x.id === s.scheduleId)
@@ -577,13 +591,14 @@ function SessionDetails({ detail, workspace, onAddBudget }: { detail: Detail; wo
           </ul>
         )}
       </DetailsBlock>
+      <RequestsBlock approvals={detail.approvals} onShow={onShowRequest} />
       {detail.subagentRuns.length > 0 && (
         <DetailsBlock title="Subagents">
           <SubagentList />
         </DetailsBlock>
       )}
       <DetailsBlock title="Private or untrusted content read">
-        <SourcesRead accesses={detail.accesses} workspaceRead={s.workspaceRead} context={detail.context} empty="Nothing so far." />
+        <SourcesRead sources={readSources(detail.accesses, s.workspaceRead, detail.context)} empty="Nothing so far." />
       </DetailsBlock>
       {s.schedulePrompt && (
         <DetailsBlock title="What this run was told to do">
@@ -596,6 +611,42 @@ function SessionDetails({ detail, workspace, onAddBudget }: { detail: Detail; wo
         </DetailsBlock>
       )}
     </div>
+  )
+}
+
+function RequestsBlock({ approvals, onShow }: { approvals: Approval[]; onShow: (id: ID) => void }) {
+  const decided = approvals.filter((a) => a.status !== "pending").sort((a, b) => b.created.localeCompare(a.created))
+  if (!decided.length) return null
+  return (
+    <DetailsBlock title="Past requests">
+      <p className="text-xs text-muted-foreground">What the agent asked for in this session. Choose one to read it in the conversation.</p>
+      <ul className="-mx-1.5 space-y-0.5">
+        {decided.map((a) => {
+          const summary = requestSummary(a)
+          return (
+            <li key={a.id}>
+              <button
+                type="button"
+                onClick={() => onShow(a.id)}
+                className="flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span className="mt-0.5">
+                  <OutcomeIcon outcome={requestOutcome(a)} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block">{approvalTitle(a)}</span>
+                  {summary && <span className="block truncate text-xs text-muted-foreground">{summary}</span>}
+                  <span className="block text-xs text-muted-foreground">
+                    {requestOutcomeText(a)}
+                    {a.decidedBy && ` by ${a.usernames[a.decidedBy]}`} · {relTime(a.decidedAt ?? a.created)}
+                  </span>
+                </span>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </DetailsBlock>
   )
 }
 
@@ -788,6 +839,18 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
   const pinned = React.useRef(true)
   const [away, setAway] = React.useState(false)
   const announcement = useAnnouncements(detail)
+  const [params, setParams] = useSearchParams()
+  const showAfterClose = React.useRef<ID | null>(null)
+  const revealRequest = (id: ID | null) =>
+    setParams(
+      (old) => {
+        const next = new URLSearchParams(old)
+        if (id) next.set("request", id)
+        else next.delete("request")
+        return next
+      },
+      { replace: true },
+    )
 
   const unread = db.notifications.some((n) => n.sessionId === s.id && !n.read)
   React.useEffect(() => {
@@ -1093,6 +1156,11 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
             context={detail.context}
             waitingMessages={detail.pendingMessages.length}
             scrollerRef={scroller}
+            revealRequest={detail.loaded ? params.get("request") : null}
+            onRevealed={() => {
+              pinned.current = false
+              revealRequest(null)
+            }}
           />
         </div>
       </div>
@@ -1240,12 +1308,29 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
         )}
       </div>
       <Sheet open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <SheetContent className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
+        <SheetContent
+          className="flex w-full flex-col gap-0 p-0 sm:max-w-md"
+          onCloseAutoFocus={(e) => {
+            const id = showAfterClose.current
+            showAfterClose.current = null
+            if (!id) return returnFocus.onCloseAutoFocus(e)
+            e.preventDefault()
+            revealRequest(id)
+          }}
+        >
           <SheetHeader className="border-b">
             <SheetTitle>Session details</SheetTitle>
             <SheetDescription>Usage, access and what this session has read.</SheetDescription>
           </SheetHeader>
-          <SessionDetails detail={detail} workspace={w} onAddBudget={addBlocked ? null : openAdd} />
+          <SessionDetails
+            detail={detail}
+            workspace={w}
+            onAddBudget={addBlocked ? null : openAdd}
+            onShowRequest={(id) => {
+              showAfterClose.current = id
+              setDetailsOpen(false)
+            }}
+          />
         </SheetContent>
       </Sheet>
       <FormDialog className="sm:max-w-lg" open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>

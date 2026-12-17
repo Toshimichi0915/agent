@@ -48,8 +48,8 @@ export function lostData(services: ContainerService[]): string {
 export const volumeUsers = (db: Snapshot, volumeId: ID): { service: ContainerService; mount: ServiceMount }[] =>
   db.services.flatMap((service) => service.mounts.filter((m) => m.volumeId === volumeId).map((mount) => ({ service, mount })))
 
-export const volumeName = (db: Snapshot, mount: ServiceMount) =>
-  mount.volumeId ? (db.serviceVolumes.find((v) => v.id === mount.volumeId)?.name ?? "a deleted volume") : mount.newName.trim()
+export const volumeName = (volumes: { id: ID; name: string }[], mount: ServiceMount) =>
+  mount.volumeId ? (volumes.find((v) => v.id === mount.volumeId)?.name ?? "a deleted volume") : mount.newName.trim()
 
 export const credentialServices = (db: Snapshot, workspaceId: ID, credentialId: ID) =>
   enabledServices(db, workspaceId).filter((s) => s.credentialIds.includes(credentialId) || s.registryCredentialId === credentialId)
@@ -204,31 +204,3 @@ export function missingPassword(db: Snapshot, w: Workspace, spec: ServiceSpec): 
 
 const SECRET_KEY_RE = /(PASS(WORD|WD)?|SECRET|TOKEN|API_?KEY|PRIVATE_KEY|CREDENTIALS?)$/i
 export const looksSecret = (env: EnvVar[]) => env.filter((e) => e.value && SECRET_KEY_RE.test(e.key)).map((e) => e.key)
-
-export const serviceSpecOf = ({
-  name,
-  image,
-  entrypoint,
-  command,
-  ports,
-  env,
-  credentialIds,
-  registryCredentialId,
-  healthcheck,
-  memoryMb,
-  stopGraceS,
-  mounts,
-}: ServiceSpec): ServiceSpec => ({
-  name,
-  image,
-  entrypoint,
-  command,
-  ports,
-  env,
-  credentialIds,
-  registryCredentialId,
-  healthcheck,
-  memoryMb,
-  stopGraceS,
-  mounts,
-})

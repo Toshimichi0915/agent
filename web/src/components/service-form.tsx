@@ -13,6 +13,7 @@ import {
   mountProblems,
   SERVICE_FIELD_LABELS,
   serviceHost,
+  serviceSpecOf,
   type ServiceContext,
 } from "@shared/services"
 import { DialogForm, FieldBlock } from "@/components/editors"
@@ -40,7 +41,6 @@ import {
   SERVICE_PRESETS,
   serviceContext,
   serviceSandboxOf,
-  serviceSpecOf,
   serviceState,
   volumesOf,
   volumeUsers,

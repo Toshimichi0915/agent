@@ -7,6 +7,7 @@ import {
   DatabaseIcon,
   FolderIcon,
   GlobeIcon,
+  HistoryIcon,
   InboxIcon,
   LockIcon,
   PaperclipIcon,
@@ -132,6 +133,15 @@ function useDestinations(current: Workspace | undefined, go: (to: string) => voi
       group: "workspaces",
       icon: <InboxIcon />,
       open: () => go("/inbox"),
+    },
+    {
+      id: "past-requests",
+      label: "Past requests",
+      aliases: ["approval history", "approved requests", "rejected requests"],
+      keywords: ["approvals", "history", "plans", "inbox"],
+      group: "workspaces",
+      icon: <HistoryIcon />,
+      open: () => go("/inbox/requests"),
     },
   )
   if (current) {

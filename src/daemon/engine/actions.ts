@@ -201,7 +201,7 @@ export function abortByUser(ctx: Ctx, actor: UserRow, id: string): void {
   ctx.db.tx(() => {
     const { session } = load(ctx, actor, id)
     if (isTerminal(session.status)) throw conflict("This session has already ended.")
-    abortSession(ctx, id, null)
+    abortSession(ctx, id, null, actor.id)
   })
 }
 

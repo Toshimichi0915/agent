@@ -17,6 +17,7 @@ import {
 import * as React from "react"
 import { Link } from "react-router"
 
+import { actionText } from "@shared/wording"
 import { ApprovalCard } from "@/components/chat/approval-card"
 import { Markdown } from "@/components/chat/markdown"
 import { SubagentBatchCard, SubagentResultsCard } from "@/components/chat/subagents"
@@ -25,12 +26,18 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { bytes, clockTime, dayLabel, elapsed, fullTime, plural, truncate } from "@/lib/format"
 import { userName } from "@/lib/perms"
-import { actionText, toolSummary } from "@/lib/sessions"
+import { toolSummary } from "@/lib/sessions"
 import { workspaceFileUrl } from "@/lib/skills"
 import { useDb, useMe } from "@/lib/store"
-import type { Approval, EventPayload, InstructionFile, Session, SessionAccess, SessionContext, SessionEvent } from "@/lib/types"
+import type { Approval, EventPayload, ID, InstructionFile, Session, SessionAccess, SessionContext, SessionEvent } from "@/lib/types"
 
-type ToolRun = { call: Pick<SessionEvent, "seq" | "payload" | "created">; result?: EventPayload; check?: EventPayload; override?: EventPayload }
+type ToolRun = {
+  call: Pick<SessionEvent, "seq" | "payload" | "created">
+  result?: EventPayload
+  check?: EventPayload
+  override?: EventPayload
+  approval?: Approval
+}
 type Item = { key: string } & (
   | { type: "event"; event: SessionEvent }
   | { type: "tools"; runs: ToolRun[] }
@@ -76,7 +83,7 @@ function buildItems(events: SessionEvent[], approvals: Approval[]): Item[] {
       place(approval)
       continue
     }
-    const run = { call: event, result: results.get(callId), check: checks.get(callId), override: overrides.get(callId) }
+    const run = { call: event, result: results.get(callId), check: checks.get(callId), override: overrides.get(callId), approval }
     const last = items.at(-1)
     if (last?.type === "tools") last.runs.push(run)
     else items.push({ key: `t${event.seq}`, type: "tools", runs: [run] })
@@ -149,6 +156,7 @@ function ToolRow({ run, sessionId, workspaceId, live, queued }: { run: ToolRun; 
   const id = React.useId()
   const { name = "", args } = run.call.payload
   const blocked = run.check?.allowed === false && !run.override
+  const decider = run.approval?.usernames[run.override?.userId ?? ""] ?? userName(db, run.override?.userId ?? null)
   const [open, setOpen] = React.useState(false)
   const state = runState(run, live, queued)
   const pending = !run.result && live && !state
@@ -182,7 +190,7 @@ function ToolRow({ run, sessionId, workspaceId, live, queued }: { run: ToolRun; 
           </span>
         )}
         {state && <span className={cn("ml-auto shrink-0 pl-2 text-xs font-medium", state.tone)}>{state.label}</span>}
-        {run.override && <span className="ml-auto shrink-0 pl-2 text-xs">Allowed once by {userName(db, run.override.userId ?? null)}</span>}
+        {run.override && <span className="ml-auto shrink-0 pl-2 text-xs">Allowed once by {decider}</span>}
       </button>
       {blocked && (
         <p className="mt-0.5 mb-1 ml-6 flex items-start gap-1.5 rounded-lg border border-rose-600/25 bg-rose-500/8 px-2.5 py-1.5 text-[0.8125rem]">
@@ -526,6 +534,8 @@ export function Transcript({
   context,
   waitingMessages,
   scrollerRef,
+  revealRequest,
+  onRevealed,
 }: {
   session: Session
   events: SessionEvent[]
@@ -534,6 +544,8 @@ export function Transcript({
   context: SessionContext
   waitingMessages: number
   scrollerRef: React.RefObject<HTMLElement | null>
+  revealRequest: ID | null
+  onRevealed: () => void
 }) {
   const items = React.useMemo(() => buildItems(events, approvals), [events, approvals])
   const [shown, setShown] = React.useState(PAGE)
@@ -546,6 +558,16 @@ export function Transcript({
     fromBottom.current = null
     if (document.activeElement === document.body) el.focus({ preventScroll: true })
   }, [shown, scrollerRef])
+  const revealAt = revealRequest ? items.findIndex((item) => item.key === revealRequest) : -1
+  const revealed = React.useEffectEvent(onRevealed)
+  React.useEffect(() => {
+    if (!revealRequest) return
+    if (revealAt >= 0 && revealAt < hidden) return setShown(items.length - revealAt)
+    const card = scrollerRef.current?.querySelector<HTMLElement>(`[data-request="${CSS.escape(revealRequest)}"]`)
+    card?.scrollIntoView({ block: "start" })
+    card?.focus({ preventScroll: true })
+    revealed()
+  }, [revealRequest, revealAt, hidden, items.length, scrollerRef])
   const checked = events.some((e) => e.kind === "classifier_decision" && e.payload.gate !== "B" && e.mode === session.mode)
   const days = items
     .slice(hidden)
@@ -593,7 +615,14 @@ export function Transcript({
             </p>
           )}
           {item.type === "approval" ? (
-            <ApprovalCard approval={item.approval} session={session} accesses={accesses} context={context} waitingMessages={waitingMessages} />
+            <ApprovalCard
+              approval={item.approval}
+              session={session}
+              accesses={accesses}
+              context={context}
+              waitingMessages={waitingMessages}
+              reveal={item.approval.id === revealRequest}
+            />
           ) : item.type === "tools" ? (
             <ToolRows runs={item.runs} sessionId={session.id} workspaceId={session.workspaceId} live={session.status === "running"} />
           ) : item.type === "subagents" ? (

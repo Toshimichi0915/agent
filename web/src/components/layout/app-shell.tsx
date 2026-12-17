@@ -451,7 +451,7 @@ function AppSidebar({ current }: { current: Workspace | undefined }) {
                 </SidebarMenuItem>
               )}
               <SidebarMenuItem>
-                <SidebarMenuButton asChild tooltip={unread ? `Inbox (${unread} unread)` : "Inbox"} isActive={location.pathname === "/inbox"}>
+                <SidebarMenuButton asChild tooltip={unread ? `Inbox (${unread} unread)` : "Inbox"} isActive={location.pathname.startsWith("/inbox")}>
                   <Link to="/inbox">
                     <InboxIcon />
                     <span>Inbox</span>

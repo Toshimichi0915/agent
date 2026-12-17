@@ -666,7 +666,8 @@ CREATE TABLE approvals (
   decided_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   reason TEXT,
   created TEXT NOT NULL,
-  decided_at TEXT
+  decided_at TEXT,
+  record TEXT                       -- JSON ApprovalRecord: what the request referred to and what the approver changed, kept as it was; NULL = decided before schema 25
 );
 CREATE UNIQUE INDEX approvals_one_pending ON approvals(session_id) WHERE status = 'pending';
 

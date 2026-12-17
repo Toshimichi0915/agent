@@ -44,6 +44,7 @@ import * as sessions from "../engine/actions.ts"
 import { decideApproval } from "../engine/approvals.ts"
 import * as checks from "../engine/checks.ts"
 import * as checkvm from "../engine/checkvm.ts"
+import { pastRequest, pastRequests } from "../engine/past-requests.ts"
 import * as schedules from "../engine/schedules.ts"
 import * as subagents from "../engine/subagents.ts"
 import { sessionDetail } from "../engine/views.ts"
@@ -709,6 +710,8 @@ export function createApp(ctx: Ctx, webDist?: string) {
     const blob = sessions.openBlob(ctx, c.var.user, c.req.param("id"), c.req.param("blobId"))
     return sendFile(c, blob.fd, { type: blob.type })
   })
+  app.get("/api/approvals", params(schema.requestSearchParams), (c) => c.json(pastRequests(ctx, c.var.user, c.req.valid("query"))))
+  app.get("/api/approvals/:id", (c) => c.json(pastRequest(ctx, c.var.user, c.req.param("id"))))
   app.post("/api/approvals/:id/decide", body(schema.decideApprovalBody), async (c) => {
     await decideApproval(ctx, c.var.user, c.req.param("id"), c.req.valid("json"))
     return c.json({ ok: true })

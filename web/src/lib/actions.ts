@@ -41,6 +41,7 @@ import type {
   Platform,
   ProviderBody,
   ProviderModelOption,
+  RequestSearchInput,
   ResourceKind,
   Role,
   RunCheckBody,
@@ -155,6 +156,7 @@ export const setPaused = (paused: boolean) => call("PUT", "/api/admin/paused", {
 const withQuery = (path: string, params: Record<string, string | undefined>) =>
   `${path}?${new URLSearchParams(Object.entries(params).filter((entry): entry is [string, string] => entry[1] !== undefined))}`
 export const searchUrl = (params: SearchInput) => withQuery("/api/search", params)
+export const pastRequestsUrl = (params: RequestSearchInput) => withQuery("/api/approvals", params)
 export const previewDocument = (params: SearchDocumentInput, signal?: AbortSignal) =>
   api<SearchDocument>("GET", withQuery("/api/search/document", params), undefined, signal)
 export const searchAttachmentUrl = (params: SearchAttachmentInput) => withQuery("/api/search/attachment", params)

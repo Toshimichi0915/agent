@@ -1,7 +1,7 @@
 import { exitCodeHint } from "@shared/wording"
 import type { Tone } from "@/components/shared"
 import { plural } from "./format"
-import type { CheckKind, CheckStatus, ScheduleCheckRun, ScheduleMode, ScheduleSpec, Snapshot } from "./types"
+import type { CheckKind, CheckStatus, ID, ScheduleCheckRun, ScheduleMode, ScheduleSpec } from "./types"
 
 export const CHECK_KIND_LABEL: Record<CheckKind, string> = {
   none: "No check",
@@ -62,7 +62,9 @@ export function runResult(r: Pick<ScheduleCheckRun, "checkKind" | "status" | "ex
   return [head, r.error].filter(Boolean).join(" · ")
 }
 
-export function checkSummary(db: Snapshot, s: ScheduleSpec): string {
+type Named = { id: ID; name: string }
+
+export function checkSummary(db: { webSites: Named[]; dataSources: Named[] }, s: ScheduleSpec, hidden = "you can't see"): string {
   const c = s.checkConfig ?? {}
   const [low, high] = c.expectStatus ?? [200, 299]
   const status = low === high ? `${low}` : `${low} to ${high}`
@@ -73,12 +75,12 @@ export function checkSummary(db: Snapshot, s: ScheduleSpec): string {
       return `Checks that ${c.method ?? "GET"} ${c.url ?? ""} ${expect}`
     case "web_site": {
       const site = db.webSites.find((x) => x.id === s.checkWebSiteId)
-      const name = site ? `web app “${site.name}”` : s.checkWebSiteId ? "a web app you can't see" : "a web app that was deleted"
+      const name = site ? `web app “${site.name}”` : "a web app that was deleted"
       return `Checks that ${name} at ${c.path || "/"} ${expect}`
     }
     case "data_source": {
       const dataSource = db.dataSources.find((x) => x.id === s.checkDataSourceId)
-      const name = dataSource ? `“${dataSource.name}”` : s.checkDataSourceId ? "a data source you can't see" : "a data source that was deleted"
+      const name = dataSource ? `“${dataSource.name}”` : s.checkDataSourceId ? `a data source ${hidden}` : "a data source that was deleted"
       return `Looks for new or changed items in ${name}${c.query ? ` that contain “${c.query}”` : ""}`
     }
     case "command":

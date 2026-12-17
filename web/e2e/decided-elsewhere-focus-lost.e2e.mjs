@@ -34,7 +34,7 @@ await run(
     const r = await t.api(B, "POST", "/api/approvals/a_s_plan/decide", { decision: "reject", reason: "Not like this." })
     assert(r.status === 200, `deciding from the second tab failed: ${JSON.stringify(r)}`)
 
-    await A.getByText(/Review plan\s*· Rejected by admin/).waitFor()
+    await A.getByText(/Plan\s*· Changes requested by admin/).waitFor()
     await A.waitForTimeout(1000)
     const focused = await A.evaluate(() =>
       document.activeElement === document.body || !document.activeElement

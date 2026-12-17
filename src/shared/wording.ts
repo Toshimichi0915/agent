@@ -1,5 +1,5 @@
 import { LLM_ROLE_LABELS, type LlmRole } from "./llm.ts"
-import type { CheckKind, CheckStatus, EventType, ScheduleMode, ServiceProcess, SubagentStatus } from "./model.ts"
+import type { Approval, ApprovalKind, CheckKind, CheckStatus, EventType, RequestOutcome, ScheduleMode, ServiceProcess, SubagentStatus } from "./model.ts"
 import { workspacePath } from "./skills.ts"
 
 export const EVENT_LABELS: Record<EventType | "test", string> = {
@@ -128,6 +128,96 @@ const ERROR_TEXT: Record<string, string> = {
 }
 
 export const errorText = (error: string) => ERROR_TEXT[error] ?? error.replaceAll("_", " ")
+
+export const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
+
+export function actionText(name: string, args: unknown): string {
+  const command = (args as { command?: unknown } | null | undefined)?.command
+  return name === "Bash" && typeof command === "string" && command ? command : JSON.stringify(args ?? {}, null, 2)
+}
+
+export function triedText(name: string, args: unknown): string {
+  const { verb, target } = toolSummary(name, args, "tried")
+  return target ? `${verb} ${target}` : verb
+}
+
+const REQUEST_TITLE: Record<ApprovalKind, string> = {
+  plan_to_execution: "Review plan",
+  add_credential: "Credential request",
+  add_mcp_server: "Connector request",
+  rollback_to_plan: "Request to return to Plan mode",
+  schedule_register: "Schedule request",
+  web_site_register: "Request to host a web app",
+  service_register: "Request to add a service",
+  classifier_override: "Paused by a safety check",
+}
+
+export function approvalTitle(a: Pick<Approval, "kind" | "payload" | "status">): string {
+  if (a.payload.schedule?.scheduleId) return "Schedule change request"
+  return a.kind === "plan_to_execution" && a.status !== "pending" ? "Plan" : REQUEST_TITLE[a.kind]
+}
+
+export const REQUEST_OUTCOME_LABELS: Record<RequestOutcome, string> = {
+  approved: "Approved",
+  changes_requested: "Changes requested",
+  rejected: "Rejected",
+  cancelled: "Cancelled",
+}
+
+export function requestOutcome(a: Pick<Approval, "kind" | "status">): RequestOutcome {
+  if (a.status === "approved") return "approved"
+  if (a.status === "rejected") return a.kind === "plan_to_execution" ? "changes_requested" : "rejected"
+  return "cancelled"
+}
+
+export function requestOutcomeText(a: Pick<Approval, "kind" | "status" | "record">): string {
+  const outcome = requestOutcome(a)
+  if (a.kind === "classifier_override" && outcome !== "cancelled") return outcome === "approved" ? "Allowed once" : "Kept blocked"
+  return outcome === "approved" && Object.keys(a.record?.edits ?? {}).length ? "Approved with changes" : REQUEST_OUTCOME_LABELS[outcome]
+}
+
+export function requestSummary({ kind, payload: p, record }: Pick<Approval, "kind" | "payload" | "record">): string {
+  const plainLine = (text: string) =>
+    (text.split("\n").find((line) => line.trim() && !/^\s*#/.test(line)) ?? "")
+      .replace(/^[\s>-]+/, "")
+      .replace(/[*`]+/g, "")
+      .trim()
+  const name = record?.items.find((item) => item.id === (p.credentialId ?? p.mcpServerId))?.name
+  const service = record?.service ?? p.service
+  const text: Record<ApprovalKind, () => string | undefined> = {
+    plan_to_execution: () => plainLine(record?.edits.planMd ?? p.planMd ?? ""),
+    add_credential: () => [name, p.reason].filter(Boolean).join(": "),
+    add_mcp_server: () => [name, p.reason].filter(Boolean).join(": "),
+    rollback_to_plan: () => p.reason,
+    schedule_register: () => p.schedule?.name,
+    web_site_register: () => (record?.site ?? p.site)?.name,
+    service_register: () => service && `${service.name} (${service.image})`,
+    classifier_override: () => triedText(p.toolName ?? "", p.args),
+  }
+  return truncate(text[kind]() ?? "", 160)
+}
+
+const REQUEST_CANCELLED_TEXT: Record<string, string> = {
+  user_disabled: "The account of the person the agent was working for was disabled.",
+  access_revoked: "The person the agent was working for lost access to this workspace.",
+  hosting_off: "Web hosting was turned off on this server.",
+  services_off: "Container services were turned off on this server.",
+  schedule_deleted: "The schedule it would have changed was deleted.",
+}
+
+export function requestCancelledText({ record, usernames }: Pick<Approval, "record" | "usernames">, isScheduled: boolean): string {
+  const cancelled = record?.cancelled
+  if (!cancelled) return ""
+  const { error, sessionEnded, userId, itemId } = cancelled
+  const session = isScheduled ? "run" : "session"
+  if (itemId) {
+    const item = record.items.find((x) => x.id === itemId)
+    const what = item ? `${item.kind === "credential" ? "Credential" : "Connector"} “${item.name}”` : "A credential or connector it asked for"
+    return `${what} was turned off for this workspace, deleted or restricted.`
+  }
+  if (!error) return userId ? `${usernames[userId]} aborted the ${session}.` : `The ${session} ended.`
+  return (!sessionEnded && REQUEST_CANCELLED_TEXT[error]) || `The ${session} was stopped because ${errorText(error)}.`
+}
 
 export const SUBAGENT_STATUS_LABELS: Record<SubagentStatus, string> = {
   running: "Working",

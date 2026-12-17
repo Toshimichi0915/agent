@@ -184,7 +184,23 @@ export function getLabeled(ctx: Ctx, kind: AclKind, id: string): (Labeled & { na
 export function usable(ctx: Ctx, w: WorkspaceRow, kind: "data_source" | "credential" | "mcp_server", id: string): boolean {
   const resource = getLabeled(ctx, kind, id)
   if (!resource || !eligible(ctx, w, kind, resource)) return false
-  return !!ctx.db.get("SELECT 1 FROM workspace_resources WHERE workspace_id = ? AND resource_kind = ? AND resource_id = ?", w.id, kind, id)
+  return linkedTo(ctx, w, kind, id)
+}
+
+const linkedTo = (ctx: Ctx, w: WorkspaceRow, kind: AclKind, id: string) =>
+  !!ctx.db.get("SELECT 1 FROM workspace_resources WHERE workspace_id = ? AND resource_kind = ? AND resource_id = ?", w.id, kind, id)
+
+export function visibility(
+  ctx: Ctx,
+  me: UserRow,
+  kind: "data_source" | "credential" | "mcp_server",
+  resource: Labeled,
+  mine: WorkspaceRow[],
+): "full" | "name" | "none" {
+  if (isSysAdmin(me) || mine.some((w) => eligible(ctx, w, kind, resource))) return "full"
+  const { scope, confidentiality } = resource
+  if (kind !== "data_source" && canWriteScoped(ctx, me, { scope: scope as Scope, confidentiality, acl: aclPrincipals(ctx, kind, resource.id) })) return "full"
+  return mine.some((w) => linkedTo(ctx, w, kind, resource.id)) ? "name" : "none"
 }
 
 export type ScopedState = { scope: Scope; confidentiality: Confidentiality; acl: Principal[] }

@@ -19,7 +19,7 @@ import type {
   Workspace,
 } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
-import { aclPrincipals, canWriteScoped, eligible, isMember, isSysAdmin, isWorkspaceAdmin, RESOURCE_TABLES, type Labeled } from "../core/acl.ts"
+import { aclPrincipals, eligible, isMember, isSysAdmin, isWorkspaceAdmin, RESOURCE_TABLES, visibility, type Labeled } from "../core/acl.ts"
 import { IDLE_MS } from "../core/auth.ts"
 import { channelView, type ChannelRow } from "../core/channels.ts"
 import type { DataSourceRow } from "../core/data-sources.ts"
@@ -152,9 +152,6 @@ function workspaceView(ctx: Ctx, w: WorkspaceRow): Workspace {
   }
 }
 
-const linked = (ctx: Ctx, w: WorkspaceRow, kind: string, id: string) =>
-  !!ctx.db.get("SELECT 1 FROM workspace_resources WHERE workspace_id = ? AND resource_kind = ? AND resource_id = ?", w.id, kind, id)
-
 function visibleScoped<T extends { id: string; scope: string; confidentiality: "PUBLIC" | "PRIVATE" }>(
   ctx: Ctx,
   me: UserRow,
@@ -163,12 +160,8 @@ function visibleScoped<T extends { id: string; scope: string; confidentiality: "
   mine: WorkspaceRow[],
 ): { row: T; readable: boolean }[] {
   return rows.flatMap((row) => {
-    const acl = aclPrincipals(ctx, kind, row.id)
-    const readable =
-      isSysAdmin(me) ||
-      canWriteScoped(ctx, me, { scope: row.scope as Scope, confidentiality: row.confidentiality, acl }) ||
-      mine.some((w) => eligible(ctx, w, kind, row))
-    return readable || mine.some((w) => linked(ctx, w, kind, row.id)) ? [{ row, readable }] : []
+    const shown = visibility(ctx, me, kind, row, mine)
+    return shown === "none" ? [] : [{ row, readable: shown === "full" }]
   })
 }
 
@@ -232,7 +225,7 @@ function dataSources(ctx: Ctx, me: UserRow, mine: WorkspaceRow[]): DataSource[] 
   const admin = isSysAdmin(me)
   return ctx.db
     .all<DataSourceRow>("SELECT * FROM data_sources ORDER BY name")
-    .filter((dataSource) => admin || mine.some((w) => eligible(ctx, w, "data_source", dataSource) || linked(ctx, w, "data_source", dataSource.id)))
+    .filter((dataSource) => visibility(ctx, me, "data_source", dataSource, mine) !== "none")
     .map((dataSource) => ({
       id: dataSource.id,
       name: dataSource.name,

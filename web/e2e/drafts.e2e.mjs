@@ -78,7 +78,7 @@ await run("ss-drafts", async (t) => {
   await A.getByText("edited by you").waitFor()
 
   await setStatus("s_a", "rejected")
-  await A.getByText(/Review plan\s*· Rejected by admin/).waitFor()
+  await A.getByText(/Plan\s*· Changes requested by admin/).waitFor()
   await setStatus("s_a", "pending")
   await fresh("s_a", "a plan decided elsewhere should drop its draft")
 
@@ -86,7 +86,7 @@ await run("ss-drafts", async (t) => {
   await edit("## Plan\n1. Approve this instead.")
   await A.getByRole("button", { name: "Approve and start" }).click()
   await setStatus("s_a", "approved")
-  await A.getByText(/Review plan\s*· Approved by admin/).waitFor()
+  await A.getByText(/Plan\s*· Approved by admin/).waitFor()
   await setStatus("s_a", "pending")
   await fresh("s_a", "an approved plan should drop its draft")
 
@@ -96,7 +96,7 @@ await run("ss-drafts", async (t) => {
   await A.getByLabel("What should change?").fill("Smaller steps.")
   await A.getByRole("button", { name: "Send back to the agent" }).click()
   await setStatus("s_b", "rejected")
-  await A.getByText(/Review plan\s*· Rejected by admin/).waitFor()
+  await A.getByText(/Plan\s*· Changes requested by admin/).waitFor()
   await setStatus("s_b", "pending")
   await fresh("s_b", "a plan sent back should drop its draft")
   await A.unroute("**/api/approvals/*/decide", answer)

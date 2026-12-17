@@ -1,15 +1,18 @@
 import { cn } from "cn"
 import { BellIcon, CheckCheckIcon, ChevronRightIcon, MailIcon, MailOpenIcon, SettingsIcon } from "lucide-react"
 import * as React from "react"
-import { Link } from "react-router"
+import { Link, useNavigate } from "react-router"
 
+import { approvalTitle } from "@shared/wording"
 import { TopBar } from "@/components/layout/app-shell"
+import { PastRequests } from "@/components/past-requests"
 import { EmptyState, IconBtn, PageHeader, Pill, Section, toastResult, type Tone } from "@/components/shared"
 import { Button } from "@/components/ui/button"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { markNotificationsRead } from "@/lib/actions"
 import { EVENT_LABEL } from "@/lib/events"
 import { fullTime, plural, relTime } from "@/lib/format"
-import { approvalSummary, approvalTitle } from "@/lib/sessions"
+import { approvalSummary } from "@/lib/sessions"
 import { useDb } from "@/lib/store"
 import type { EventType } from "@/lib/types"
 
@@ -144,7 +147,17 @@ function Notifications() {
   )
 }
 
-export function InboxPage() {
+export function InboxPage({ view }: { view: "updates" | "requests" }) {
+  const navigate = useNavigate()
+  const going = React.useRef<string>(view)
+  React.useEffect(() => {
+    going.current = view
+  }, [view])
+  const show = (next: string) => {
+    if (next === going.current) return
+    going.current = next
+    void navigate(next === "requests" ? "/inbox/requests" : "/inbox")
+  }
   return (
     <>
       <TopBar border>
@@ -163,8 +176,19 @@ export function InboxPage() {
               </Button>
             }
           />
-          <Approvals />
-          <Notifications />
+          <Tabs value={view} onValueChange={show}>
+            <TabsList className="mb-4">
+              <TabsTrigger value="updates">Updates</TabsTrigger>
+              <TabsTrigger value="requests">Past requests</TabsTrigger>
+            </TabsList>
+            <TabsContent value="updates">
+              <Approvals />
+              <Notifications />
+            </TabsContent>
+            <TabsContent value="requests">
+              <PastRequests />
+            </TabsContent>
+          </Tabs>
         </div>
       </div>
     </>

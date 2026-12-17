@@ -1,11 +1,11 @@
 import * as React from "react"
 
-import { errorText, toolSummary } from "@shared/wording"
+import { errorText, toolSummary, triedText } from "@shared/wording"
 import { api, type Failure } from "./api"
 import { plural, resetTime, truncate } from "./format"
 import { isSysAdmin, isWorkspaceAdmin } from "./perms"
 import { useStore } from "./store"
-import type { Approval, ApprovalKind, ID, Session, SessionAccess, SessionDetail, SessionStatus, Snapshot, SubagentEvent, Workspace } from "./types"
+import type { Approval, ID, Session, SessionAccess, SessionDetail, SessionStatus, Snapshot, SubagentEvent, Workspace } from "./types"
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
   queued: "Queued",
@@ -17,19 +17,6 @@ const STATUS_LABEL: Record<SessionStatus, string> = {
   failed: "Failed",
   aborted: "Aborted",
 }
-
-const APPROVAL_TITLE: Record<ApprovalKind, string> = {
-  plan_to_execution: "Review plan",
-  add_credential: "Credential request",
-  add_mcp_server: "Connector request",
-  rollback_to_plan: "Request to return to Plan mode",
-  schedule_register: "Schedule request",
-  web_site_register: "Request to host a web app",
-  service_register: "Request to add a service",
-  classifier_override: "Paused by a safety check",
-}
-
-export const approvalTitle = (a: Pick<Approval, "kind" | "payload">) => (a.payload.schedule?.scheduleId ? "Schedule change request" : APPROVAL_TITLE[a.kind])
 
 export function approvalSummary(a: Approval, db: Pick<Snapshot, "credentials" | "mcpServers">): string {
   const p = a.payload
@@ -69,18 +56,6 @@ export function startBlocked(db: Snapshot, w?: Workspace): Block | null {
     fix: sys || (!capped && isWorkspaceAdmin(db, db.me, w)) ? { to: `/settings/workspace/${w.id}/budgets`, label: "Open Budgets & limits" } : undefined,
   }
 }
-
-export function actionText(name: string, args: unknown): string {
-  const command = (args as { command?: unknown } | null | undefined)?.command
-  return name === "Bash" && typeof command === "string" && command ? command : JSON.stringify(args ?? {}, null, 2)
-}
-
-export function triedText(name: string, args: unknown): string {
-  const { verb, target } = toolSummary(name, args, "tried")
-  return target ? `${verb} ${target}` : verb
-}
-
-export const wasRead = (a: SessionAccess) => a.kind !== "rollback" || a.ref !== "privileged"
 
 export const SOURCE_LABEL: Record<Exclude<SessionAccess["kind"], "rollback">, string> = {
   data_source: "data source",

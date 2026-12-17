@@ -579,15 +579,17 @@ export type SessionAccess = {
   firstSeen: string
 }
 
-export type ApprovalKind =
-  | "plan_to_execution"
-  | "add_credential"
-  | "add_mcp_server"
-  | "rollback_to_plan"
-  | "schedule_register"
-  | "web_site_register"
-  | "service_register"
-  | "classifier_override"
+export const APPROVAL_KINDS = [
+  "plan_to_execution",
+  "add_credential",
+  "add_mcp_server",
+  "schedule_register",
+  "web_site_register",
+  "service_register",
+  "rollback_to_plan",
+  "classifier_override",
+] as const
+export type ApprovalKind = (typeof APPROVAL_KINDS)[number]
 
 export type ApprovalPayload = {
   callId?: string
@@ -608,6 +610,43 @@ export type ApprovalPayload = {
 export type ApprovalReview = { warnings: { issue: string; quote: string }[]; taintedOrigin: boolean }
 export type ScheduleProposal = ScheduleSpec & { fromMode: Mode; upcoming: string[]; scheduleId?: ID }
 
+export type RequestedItem = {
+  id: ID
+  kind: "credential" | "mcp_server" | "web_site" | "data_source" | "volume"
+  name: string
+  description: string
+  detail: string
+  credentialKind?: Credential["kind"]
+  integrity?: Integrity
+}
+
+export type ReadSources = {
+  accesses: SessionAccess[]
+  workspaceFiles: boolean
+  autoLoaded: { files: string[]; listed: string[]; skills: number }
+}
+
+export type ApprovalEdits = {
+  planMd?: string
+  prompt?: string
+  credentialIds?: ID[]
+  mcpServerIds?: ID[]
+  site?: (keyof WebSiteSpec)[]
+  service?: (keyof ServiceSpec)[]
+}
+
+export type ApprovalRecord = {
+  items: RequestedItem[]
+  edits: ApprovalEdits
+  read?: ReadSources
+  previousSchedule?: ScheduleSpec
+  site?: WebSiteSpec
+  webDomain?: string
+  service?: ServiceSpec
+  cancelled?: { error: string | null; sessionEnded: boolean; userId?: ID; itemId?: ID }
+  incomplete?: boolean
+}
+
 export type Approval = {
   id: ID
   kind: ApprovalKind
@@ -622,7 +661,27 @@ export type Approval = {
   decidedAt: string | null
   canDecide: boolean
   canApprove: boolean
+  usernames: Record<ID, string>
+  record: ApprovalRecord | null
 }
+
+export const REQUEST_OUTCOMES = ["approved", "changes_requested", "rejected", "cancelled"] as const
+export type RequestOutcome = (typeof REQUEST_OUTCOMES)[number]
+export type PastRequest = {
+  id: ID
+  sessionId: ID
+  sessionTitle: string
+  workspaceId: ID
+  workspaceName: string
+  outcome: RequestOutcome
+  title: string
+  outcomeText: string
+  summary: string
+  decidedBy: string | null
+  closedAt: string
+}
+export type PastRequests = { requests: PastRequest[]; matching: number; total: number; deciders: Pick<User, "id" | "username">[] }
+export type PastRequestDetail = { request: PastRequest; approval: Approval; isScheduled: boolean }
 
 export type ScheduleMode = Mode | "script"
 export type CheckKind = "none" | "command" | "http" | "web_site" | "data_source"

@@ -1,9 +1,10 @@
 import type { WebSiteInput } from "../../shared/api.ts"
-import type { ApprovalPayload, EventType, SafetyReason } from "../../shared/model.ts"
-import { serviceAddresses } from "../../shared/services.ts"
+import type { ApprovalEdits, ApprovalPayload, ApprovalRecord, EventType, SafetyReason, ServiceSpec, WebSiteProposal, WebSiteSpec } from "../../shared/model.ts"
+import { cleanSpec, serviceAddresses, serviceSpecOf } from "../../shared/services.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
 import { accessibleWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
+import { closeApproval, describeRequest } from "../core/approval-records.ts"
 import { admitWorkspaceVm } from "../core/disk.ts"
 import { eligibleApprovers, emit } from "../core/notify.ts"
 import { piFlagged } from "../core/pi.ts"
@@ -15,11 +16,12 @@ import type { ApprovalKind, ApprovalRow, SessionRow, UserRow, WorkspaceRow } fro
 import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { addService, getService, requireServices, type ServiceInput } from "../services/services.ts"
 import { siteUrl } from "../web/auth.ts"
-import { addSite, requireHosting } from "../web/sites.ts"
+import { addSite, getSite, normalizeCwd, requireHosting, siteView } from "../web/sites.ts"
 import { DENIAL, safetyReasons } from "./classifier.ts"
 import { assertMountable, MAX_PLAN_BYTES } from "./mounts.ts"
 import { getSchedule, insertSchedule, rewriteSchedule } from "./schedules.ts"
 import { hideSecretsOf, scrubberOf } from "./scrub.ts"
+import { sourcesRead } from "./views.ts"
 
 export type Decision = {
   decision: "approve" | "reject"
@@ -65,14 +67,18 @@ export function openApproval(ctx: Ctx, session: SessionRow, kind: ApprovalKind, 
     const status = kind === "classifier_override" ? "classifier_halted" : "awaiting_approval"
     const paused = ctx.db.run("UPDATE sessions SET status = ?, updated = ? WHERE id = ? AND status = 'running'", status, nowIso(), session.id)
     if (!paused.changes) throw new Error("The session is no longer running.")
+    const record: ApprovalRecord = describeRequest(ctx, payload, getWorkspace(ctx, session.workspace_id))
+    if (kind !== "rollback_to_plan" && kind !== "classifier_override") record.read = sourcesRead(ctx, session)
+    const scrubbed = (value: object) => JSON.stringify(scrubberOf(ctx, session.id).scrub(value))
     ctx.db.run(
-      "INSERT INTO approvals (id, kind, session_id, requested_by_user_id, payload, status, created) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+      "INSERT INTO approvals (id, kind, session_id, requested_by_user_id, payload, status, created, record) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
       id,
       kind,
       session.id,
       session.current_actor_user_id,
-      JSON.stringify(scrubberOf(ctx, session.id).scrub(payload)),
+      scrubbed(payload),
       nowIso(),
+      scrubbed(record),
     )
     emit(ctx, NEEDED[kind], { workspaceId: session.workspace_id, sessionId: session.id })
     if (kind === "plan_to_execution") evictSession(ctx, session.id, { closeMcp: false })
@@ -111,6 +117,43 @@ function subset(requested: string[] | undefined, chosen: string[] | undefined): 
   const allowed = requested ?? []
   if (chosen?.some((id) => !allowed.includes(id))) throw invalid("Only resources the plan asked for can be approved here.")
   return chosen ?? allowed
+}
+
+function hostedSpec(ctx: Ctx, siteId: string): WebSiteSpec {
+  const { name, subdomain, command, port, cwd, visibility, credentialIds } = siteView(ctx, getSite(ctx, siteId)!)
+  return { name, subdomain, command, port, cwd, visibility, credentialIds }
+}
+
+const differs = (a: unknown, b: unknown) => JSON.stringify(Array.isArray(a) ? a.toSorted() : a) !== JSON.stringify(Array.isArray(b) ? b.toSorted() : b)
+
+function siteEdits(proposal: WebSiteProposal, site: WebSiteSpec, typedAddress: boolean): ApprovalEdits {
+  const asked: WebSiteSpec = {
+    ...proposal,
+    name: proposal.name.trim(),
+    cwd: normalizeCwd(proposal.cwd),
+    subdomain: proposal.subdomain || typedAddress ? proposal.subdomain : site.subdomain,
+  }
+  const changed = (Object.keys(site) as (keyof WebSiteSpec)[]).filter((key) => differs(asked[key], site[key]))
+  return changed.length ? { site: changed } : {}
+}
+
+function serviceEdits(proposal: ServiceSpec, service: ServiceSpec): ApprovalEdits {
+  const asked = cleanSpec(proposal)
+  const changed = (Object.keys(service) as (keyof ServiceSpec)[]).filter((key) => differs(asked[key], service[key]))
+  return changed.length ? { service: changed } : {}
+}
+
+function approverEdits(payload: ApprovalPayload, input: Decision): ApprovalEdits {
+  const edits: ApprovalEdits = {}
+  if (payload.planMd !== undefined) {
+    const planMd = input.planMd?.trim()
+    if (planMd !== undefined && planMd !== payload.planMd.trim()) edits.planMd = planMd
+    if (input.credentialIds && differs(payload.credentialIds ?? [], input.credentialIds)) edits.credentialIds = input.credentialIds
+    if (input.mcpServerIds && differs(payload.mcpServerIds ?? [], input.mcpServerIds)) edits.mcpServerIds = input.mcpServerIds
+  }
+  const { schedule } = payload
+  if (schedule && schedule.mode !== "script" && input.prompt !== undefined && input.prompt.trim() !== schedule.prompt.trim()) edits.prompt = input.prompt
+  return edits
 }
 
 export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: string, input: Decision): Promise<void> {
@@ -162,14 +205,21 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
     const now = nowIso()
     const answer = (output: string, isError = false) =>
       appendEvent(ctx, session, "tool_result", { callId: payload.callId, name: TOOL[kind] ?? payload.toolName, output, isError })
-    ctx.db.run(
-      "UPDATE approvals SET status = ?, decided_by_user_id = ?, reason = ?, decided_at = ? WHERE id = ?",
-      approve ? "approved" : "rejected",
-      actor.id,
-      reason || null,
-      now,
-      approval.id,
-    )
+    const site = createdId && kind === "web_site_register" ? hostedSpec(ctx, createdId) : undefined
+    const service = createdId && kind === "service_register" ? cleanSpec(serviceSpecOf(input.service ?? payload.service!)) : undefined
+    const edits = site
+      ? siteEdits(payload.site!, site, !!input.site?.subdomain)
+      : service
+        ? serviceEdits(payload.service!, service)
+        : approverEdits(payload, input)
+    closeApproval(ctx, session, approval, {
+      status: approve ? "approved" : "rejected",
+      decidedBy: actor.id,
+      reason,
+      edits: approve ? edits : {},
+      site,
+      service,
+    })
 
     if (kind === "classifier_override") {
       if (approve) {

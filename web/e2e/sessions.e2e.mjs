@@ -38,7 +38,7 @@ await run(
     await A.getByRole("button", { name: "Approve and start" }).click()
     await reply("All done:")
     await status("Waiting for you")
-    await A.getByText(/Review plan\s*· Approved by admin/).waitFor()
+    await A.getByText(/Plan\s*· Approved with changes by admin/).waitFor()
     await A.getByText("Switched to Execution mode").waitFor()
     await A.getByRole("button", { name: /Ran echo hello-from-vm/ }).click()
     await A.locator("pre", { hasText: /hello-from-vm\s+\[exit code 0\]/ }).waitFor()
@@ -97,7 +97,7 @@ await run(
     await A.getByLabel("What should change?").fill("Do not delete anything outside docs/.")
     await send.click()
     await reply("Understood. I will only tidy the docs folder.")
-    await A.getByText(/Review plan\s*· Rejected by admin/).waitFor()
+    await A.getByText(/Plan\s*· Changes requested by admin/).waitFor()
     await A.getByText("Do not delete anything outside docs/.").first().waitFor()
     assert(
       (await A.locator("#conversation").getByText("Do not delete anything outside docs/.").count()) === 1,

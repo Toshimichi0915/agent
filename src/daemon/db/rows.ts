@@ -189,6 +189,7 @@ export type ApprovalRow = {
   reason: string | null
   created: string
   decided_at: string | null
+  record: string | null
 }
 
 export type ScheduleRow = {

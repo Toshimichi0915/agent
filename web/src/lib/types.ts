@@ -26,6 +26,7 @@ export type {
   NotificationChannelBody,
   PersonalSkillBody,
   ProviderBody,
+  RequestSearchInput,
   RunCheckBody,
   ScheduleBody,
   SearchAttachmentInput,

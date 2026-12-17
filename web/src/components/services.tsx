@@ -50,7 +50,7 @@ import {
 import { sshSnippets } from "@/lib/ssh"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast, withPending } from "@/lib/toast"
-import type { ContainerService, ID, ServiceSpec, ServiceVolume, Snapshot, Workspace } from "@/lib/types"
+import type { ContainerService, ID, RequestedItem, ServiceSpec, ServiceVolume, Snapshot, Workspace } from "@/lib/types"
 
 const STATE_TONE: Record<ServiceState, Tone> = {
   off: "neutral",
@@ -134,40 +134,57 @@ function ServiceLogs({ service }: { service: ContainerService }) {
   )
 }
 
-export function ServiceDetails({ service: s }: { service: ServiceSpec }) {
+export function ServiceDetails({
+  service,
+  past,
+}: {
+  service: ServiceSpec
+  past?: { items: RequestedItem[]; asked: ServiceSpec; changed: (keyof ServiceSpec)[] }
+}) {
   const db = useDb()
-  const credential = (id: ID) => db.credentials.find((c) => c.id === id)?.name ?? "a credential you can't see"
+  const known = [...(past?.items ?? []), ...db.credentials, ...db.serviceVolumes]
+  const credential = (id: ID) =>
+    known.find((x) => x.id === id)?.name ?? (past ? "a credential that was deleted or is hidden from you" : "a credential you can't see")
   const mono = (lines: string[]) =>
     lines.map((line) => (
       <span key={line} className="block font-mono text-[0.8125rem] break-all">
         {line}
       </span>
     ))
-  const rows: [string, React.ReactNode][] = [
-    [SERVICE_FIELD_LABELS.name, mono([s.name])],
-    [SERVICE_FIELD_LABELS.image, mono([s.image])],
-    [SERVICE_FIELD_LABELS.registry, s.registryCredentialId ? credential(s.registryCredentialId) : "None (public image)"],
-    ["Address", s.ports.length ? mono(serviceAddresses(s)) : "Accepts no connections"],
-    [
-      SERVICE_FIELD_LABELS.mounts,
-      s.mounts.length
-        ? mono(s.mounts.map((m) => `${volumeName(db, m)}${m.volumeId ? "" : " (new)"} at ${m.mountPath}${m.readOnly ? " (read-only)" : ""}`))
-        : "None. Its data is temporary.",
-    ],
-    [SERVICE_FIELD_LABELS.env, s.env.length ? mono(s.env.map((e) => `${e.key}=${e.value}`)) : "None"],
-    [SERVICE_FIELD_LABELS.credentials, s.credentialIds.map(credential).join(", ") || "None"],
-    [SERVICE_FIELD_LABELS.command, s.command ? mono([s.command]) : "Default of the image"],
-    [SERVICE_FIELD_LABELS.entrypoint, s.entrypoint ? mono([s.entrypoint]) : "Default of the image"],
-    [SERVICE_FIELD_LABELS.healthcheck, s.healthcheck ? mono([s.healthcheck]) : "None"],
-    [SERVICE_FIELD_LABELS.memory, s.memoryMb ? mb(s.memoryMb) : "None"],
-    [SERVICE_FIELD_LABELS.grace, plural(s.stopGraceS, "second")],
+  const rows: { key: keyof ServiceSpec; label: string; value: (s: ServiceSpec) => React.ReactNode }[] = [
+    { key: "name", label: SERVICE_FIELD_LABELS.name, value: (s) => mono([s.name]) },
+    { key: "image", label: SERVICE_FIELD_LABELS.image, value: (s) => mono([s.image]) },
+    {
+      key: "registryCredentialId",
+      label: SERVICE_FIELD_LABELS.registry,
+      value: (s) => (s.registryCredentialId ? credential(s.registryCredentialId) : "None (public image)"),
+    },
+    { key: "ports", label: "Address", value: (s) => (s.ports.length ? mono(serviceAddresses(s)) : "Accepts no connections") },
+    {
+      key: "mounts",
+      label: SERVICE_FIELD_LABELS.mounts,
+      value: (s) =>
+        s.mounts.length
+          ? mono(s.mounts.map((m) => `${volumeName(known, m)}${m.volumeId ? "" : " (new)"} at ${m.mountPath}${m.readOnly ? " (read-only)" : ""}`))
+          : "None. Its data is temporary.",
+    },
+    { key: "env", label: SERVICE_FIELD_LABELS.env, value: (s) => (s.env.length ? mono(s.env.map((e) => `${e.key}=${e.value}`)) : "None") },
+    { key: "credentialIds", label: SERVICE_FIELD_LABELS.credentials, value: (s) => s.credentialIds.map(credential).join(", ") || "None" },
+    { key: "command", label: SERVICE_FIELD_LABELS.command, value: (s) => (s.command ? mono([s.command]) : "Default of the image") },
+    { key: "entrypoint", label: SERVICE_FIELD_LABELS.entrypoint, value: (s) => (s.entrypoint ? mono([s.entrypoint]) : "Default of the image") },
+    { key: "healthcheck", label: SERVICE_FIELD_LABELS.healthcheck, value: (s) => (s.healthcheck ? mono([s.healthcheck]) : "None") },
+    { key: "memoryMb", label: SERVICE_FIELD_LABELS.memory, value: (s) => (s.memoryMb ? mb(s.memoryMb) : "None") },
+    { key: "stopGraceS", label: SERVICE_FIELD_LABELS.grace, value: (s) => plural(s.stopGraceS, "second") },
   ]
   return (
     <dl className="divide-y text-sm">
-      {rows.map(([label, value]) => (
-        <div key={label} className="grid gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[11rem_1fr]">
+      {rows.map(({ key, label, value }) => (
+        <div key={key} className="grid gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[11rem_1fr]">
           <dt className="text-muted-foreground">{label}</dt>
-          <dd className="min-w-0">{value}</dd>
+          <dd className="min-w-0">
+            {value(service)}
+            {past?.changed.includes(key) && <div className="mt-0.5 text-xs text-muted-foreground">The agent asked for: {value(past.asked)}</div>}
+          </dd>
         </div>
       ))}
     </dl>
@@ -308,7 +325,7 @@ function ServiceRow({
     })
   const remove = () =>
     run(async () => {
-      const kept = service.mounts.map((m) => volumeName(db, m))
+      const kept = service.mounts.map((m) => volumeName(db.serviceVolumes, m))
       const ok = await confirm({
         title: `Delete ${service.name}?`,
         description: (
@@ -355,7 +372,7 @@ function ServiceRow({
           {service.mounts.map((m) => (
             <Pill key={m.volumeId} icon={<HardDriveIcon className="shrink-0" aria-hidden />} className="h-auto min-h-5 max-w-full shrink py-0.5">
               <span className="break-all whitespace-normal">
-                {volumeName(db, m)} <span className="font-mono font-normal text-muted-foreground">{m.mountPath}</span>
+                {volumeName(db.serviceVolumes, m)} <span className="font-mono font-normal text-muted-foreground">{m.mountPath}</span>
                 {m.readOnly && " (read-only)"}
               </span>
             </Pill>

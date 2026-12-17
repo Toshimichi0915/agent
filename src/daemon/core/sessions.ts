@@ -4,6 +4,7 @@ import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalRow, PendingMessageRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, invalid } from "../errors.ts"
+import { closeApproval } from "./approval-records.ts"
 import { upsertWorkspaceLog } from "./logs.ts"
 import { removeUploads } from "./uploads.ts"
 
@@ -276,12 +277,13 @@ export function sweepSubagents(
   })
 }
 
-function endSession(ctx: Ctx, sessionId: string, status: "done" | "aborted" | "failed", error: string | null): boolean {
+function endSession(ctx: Ctx, sessionId: string, status: "done" | "aborted" | "failed", error: string | null, byUserId?: string): boolean {
   return ctx.db.tx(() => {
     const session = getSession(ctx, sessionId)
     if (!session || isTerminal(session.status)) return false
     const now = nowIso()
-    ctx.db.run("UPDATE approvals SET status = 'voided', decided_at = ? WHERE session_id = ? AND status = 'pending'", now, sessionId)
+    const approval = ctx.db.get<ApprovalRow>("SELECT * FROM approvals WHERE session_id = ? AND status = 'pending'", sessionId)
+    if (approval) closeApproval(ctx, session, approval, { status: "voided", cancelled: { error, sessionEnded: true, userId: byUserId } })
     closeUnanswered(ctx, session, "interrupted")
     sweepSubagents(
       ctx,
@@ -314,21 +316,20 @@ export function dropPendingMessages(ctx: Ctx, workspaceId: string, rows: Pending
 }
 
 export const completeSession = (ctx: Ctx, sessionId: string) => endSession(ctx, sessionId, "done", null)
-export const abortSession = (ctx: Ctx, sessionId: string, error: string | null) => endSession(ctx, sessionId, "aborted", error)
+export const abortSession = (ctx: Ctx, sessionId: string, error: string | null, byUserId?: string) => endSession(ctx, sessionId, "aborted", error, byUserId)
 export const failSession = (ctx: Ctx, sessionId: string, error: string) => endSession(ctx, sessionId, "failed", error)
 
-export function voidApproval(ctx: Ctx, approvalId: string, error: string): SessionRow | undefined {
+export function voidApproval(ctx: Ctx, approvalId: string, error: string, itemId?: string): SessionRow | undefined {
   return ctx.db.tx(() => {
     const approval = ctx.db.get<ApprovalRow>("SELECT * FROM approvals WHERE id = ? AND status = 'pending'", approvalId)
     if (!approval) return undefined
     const session = getSession(ctx, approval.session_id)!
-    const now = nowIso()
-    ctx.db.run("UPDATE approvals SET status = 'voided', decided_at = ? WHERE id = ?", now, approvalId)
+    closeApproval(ctx, session, approval, { status: "voided", cancelled: { error, sessionEnded: false, itemId } })
     if (approval.kind === "plan_to_execution" || session.is_scheduled) {
       abortSession(ctx, session.id, error)
     } else {
       closeUnanswered(ctx, session, "voided")
-      ctx.db.run("UPDATE sessions SET status = 'waiting', classifier_consecutive_denies = 0, updated = ? WHERE id = ?", now, session.id)
+      ctx.db.run("UPDATE sessions SET status = 'waiting', classifier_consecutive_denies = 0, updated = ? WHERE id = ?", nowIso(), session.id)
       upsertWorkspaceLog(ctx, session.id)
     }
     return getSession(ctx, session.id)

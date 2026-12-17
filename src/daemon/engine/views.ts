@@ -1,6 +1,18 @@
-import type { Approval, ApprovalPayload, EventKind, EventPayload, Session, SessionAccess, SessionContext, SessionDetail } from "../../shared/model.ts"
+import type {
+  Approval,
+  ApprovalPayload,
+  ApprovalRecord,
+  EventKind,
+  EventPayload,
+  Session,
+  SessionAccess,
+  SessionContext,
+  SessionDetail,
+} from "../../shared/model.ts"
+import { readSources } from "../../shared/sources.ts"
 import type { Ctx } from "../context.ts"
-import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
+import { accessibleWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin, memberWorkspaces, visibility } from "../core/acl.ts"
+import { describeRequest, everyMemberMaySee } from "../core/approval-records.ts"
 import { eligibleApprovers } from "../core/notify.ts"
 import { getSession, timeLimitMin } from "../core/sessions.ts"
 import { json } from "../db/index.ts"
@@ -86,7 +98,49 @@ function safety(ctx: Ctx, row: SessionRow, w: WorkspaceRow | undefined): Pick<Se
   return { safety: reasons.length ? "on" : "off", safetyReasons: reasons }
 }
 
-export function approvalView(ctx: Ctx, row: ApprovalRow, me: UserRow): Approval | null {
+const hideNames = (accesses: SessionAccess[], maySee: (kind: "data_source" | "mcp_server" | "trigger_channel", id: string) => boolean) =>
+  accesses.map((a) => {
+    const kind = a.kind === "mcp" ? "mcp_server" : a.kind
+    return (kind === "data_source" || kind === "mcp_server" || kind === "trigger_channel") && !maySee(kind, a.ref) ? { ...a, label: "(restricted)" } : a
+  })
+
+function recordViewer(ctx: Ctx, me: UserRow): (row: ApprovalRow) => ApprovalRecord {
+  const mine = memberWorkspaces(ctx, me.id)
+  const seen = new Map<string, ReturnType<typeof visibility>>()
+  const shown = (kind: ApprovalRecord["items"][number]["kind"], id: string) => {
+    if (!seen.has(id)) {
+      const labeled = kind !== "web_site" && kind !== "volume" && getLabeled(ctx, kind, id)
+      seen.set(id, labeled ? visibility(ctx, me, kind, labeled, mine) : "full")
+    }
+    return seen.get(id)!
+  }
+  return (row) => {
+    const record = row.record ? json<ApprovalRecord>(row.record) : { ...describeRequest(ctx, json(row.payload)), previousSchedule: undefined, incomplete: true }
+    return {
+      ...record,
+      items: record.items.flatMap((item) => {
+        const access = shown(item.kind, item.id)
+        return access === "full" ? [item] : access === "name" ? [{ ...item, description: "", detail: "" }] : []
+      }),
+      read: record.read && {
+        ...record.read,
+        accesses: hideNames(record.read.accesses, (kind, id) => kind === "trigger_channel" || shown(kind, id) !== "none"),
+      },
+    }
+  }
+}
+
+export function approvalViewer(ctx: Ctx, me: UserRow): (row: ApprovalRow) => Approval | null {
+  const recordOf = recordViewer(ctx, me)
+  return (row) => approvalView(ctx, row, me, row.status === "pending" ? null : recordOf(row))
+}
+
+function usernames(ctx: Ctx, ids: (string | null | undefined)[]): Record<string, string> {
+  const rows = ctx.db.all<{ id: string; username: string }>("SELECT id, username FROM users WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(ids))
+  return Object.fromEntries(rows.map((u) => [u.id, u.username]))
+}
+
+export function approvalView(ctx: Ctx, row: ApprovalRow, me: UserRow, record: ApprovalRecord | null = null): Approval | null {
   const session = getSession(ctx, row.session_id)
   const w = session && getWorkspace(ctx, session.workspace_id)
   if (!session || !w) return null
@@ -108,6 +162,8 @@ export function approvalView(ctx: Ctx, row: ApprovalRow, me: UserRow): Approval 
       (row.kind === "schedule_register" || row.kind === "web_site_register" || row.kind === "service_register"
         ? isWorkspaceAdmin(ctx, me.id, w)
         : eligibleApprovers(ctx, w, session).includes(me.id)),
+    usernames: usernames(ctx, [row.requested_by_user_id, row.decided_by_user_id, record?.cancelled?.userId]),
+    record,
   }
 }
 
@@ -123,11 +179,7 @@ function accessLabel(ctx: Ctx, kind: SessionAccess["kind"], ref: string): string
   return row?.name ?? "(removed)"
 }
 
-export function sessionDetail(ctx: Ctx, actor: UserRow, id: string, after: number): SessionDetail {
-  const row = getSession(ctx, id)
-  if (!row) throw notFound("Session")
-  accessibleWorkspace(ctx, actor, row.workspace_id)
-  type EventRow = { seq: number; mode: Session["mode"]; kind: EventKind; payload: string; tokens_in: number; tokens_out: number; usd: number; created: string }
+function sessionAccesses(ctx: Ctx, id: string): SessionAccess[] {
   type AccessRow = {
     source_kind: SessionAccess["kind"]
     source_ref: string
@@ -136,6 +188,28 @@ export function sessionDetail(ctx: Ctx, actor: UserRow, id: string, after: numbe
     pi_flagged: number
     first_seen: string
   }
+  return ctx.db.all<AccessRow>("SELECT * FROM session_accesses WHERE session_id = ? ORDER BY first_seen, rowid", id).map((a) => ({
+    kind: a.source_kind,
+    ref: a.source_ref,
+    label: accessLabel(ctx, a.source_kind, a.source_ref),
+    confidentiality: a.confidentiality,
+    integrity: a.integrity,
+    piFlagged: !!a.pi_flagged,
+    firstSeen: a.first_seen,
+  }))
+}
+
+export function sourcesRead(ctx: Ctx, session: SessionRow) {
+  const w = getWorkspace(ctx, session.workspace_id)!
+  const accesses = hideNames(sessionAccesses(ctx, session.id), (kind, id) => everyMemberMaySee(ctx, w, kind, id))
+  return readSources(accesses, !!session.workspace_read, sessionContext(ctx, session.id))
+}
+
+export function sessionDetail(ctx: Ctx, actor: UserRow, id: string, after: number): SessionDetail {
+  const row = getSession(ctx, id)
+  if (!row) throw notFound("Session")
+  accessibleWorkspace(ctx, actor, row.workspace_id)
+  type EventRow = { seq: number; mode: Session["mode"]; kind: EventKind; payload: string; tokens_in: number; tokens_out: number; usd: number; created: string }
   const page = ctx.db.all<EventRow & { bytes: number }>(
     `SELECT * FROM (SELECT *, sum(length(payload)) OVER (ORDER BY seq) AS bytes FROM session_events WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?)
      WHERE bytes - length(payload) < ?`,
@@ -158,16 +232,11 @@ export function sessionDetail(ctx: Ctx, actor: UserRow, id: string, after: numbe
       usd: e.usd,
       created: e.created,
     })),
-    accesses: ctx.db.all<AccessRow>("SELECT * FROM session_accesses WHERE session_id = ? ORDER BY first_seen, rowid", id).map((a) => ({
-      kind: a.source_kind,
-      ref: a.source_ref,
-      label: accessLabel(ctx, a.source_kind, a.source_ref),
-      confidentiality: a.confidentiality,
-      integrity: a.integrity,
-      piFlagged: !!a.pi_flagged,
-      firstSeen: a.first_seen,
-    })),
-    approvals: ctx.db.all<ApprovalRow>("SELECT * FROM approvals WHERE session_id = ? ORDER BY created", id).flatMap((a) => approvalView(ctx, a, actor) ?? []),
+    accesses: sessionAccesses(ctx, id),
+    approvals: ctx.db
+      .all<ApprovalRow>("SELECT * FROM approvals WHERE session_id = ? ORDER BY created", id)
+      .map(approvalViewer(ctx, actor))
+      .filter((a) => a !== null),
     pendingMessages: ctx.db
       .all<PendingMessageRow>("SELECT * FROM pending_messages WHERE session_id = ? AND (returned = 0 OR user_id = ?) ORDER BY rowid", id, actor.id)
       .map((m) => ({ id: m.id, userId: m.user_id, text: m.text, attachmentIds: json<string[]>(m.attachment_ids), created: m.created, returned: !!m.returned })),

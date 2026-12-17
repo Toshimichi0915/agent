@@ -49,9 +49,7 @@ export function dayBucket(iso: string): string {
   return time >= start ? "Today" : time >= start - DAY ? "Yesterday" : time >= start - 7 * DAY ? "Previous 7 days" : "Older"
 }
 
-export function truncate(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text
-}
+export { truncate } from "@shared/wording"
 
 export function elapsed(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`
@@ -92,10 +90,10 @@ export function plural(n: number, word: string, many = `${word}s`): string {
 export const ACCESS_NOUN: [string, string] = ["credential or connector", "credentials or connectors"]
 export const CREDENTIAL_NOUN: [string, string] = ["credential", "credentials"]
 
-export function namesYouSee(names: string[], total: number, none: string, noun: [string, string]): string {
+export function namesYouSee(names: string[], total: number, none: string, noun: [string, string], why = "you can't see"): string {
   const hidden = total - names.length
   if (!hidden) return names.join(", ") || none
-  return names.length ? `${names.join(", ")}, ${hidden} more you can't see` : `${plural(hidden, ...noun)} you can't see`
+  return names.length ? `${names.join(", ")}, ${hidden} more ${why}` : `${plural(hidden, ...noun)} ${why}`
 }
 
 export function resetTime(): string {
