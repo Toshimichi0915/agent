@@ -19,6 +19,7 @@ const SOURCE_TABLES: Partial<Record<SessionAccess["kind"], string>> = {
   mcp: "mcp_servers",
   upload: "workspace_uploads",
   web_logs: "workspace_web_sites",
+  service_logs: "workspace_services",
   schedule_check: "schedules",
   schedule_logs: "schedules",
 }
@@ -104,7 +105,7 @@ export function approvalView(ctx: Ctx, row: ApprovalRow, me: UserRow): Approval 
     canDecide: row.status === "pending" && eligibleApprovers(ctx, w, session).includes(me.id),
     canApprove:
       row.status === "pending" &&
-      (row.kind === "schedule_register" || row.kind === "web_site_register"
+      (row.kind === "schedule_register" || row.kind === "web_site_register" || row.kind === "service_register"
         ? isWorkspaceAdmin(ctx, me.id, w)
         : eligibleApprovers(ctx, w, session).includes(me.id)),
   }

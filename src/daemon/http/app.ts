@@ -15,6 +15,7 @@ import type { z } from "zod"
 import * as schema from "../../shared/api.ts"
 import type { ApiErrorBody, DiskUsage, Platform, ResourceKind } from "../../shared/model.ts"
 import { validReturnTo } from "../../shared/web.ts"
+import { imageCacheOf } from "../containers/mirror.ts"
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, getWorkspace, isWorkspaceAdmin, requireSysAdmin } from "../core/acl.ts"
 import * as auth from "../core/auth.ts"
@@ -50,6 +51,7 @@ import { ApiError, forbidden, invalid, notFound, unauthorized } from "../errors.
 import * as llm from "../llm/index.ts"
 import * as presets from "../llm/presets.ts"
 import type { Stream } from "../runtime.ts"
+import * as services from "../services/services.ts"
 import { addSshKey, removeSshKey } from "../ssh/keys.ts"
 import { resetShellHome, stopShellFromConsole } from "../ssh/shells.ts"
 import { mintTicket, originOf, siteViewer } from "../web/auth.ts"
@@ -506,6 +508,60 @@ export function createApp(ctx: Ctx, webDist?: string) {
     const admin = isWorkspaceAdmin(ctx, c.var.user.id, w)
     const homes = Object.entries(shellHomes).filter(([userId]) => admin || userId === c.var.user.id)
     return c.json<DiskUsage>({ ...usage, shellHomes: homes.map(([userId, bytes]) => ({ userId, bytes })), quotaBytes: w.quota_mb * 1024 * 1024 })
+  })
+  app.post("/api/workspaces/:id/services", body(schema.serviceBody), async (c) =>
+    c.json({ id: await services.createService(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }),
+  )
+  app.post("/api/workspaces/:id/services/images/prune", async (c) => c.json({ freedBytes: await services.pruneImages(ctx, c.var.user, c.req.param("id")) }))
+  app.post(
+    "/api/workspaces/:id/services/disk/reset",
+    async (c) => (await services.resetServicesDisk(ctx, c.var.user, c.req.param("id"), c.req.query("force") === "true"), c.json({ ok: true })),
+  )
+  app.put("/api/workspaces/:id/services/:sid", body(schema.serviceBody), async (c) => {
+    await services.updateService(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.valid("json"))
+    return c.json({ ok: true })
+  })
+  app.delete(
+    "/api/workspaces/:id/services/:sid",
+    async (c) => (await services.deleteService(ctx, c.var.user, c.req.param("id"), c.req.param("sid")), c.json({ ok: true })),
+  )
+  app.post("/api/workspaces/:id/services/:sid/enabled", body(schema.serviceEnabledBody), async (c) => {
+    await services.setServiceEnabled(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.valid("json").enabled)
+    return c.json({ ok: true })
+  })
+  app.post("/api/workspaces/:id/services/:sid/restart", async (c) =>
+    c.json(await services.restartService(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), c.req.raw.signal)),
+  )
+  app.post(
+    "/api/workspaces/:id/services/:sid/pull",
+    async (c) => (await services.updateServiceImage(ctx, c.var.user, c.req.param("id"), c.req.param("sid")), c.json({ ok: true })),
+  )
+  app.get("/api/workspaces/:id/services/:sid/logs", (c) =>
+    c.json(services.serviceLogs(ctx, c.var.user, c.req.param("id"), c.req.param("sid"), Number(c.req.query("after") ?? 0) || 0)),
+  )
+  app.delete(
+    "/api/workspaces/:id/volumes/:vid",
+    async (c) => (await services.deleteVolume(ctx, c.var.user, c.req.param("id"), c.req.param("vid")), c.json({ ok: true })),
+  )
+  app.post(
+    "/api/workspaces/:id/service-sandbox/start",
+    async (c) => (await services.startServiceSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })),
+  )
+  app.post(
+    "/api/workspaces/:id/service-sandbox/stop",
+    async (c) => (await services.stopServiceSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })),
+  )
+  app.post(
+    "/api/workspaces/:id/service-sandbox/reboot",
+    async (c) => (await services.rebootServiceSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })),
+  )
+  app.get("/api/admin/oci-cache/status", (c) => {
+    requireSysAdmin(ctx, c.var.user)
+    return c.json(imageCacheOf(ctx).status())
+  })
+  app.post("/api/admin/oci-cache/purge", (c) => {
+    requireSysAdmin(ctx, c.var.user)
+    return c.json({ freedBytes: imageCacheOf(ctx).purge() })
   })
   app.post("/api/workspaces/:id/web-sites", body(schema.webSiteBody), async (c) =>
     c.json({ id: await sites.createSite(ctx, c.var.user, c.req.param("id"), c.req.valid("json")) }),

@@ -39,7 +39,7 @@ export function BlockedNotice({
   className,
   children,
 }: {
-  block: Block | null
+  block: Pick<Block, "text" | "fix"> | null
   title: string
   id?: string
   className?: string
@@ -277,7 +277,7 @@ export function ResourceChecklist({
     <div className="space-y-3">
       {credentials.length > 0 && (
         <fieldset disabled={disabled} aria-labelledby={credentialsLabelledBy}>
-          <legend className="mb-1 text-xs font-medium text-muted-foreground">Credentials</legend>
+          {!credentialsLabelledBy && <legend className="mb-1 text-xs font-medium text-muted-foreground">Credentials</legend>}
           {credentials.map((c) => (
             <label key={c.id} className={row}>
               <Checkbox

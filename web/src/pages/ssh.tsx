@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { plural } from "@/lib/format"
 import { isMember, isSysAdmin, isWorkspaceAdmin } from "@/lib/perms"
+import { showServices } from "@/lib/services"
 import { shellOf, sshSnippets } from "@/lib/ssh"
 import { useDb, useMe } from "@/lib/store"
 import type { ShellSandbox, SshServer, Workspace } from "@/lib/types"
@@ -134,7 +135,23 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
           </li>
           <li>
             Port forwarding works for ports inside your sandbox, for example <Mono>ssh -L 3000:localhost:3000</Mono> to preview a dev server.
+            {showServices(db, w) && (
+              <>
+                {" "}
+                You can also forward ports of this workspace's{" "}
+                <Link className="underline underline-offset-2" to={`/w/${w.id}/services`}>
+                  services
+                </Link>
+                , such as a database; choose Connect on a service to copy the command.
+              </>
+            )}
           </li>
+          {db.serviceSettings.temporaryContainers && (
+            <li>
+              <Mono>docker</Mono> and <Mono>docker compose</Mono> work here for temporary containers. They and their data are gone when the sandbox stops; use a
+              service for anything you want to keep.
+            </li>
+          )}
           <li>
             After you disconnect, the sandbox stays ready for {plural(db.limits.sshIdleMin, "minute")} so reconnecting is quick. Programs still running stop
             when it shuts down.

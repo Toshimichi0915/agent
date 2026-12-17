@@ -10,6 +10,8 @@ import { conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { now, paced, removeTree } from "../fs-safe.ts"
 import { checkPresetChoice } from "../llm/presets.ts"
 import { normalCidr } from "../net/firewall.ts"
+import { discardDisk } from "../services/disk.ts"
+import { serviceLock, stopServiceVm } from "../services/sandbox.ts"
 import { removeHomes, SAY, stopShells } from "../ssh/shells.ts"
 import { forgetLogs, stopWebVm } from "../web/sandbox.ts"
 import { getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, requireActive, requireSysAdmin } from "./acl.ts"
@@ -99,6 +101,7 @@ export type WorkspacePatch = {
   sshEnabled?: boolean
   sshAllowInternalEgress?: boolean
   webAllowInternalEgress?: boolean
+  serviceAllowInternalEgress?: boolean
   customInstructions?: string
 }
 
@@ -113,7 +116,14 @@ const ADMIN_FIELDS = [
   "sshEnabled",
   "customInstructions",
 ] as const
-const SYSADMIN_FIELDS = ["quotaMb", "maxDailyUsd", "egressAllowCidrs", "sshAllowInternalEgress", "webAllowInternalEgress"] as const
+const SYSADMIN_FIELDS = [
+  "quotaMb",
+  "maxDailyUsd",
+  "egressAllowCidrs",
+  "sshAllowInternalEgress",
+  "webAllowInternalEgress",
+  "serviceAllowInternalEgress",
+] as const
 
 export const NOT_A_CIDR = (text: string) => `"${text}" is not a CIDR range. Write it in full, like 10.0.0.0/8 or 203.0.113.7/32.`
 
@@ -157,12 +167,13 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
     const sshEnabled = patch.sshEnabled === undefined ? w.ssh_enabled : patch.sshEnabled ? 1 : 0
     const sshInternal = patch.sshAllowInternalEgress === undefined ? w.ssh_allow_internal_egress : patch.sshAllowInternalEgress ? 1 : 0
     const webInternal = patch.webAllowInternalEgress === undefined ? w.web_allow_internal_egress : patch.webAllowInternalEgress ? 1 : 0
+    const serviceInternal = patch.serviceAllowInternalEgress === undefined ? w.service_allow_internal_egress : patch.serviceAllowInternalEgress ? 1 : 0
     const instructions =
       patch.customInstructions === undefined ? w.custom_instructions : checkInstructions(patch.customInstructions, "The workspace's custom instructions")
 
     ctx.db.run(
       `UPDATE workspaces SET name = ?, always_enable_safety_checks = ?, approval_policy = ?, max_daily_usd = ?, daily_usd = ?, default_session_usd = ?,
-         default_plan_time_limit_min = ?, default_execution_time_limit_min = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ?, web_allow_internal_egress = ?,
+         default_plan_time_limit_min = ?, default_execution_time_limit_min = ?, quota_mb = ?, egress_allow_cidrs = ?, ssh_enabled = ?, ssh_allow_internal_egress = ?, web_allow_internal_egress = ?, service_allow_internal_egress = ?,
          custom_instructions = ? WHERE id = ?`,
       patch.name === undefined ? w.name : workspaceName(ctx, patch.name, { kind: w.owner_kind, id: w.owner_id }, w.id),
       (patch.alwaysEnableSafetyChecks ?? !!w.always_enable_safety_checks) ? 1 : 0,
@@ -177,10 +188,16 @@ export function updateWorkspace(ctx: Ctx, actor: UserRow, id: string, patch: Wor
       sshEnabled,
       sshInternal,
       webInternal,
+      serviceInternal,
       instructions,
       id,
     )
-    if (egress !== w.egress_allow_cidrs || sshInternal !== w.ssh_allow_internal_egress || webInternal !== w.web_allow_internal_egress) {
+    const networkChanged =
+      egress !== w.egress_allow_cidrs ||
+      sshInternal !== w.ssh_allow_internal_egress ||
+      webInternal !== w.web_allow_internal_egress ||
+      serviceInternal !== w.service_allow_internal_egress
+    if (networkChanged) {
       ctx.db.after(() => {
         ctx.runtime.connections.reevaluate()
         ctx.runtime.clearWebCache()
@@ -216,9 +233,11 @@ export async function deleteWorkspace(ctx: Ctx, actor: UserRow, id: string): Pro
     void stopWebVm(ctx, id, null)
     runtime.webVms.delete(id)
     destroyCheckVm(ctx, id, "workspace_deleted")
+    const servicesStopped = stopServiceVm(ctx, id, null)
     forgetLogs(ctx, (_, log) => log.workspaceId === id)
     db.tx(() => {
       if (dataSource) db.run("DELETE FROM data_source_documents WHERE data_source_id = ?", dataSource.id)
+      db.run("DELETE FROM workspace_services WHERE workspace_id = ?", id)
       db.run("DELETE FROM workspaces WHERE id = ?", id)
       db.run("DELETE FROM workspace_resources WHERE workspace_id = ? OR (resource_kind = 'data_source' AND resource_id = ?)", id, dataSource?.id ?? "")
       db.run("DELETE FROM resource_acls WHERE resource_kind = 'data_source' AND resource_id = ?", dataSource?.id ?? "")
@@ -228,7 +247,14 @@ export async function deleteWorkspace(ctx: Ctx, actor: UserRow, id: string): Pro
     if (existsSync(w.fs_path)) renameSync(w.fs_path, trash)
     if (dataSource) now(removeTree(join(ctx.paths.dataSourceBlobs, dataSource.id)))
     for (const sessionId of sessionIds) now(removeTree(join(ctx.paths.sessionBlobs, sessionId)))
-    await Promise.all([paced(removeTree(trash)), removeHomes(ctx, id)])
+    for (const [serviceId, log] of runtime.serviceLogs) if (log.workspaceId === id) runtime.serviceLogs.delete(serviceId)
+    const removeServices = async () => {
+      await servicesStopped
+      await serviceLock(ctx, id, () => discardDisk(ctx, id))
+      runtime.serviceVms.delete(id)
+      runtime.serviceAddresses.delete(id)
+    }
+    await Promise.all([paced(removeTree(trash)), removeHomes(ctx, id), removeServices()])
     runtime.mutationGen.delete(id)
     void runtime.dispatchers.get(`workspace:${id}`)?.destroy()
     runtime.dispatchers.delete(`workspace:${id}`)

@@ -4,6 +4,7 @@ import { newId, nowIso, openJson, sealJson } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalRow, CredentialRow, McpServerRow, UserRow } from "../db/rows.ts"
 import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
+import { checkServicesAccept } from "../services/credentials.ts"
 import {
   aclPrincipals,
   administeredWorkspace,
@@ -144,6 +145,7 @@ function mountedSets(ctx: Ctx, credentialId: string): string[][] {
     ...ctx.db.all<{ ids: string }>(`SELECT credential_ids AS ids FROM schedules WHERE enabled = 1 AND ${includes("credential_ids")}`, credentialId),
     ...ctx.db.all<{ ids: string }>(`SELECT check_credential_ids AS ids FROM schedules WHERE enabled = 1 AND ${includes("check_credential_ids")}`, credentialId),
     ...ctx.db.all<{ ids: string }>(`SELECT credential_ids AS ids FROM workspace_web_sites WHERE enabled = 1 AND ${includes("credential_ids")}`, credentialId),
+    ...ctx.db.all<{ ids: string }>(`SELECT credential_ids AS ids FROM workspace_services WHERE enabled = 1 AND ${includes("credential_ids")}`, credentialId),
     ...ctx.db.all<{ ids: string }>(
       `SELECT approved_credential_ids AS ids FROM sessions WHERE ${NON_TERMINAL_SQL} AND ${includes("approved_credential_ids")}`,
       credentialId,
@@ -158,22 +160,27 @@ function mountedSets(ctx: Ctx, credentialId: string): string[][] {
       credentialId?: string
       schedule?: { credentialIds?: string[]; checkCredentialIds?: string[] }
       site?: { credentialIds?: string[] }
+      service?: { credentialIds?: string[] }
     }>(approval.payload)
     const set =
-      p.credentialIds ?? p.schedule?.credentialIds ?? p.site?.credentialIds ?? (p.credentialId ? [...json<string[]>(approval.approved), p.credentialId] : [])
+      p.credentialIds ??
+      p.schedule?.credentialIds ??
+      p.site?.credentialIds ??
+      p.service?.credentialIds ??
+      (p.credentialId ? [...json<string[]>(approval.approved), p.credentialId] : [])
     for (const candidate of [set, p.schedule?.checkCredentialIds ?? []]) if (candidate.includes(credentialId)) sets.push(candidate)
   }
   return sets
 }
 
-function sealCredential(ctx: Ctx, kind: "env" | "storage_state", input: CredentialInput, previous: StoredEnv[]): { blob: Buffer; keys: string[] } {
+function sealCredential(ctx: Ctx, kind: "env" | "storage_state", input: CredentialInput, previous: StoredEnv[]): { blob: Buffer; env: StoredEnv[] } {
   if (kind === "env") {
     const env = mergeEnv(input.env ?? [], previous)
     if (!env.length) throw invalid("Add at least one variable.")
-    return { blob: sealJson(ctx.key, env), keys: env.map((e) => e.key) }
+    return { blob: sealJson(ctx.key, env), env }
   }
   if (!input.storageState) throw invalid("A browser sign-in state is required.")
-  return { blob: sealJson(ctx.key, input.storageState), keys: [] }
+  return { blob: sealJson(ctx.key, input.storageState), env: [] }
 }
 
 const MAX_STATE_BYTES = 4 * 1024 * 1024
@@ -244,15 +251,16 @@ export function updateCredential(ctx: Ctx, actor: UserRow, id: string, input: Cr
       keepBlob && domains !== row.target_domains
         ? sealJson(ctx.key, minimalState(openJson<StorageState>(ctx.key, row.encrypted_blob), targetDomains))
         : undefined
-    const kept = keepBlob ? { blob: narrowed ?? row.encrypted_blob, keys: [] } : undefined
+    const kept = keepBlob ? { blob: narrowed ?? row.encrypted_blob, env: [] } : undefined
     const sealed = kept ?? sealCredential(ctx, row.kind, input, credentialEnv(ctx, row))
     for (const set of mountedSets(ctx, id)) {
-      const clash = envCollision(ctx, set, { id, keys: sealed.keys })
+      const clash = envCollision(ctx, set, { id, keys: sealed.env.map((entry) => entry.key) })
       if (clash)
         throw conflict(
           `${clash.key} is also set by "${clash.names.find((n) => n !== row.name) ?? clash.names[0]}", which is in use together with this credential.`,
         )
     }
+    if (row.kind === "env") checkServicesAccept(ctx, id, sealed.env)
     ctx.db.run(
       "UPDATE credentials SET name = ?, description = ?, confidentiality = ?, target_domains = ?, encrypted_blob = ?, updated = ? WHERE id = ?",
       input.name,

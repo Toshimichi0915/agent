@@ -7,6 +7,7 @@ import { LLM_ROLE_DESCRIPTIONS, LLM_ROLE_LABELS, LLM_ROLES } from "@shared/llm"
 import { ChannelsManager } from "@/components/channels"
 import { RadioCards } from "@/components/editors"
 import { CredentialsManager, McpManager } from "@/components/resources"
+import { ServiceSandboxPanel } from "@/components/service-sandbox"
 import { safetyReasonList } from "@/components/sessions"
 import {
   Callout,
@@ -38,9 +39,11 @@ import { setResourceEnabled, setWorkspaceModelPreset, updateWorkspace } from "@/
 import { duration, fullTime, plural, relTime, resetTime, usd } from "@/lib/format"
 import { activeAdmins, isMember, isSysAdmin, isWorkspaceAdmin, ownerLabel, scopeOk, whyIneligible, workspaceMembers } from "@/lib/perms"
 import { defaultPreset, workspacePreset } from "@/lib/presets"
+import { credentialServices, enabledServices, lostData, servicesOn } from "@/lib/services"
 import { confirm, useDb, useMe } from "@/lib/store"
 import type { ModelPreset, ModelSettings, ResourceKind, Scope, Workspace } from "@/lib/types"
-import { hostingOn } from "@/lib/web"
+import { credentialSites, hostingOn } from "@/lib/web"
+import { ServicesOffNote, ServicesTabs } from "@/pages/services"
 import { HostingOffNote } from "@/pages/web"
 import { confirmDeleteWorkspace } from "./account"
 
@@ -288,7 +291,8 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
   const logs = db.dataSources.find((d) => d.ownerWorkspaceId === w.id)
   const toggle = (kind: ResourceKind, id: string, name: string) => (v: boolean) =>
     void run(async () => {
-      const apps = kind === "credential" && !v ? db.webSites.filter((s) => s.workspaceId === w.id && s.enabled && s.credentialIds.includes(id)) : []
+      const apps = kind === "credential" && !v ? credentialSites(db, w.id, id) : []
+      const services = kind === "credential" && !v ? credentialServices(db, w.id, id) : []
       const schedules = v
         ? []
         : db.schedules.filter(
@@ -304,7 +308,7 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
       const uses = (count: number, what: string, names: string[]) =>
         `${plural(count, what)} use${count === 1 ? "s" : ""} it and will be turned off: ${names.join(", ")}.`
       if (
-        (apps.length || schedules.length) &&
+        (apps.length || services.length || schedules.length) &&
         !(await confirm({
           title: `Turn off ${name}?`,
           description: [
@@ -314,6 +318,12 @@ function Resources({ w, admin }: { w: Workspace; admin: boolean }) {
                 "web app",
                 apps.map((s) => s.name),
               )} The other web apps in this workspace restart.`,
+            services.length &&
+              `${uses(
+                services.length,
+                "service",
+                services.map((s) => s.name),
+              )} Volumes are kept, and the other services in this workspace restart.${lostData(enabledServices(db, w.id))}`,
             schedules.length &&
               `${uses(
                 schedules.length,
@@ -830,6 +840,64 @@ function WebApps({ w, sys }: { w: Workspace; sys: boolean }) {
   )
 }
 
+function Services({ w, sys }: { w: Workspace; sys: boolean }) {
+  const db = useDb()
+  const me = useMe()
+  const [busy, run] = useBusy()
+  const member = isMember(db, me, w)
+  const on = servicesOn(db)
+  const noRanges = w.egressAllowCidrs.length === 0 && !db.admin?.network.egressAllowCidrs.length
+  const setInternal = (v: boolean) =>
+    run(
+      async () =>
+        void toastResult(
+          await updateWorkspace(w.id, { serviceAllowInternalEgress: v }),
+          v ? "Services can now reach internal networks" : "Services now reach the public internet only",
+        ),
+    )
+  return (
+    <>
+      <PageHeader
+        title="Services & volumes"
+        description="Databases, caches and other containers that keep running for this workspace. Workspace Admins add, change, update and turn off services; any member can connect to them, restart them and read their logs."
+        actions={
+          member ? (
+            <Button asChild variant="outline">
+              <Link to={`/w/${w.id}/services`}>Open Services</Link>
+            </Button>
+          ) : undefined
+        }
+      />
+      {!on && (
+        <div className="mb-5">
+          <ServicesOffNote w={w} />
+        </div>
+      )}
+      {member ? (
+        <ServicesTabs w={w} />
+      ) : (
+        <Section title="Services">
+          <Callout>You aren't a member of this workspace, so you can't see its services and volumes.</Callout>
+        </Section>
+      )}
+      <Section>
+        <ServiceSandboxPanel w={w} />
+      </Section>
+      <Section title="Network">
+        <Rows>
+          <Row
+            label="Let services reach internal networks"
+            htmlFor="service-internal"
+            description={`${sys ? "" : `${SYS_ONLY} `}When off, services and their image downloads reach the public internet only. When on, they can also reach the internal networks this workspace is allowed to reach, such as a company image registry. Nothing services do gets automatic safety checks, so leave this off unless a service needs it.${sys && noRanges ? " No internal networks are allowed for this workspace yet, so this has no effect for now." : ""}`}
+          >
+            <Switch id="service-internal" checked={w.serviceAllowInternalEgress} disabled={!sys || busy} onCheckedChange={(v) => void setInternal(v)} />
+          </Row>
+        </Rows>
+      </Section>
+    </>
+  )
+}
+
 function Members({ w, sys }: { w: Workspace; sys: boolean }) {
   const db = useDb()
   const me = useMe()
@@ -905,7 +973,8 @@ function Danger({ w, sys }: { w: Workspace; sys: boolean }) {
       <div className="rounded-xl border border-destructive/40 bg-card p-4">
         <p className="text-sm font-medium">Delete “{w.name}”</p>
         <p className="mt-1 text-sm text-muted-foreground">
-          Files, caches, uploads, session history, logs, schedules and settings are deleted. Active sessions are aborted. This cannot be undone.
+          Files, caches, uploads, services with their volumes, session history, logs, schedules and settings are deleted. Active sessions are aborted. This
+          cannot be undone.
         </p>
         {!can && (
           <p className="mt-2 text-[0.8125rem] text-muted-foreground">
@@ -971,6 +1040,8 @@ export function WorkspaceSection({ workspace: w, section }: { workspace: Workspa
         return <SshAccess w={w} admin={admin} sys={sys} />
       case "web":
         return <WebApps w={w} sys={sys} />
+      case "services":
+        return <Services w={w} sys={sys} />
       case "members":
         return <Members w={w} sys={sys} />
       case "danger":
@@ -985,7 +1056,8 @@ export function WorkspaceSection({ workspace: w, section }: { workspace: Workspa
         <div className="mb-5">
           <Callout title="You're viewing this workspace as a System Admin">
             You aren't a member, so you can't change its workspace-level settings. You can set its quota, daily ceiling and network rules in Admin → Workspaces,
-            choose its AI model preset, let its SSH sandboxes and web apps reach internal networks, stop or restart its web sandbox, and delete it.
+            choose its AI model preset, let its SSH sandboxes, web apps and services reach internal networks, stop or restart its web and service sandboxes, and
+            delete it.
           </Callout>
         </div>
       )}

@@ -13,6 +13,7 @@ import { FilesPage } from "@/pages/files"
 import { InboxPage } from "@/pages/inbox"
 import { InstructionsPage } from "@/pages/instructions"
 import { NewSessionPage } from "@/pages/new-session"
+import { ServicesPage } from "@/pages/services"
 import { SettingsPage } from "@/pages/settings"
 import { SshPage } from "@/pages/ssh"
 import { WebAppsPage } from "@/pages/web"
@@ -107,6 +108,7 @@ export default function App() {
         <Route path="/w/:wid/instructions" element={<InstructionsPage />} />
         <Route path="/w/:wid/ssh" element={<SshPage />} />
         <Route path="/w/:wid/apps" element={<WebAppsPage />} />
+        <Route path="/w/:wid/services" element={<ServicesPage />} />
         <Route path="/settings" element={<Navigate to="/settings/profile" replace />} />
         <Route path="/settings/workspace/:wid/:section" element={<SettingsPage group="workspace" />} />
         <Route path="/settings/admin/:section" element={<SettingsPage group="admin" />} />

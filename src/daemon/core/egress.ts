@@ -14,7 +14,7 @@ import { createDispatcher, type Egress } from "../net/http.ts"
 import { getWorkspace, requireSysAdmin } from "./acl.ts"
 import { normalizeCidrs, NOT_A_CIDR } from "./workspaces.ts"
 
-export type EgressTarget = { allow: "none" } | { allow: "global" } | { allow: "workspace" | "shell" | "web"; workspaceId: string }
+export type EgressTarget = { allow: "none" } | { allow: "global" } | { allow: "workspace" | "shell" | "web" | "service"; workspaceId: string }
 
 export function egressFor(ctx: Ctx, target: EgressTarget): Egress {
   const scope = (): EgressScope => {
@@ -22,6 +22,7 @@ export function egressFor(ctx: Ctx, target: EgressTarget): Egress {
     const w = getWorkspace(ctx, target.workspaceId)
     if (target.allow === "shell" && !w?.ssh_allow_internal_egress) return { allow: "none" }
     if (target.allow === "web" && !w?.web_allow_internal_egress) return { allow: "none" }
+    if (target.allow === "service" && !w?.service_allow_internal_egress) return { allow: "none" }
     return { allow: "workspace", rules: json<CidrRule[]>(w?.egress_allow_cidrs ?? "[]") }
   }
   return {

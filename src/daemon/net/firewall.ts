@@ -3,6 +3,7 @@ import { networkInterfaces } from "node:os"
 import ipaddr from "ipaddr.js"
 
 import type { CidrRule } from "../../shared/model.ts"
+import { SERVICE_DOMAIN } from "../../shared/services.ts"
 import type { Config } from "../config.ts"
 
 type Addr = ipaddr.IPv4 | ipaddr.IPv6
@@ -19,6 +20,8 @@ export type Policy = {
   resolvers: string[]
   blockedDomain: string | null
 }
+
+export const isInternalIp = (ip: string) => /^198\.1[89]\./.test(ip)
 
 const HARD_BLOCKED_RANGES = new Set(["loopback", "unspecified", "linkLocal"])
 const EC2_METADATA_V6 = "fd00:ec2::254"
@@ -87,7 +90,7 @@ export function check(policy: Policy, ip: string, port: number | null): Verdict 
   const addr = canonical(ip)
   if (!addr || port === 0) return "invalid"
   const text = addr.toString()
-  if (HARD_BLOCKED_RANGES.has(addr.range()) || text === EC2_METADATA_V6 || policy.hardBlocked.has(text)) return "hard_blocked"
+  if (HARD_BLOCKED_RANGES.has(addr.range()) || isInternalIp(text) || text === EC2_METADATA_V6 || policy.hardBlocked.has(text)) return "hard_blocked"
   if (policy.deny.some((cidr) => within(addr, cidr))) return "denied"
   if (port !== null && (port === 53 || policy.resolverEndpoints.has(endpointKey({ ip: text, port })))) return "dns_port"
   if (policy.allow.some((rule) => within(addr, rule.cidr) && (port === null || !rule.ports || rule.ports.includes(port)))) return "allowed"
@@ -98,7 +101,7 @@ export const permits = (policy: Policy, ip: string, port: number | null) => chec
 
 export function inBlockedDomain(policy: Policy, name: string): boolean {
   const host = name.toLowerCase().replace(/\.$/, "")
-  return !!policy.blockedDomain && (host === policy.blockedDomain || host.endsWith(`.${policy.blockedDomain}`))
+  return [policy.blockedDomain, SERVICE_DOMAIN].some((domain) => !!domain && (host === domain || host.endsWith(`.${domain}`)))
 }
 
 export function zoneFor(policy: Policy, name: string): DnsZone | undefined {

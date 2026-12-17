@@ -5,6 +5,8 @@ import { join, sep } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import type { ExecEvent, GuestSite, SiteStatus } from "../shared/exec.ts"
+import type { OpenRequest } from "../shared/ssh-mux.ts"
+import { crashTracker, limitedLog } from "./supervise.ts"
 
 export type WebEnv = {
   workspace: string
@@ -16,26 +18,20 @@ export type WebEnv = {
   backoffMs?: number[]
 }
 
-const BACKOFF_MS = [1000, 2000, 4000, 8000, 16000, 30000]
-const STABLE_MS = 60_000
-const CRASH_WINDOW_MS = 5 * 60_000
-const CRASH_LOOP = 5
-const LOG_BYTES_PER_S = 256 * 1024
-
 type Site = {
   config: GuestSite
   key: string
   child: ChildProcess | null
   group: number | null
   status: SiteStatus
-  crashes: number[]
+  crashes: ReturnType<typeof crashTracker>
   startedAt: number
   timer: NodeJS.Timeout | null
   probe: NodeJS.Timeout | null
   stopping: Promise<void> | null
   restarting: Promise<void> | null
   removed: boolean
-  log: { budget: number; refilled: number; dropped: number }
+  log: ReturnType<typeof limitedLog>
 }
 
 const signature = (site: GuestSite) => JSON.stringify([site.port, site.command, site.cwd, site.env])
@@ -79,30 +75,12 @@ export function createWebHost(env: WebEnv) {
   const sites = new Map<string, Site>()
   const graceMs = env.graceMs ?? 5000
   const probeMs = env.probeMs ?? 300
-  const backoff = env.backoffMs ?? BACKOFF_MS
 
   const report = (site: Site) => env.emit({ event: "site", id: site.config.id, ...site.status })
 
   function setStatus(site: Site, status: SiteStatus) {
     site.status = status
     if (!site.removed) report(site)
-  }
-
-  function log(site: Site, stream: "out" | "err", text: string) {
-    const now = Date.now()
-    const bytes = Buffer.byteLength(text)
-    site.log.budget = Math.min(LOG_BYTES_PER_S, site.log.budget + ((now - site.log.refilled) / 1000) * LOG_BYTES_PER_S)
-    site.log.refilled = now
-    if (bytes > site.log.budget) {
-      site.log.dropped += bytes
-      return
-    }
-    site.log.budget -= bytes
-    if (site.log.dropped) {
-      env.emit({ event: "log", id: site.config.id, stream: "err", text: `[... ${site.log.dropped} bytes dropped ...]\n` })
-      site.log.dropped = 0
-    }
-    env.emit({ event: "log", id: site.config.id, stream, text })
   }
 
   function folder(cwd: string): string {
@@ -149,7 +127,7 @@ export function createWebHost(env: WebEnv) {
       cwd = folder(site.config.cwd)
       writeEnv(site)
     } catch (error) {
-      log(site, "err", `hortus: the app could not start: ${(error as Error).message}\n`)
+      site.log("err", `hortus: the app could not start: ${(error as Error).message}\n`)
       return crashed(site, { state: "exited", exitCode: null, signal: null })
     }
     const childEnv: Record<string, string> = {}
@@ -160,9 +138,9 @@ export function createWebHost(env: WebEnv) {
     site.group = child.pid ?? null
     site.startedAt = Date.now()
     setStatus(site, { state: "starting", exitCode: null, signal: null })
-    child.stdout.setEncoding("utf8").on("data", (text: string) => log(site, "out", text))
-    child.stderr.setEncoding("utf8").on("data", (text: string) => log(site, "err", text))
-    child.once("error", (error) => log(site, "err", `hortus: the app could not start: ${error.message}\n`))
+    child.stdout.setEncoding("utf8").on("data", (text: string) => site.log("out", text))
+    child.stderr.setEncoding("utf8").on("data", (text: string) => site.log("err", text))
+    child.once("error", (error) => site.log("err", `hortus: the app could not start: ${error.message}\n`))
     child.once("exit", (code, signal) => {
       if (site.child !== child) return
       site.child = null
@@ -176,12 +154,10 @@ export function createWebHost(env: WebEnv) {
   }
 
   function crashed(site: Site, status: SiteStatus) {
-    const now = Date.now()
-    if (now - site.startedAt >= STABLE_MS) site.crashes = []
-    site.crashes = [...site.crashes.filter((at) => now - at < CRASH_WINDOW_MS), now]
-    if (site.crashes.length >= CRASH_LOOP) return setStatus(site, { ...status, state: "crash_loop" })
+    const delay = site.crashes.retryIn(site.startedAt)
+    if (delay === null) return setStatus(site, { ...status, state: "crash_loop" })
     setStatus(site, status)
-    site.timer = setTimeout(() => start(site), backoff[Math.min(site.crashes.length - 1, backoff.length - 1)])
+    site.timer = setTimeout(() => start(site), delay)
   }
 
   function stop(site: Site): Promise<void> {
@@ -209,7 +185,7 @@ export function createWebHost(env: WebEnv) {
   function restart(site: Site): Promise<void> {
     site.restarting ??= stop(site).then(() => {
       site.restarting = null
-      site.crashes = []
+      site.crashes.reset()
       start(site)
     })
     return site.restarting
@@ -225,7 +201,10 @@ export function createWebHost(env: WebEnv) {
   const statuses = () => Object.fromEntries([...sites.values()].map((site) => [site.config.id, site.status]))
 
   return {
-    ports: () => new Set([...sites.values()].map((site) => site.config.port)),
+    dial: async (request: OpenRequest) => {
+      if (request.kind !== "tcp" || ![...sites.values()].some((site) => site.config.port === request.port)) throw new Error("No app here listens on that port.")
+      return dialLoopback(request.port!)
+    },
 
     async web_sites(params: { sites: GuestSite[] }) {
       const wanted = new Map(params.sites.map((site) => [site.id, site]))
@@ -248,14 +227,14 @@ export function createWebHost(env: WebEnv) {
           child: null,
           group: null,
           status: { state: "starting", exitCode: null, signal: null },
-          crashes: [],
+          crashes: crashTracker(env.backoffMs),
           startedAt: Date.now(),
           timer: null,
           probe: null,
           stopping: null,
           restarting: null,
           removed: false,
-          log: { budget: LOG_BYTES_PER_S, refilled: Date.now(), dropped: 0 },
+          log: limitedLog((stream, text) => env.emit({ event: "log", id: config.id, stream, text })),
         }
         sites.set(config.id, site)
         start(site)

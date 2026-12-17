@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { createAdaptorServer } from "@hono/node-server"
 
 import { assertSocketPath, claimHome, serveCli } from "./cli-server.ts"
+import { imageCacheOf } from "./containers/mirror.ts"
 import { createContext } from "./context.ts"
 import { enforceDisk } from "./core/disk.ts"
 import { refreshHardBlocked } from "./core/egress.ts"
@@ -20,6 +21,9 @@ import { skipMissedRuns } from "./engine/schedules.ts"
 import { createApp } from "./http/app.ts"
 import { serveVnc } from "./http/vnc.ts"
 import { expandHome, resolvePaths } from "./paths.ts"
+import { dropUnusedDisks, sweepDisks } from "./services/disk.ts"
+import { autoBootServices, shutdownServices } from "./services/sandbox.ts"
+import { voidServiceApprovals } from "./services/services.ts"
 import { reachableOnlyHere, startSsh } from "./ssh/server.ts"
 import { sweepShellHomes } from "./ssh/shells.ts"
 import { hostProblems, reapOrphans } from "./vm/vm.ts"
@@ -43,12 +47,16 @@ mkdirSync(paths.home, { recursive: true, mode: 0o700 })
 const homeLock = await claimHome(paths)
 const ctx = createContext()
 reapOrphans(ctx.paths)
+sweepDisks(ctx)
 void sweepTrash(ctx).catch((error: Error) => console.error(`hortusd: could not finish removing deleted workspaces: ${error.message}`))
 void sweepShellHomes(ctx).catch((error: Error) => console.error(`hortusd: could not finish removing old SSH home folders: ${error.message}`))
 recoverSessions(ctx)
 ctx.db.tx(() => skipMissedRuns(ctx))
 revalidate(ctx)
 voidWebApprovals(ctx)
+voidServiceApprovals(ctx)
+dropUnusedDisks(ctx)
+imageCacheOf(ctx)
 await refreshHardBlocked(ctx)
 const exclusive = (task: () => Promise<void>) => {
   let running = false
@@ -109,7 +117,10 @@ server.listen(port, hostname, () => {
   process.on("uncaughtException", (error) => console.error("hortusd: uncaught exception", error))
   process.on("unhandledRejection", (reason) => console.error("hortusd: unhandled rejection", reason))
   ctx.embeddings.start()
-  void autoBootWeb(ctx).catch((error: Error) => console.error(`hortusd: starting web apps failed: ${error.message}`))
+  void autoBootServices(ctx)
+    .catch((error: Error) => console.error(`hortusd: starting services failed: ${error.message}`))
+    .then(() => autoBootWeb(ctx))
+    .catch((error: Error) => console.error(`hortusd: starting web apps failed: ${error.message}`))
 })
 
 let stopping = false
@@ -118,7 +129,7 @@ async function shutdown() {
   stopping = true
   ssh?.close()
   ctx.runtime.closeStreams(() => true)
-  await Promise.all([shutdownWeb(ctx), shutdownChecks(ctx), ctx.embeddings.stop()])
+  await Promise.all([shutdownWeb(ctx), shutdownServices(ctx), shutdownChecks(ctx), ctx.embeddings.stop()])
   ctx.runtime.destroyAllVms()
   reapOrphans(ctx.paths)
   server.close()

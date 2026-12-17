@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import { hasControlChar, LLM_APIS, LLM_EFFORTS, MAX_MODEL_PRICE, parseBaseUrl } from "./llm.ts"
 import { MAX_SESSION_TITLE, MAX_TIME_LIMIT_MIN } from "./model.ts"
+import { DEFAULT_STOP_GRACE_S } from "./services.ts"
 
 const principal = z.object({ kind: z.enum(["user", "group"]), id: z.string().min(1) })
 const scope = z.custom<"global" | `group:${string}` | `user:${string}`>(
@@ -62,6 +63,7 @@ export const workspacePatchBody = z.object({
   sshEnabled: z.boolean().optional(),
   sshAllowInternalEgress: z.boolean().optional(),
   webAllowInternalEgress: z.boolean().optional(),
+  serviceAllowInternalEgress: z.boolean().optional(),
   customInstructions: z
     .string()
     .max(64 * 1024)
@@ -80,6 +82,35 @@ export const webSiteSpec = z.object({
 })
 export const webSiteBody = webSiteSpec.extend({ enabled: z.boolean().default(true) })
 export const webSiteEnabledBody = z.object({ enabled: z.boolean() })
+export const serviceSpec = z.object({
+  name: z.string().max(200),
+  image: z.string().max(1024),
+  entrypoint: z.string().max(8192).default(""),
+  command: z.string().max(16384).default(""),
+  ports: z.array(z.number()).max(64).default([]),
+  env: z
+    .array(z.object({ key: z.string().max(256), value: z.string().max(16384) }))
+    .max(256)
+    .default([]),
+  credentialIds: z.array(z.string().max(64)).max(32).default([]),
+  registryCredentialId: z.string().max(64).nullable().default(null),
+  healthcheck: z.string().max(4096).default(""),
+  memoryMb: z.number().nullable().default(null),
+  stopGraceS: z.number().default(DEFAULT_STOP_GRACE_S),
+  mounts: z
+    .array(
+      z.object({
+        volumeId: z.string().max(64).nullable().default(null),
+        newName: z.string().max(200).default(""),
+        mountPath: z.string().max(4096),
+        readOnly: z.boolean().default(false),
+      }),
+    )
+    .max(64)
+    .default([]),
+})
+export const serviceBody = serviceSpec.extend({ enabled: z.boolean().default(true) })
+export const serviceEnabledBody = z.object({ enabled: z.boolean() })
 export const networkBody = z.object({
   dnsResolvers: z.array(z.string()).max(8),
   internalDnsZones: z.array(z.object({ zone: z.string(), resolver: z.string() })).max(64),
@@ -373,6 +404,7 @@ export const decideApprovalBody = z.object({
   credentialIds: z.array(z.string().max(64)).max(64).optional(),
   mcpServerIds: z.array(z.string().max(64)).max(64).optional(),
   site: webSiteSpec.optional(),
+  service: serviceSpec.optional(),
 })
 
 export const runCheckBody = z.object({ dryRun: z.boolean().default(true) })
@@ -407,6 +439,7 @@ export type WorkspacePatchBody = z.input<typeof workspacePatchBody>
 export type SshKeyBody = z.input<typeof sshKeyBody>
 export type WebSiteBody = z.input<typeof webSiteBody>
 export type WebSiteInput = z.output<typeof webSiteSpec>
+export type ServiceBody = z.input<typeof serviceBody>
 export type CredentialBody = z.input<typeof credentialBody>
 export type CreateCredentialBody = z.input<typeof createCredentialBody>
 export type McpServerBody = z.input<typeof mcpServerBody>

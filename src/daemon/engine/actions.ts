@@ -326,7 +326,7 @@ export async function compactByUser(ctx: Ctx, actor: UserRow, id: string, stopSu
     const tools = [...builtinTools(ctx, session, snapshot), ...subagentTools(ctx)]
     const names = new Set(tools.map((tool) => tool.name))
     const done = await compact(ctx, session, w, {
-      system: systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, snapshot, names.has("web_search")),
+      system: systemPrompt(ctx.config, session, w, catalog(ctx, w), { snapshot, webSearch: names.has("web_search") }),
       schema: toolSchema(tools),
       names,
       signal: turn.abort.signal,

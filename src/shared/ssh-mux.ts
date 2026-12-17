@@ -32,6 +32,7 @@ export type OpenRequest = {
   agent?: boolean
   port?: number
   path?: string
+  service?: string
 }
 
 export type ExitStatus = { code: number } | { signal: string }

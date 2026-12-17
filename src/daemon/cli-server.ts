@@ -8,6 +8,7 @@ import { z } from "zod"
 
 import { createCredentialBody, dataSourceReindexBody, inviteBody, pausedBody, providerBody } from "../shared/api.ts"
 import { WEB_SERVICES, webServiceOf } from "../shared/search.ts"
+import { imageCacheOf } from "./containers/mirror.ts"
 import type { Ctx } from "./context.ts"
 import { getWorkspace } from "./core/acl.ts"
 import { initAdmin, resetPassword } from "./core/auth.ts"
@@ -26,6 +27,8 @@ import { runsOf, stopBackgroundRuns } from "./engine/subagents.ts"
 import { ApiError, conflict, notFound } from "./errors.ts"
 import { setProvider } from "./llm/index.ts"
 import type { Paths } from "./paths.ts"
+import { serviceVmOf } from "./services/sandbox.ts"
+import * as services from "./services/services.ts"
 import { hostKeyFingerprint } from "./ssh/keys.ts"
 import { webVmOf } from "./web/sandbox.ts"
 import { rebootWebSandbox, startWebSandbox, stopWebSandbox } from "./web/sites.ts"
@@ -40,6 +43,9 @@ const namedProviderBody = providerBody
   .refine((body) => body.apiKey || mayBeKeyless(body.name.trim()), { message: "The API key can't be empty.", path: ["apiKey"] })
 const resetBody = z.object({ username: z.string() })
 const workspaceBody = z.object({ workspaceId: z.string() })
+const serviceBody = workspaceBody.extend({ service: z.string() })
+const volumeBody = workspaceBody.extend({ volume: z.string() })
+const diskResetBody = workspaceBody.extend({ force: z.boolean() })
 const scheduleCheckBody = z.object({ scheduleId: z.string(), live: z.boolean() })
 const contextBody = z.object({ workspaceId: z.string(), cwd: z.string().default(""), diagnostics: z.boolean().default(false) })
 const sessionBody = z.object({ sessionId: z.string() })
@@ -67,6 +73,13 @@ const FIELD_NAMES: Record<string, string> = {
   targetDomains: "--domains",
   credentialId: "--credential",
   description: "--description",
+}
+
+function serviceIn(ctx: Ctx, body: unknown) {
+  const { workspaceId, service: ref } = serviceBody.parse(body)
+  const service = services.findService(ctx, workspaceId, ref)
+  if (!service) throw notFound("Service")
+  return { workspaceId, service }
 }
 
 export function createCliApp(ctx: Ctx) {
@@ -136,6 +149,61 @@ export function createCliApp(ctx: Ctx) {
   app.post("/web/start", async (c) => (await startWebSandbox(ctx, "operator", workspaceBody.parse(await c.req.json()).workspaceId), c.json({ ok: true })))
   app.post("/web/stop", async (c) => (await stopWebSandbox(ctx, "operator", workspaceBody.parse(await c.req.json()).workspaceId), c.json({ ok: true })))
   app.post("/web/reboot", async (c) => (await rebootWebSandbox(ctx, "operator", workspaceBody.parse(await c.req.json()).workspaceId), c.json({ ok: true })))
+  app.post("/service/status", (c) => {
+    const rows = ctx.db.all<{ id: string; name: string; services: number; enabled: number }>(
+      "SELECT w.id, w.name, COUNT(s.id) AS services, COALESCE(SUM(s.enabled), 0) AS enabled FROM workspaces w JOIN workspace_services s ON s.workspace_id = w.id GROUP BY w.id ORDER BY w.name",
+    )
+    return c.json({
+      on: ctx.config.services.enabled,
+      workspaces: rows.map((row) => {
+        const state = serviceVmOf(ctx, row.id)
+        return { ...row, status: state?.status ?? "stopped", error: state?.error ?? null }
+      }),
+    })
+  })
+  app.post("/service/list", async (c) => {
+    const { workspaceId } = workspaceBody.parse(await c.req.json())
+    if (!getWorkspace(ctx, workspaceId)) throw notFound("Workspace")
+    return c.json({ services: services.serviceViews(ctx, [workspaceId]), volumes: services.volumeViews(ctx, [workspaceId]) })
+  })
+  for (const [action, run] of [
+    ["start", services.startServiceSandbox],
+    ["stop", services.stopServiceSandbox],
+    ["reboot", services.rebootServiceSandbox],
+  ] as const) {
+    app.post(`/service/${action}`, async (c) => (await run(ctx, "operator", workspaceBody.parse(await c.req.json()).workspaceId), c.json({ ok: true })))
+  }
+  app.post("/service/restart", async (c) => {
+    const { workspaceId, service } = serviceIn(ctx, await c.req.json())
+    return c.json({ name: service.name, ...(await services.restartService(ctx, "operator", workspaceId, service.id)) })
+  })
+  app.post("/service/pull", async (c) => {
+    const { workspaceId, service } = serviceIn(ctx, await c.req.json())
+    await services.updateServiceImage(ctx, "operator", workspaceId, service.id)
+    return c.json({ name: service.name })
+  })
+  app.post("/service/logs", async (c) => {
+    const { workspaceId, service } = serviceIn(ctx, await c.req.json())
+    return c.json(services.serviceLogs(ctx, "operator", workspaceId, service.id, 0))
+  })
+  app.post("/service/prune-images", async (c) => {
+    const { workspaceId } = workspaceBody.parse(await c.req.json())
+    return c.json({ freedBytes: await services.pruneImages(ctx, "operator", workspaceId) })
+  })
+  app.post("/service/disk-reset", async (c) => {
+    const { workspaceId, force } = diskResetBody.parse(await c.req.json())
+    await services.resetServicesDisk(ctx, "operator", workspaceId, force)
+    return c.json({ ok: true })
+  })
+  app.post("/volume/delete", async (c) => {
+    const { workspaceId, volume } = volumeBody.parse(await c.req.json())
+    const found = services.volumeViews(ctx, [workspaceId]).find((view) => view.id === volume || view.name === volume)
+    if (!found) throw notFound("Volume")
+    await services.deleteVolume(ctx, "operator", workspaceId, found.id)
+    return c.json({ name: found.name })
+  })
+  app.post("/oci-cache/status", (c) => c.json(imageCacheOf(ctx).status()))
+  app.post("/oci-cache/purge", (c) => c.json({ freedBytes: imageCacheOf(ctx).purge() }))
   app.post("/check/status", (c) =>
     c.json({
       sandboxes: checkSandboxViews(ctx, "operator").map((view) => ({

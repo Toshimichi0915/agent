@@ -4,7 +4,8 @@ import { emit } from "../core/notify.ts"
 import { abortSession, appendEvent, getSession, sweepSubagents } from "../core/sessions.ts"
 import { capReached, spend, type Cap, type Cost } from "../core/usage.ts"
 import type { SessionRow, WorkspaceRow } from "../db/rows.ts"
-import { restartNeedsCheck } from "../web/sites.ts"
+import { serviceRestartNeedsCheck } from "../services/services.ts"
+import { webRestartNeedsCheck } from "../web/sites.ts"
 import { openApproval } from "./approvals.ts"
 import { classify, cleanIntent, CONSECUTIVE_DENY_LIMIT, DENIAL, gateFor, safetyReasons, urlGiven } from "./classifier.ts"
 
@@ -19,6 +20,11 @@ export type ChildGate = { runId: string; record(payload: Record<string, unknown>
 const refuse = (text: string): Gated => ({ text, isError: true, refused: true })
 
 export type GatedCall = { id: string; name: string; input: unknown }
+
+function restartNeedsCheck(ctx: Ctx, w: WorkspaceRow, call: GatedCall): boolean {
+  if (call.name === "web_restart") return webRestartNeedsCheck(ctx, w.id, call.input)
+  return call.name === "service_restart" && serviceRestartNeedsCheck(ctx, getWorkspace(ctx, w.id) ?? w)
+}
 
 export async function gate(
   ctx: Ctx,
@@ -37,7 +43,7 @@ export async function gate(
     if (personWrote && !needed()) return "run"
     if (call.name === "web_fetch" && urlGiven(ctx, session, String((call.input as { url?: unknown } | null)?.url))) return "run"
     if (!personWrote) return refuse(call.name === "web_fetch" ? NO_INTENT_FETCH : NO_INTENT_SEARCH)
-  } else if (call.name === "web_restart" ? !needed() && !restartNeedsCheck(ctx, w.id, call.input) : !needed()) return "run"
+  } else if (!needed() && !restartNeedsCheck(ctx, w, call)) return "run"
 
   const cap = capReached(ctx, getSession(ctx, session.id) ?? session)
   if (cap) return { cap }

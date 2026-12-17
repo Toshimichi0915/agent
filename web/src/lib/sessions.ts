@@ -25,6 +25,7 @@ const APPROVAL_TITLE: Record<ApprovalKind, string> = {
   rollback_to_plan: "Request to return to Plan mode",
   schedule_register: "Schedule request",
   web_site_register: "Request to host a web app",
+  service_register: "Request to add a service",
   classifier_override: "Paused by a safety check",
 }
 
@@ -39,6 +40,7 @@ export function approvalSummary(a: Approval, db: Pick<Snapshot, "credentials" | 
     return asked ? `${plural(asked, "credential or connector", "credentials or connectors")} requested` : "No access requested"
   if (a.kind === "schedule_register") return p.schedule?.name ?? ""
   if (a.kind === "web_site_register") return p.site?.name ?? ""
+  if (a.kind === "service_register") return p.service ? `${p.service.name} (${p.service.image})` : ""
   if (a.kind === "classifier_override") return truncate(triedText(p.toolName ?? "", p.args), 120)
   return ""
 }
@@ -84,6 +86,7 @@ export const SOURCE_LABEL: Record<Exclude<SessionAccess["kind"], "rollback">, st
   data_source: "data source",
   web: "web page",
   web_logs: "web app logs",
+  service_logs: "service logs",
   upload: "uploaded file",
   trigger_channel: "chat channel",
   mcp: "connector",

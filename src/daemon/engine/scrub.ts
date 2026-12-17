@@ -96,6 +96,15 @@ export function scrubberOf(ctx: Ctx, sessionId: string): Scrubber {
 export const envSecrets = (env: { value: string; secret: boolean }[]) =>
   env.filter((entry) => entry.secret && entry.value.length >= MIN_SECRET).map((entry) => entry.value)
 
+export const withEachLine = (secrets: string[]) =>
+  secrets.flatMap((secret) => [
+    secret,
+    ...secret
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.length >= MIN_SECRET),
+  ])
+
 export function headerSecrets(headers: { value: string; secret: boolean }[]): string[] {
   return headers.filter((header) => header.secret).flatMap((header) => [header.value, ...header.value.split(/\s+/)].filter((part) => part.length >= MIN_SECRET))
 }

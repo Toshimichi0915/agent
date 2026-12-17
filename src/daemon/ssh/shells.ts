@@ -5,13 +5,13 @@ import type { ShellSandbox } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, getUser, getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, memberIds } from "../core/acl.ts"
 import { quotaBytes, totalBytes, workspaceUsage } from "../core/disk.ts"
-import { egressFor } from "../core/egress.ts"
 import { markWorkspaceMutated } from "../core/sessions.ts"
 import { randomToken } from "../crypto.ts"
 import type { UserRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, forbidden, notFound } from "../errors.ts"
 import { paced, removeTree } from "../fs-safe.ts"
 import type { Stream } from "../runtime.ts"
+import { sandboxEgress } from "../services/network.ts"
 import { hostDiskLow, type Vm } from "../vm/vm.ts"
 import { ShellMux, type MuxChannel } from "./mux.ts"
 
@@ -143,7 +143,7 @@ async function start(ctx: Ctx, shell: Shell, keyId: string): Promise<void> {
     mkdirSync(home, { recursive: true, mode: 0o700 })
     let vm: Vm
     try {
-      vm = await ctx.bootVm({ kind: "shell", share: w.fs_path, home, egress: egressFor(ctx, { allow: "shell", workspaceId: w.id }) })
+      vm = await ctx.bootVm({ kind: "shell", share: w.fs_path, home, egress: sandboxEgress(ctx, "shell", w.id) })
     } catch (error) {
       const detail = error instanceof ApiError ? ` ${error.message}` : ""
       throw new ShellRefused(`Your SSH sandbox could not start.${detail} If this keeps happening, ask a System Admin to check the hortusd log.`)

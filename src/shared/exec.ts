@@ -43,11 +43,42 @@ export type ExecMethods = {
     result: { exitCode: number | null; signal: string | null; timedOut: boolean; head: string; tail: string; omittedBytes: number }
   }
   sync: { params: Record<string, never>; result: { ok: true } }
+  registries: { params: RegistryConfigs; result: { ok: true } }
+  service_pull: {
+    params: { id: string; image: string; digest: string | null; always: boolean; cached: boolean; auth: string | null; timeoutMs: number }
+    result: { digest: string; image: string }
+  }
+  service_run: { params: GuestService; result: ContainerStatus }
+  service_stop: { params: { id: string }; result: { ok: true } }
+  service_shutdown: { params: { maxGraceS: number }; result: { ok: true } }
+  volumes_delete: { params: { ids: string[] }; result: { ok: true } }
+  images_prune: { params: { keep: string[] }; result: { bytes: number } }
 }
+
+export type RegistryConfigs = { cached: string; direct: string }
+
+export type GuestService = {
+  id: string
+  name: string
+  image: string
+  ports: number[]
+  entrypoint: string[] | null
+  command: string[] | null
+  env: Record<string, string>
+  mounts: { volumeId: string; path: string; readOnly: boolean }[]
+  healthcheck: string | null
+  memoryMb: number
+  graceS: number
+}
+export type ContainerStatus = { state: "starting" | "running" | "crash_loop"; exitCode: number | null }
 
 export type GuestSite = { id: string; port: number; command: string; cwd: string; env: Record<string, string> }
 export type SiteStatus = { state: "starting" | "running" | "crash_loop" | "exited"; exitCode: number | null; signal: string | null }
-export type ExecEvent = ({ event: "site"; id: string } & SiteStatus) | { event: "log"; id: string; stream: "out" | "err"; text: string }
+export type ExecEvent =
+  | ({ event: "site"; id: string } & SiteStatus)
+  | ({ event: "service"; id: string } & ContainerStatus)
+  | { event: "volumes"; sizes: Record<string, number> }
+  | { event: "log"; id: string; stream: "out" | "err"; text: string }
 
 export type GuestSecrets = { env: Record<string, { key: string; value: string }[]>; storage: Record<string, unknown> }
 
@@ -65,7 +96,7 @@ export type ExecRequest = { id: number; method: ExecMethod | "cancel"; params: u
 export type ExecResponse = { id: number; result?: unknown; error?: { message: string } }
 export type ExecReady = { event: "ready"; kind: string; protocol: number }
 
-export const EXEC_PROTOCOL = 6
+export const EXEC_PROTOCOL = 7
 
 export type PageSnapshot = { title: string; text: string; omittedBytes: number; elements: { selector: string; kind: string; label: string; value: string }[] }
 

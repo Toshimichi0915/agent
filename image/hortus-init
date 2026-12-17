@@ -16,12 +16,20 @@ ip link set lo up
 [ -e /proc/sys/kernel/yama/ptrace_scope ] && echo 1 > /proc/sys/kernel/yama/ptrace_scope
 
 kind=execution
+containers=0
+offline=0
+format=0
 for arg in $(cat /proc/cmdline); do
-  case "$arg" in hortus.kind=*) kind=${arg#hortus.kind=} ;; esac
+  case "$arg" in
+  hortus.kind=*) kind=${arg#hortus.kind=} ;;
+  hortus.containers=1) containers=1 ;;
+  hortus.offline=1) offline=1 ;;
+  hortus.service_disk_format=1) format=1 ;;
+  esac
 done
 
 fail() {
-  echo "hortus-init: $1" >/dev/console
+  echo "<3>hortus-init: $1" >/dev/kmsg
   echo o >/proc/sysrq-trigger
   sleep 10
 }
@@ -44,6 +52,43 @@ network() {
   echo "nameserver 10.0.2.3" >/etc/resolv.conf
 }
 
+secrets() {
+  mkdir -p /run/hortus-secrets
+  mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000 tmpfs /run/hortus-secrets
+}
+
+containers() {
+  modprobe -a tun veth bridge nf_tables nft_ct nft_chain_nat nft_masq nft_nat nft_fib_inet nft_reject_inet || fail "container networking is unavailable"
+  chmod 0666 /dev/net/tun
+  mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 /sys/fs/cgroup || fail "mounting cgroups failed"
+  echo "+cpu +memory +pids" >/sys/fs/cgroup/cgroup.subtree_control
+  chown 1000:1000 /sys/fs/cgroup /sys/fs/cgroup/cgroup.procs /sys/fs/cgroup/cgroup.subtree_control /sys/fs/cgroup/cgroup.threads
+  mkdir -p /mnt/scratch/containers /mnt/scratch/image-tmp
+  chown 1000:1000 /mnt/scratch/containers /mnt/scratch/image-tmp
+  mount --bind /mnt/scratch/containers /var/lib/hortus-containers || fail "mounting the container storage failed"
+  mount --make-rshared /
+}
+
+service_disk() {
+  disk=
+  for serial in /sys/block/vd*/serial; do
+    [ "$(cat "$serial")" = hortus-services ] && disk=/dev/$(basename "$(dirname "$serial")")
+  done
+  [ -n "$disk" ] || fail "the services disk is missing"
+  if [ "$format" = 1 ]; then
+    mkfs.ext4 -F -q -m 1 -O sparse_super,ext_attr,dir_index -E discard "$disk" || fail "formatting the services disk failed"
+  else
+    e2fsck -p "$disk" >/dev/console 2>&1
+    [ $(($? & ~3)) -eq 0 ] || fail "service_disk_fsck_failed"
+  fi
+  mount -o discard,noatime,nodev,nosuid "$disk" /mnt/services || fail "service_disk_fsck_failed"
+  resize2fs "$disk" >/dev/null 2>&1 || fail "growing the services disk failed"
+  for dir in imagestore imagestore/layers volumes; do
+    mkdir -p -m 0700 "/mnt/services/$dir"
+    chown 1000:1000 "/mnt/services/$dir"
+  done
+}
+
 case "$kind" in
 plan)
   mount -t virtiofs -o ro hortusfs /mnt/staging || fail "mounting the workspace failed"
@@ -59,8 +104,7 @@ execution | check)
   [ "$kind" = execution ] && uploads
   umount -l /mnt/staging
   network
-  mkdir -p /run/hortus-secrets
-  mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000 tmpfs /run/hortus-secrets
+  secrets
   ;;
 shell)
   mount -t virtiofs hortusfs /mnt/staging || fail "mounting the workspace failed"
@@ -78,8 +122,21 @@ web)
   chown 1000:1000 /cache
   [ -e /proc/sys/net/ipv6/conf/lo/disable_ipv6 ] && echo 0 > /proc/sys/net/ipv6/conf/lo/disable_ipv6
   network
-  mkdir -p /run/hortus-secrets
-  mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000 tmpfs /run/hortus-secrets
+  secrets
+  ;;
+service)
+  service_disk
+  [ "$offline" = 1 ] || network
+  secrets
+  mkdir -p /run/hortus-podman
+  mount -t tmpfs -o nosuid,nodev,mode=0700,uid=1000,gid=1000 tmpfs /run/hortus-podman
+  containers
+  graphroot=/var/lib/hortus-containers/graphroot
+  mkdir -p "$graphroot/overlay-layers" "$graphroot/overlay-containers" /run/hortus-podman/overlay-containers
+  chown 1000:1000 "$graphroot" "$graphroot/overlay-containers" /run/hortus-podman/overlay-containers
+  mount --bind /mnt/services/imagestore/layers "$graphroot/overlay-layers" || fail "mounting the image index failed"
+  mount --bind /run/hortus-podman/overlay-containers "$graphroot/overlay-containers" || fail "mounting the container settings failed"
+  rm -rf /mnt/services/imagestore/tmp /mnt/services/imagestore/overlay/tempdirs /mnt/services/imagestore/overlay/staging
   ;;
 inspect)
   mount -t virtiofs -o ro hortusfs /workspace || fail "mounting the workspace failed"
@@ -102,11 +159,47 @@ exec 3<>/dev/virtio-ports/hortus.exec || fail "opening the host channel failed"
 if [ "$kind" = login ]; then exec 4<>/dev/virtio-ports/hortus.vnc || fail "opening the screen channel failed"; fi
 if [ "$kind" = shell ]; then exec 4<>/dev/virtio-ports/hortus.ssh || fail "opening the SSH channel failed"; fi
 if [ "$kind" = web ]; then exec 4<>/dev/virtio-ports/hortus.web || fail "opening the web channel failed"; fi
+if [ "$kind" = service ] && [ "$offline" = 0 ]; then exec 4<>/dev/virtio-ports/hortus.svc || fail "opening the service channel failed"; fi
 
-cd /workspace 2>/dev/null || cd /home/agent
-exec env -i \
+set -- \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/home/agent USER=agent LOGNAME=agent SHELL=/bin/bash LANG=C.UTF-8 TERM=dumb \
   XDG_CACHE_HOME=/cache/xdg CARGO_HOME=/cache/cargo GOMODCACHE=/cache/gomod NPM_CONFIG_CACHE=/cache/npm PIP_CACHE_DIR=/cache/pip \
-  HORTUS_VM_KIND="$kind" PLAYWRIGHT_BROWSERS_PATH=/opt/hortus/browsers \
-  setpriv --reuid=1000 --regid=1000 --init-groups \
-  tini -- node --disable-sigusr1 /opt/hortus/src/exec/main.ts
+  HORTUS_VM_KIND="$kind" PLAYWRIGHT_BROWSERS_PATH=/opt/hortus/browsers
+
+if [ "$kind" = service ]; then
+  set -- "$@" XDG_RUNTIME_DIR=/run/hortus-podman \
+    CONTAINERS_CONF=/etc/containers/hortus/service-containers.conf CONTAINERS_STORAGE_CONF=/etc/containers/hortus/service-storage.conf \
+    CONTAINERS_REGISTRIES_CONF=/run/hortus-podman/registries/registries.conf
+  [ "$offline" = 1 ] && set -- "$@" HORTUS_OFFLINE=1
+fi
+
+if [ "$containers" = 1 ]; then
+  containers
+  mkdir -p /run/user
+  mkdir -m 0700 /run/user/1000
+  mount -t tmpfs -o nosuid,nodev,mode=0700,uid=1000,gid=1000 tmpfs /run/user/1000
+  set -- "$@" XDG_RUNTIME_DIR=/run/user/1000 DOCKER_HOST=unix:///run/user/1000/podman/podman.sock \
+    TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/run/user/1000/podman/podman.sock \
+    CONTAINERS_CONF=/etc/containers/hortus/user-containers.conf CONTAINERS_STORAGE_CONF=/etc/containers/hortus/user-storage.conf \
+    CONTAINERS_REGISTRIES_CONF=/run/user/1000/containers/registries.conf
+fi
+
+cd /workspace 2>/dev/null || cd /home/agent
+if [ "$kind" = service ]; then
+  cd /
+  env -i "$@" setpriv --reuid=1000 --regid=1000 --init-groups node --disable-sigusr1 /opt/hortus/src/exec/main.ts &
+  wait $!
+  exec 3>&- 4>&-
+  kill -TERM -1
+  sleep 1
+  kill -KILL -1
+  fstrim /mnt/services
+  while ! umount /mnt/services 2>/dev/null; do
+    [ "$((waited = ${waited:-0} + 1))" -gt 50 ] && break
+    sleep 0.1
+  done
+  sync
+  echo o >/proc/sysrq-trigger
+  sleep 10
+fi
+exec env -i "$@" setpriv --reuid=1000 --regid=1000 --init-groups tini -- node --disable-sigusr1 /opt/hortus/src/exec/main.ts

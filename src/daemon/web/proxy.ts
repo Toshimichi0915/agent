@@ -8,7 +8,7 @@ import {
   type ServerResponse,
 } from "node:http"
 import type { Socket } from "node:net"
-import { Duplex } from "node:stream"
+import type { Duplex } from "node:stream"
 import { RateLimiterMemory } from "rate-limiter-flexible"
 
 import { AUTH_PREFIX, SUBDOMAIN_RE, validReturnTo } from "../../shared/web.ts"
@@ -16,7 +16,7 @@ import type { Ctx } from "../context.ts"
 import { getWorkspace } from "../core/acl.ts"
 import { clientAddress, ipKey } from "../core/auth.ts"
 import type { WebSiteRow } from "../db/rows.ts"
-import type { MuxChannel } from "../ssh/mux.ts"
+import { ChannelSocket } from "../ssh/mux.ts"
 import { consumeTicket, openSiteCookie, originOf, RESERVED_COOKIES, sealSiteCookie, siteCookie, siteCookieName, siteViewer } from "./auth.ts"
 import { closeWebStreams, MAX_STREAMS, webVmOf, type WebStream } from "./sandbox.ts"
 
@@ -138,74 +138,6 @@ function responseHeaders(upstream: IncomingMessage, keep: (name: string) => bool
     if (value !== null) out.push([name, value])
   }
   return out
-}
-
-export class ChannelSocket extends Duplex {
-  private readonly channel: MuxChannel
-  private owed = 0
-  private writeDone: ((error?: Error | null) => void) | null = null
-
-  constructor(channel: MuxChannel) {
-    super({ allowHalfOpen: true })
-    this.channel = channel
-    channel.onDrain = () => {
-      const done = this.writeDone
-      this.writeDone = null
-      done?.()
-    }
-    channel.attach({
-      data: (chunk) => {
-        if (this.push(chunk)) channel.consumed(chunk.length)
-        else this.owed += chunk.length
-      },
-      eof: () => this.push(null),
-      exit: () => {},
-      close: () => {
-        this.push(null)
-        this.destroy()
-      },
-    })
-  }
-
-  override _read(): void {
-    if (!this.owed) return
-    const owed = this.owed
-    this.owed = 0
-    this.channel.consumed(owed)
-  }
-
-  override _write(chunk: Buffer, _encoding: BufferEncoding, done: (error?: Error | null) => void): void {
-    if (this.channel.send(chunk)) done()
-    else this.writeDone = done
-  }
-
-  override _final(done: () => void): void {
-    this.channel.eof()
-    done()
-  }
-
-  override _destroy(error: Error | null, done: (error: Error | null) => void): void {
-    this.channel.close()
-    this.writeDone?.(error ?? new Error("closed"))
-    this.writeDone = null
-    done(error)
-  }
-
-  destroySoon(): void {
-    if (this.writable) this.end()
-    if (this.writableFinished) this.destroy()
-    else this.once("finish", () => this.destroy())
-  }
-
-  setTimeout(): this {
-    return this
-  }
-  setNoDelay(): this {
-    return this
-  }
-  setKeepAlive(): this {
-    return this
-  }
 }
 
 export function createWebProxy(ctx: Ctx) {

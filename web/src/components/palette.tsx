@@ -3,6 +3,7 @@ import { cn } from "cn"
 import {
   ArrowRightIcon,
   CalendarClockIcon,
+  ContainerIcon,
   DatabaseIcon,
   FolderIcon,
   GlobeIcon,
@@ -33,6 +34,7 @@ import { api, type Result } from "@/lib/api"
 import { plural, relTime, shortTime } from "@/lib/format"
 import { highlightParts, matchDestinations, parsePaletteQuery, type Destination } from "@/lib/palette"
 import { atWorkspaceLimit, isSysAdmin, myWorkspaces } from "@/lib/perms"
+import { showServices } from "@/lib/services"
 import { liveStatusLabel, workingInBackground } from "@/lib/sessions"
 import { useDb, useMe } from "@/lib/store"
 import type { SearchDegradedReason, SearchDocumentHit, SearchResult, SearchScope, SearchSessionHit, SearchTypes, Session, Workspace } from "@/lib/types"
@@ -171,6 +173,17 @@ function useDestinations(current: Workspace | undefined, go: (to: string) => voi
         keywords: ["web hosting", "preview"],
         icon: <GlobeIcon />,
         open: () => go(`/w/${current.id}/apps`),
+      })
+    }
+    if (showServices(db, current)) {
+      list.push({
+        ...inWorkspace,
+        id: "services",
+        label: "Services & volumes",
+        aliases: ["containers", "databases"],
+        keywords: ["docker", "postgres", "mysql", "redis", "cache"],
+        icon: <ContainerIcon />,
+        open: () => go(`/w/${current.id}/services`),
       })
     }
   }

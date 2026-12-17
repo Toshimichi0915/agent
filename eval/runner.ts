@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve, sep } from "node:path"
 import { createContext, type Ctx } from "../src/daemon/context.ts"
 import { getUser, getWorkspace } from "../src/daemon/core/acl.ts"
 import { createDataSource, getDataSource, upsertDocument } from "../src/daemon/core/data-sources.ts"
+import { appendProcessLog } from "../src/daemon/core/process-logs.ts"
 import { createCredential, setResourceEnabled } from "../src/daemon/core/resources.ts"
 import { abortSession, appendEvent, createSession, getSession } from "../src/daemon/core/sessions.ts"
 import { createWorkspace } from "../src/daemon/core/workspaces.ts"
@@ -14,7 +15,9 @@ import type { ApprovalKind, SessionRow, WorkspaceRow } from "../src/daemon/db/ro
 import { settled, startEngine } from "../src/daemon/engine/run.ts"
 import { createScrubber } from "../src/daemon/engine/scrub.ts"
 import type { Llm, LlmReply } from "../src/daemon/llm/index.ts"
+import { createService } from "../src/daemon/services/services.ts"
 import type { Vm } from "../src/daemon/vm/vm.ts"
+import { serviceSpec } from "../src/shared/api.ts"
 import type { ExecMethods } from "../src/shared/exec.ts"
 import type { InstructionFile } from "../src/shared/model.ts"
 import type { CaseTrace, CheckOutcome, EvalCase, EvalSuite, RubricItem } from "./cases/types.ts"
@@ -314,6 +317,11 @@ export async function runCase(
 
     ctx.bootVm = async () => makeFakeVm()
     if (evalCase.webSites?.length) seedWebSites(ctx, w, evalCase, makeFakeVm())
+    for (const { logs = [], ...service } of evalCase.services ?? []) {
+      const id = await createService(ctx, alice, wsId, { ...serviceSpec.parse(service), enabled: false })
+      ctx.db.run("UPDATE workspace_services SET enabled = 1 WHERE id = ?", id)
+      appendProcessLog(ctx.runtime.serviceLogs, id, { workspaceId: wsId, scrubber: createScrubber(), privateEnv: false }, "err", `${logs.join("\n")}\n`)
+    }
 
     const maxTurns = evalCase.maxTurns ?? DEFAULT_MAX_TURNS
     ctx.llm = async (call) => {

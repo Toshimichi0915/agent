@@ -1,7 +1,7 @@
 import { commandProblem, cwdProblem, portProblem, siteNameProblem, subdomainProblem } from "@shared/web"
 import { envClashes } from "@/components/sessions"
-import { usableCredentials } from "./perms"
-import type { Credential, ID, Snapshot, WebSandbox, WebSite, WebSiteSpec, Workspace } from "./types"
+import { envCredentials } from "./perms"
+import type { ID, Snapshot, WebSandbox, WebSite, WebSiteSpec, Workspace } from "./types"
 
 export type SiteState = "off" | "hosting_off" | "stopped" | "starting" | "running" | "restarting" | "crash_loop"
 
@@ -17,6 +17,8 @@ export const SITE_STATE_LABEL: Record<SiteState, string> = {
 
 export const hostingOn = (db: Snapshot) => !!db.webHosting.baseDomain
 export const sitesOf = (db: Snapshot, workspaceId: ID) => db.webSites.filter((s) => s.workspaceId === workspaceId)
+export const credentialSites = (db: Snapshot, workspaceId: ID, credentialId: ID) =>
+  sitesOf(db, workspaceId).filter((s) => s.enabled && s.credentialIds.includes(credentialId))
 export const webSandboxOf = (db: Snapshot, workspaceId: ID): WebSandbox | undefined => db.webSandboxes.find((b) => b.workspaceId === workspaceId)
 export const showWebApps = (db: Snapshot, w: Workspace) => hostingOn(db) || sitesOf(db, w.id).length > 0
 
@@ -50,15 +52,13 @@ export function freePort(db: Snapshot, workspaceId: ID): number {
   return port
 }
 
-export const siteCredentials = (db: Snapshot, w: Workspace): Credential[] => usableCredentials(db, w).filter((c) => c.kind === "env")
-
 export type SpecProblems = Partial<Record<"name" | "command" | "cwd" | "port" | "subdomain" | "credentials", string>>
 
 export function specProblems(db: Snapshot, w: Workspace, spec: WebSiteSpec, siteId?: ID): SpecProblems {
   const others = sitesOf(db, w.id).filter((s) => s.id !== siteId)
   const name = spec.name.trim()
   const subdomain = spec.subdomain.trim().toLowerCase()
-  const usable = siteCredentials(db, w)
+  const usable = envCredentials(db, w)
   const portOwner = others.find((s) => s.port === spec.port)
   const problems: SpecProblems = {
     name: siteNameProblem(name) ?? (others.some((s) => s.name === name) ? `This workspace already has an app named ${name}.` : undefined),

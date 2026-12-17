@@ -38,21 +38,7 @@ type Handler<M extends keyof ExecMethods> = (
   signal: AbortSignal,
 ) => Promise<ExecMethods[M]["result"]> | ExecMethods[M]["result"]
 export type Handlers = { [M in keyof ExecMethods]: Handler<M> }
-export type FileHandlers = Omit<
-  Handlers,
-  | "secrets"
-  | "browser"
-  | "login_start"
-  | "vnc_connect"
-  | "storage_state"
-  | "web_sites"
-  | "web_restart"
-  | "web_shutdown"
-  | "check_secrets"
-  | "check_forget"
-  | "run_check"
-  | "sync"
->
+export type FileHandlers = Pick<Handlers, "read" | "ls" | "glob" | "grep" | "write" | "edit" | "bash" | "git_inspect">
 
 const MAX_FILE_BYTES = 4 * 1024 * 1024
 const MAX_WALK_ENTRIES = 200_000

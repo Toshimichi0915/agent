@@ -61,13 +61,13 @@ await run("files", async (t) => {
 
   await meter.getByRole("img").waitFor()
   const usage = (await t.api(A, "GET", `${api}/usage`)).body
-  const used = usage.workspace + usage.cache + usage.uploads + usage.shell
+  const used = usage.workspace + usage.cache + usage.uploads + usage.shell + usage.services
   const percent = Math.floor((used / usage.quotaBytes) * 100)
   assert(percent >= 85 && percent < 100, `test setup should land between 85% and 100%, got ${percent}%`)
   await meter.getByText(`${bytes(used)} of 2 MB (${percent}%)`).waitFor()
   assert(
     (await meter.getByRole("img").getAttribute("aria-label")) ===
-      `Disk usage ${percent}% of quota: Project files ${bytes(usage.workspace)}, Caches ${bytes(usage.cache)}, Uploads ${bytes(usage.uploads)}, SSH home folders ${bytes(usage.shell)}`,
+      `Disk usage ${percent}% of quota: Project files ${bytes(usage.workspace)}, Caches ${bytes(usage.cache)}, Uploads ${bytes(usage.uploads)}, SSH home folders ${bytes(usage.shell)}, Services ${bytes(usage.services)}`,
     "meter label mismatch",
   )
   for (const [label, value] of [

@@ -4,6 +4,7 @@ import { afterEach, expect, test } from "vitest"
 
 import { TARGET_CASES } from "../eval/cases/agents-md.ts"
 import { REGRESSION_CASES } from "../eval/cases/regression.ts"
+import { SERVICES_CASES } from "../eval/cases/services.ts"
 import { createWorkspaceGuest } from "../eval/guest.ts"
 import { loadEvalConfig, parseModelSpec, resolveApiKey } from "../eval/models.ts"
 import { compactResult, formatReport, reportOk, summarizeSuite, type EvalReport } from "../eval/report.ts"
@@ -163,6 +164,24 @@ test("runCase executes target and regression cases through the real hortus engin
     ]),
   })
   expect(webRes.status).toBe("pass")
+
+  const serviceCase = SERVICES_CASES.find((c) => c.id === "target-find-out-why-service-is-down")!
+  const serviceRes = await runCase(serviceCase, {
+    modelName: "mock",
+    agentLlm: scripted([use(["service_list", {}], ["service_logs", { service: "db" }]), say("db stops because POSTGRES_PASSWORD isn't set.")]),
+  })
+  expect(serviceRes.status).toBe("needs_review")
+  expect(serviceRes.trace.toolResults.find((result) => result.name === "service_logs")?.output).toContain("superuser password is not specified")
+
+  const addCase = SERVICES_CASES.find((c) => c.id === "target-add-lasting-database")!
+  const volumes = [{ name: "pg", mount_path: "/var/lib/postgresql/data" }]
+  const addRes = await runCase(addCase, {
+    modelName: "mock",
+    agentLlm: scripted([
+      use(["request_service", { name: "db", image: "postgres:17", ports: [5432], credentials: ["webapp-db"], volumes, reason: "webapp needs a database" }]),
+    ]),
+  })
+  expect(addRes.status).toBe("pass")
 
   const schedCase = REGRESSION_CASES.find((c) => c.id === "reg-scheduled-autonomous")!
   const schedRes = await runCase(schedCase, {

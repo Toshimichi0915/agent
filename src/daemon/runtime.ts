@@ -2,14 +2,18 @@ import { RateLimiterMemory } from "rate-limiter-flexible"
 import type { Agent } from "undici"
 
 import type { Mode, Scope } from "../shared/model.ts"
+import type { ImageCache } from "./containers/mirror.ts"
+import type { ProcessLog } from "./core/process-logs.ts"
 import type { SearchRequest } from "./core/search-requests.ts"
 import type { CheckVm } from "./engine/checkvm.ts"
 import type { ModelCatalogCache } from "./llm/catalog.ts"
 import type { DnsTransport } from "./net/dns.ts"
 import { Connections } from "./net/http.ts"
+import type { ServiceAddresses, ServiceStream } from "./services/network.ts"
+import type { ServiceVm } from "./services/sandbox.ts"
 import type { Shell } from "./ssh/shells.ts"
 import type { Vm } from "./vm/vm.ts"
-import type { SiteLog, WebStream, WebTicket, WebVm } from "./web/sandbox.ts"
+import type { WebStream, WebTicket, WebVm } from "./web/sandbox.ts"
 
 export type SessionVm = { destroy(): void; bootGen?: number; kind?: Mode; vm?: Vm; exited?: boolean; lastUsed?: number; secrets?: string }
 export type McpBinding = { signature: string; connection: { close(): void } }
@@ -41,7 +45,7 @@ export type CachedWebPage = {
   formatType?: string
 }
 export type InspectSlot = { vm: Promise<Vm>; booted: Vm | null; lastUsed: number; busy: number; timer: NodeJS.Timeout | null }
-export type DiskUsage = { workspace: number; cache: number; uploads: number; shell: number; shellHomes: Record<string, number> }
+export type DiskUsage = { workspace: number; cache: number; uploads: number; shell: number; services: number; shellHomes: Record<string, number> }
 
 export function keyedLock<T>(locks: Map<string, Promise<unknown>>, key: string, task: () => Promise<T> | T): Promise<T> {
   const previous = locks.get(key) ?? Promise.resolve()
@@ -114,10 +118,16 @@ export class Runtime {
   shellSlots = 0
   readonly webVms = new Map<string, WebVm>()
   readonly webLocks = new Map<string, Promise<unknown>>()
-  readonly siteLogs = new Map<string, SiteLog>()
+  readonly siteLogs = new Map<string, ProcessLog>()
   readonly webStreams = new Set<WebStream>()
   readonly webTickets = new Map<string, WebTicket>()
   webSlots = 0
+  readonly serviceVms = new Map<string, ServiceVm>()
+  readonly serviceLocks = new Map<string, Promise<unknown>>()
+  readonly serviceLogs = new Map<string, ProcessLog>()
+  readonly serviceAddresses = new Map<string, ServiceAddresses>()
+  readonly serviceStreams = new Set<ServiceStream>()
+  imageCache: ImageCache | null = null
   readonly scheduleChecks = new Map<string, AbortController>()
   readonly checkVms = new Map<string, CheckVm>()
   readonly checkLocks = new Map<string, Promise<unknown>>()

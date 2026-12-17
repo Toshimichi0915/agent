@@ -14,25 +14,46 @@ import {
   type ExecMethods,
   type PageSnapshot,
 } from "../../shared/exec.ts"
-import type { ApprovalReview, ContextSnapshot, ScheduleSpec } from "../../shared/model.ts"
-import { checkStatusText, scheduleErrorText, webErrorText } from "../../shared/wording.ts"
+import type { ApprovalReview, ContextSnapshot, ScheduleSpec, ServiceRestart, ServiceSpec, SiteLogs } from "../../shared/model.ts"
+import {
+  DEFAULT_STOP_GRACE_S,
+  MAX_PORTS,
+  MAX_STOP_GRACE_S,
+  MIN_SERVICE_MEMORY_MB,
+  MIN_STOP_GRACE_S,
+  quoteArgs,
+  serviceAddresses,
+} from "../../shared/services.ts"
+import { checkStatusText, notRestartedText, scheduleErrorText, SERVICE_STATE_TEXT, serviceErrorText, webErrorText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess, type Access } from "../core/access.ts"
 import { getLabeled, getWorkspace, usable } from "../core/acl.ts"
 import { dataSourceList, dataSourceRead, dataSourceReadAttachment, dataSourceSearch } from "../core/broker.ts"
 import { piFlagged, piWarning } from "../core/pi.ts"
+import { readProcessLog } from "../core/process-logs.ts"
 import { envCollision } from "../core/resources.ts"
 import { appendEvent, getSession, subagentsBusy } from "../core/sessions.ts"
 import type { UploadRow } from "../core/uploads.ts"
 import { spend, type Cost } from "../core/usage.ts"
 import { json } from "../db/index.ts"
-import type { CredentialRow, McpServerRow, ScheduleRow, SessionRow, UserSkillRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
+import type { CredentialRow, McpServerRow, ScheduleRow, ServiceRow, SessionRow, UserSkillRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError } from "../errors.ts"
 import type { LlmTool } from "../llm/index.ts"
 import type { CachedWebPage } from "../runtime.ts"
+import { serviceVmOf } from "../services/sandbox.ts"
+import {
+  checkService,
+  credentialNames,
+  findService,
+  restartContainer,
+  serviceLogsArePrivate,
+  serviceViews,
+  volumeNamed,
+  volumeViews,
+} from "../services/services.ts"
 import { siteUrl } from "../web/auth.ts"
 import { readLog, restartSiteProcess, webVmOf } from "../web/sandbox.ts"
-import { checkSite, credentialNames, findSite, getSite, logsArePrivate, siteView } from "../web/sites.ts"
+import { checkSite, findSite, getSite, siteView, webLogsArePrivate } from "../web/sites.ts"
 import { openApproval } from "./approvals.ts"
 import { resultText, runsOf } from "./checks.ts"
 import { cleanIntent, prescan, type Subject } from "./classifier.ts"
@@ -1032,7 +1053,7 @@ const WEB_LIST = tool(
     const lines = rows.map((row) => {
       const view = siteView(ctx, row)
       const state = !row.enabled ? "turned off" : view.process ? STATE_TEXT[view.process.state] : sandbox?.status === "starting" ? "starting" : "not running"
-      const credentials = credentialNames(ctx, w, row)
+      const credentials = credentialNames(ctx, w, json(row.credential_ids))
       return [
         `- ${row.name} (id ${row.id}): ${state}${row.last_error ? `. ${webErrorText(row.last_error)}` : ""}`,
         `  address: ${view.url} (${row.visibility === "public" ? "anyone on the internet can open it" : "only workspace members can open it"})`,
@@ -1048,21 +1069,28 @@ const WEB_LIST = tool(
   },
 )
 
+const logLines = z.number().int().min(1).max(500).default(100).describe("How many of the latest lines to return (default 100, at most 500).")
+
+const recentOutput = (log: SiteLogs, count: number) =>
+  log.lines
+    .slice(-count)
+    .map((line) => `${line.at.slice(11, 19)} ${line.stream === "err" ? "!" : " "} ${line.text}`)
+    .join("\n") || "(no output yet)"
+
 const WEB_LOGS = tool(
   "web_logs",
   "Read the most recent output (stdout and stderr) of a web app.",
   z.object({
     site: siteRef,
-    lines: z.number().int().min(1).max(500).default(100).describe("How many of the latest lines to return (default 100, at most 500)."),
+    lines: logLines,
   }),
   async (args, call) => {
     const site = siteOf(call, args.site)
-    const lines = readLog(call.ctx, site.id).lines.slice(-args.lines)
-    const text = lines.map((line) => `${line.at.slice(11, 19)} ${line.stream === "err" ? "!" : " "} ${line.text}`).join("\n") || "(no output yet)"
+    const text = recentOutput(readLog(call.ctx, site.id), args.lines)
     const access = {
       kind: "web_logs" as const,
       ref: site.id,
-      confidentiality: logsArePrivate(call.ctx, site) ? ("PRIVATE" as const) : ("PUBLIC" as const),
+      confidentiality: webLogsArePrivate(call.ctx, site) ? ("PRIVATE" as const) : ("PUBLIC" as const),
       integrity: "TAINTED" as const,
     }
     return { text: await untrusted(call, access, `the output of web app ${site.name}`, text) }
@@ -1144,6 +1172,172 @@ const REQUEST_WEB_SITE = tool(
   },
 )
 
+const serviceRef = z.string().min(1).describe("The service's name or id, as service_list shows it.")
+
+function serviceOf(call: Call, ref: string): ServiceRow {
+  const service = findService(call.ctx, live(call).workspace_id, ref)
+  if (!service) throw new Error(`There is no service named "${ref}" in this workspace. Use service_list to see the services.`)
+  return service
+}
+
+const SERVICE_LIST = tool(
+  "service_list",
+  "List the workspace's container services (databases, caches and the like) with their addresses, settings and state, and its volumes.",
+  z.object({}),
+  (_args, call) => {
+    const { ctx } = call
+    const w = getWorkspace(ctx, live(call).workspace_id)!
+    const sandbox = serviceVmOf(ctx, w.id)
+    const volumes = volumeViews(ctx, [w.id])
+    const services = serviceViews(ctx, [w.id])
+    const lines = services.map((service) => {
+      const state = !service.enabled
+        ? "turned off"
+        : service.process
+          ? SERVICE_STATE_TEXT[service.process.state]
+          : sandbox?.status === "starting"
+            ? "starting"
+            : "not running"
+      const credentials = credentialNames(ctx, w, service.credentialIds)
+      const mounts = service.mounts.map((mount) => {
+        const name = volumes.find((volume) => volume.id === mount.volumeId)?.name
+        return `${name} at ${mount.mountPath}${mount.readOnly ? " (read-only)" : ""}`
+      })
+      return [
+        `- ${service.name} (id ${service.id}): ${state}${service.lastError ? `. ${serviceErrorText(service.lastError)}` : ""}`,
+        `  addresses: ${serviceAddresses(service).join(", ") || "none, it lists no ports"}`,
+        `  image: ${service.image}${service.resolvedDigest ? ` (${service.resolvedDigest})` : ""}`,
+        ...(service.entrypoint ? [`  entrypoint: ${service.entrypoint}`] : []),
+        ...(service.command ? [`  command: ${service.command}`] : []),
+        ...(service.env.length ? [`  environment variables: ${service.env.map(({ key, value }) => `${key}=${JSON.stringify(value)}`).join(", ")}`] : []),
+        ...(credentials.length ? [`  credentials: ${credentials.join(", ")}`] : []),
+        ...(service.registryCredentialId ? [`  registry sign-in: ${credentialNames(ctx, w, [service.registryCredentialId])[0]}`] : []),
+        ...(mounts.length ? [`  volumes: ${mounts.join(", ")}`] : []),
+      ].join("\n")
+    })
+    const unused = volumes
+      .filter((volume) => !services.some((service) => service.mounts.some((mount) => mount.volumeId === volume.id)))
+      .map((volume) => `- ${volume.name}${volume.lastServiceName ? ` (last used by ${volume.lastServiceName})` : ""}`)
+    const status = sandbox?.status ?? "stopped"
+    return {
+      text: [
+        lines.join("\n") || "This workspace has no services yet.",
+        ...(unused.length ? [`Volumes no service uses:\n${unused.join("\n")}`] : []),
+        `Service sandbox: ${status}${status === "stopped" && sandbox?.error ? `. ${serviceErrorText(sandbox.error)}` : ""}`,
+      ].join("\n\n"),
+    }
+  },
+)
+
+const SERVICE_LOGS = tool(
+  "service_logs",
+  "Read the most recent output (stdout and stderr) of a container service.",
+  z.object({ service: serviceRef, lines: logLines }),
+  async (args, call) => {
+    const service = serviceOf(call, args.service)
+    const access = {
+      kind: "service_logs" as const,
+      ref: service.id,
+      confidentiality: serviceLogsArePrivate(call.ctx, service) ? ("PRIVATE" as const) : ("PUBLIC" as const),
+      integrity: "TAINTED" as const,
+    }
+    const text = recentOutput(readProcessLog(call.ctx.runtime.serviceLogs, service.id), args.lines)
+    return { text: await untrusted(call, access, `the output of service ${service.name}`, text) }
+  },
+)
+
+const SERVICE_RESTART = tool(
+  "service_restart",
+  "Restart a container service, for example after it crashed. Its volumes are kept. Waits up to 15 seconds for it to be ready.",
+  z.object({ service: serviceRef }),
+  async (args, call) => {
+    const { ctx, signal } = call
+    const service = serviceOf(call, args.service)
+    let restarted: ServiceRestart
+    try {
+      restarted = await restartContainer(ctx, service, signal)
+    } catch (error) {
+      if (signal.aborted) throw error
+      return fail(error instanceof ApiError ? error.message : `${service.name} could not be restarted: ${(error as Error).message}`)
+    }
+    const { process, lastError } = restarted
+    if (lastError === "image_pull_failed") return fail(`${notRestartedText(service.name, process)} Read the reason with service_logs.`)
+    const addresses = serviceAddresses({ name: service.name, ports: json(service.ports) }).join(", ")
+    if (process?.state === "running") return { text: `Restarted ${service.name}. It is running${addresses ? ` at ${addresses}` : ""}.` }
+    if (process?.state === "crash_loop")
+      return fail(
+        `${service.name} stopped right after starting${process.exitCode !== null ? ` (exit code ${process.exitCode})` : ""}. Read its output with service_logs.`,
+      )
+    if (process) return { text: `Restarted ${service.name}. It is not ready yet; check service_list or service_logs.` }
+    return fail(`${service.name} is not running. Use service_list to see why.`)
+  },
+)
+
+const REQUEST_SERVICE = tool(
+  "request_service",
+  "Ask a Workspace Admin to add a container service from an image, such as a database, that keeps running next to the workspace for every session, web app and SSH shell. Data outside volumes is lost when the service restarts.",
+  z.object({
+    name: z.string().min(1).max(63).describe("Short name: lowercase letters, digits and -. The service's host name becomes <name>.service.hortus."),
+    image: z.string().min(1).describe("Image to run, for example postgres:17 or ghcr.io/acme/db:1."),
+    ports: z.array(z.number().int().min(1).max(65535)).max(MAX_PORTS).default([]).describe("Ports others connect to. Ports left out can't be reached."),
+    entrypoint: z.array(z.string()).optional().describe("Replaces the image's entrypoint."),
+    command: z.array(z.string()).optional().describe("Replaces the image's command."),
+    env_vars: z
+      .record(z.string(), z.string())
+      .default({})
+      .describe("Environment variables that aren't secret. Everyone in the workspace can read them; put real secrets in a credential."),
+    credentials: z.array(z.string()).default([]).describe("Names of credentials whose environment variables the service needs."),
+    registry_credential: z.string().optional().describe("Name of the credential to sign in to a private image registry with."),
+    volumes: z
+      .array(z.object({ name: z.string().min(1), mount_path: z.string().min(2), read_only: z.boolean().default(false) }))
+      .default([])
+      .describe("Folders to keep. An existing volume with that name is reused with its data; otherwise a new one is created."),
+    healthcheck_cmd: z.string().optional().describe("Shell command run in the container that succeeds once it is ready, for example pg_isready -U postgres."),
+    memory_mb: z.number().int().min(MIN_SERVICE_MEMORY_MB).optional().describe("Memory limit in MB."),
+    stop_grace_s: z.number().int().min(MIN_STOP_GRACE_S).max(MAX_STOP_GRACE_S).optional().describe("Seconds it gets to stop cleanly (default 10)."),
+    reason,
+  }),
+  async (args, call) => {
+    const { ctx } = call
+    const session = live(call)
+    const w = getWorkspace(ctx, session.workspace_id)!
+    const available = catalog(ctx, w)
+    const idsOf = (names: string[]) => byName(available.credentials, names, "credential").map((row) => row.id)
+    let spec: ServiceSpec
+    try {
+      spec = checkService(ctx, w, {
+        name: args.name,
+        image: args.image,
+        ports: args.ports,
+        entrypoint: quoteArgs(args.entrypoint ?? []),
+        command: quoteArgs(args.command ?? []),
+        env: Object.entries(args.env_vars).map(([key, value]) => ({ key, value })),
+        credentialIds: idsOf(args.credentials),
+        registryCredentialId: args.registry_credential ? idsOf([args.registry_credential])[0]! : null,
+        healthcheck: args.healthcheck_cmd ?? "",
+        memoryMb: args.memory_mb ?? null,
+        stopGraceS: args.stop_grace_s ?? DEFAULT_STOP_GRACE_S,
+        mounts: args.volumes.map((volume) => {
+          const volumeId = volumeNamed(ctx, w.id, volume.name)?.id ?? null
+          return { volumeId, newName: volumeId ? "" : volume.name, mountPath: volume.mount_path, readOnly: volume.read_only }
+        }),
+      })
+    } catch (error) {
+      if (error instanceof ApiError) return fail(error.message)
+      throw error
+    }
+    const { credentials, registry_credential, reason: why, ...shown } = args
+    const review = await reviewed(call, available, {
+      kind: "service",
+      text: JSON.stringify(shown, null, 1),
+      credentials: [...credentials, ...(registry_credential ? [registry_credential] : [])],
+      connectors: [],
+    })
+    openApproval(ctx, live(call), "service_register", { callId: call.callId, service: { ...spec, fromMode: session.mode }, reason: why, review })
+    return { text: "", paused: true }
+  },
+)
+
 const PERSONAL_SKILL_READ = tool(
   "personal_skill_read",
   'Load one of the personal skills listed in <available-skills> with source="personal", by its name.',
@@ -1165,12 +1359,17 @@ function webTools(ctx: Ctx, session: SessionRow): Tool[] {
   return [WEB_LIST, WEB_LOGS, ...(session.mode === "execution" ? [WEB_RESTART] : []), ...(session.is_scheduled ? [] : [REQUEST_WEB_SITE])]
 }
 
+function serviceTools(ctx: Ctx, session: SessionRow): Tool[] {
+  if (!ctx.config.services.enabled) return []
+  return [SERVICE_LIST, SERVICE_LOGS, ...(session.mode === "execution" ? [SERVICE_RESTART] : []), ...(session.is_scheduled ? [] : [REQUEST_SERVICE])]
+}
+
 export function builtinTools(ctx: Ctx, session: SessionRow, snapshot: ContextSnapshot | null = null): Tool[] {
   const schedule = [SCHEDULE_LIST, SCHEDULE_LOGS, ...(session.is_scheduled ? [] : [REQUEST_SCHEDULE])]
   const personal = !session.is_scheduled && snapshot?.skills.some((skill) => skill.source === "personal") ? [PERSONAL_SKILL_READ] : []
   if (session.mode === "plan") {
     const web = cleanIntent(ctx, session) ? WEB_TOOLS : WEB_TOOLS.filter((tool) => tool.name !== "web_search")
-    return [...READ_TOOLS, ...personal, ...DATA_SOURCE_TOOLS, ...web, SUBMIT_PLAN, ...schedule, ...webTools(ctx, session)]
+    return [...READ_TOOLS, ...personal, ...DATA_SOURCE_TOOLS, ...web, SUBMIT_PLAN, ...schedule, ...webTools(ctx, session), ...serviceTools(ctx, session)]
   }
   return [
     ...READ_TOOLS,
@@ -1181,5 +1380,6 @@ export function builtinTools(ctx: Ctx, session: SessionRow, snapshot: ContextSna
     ...(session.is_scheduled ? [] : REQUEST_TOOLS),
     ...schedule,
     ...webTools(ctx, session),
+    ...serviceTools(ctx, session),
   ]
 }

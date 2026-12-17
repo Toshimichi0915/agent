@@ -16,6 +16,7 @@ export function resolvePaths(home = process.env.HORTUS_HOME ?? join(homedir(), "
     vmRun: join(home, "run", "vm"),
     dataSourceBlobs: join(home, "data_source_blobs"),
     sessionBlobs: join(home, "session_blobs"),
+    imageCache: join(home, "oci_cache"),
     embeddingModels: join(home, "models", "embeddings"),
   }
 }

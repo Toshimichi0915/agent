@@ -282,20 +282,14 @@ export function siteViews(ctx: Ctx, workspaceIds: string[]): WebSite[] {
   return rows.map((row) => siteView(ctx, row))
 }
 
-export function logsArePrivate(ctx: Ctx, site: WebSiteRow): boolean {
+export function webLogsArePrivate(ctx: Ctx, site: WebSiteRow): boolean {
   if (ctx.runtime.siteLogs.get(site.id)?.privateEnv || webVmOf(ctx, site.workspace_id)?.privateEnv) return true
   const attached = [site, ...ctx.db.all<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE workspace_id = ? AND enabled = 1", site.workspace_id)]
   return attached.some((row) => json<string[]>(row.credential_ids).some((id) => getLabeled(ctx, "credential", id)?.confidentiality === "PRIVATE"))
 }
 
-export function restartNeedsCheck(ctx: Ctx, workspaceId: string, input: unknown): boolean {
+export function webRestartNeedsCheck(ctx: Ctx, workspaceId: string, input: unknown): boolean {
   const ref = (input as { site?: unknown } | null)?.site
   const site = typeof ref === "string" ? findSite(ctx, workspaceId, ref) : undefined
   return !!webVmOf(ctx, workspaceId)?.envCredentials || site?.visibility === "public"
-}
-
-export function credentialNames(ctx: Ctx, w: WorkspaceRow, site: WebSiteRow): string[] {
-  return json<string[]>(site.credential_ids).map((id) =>
-    usable(ctx, w, "credential", id) ? (getLabeled(ctx, "credential", id)?.name ?? "[revoked]") : "[revoked]",
-  )
 }

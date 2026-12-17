@@ -1,4 +1,5 @@
 import { isIP, type Socket } from "node:net"
+import type { Duplex } from "node:stream"
 import { Agent, buildConnector, fetch, type Response } from "undici"
 
 import { ApiError } from "../errors.ts"
@@ -28,8 +29,11 @@ export class Connections {
   }
 }
 
+export type InternalNetwork = { address(host: string): string | null; connect(ip: string, port: number): Promise<Duplex> }
+
 export type Egress = {
   policy: () => Policy
+  internal?: InternalNetwork
   connections: Connections
   transport?: DnsTransport
   route?: (ip: string, port: number) => { host: string; port: number }
@@ -44,7 +48,7 @@ const REFUSALS: Record<Refusal, string> = {
   not_public: "it is a private or internal address, and a System Admin has not added it to the egress allow list",
   invalid: "that is not a valid IP address",
   no_address: "that name does not resolve to an address",
-  hosted: "it is a web app hosted by this hortus server",
+  hosted: "it is a web app or a service that runs on this hortus server",
 }
 
 export class EgressBlocked extends ApiError {

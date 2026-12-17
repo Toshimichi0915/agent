@@ -268,6 +268,30 @@ Design choices made while implementing the hortus spec that no person made or ap
 - **When a System Admin, or `hortus web stop`, stops a web sandbox, its Workspace Admins get a "Web apps stopped" notification**; when a Workspace Admin stops it, nobody is told.
 - **Web hosting settings (`web.*`) are only in `hortusd.json`.** The mockup's System config editor for them is not built, because no other server setting is edited from the Console.
 
+## Container services
+
+- **The service channel reuses the SSH channel protocol**, as the web channel does: `hortus.svc` carries the same frames, and a stream names the service and port it wants.
+- **Whether a port is open is read from `/proc/<pid>/net/tcp*` of the container** instead of connecting to it, so the check needs no entry into the container's network and leaves no connection in the service's log. A server that listens only on `127.0.0.1` inside its container isn't counted as ready, because nothing outside could connect to it. A service without ports counts as running after 2 seconds.
+- **Connections are accepted only while a service is "running"**, not while it starts. Clients get a refused connection instead of one that hangs.
+- **Podman runs rootless with the root cgroup handed to the `agent` user and `--cgroup-parent=/containers`**, because the guest has no systemd that could delegate one. Memory and process limits of containers depend on this.
+- **`docker` talks to Podman through a small Node proxy on `docker.sock`** that starts `podman system service` with the first connection. Socket activation as the spec describes it would need a helper that passes file descriptors.
+- **Values of a service's credentials stay in the memory of hortusd and the guest agent** and are passed to Podman over its API, instead of being written to an `env.json`.
+- **A volume is filled from the image by letting Podman copy the folder into a temporary volume, whose files are then copied into the volume's own folder.** The folder is never replaced, because a service that only reads the volume may already use it. A marker file next to the folder says that the copy isn't finished, so an interrupted one is started over. If the sandbox is killed right after a copy, the temporary copy stays on the disk until the volume is filled again or deleted. An empty volume is filled again at the next start, as Docker does.
+- **A new volume can't be added as read-only**, because the service would start with an empty folder it can't write to.
+- **The PostgreSQL template keeps `/var/lib/postgresql`, not `/var/lib/postgresql/data` as in the mockup.** PostgreSQL 18 and later refuse to start with a volume at the old path, and the parent folder works for every version.
+- **Folders an image declares as volumes are kept inside the container unless a volume is mounted there**, rather than creating unnamed volumes nobody can see. The form and the agent's tool say that such data is lost on restart.
+- **Podman's container state is on the sandbox's memory-backed storage, and images and volumes are on the services disk.** A crash can't leave containers behind that block the next start; images are checked and repaired when unused ones are removed.
+- **Container ports are published on loopback ports 20000–32000 of the sandbox**, so they can't clash with the ports services list.
+- **The image cache makes further downloads wait** when 16 run at once (8 per workspace) instead of answering 503, and passes layers that are too large to keep straight on to the sandbox.
+- **Command and entrypoint are one line of text with shell-style quotes** in the Console and the API, split into arguments on the server. The agent's tool takes lists of arguments.
+- **Moving a volume that is written to from one service to another waits for the old container to stop** instead of refusing the change with 409.
+- **Restarting a service without volumes asks for confirmation in the Console**, because it deletes what the service stored. A service with a volume restarts right away.
+- **Starting a container is given up after 2 minutes plus the service's shutdown time**, which includes copying the image's files into a new volume. Only that service fails; it is started again when someone restarts or changes it.
+- **Restarting a service always creates its container anew**, and the tool, the Console and the CLI wait up to 15 seconds plus the service's shutdown time to report its new state.
+- **A deleted volume disappears from the Console at once; its data is erased when the service sandbox runs**, for which a stopped sandbox is started briefly without a network. If that fails, the data stays on the disk until the sandbox starts the next time.
+- **Server settings for services and containers (`services.*`, `containers.*`, `vm.service_*`) are only in `hortusd.json`.** The mockup's editors for them are not built, like those for web hosting.
+- **The Console offers a System Admin who isn't a Workspace Admin only Restart and Stop for a service sandbox**, as for web sandboxes; `hortus service start` starts one.
+
 ## Review status & known limits
 
 - **Not exercised:** the image count and size caps are precautions based on unconfirmed provider limits.

@@ -8,6 +8,7 @@ import type {
   RetriggerPolicy,
   Role,
   ScheduleMode,
+  ServiceError,
   SessionStatus,
   SubagentStatus,
 } from "../../shared/model.ts"
@@ -60,6 +61,7 @@ export type WorkspaceRow = {
   default_plan_time_limit_min: number | null
   default_execution_time_limit_min: number | null
   custom_instructions: string
+  service_allow_internal_egress: number
 }
 
 export type WebSiteRow = {
@@ -78,6 +80,42 @@ export type WebSiteRow = {
   created: string
   updated: string
 }
+
+export type ServiceRow = {
+  id: string
+  workspace_id: string
+  created_by_user_id: string | null
+  name: string
+  image: string
+  resolved_digest: string | null
+  entrypoint: string | null
+  command: string | null
+  ports: string
+  env_vars: string
+  credential_ids: string
+  registry_credential_id: string | null
+  healthcheck_cmd: string | null
+  memory_mb: number | null
+  stop_grace_s: number
+  enabled: number
+  revision: number
+  last_error: ServiceError | null
+  created: string
+  updated: string
+}
+
+export type VolumeRow = {
+  id: string
+  workspace_id: string
+  name: string
+  status: "active" | "deleting"
+  last_service_name: string | null
+  created_by_user_id: string | null
+  created: string
+  updated: string
+}
+
+export type ServiceVolumeRow = { service_id: string; workspace_id: string; volume_id: string; mount_path: string; read_only: number }
 
 export type CredentialRow = {
   id: string

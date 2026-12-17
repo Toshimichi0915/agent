@@ -22,11 +22,13 @@ import { Input } from "@/components/ui/input"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { useBusy } from "@/hooks/use-busy"
 import { deleteCredential, deleteMcpServer, saveCredential, saveMcpServer, type Result } from "@/lib/actions"
-import { plural, relTime } from "@/lib/format"
+import { listAnd, plural, relTime } from "@/lib/format"
 import { canWriteScoped, creatableScopes, isSysAdmin, scopeLabel } from "@/lib/perms"
+import { credentialServices, enabledServices, lostData } from "@/lib/services"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { Confidentiality, Credential, ID, Integrity, McpServer, Principal, Scope, Snapshot, Workspace } from "@/lib/types"
+import { credentialSites } from "@/lib/web"
 
 type Resource = Credential | McpServer
 type Common = { id: ID | null; scope: Scope; name: string; description: string; confidentiality: Confidentiality; acl: Principal[] }
@@ -153,6 +155,9 @@ function CredentialForm({ item, ...props }: FormProps<Credential>) {
   const [domains, setDomains] = React.useState(item?.targetDomains ?? [])
   const sites = React.useRef<Pending<string>>(null)
   const login = item?.kind === "storage_state"
+  const db = useDb()
+  const services = item ? db.workspaces.flatMap((w) => enabledServices(db, w.id).filter((s) => s.credentialIds.includes(item.id))) : []
+  const restarts = services.length ? ` New values restart the services that use it: ${listAnd(services.map((s) => s.name))}.${lostData(services)}` : ""
   return (
     <ResourceForm
       item={item}
@@ -189,7 +194,7 @@ function CredentialForm({ item, ...props }: FormProps<Credential>) {
       ) : (
         <FieldBlock
           label="Keys and values"
-          hint={`The agent receives these as environment variables. Turn “Secret” off for plain settings such as AWS_REGION so they are not hidden in its output.${item ? STORED_HINT : ""}`}
+          hint={`The agent receives these as environment variables. Turn “Secret” off for plain settings such as AWS_REGION so they are not hidden in its output.${item ? STORED_HINT : ""}${restarts}`}
         >
           <KeyValueEditor value={env} onChange={setEnv} keyLabel="Name" keyPlaceholder="GH_TOKEN" valuePlaceholder="value" addLabel="Add variable" />
         </FieldBlock>
@@ -267,7 +272,7 @@ type Kind<T extends Resource> = {
   meta: (item: T) => React.ReactNode
   about: string
   deleteNote: string
-  deleteImpact: string
+  deleteImpact: (db: Snapshot, id: ID) => string
   remove: (id: ID) => Promise<Result>
   Form: React.ComponentType<FormProps<T>>
   signIn?: (item: T) => Credential | null
@@ -286,7 +291,20 @@ const CREDENTIAL: Kind<Credential> = {
       : c.storage.map((s) => `${s.domain} (${plural(s.cookies, "cookie")})`).join(", "),
   about: "Credentials let the agent sign in to other services. A session can use one only after a person approves it.",
   deleteNote: "The encrypted secret is destroyed and cannot be recovered.",
-  deleteImpact: "Running sessions that use it will be aborted, and schedules that use it will stop until fixed.",
+  deleteImpact: (db, id) => {
+    const off = db.workspaces.flatMap((w) => [
+      ...credentialSites(db, w.id, id).map((s) => `web app ${s.name} (${w.name})`),
+      ...credentialServices(db, w.id, id).map((s) => `service ${s.name} (${w.name})`),
+    ])
+    const stopped = db.workspaces.flatMap((w) => (credentialServices(db, w.id, id).length ? enabledServices(db, w.id) : []))
+    return [
+      "Running sessions that use it will be aborted, and schedules that use it will stop until fixed.",
+      off.length && `These use it and will be turned off: ${off.join(", ")}.`,
+      off.length && `Other web apps and services in the same workspace may restart. Volumes are kept.${lostData(stopped)}`,
+    ]
+      .filter(Boolean)
+      .join(" ")
+  },
   remove: deleteCredential,
   Form: CredentialForm,
   signIn: (c) => (c.kind === "storage_state" ? c : null),
@@ -306,7 +324,7 @@ const CONNECTOR: Kind<McpServer> = {
   ),
   about: "Connectors give the agent extra tools, such as an issue tracker or internal docs, through a remote MCP server.",
   deleteNote: "The stored headers are destroyed and cannot be recovered.",
-  deleteImpact: "Sessions that use it will be aborted.",
+  deleteImpact: () => "Sessions that use it will be aborted.",
   remove: deleteMcpServer,
   Form: ConnectorForm,
 }
@@ -351,7 +369,7 @@ function Manager<T extends Resource>({
             <p>{kind.deleteNote}</p>
             {ws.length > 0 && (
               <p>
-                It is enabled on {ws.join(", ")}. {kind.deleteImpact}
+                It is enabled on {ws.join(", ")}. {kind.deleteImpact(db, item.id)}
               </p>
             )}
           </>

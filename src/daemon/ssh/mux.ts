@@ -1,4 +1,4 @@
-import type { Duplex } from "node:stream"
+import { Duplex } from "node:stream"
 
 import {
   chunks,
@@ -32,6 +32,7 @@ type Event = { kind: "data"; chunk: Buffer; stderr: boolean } | { kind: "eof" } 
 export class MuxChannel {
   readonly id: number
   onDrain: () => void = () => {}
+  onClosed: () => void = () => {}
   private readonly mux: ShellMux
   private credit = GUEST_WINDOW
   private allowance: number
@@ -81,6 +82,7 @@ export class MuxChannel {
     this.sentClose = true
     this.pending = []
     this.mux.write(FRAME.CLOSE, this.id)
+    this.onClosed()
     if (this.closed) this.mux.forget(this)
   }
 
@@ -319,5 +321,77 @@ export class ShellMux {
       },
     )
     return null
+  }
+}
+
+export class ChannelSocket extends Duplex {
+  private readonly channel: MuxChannel
+  private owed = 0
+  private writeDone: ((error?: Error | null) => void) | null = null
+
+  constructor(channel: MuxChannel) {
+    super({ allowHalfOpen: true })
+    let ended = false
+    this.channel = channel
+    channel.onDrain = () => {
+      const done = this.writeDone
+      this.writeDone = null
+      done?.()
+    }
+    channel.attach({
+      data: (chunk) => {
+        if (this.push(chunk)) channel.consumed(chunk.length)
+        else this.owed += chunk.length
+      },
+      eof: () => {
+        ended = true
+        this.push(null)
+      },
+      exit: () => {},
+      close: () => {
+        if (ended && !this.readableEnded) this.once("end", () => this.destroy())
+        else this.destroy()
+      },
+    })
+  }
+
+  override _read(): void {
+    if (!this.owed) return
+    const owed = this.owed
+    this.owed = 0
+    this.channel.consumed(owed)
+  }
+
+  override _write(chunk: Buffer, _encoding: BufferEncoding, done: (error?: Error | null) => void): void {
+    if (this.channel.send(chunk)) done()
+    else this.writeDone = done
+  }
+
+  override _final(done: () => void): void {
+    this.channel.eof()
+    done()
+  }
+
+  override _destroy(error: Error | null, done: (error: Error | null) => void): void {
+    this.channel.close()
+    this.writeDone?.(error ?? new Error("closed"))
+    this.writeDone = null
+    done(error)
+  }
+
+  destroySoon(): void {
+    if (this.writable) this.end()
+    if (this.writableFinished) this.destroy()
+    else this.once("finish", () => this.destroy())
+  }
+
+  setTimeout(): this {
+    return this
+  }
+  setNoDelay(): this {
+    return this
+  }
+  setKeepAlive(): this {
+    return this
   }
 }

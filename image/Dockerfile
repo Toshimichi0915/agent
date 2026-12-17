@@ -7,6 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       bash coreutils findutils grep sed gawk less procps file xz-utils unzip zip bzip2 \
       git openssh-client openssh-sftp-server rsync curl wget jq ripgrep patch diffutils \
       build-essential pkg-config python3 python3-pip python3-venv \
+      podman podman-docker docker-compose crun conmon passt netavark aardvark-dns nftables uidmap e2fsprogs \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
@@ -15,7 +16,9 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
     && useradd --create-home --uid 1000 --shell /bin/bash agent \
-    && mkdir -p /workspace /cache /uploads /mnt/staging /mnt/scratch /opt/hortus \
+    && mkdir -p /workspace /cache /uploads /mnt/staging /mnt/scratch /mnt/services /var/lib/hortus-containers /opt/hortus \
+    && echo agent:100000:65536 > /etc/subuid && echo agent:100000:65536 > /etc/subgid \
+    && touch /etc/containers/nodocker && rm -f /etc/profile.d/podman-docker.* \
     && echo '{ "type": "module" }' > /opt/hortus/package.json
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/hortus/browsers
 COPY package.json /tmp/host-package.json
@@ -29,6 +32,7 @@ RUN cd /opt/hortus \
     && find /opt/hortus/browsers/chromium-*/chrome-linux64/locales -type f ! -name en-US.pak -delete \
     && rm -rf /var/lib/apt/lists/* /opt/hortus/browsers/ffmpeg-* /opt/hortus/browsers/chromium-*/chrome-linux64/WidevineCdm /root/.npm /tmp/host-package.json
 COPY image/hortus-init /sbin/hortus-init
+COPY image/containers /etc/containers/hortus
 COPY src/exec /opt/hortus/src/exec
 COPY src/shared /opt/hortus/src/shared
 RUN chmod 755 /sbin/hortus-init

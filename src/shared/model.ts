@@ -49,10 +49,13 @@ export type Workspace = {
   sshEnabled: boolean
   sshAllowInternalEgress: boolean
   webAllowInternalEgress: boolean
+  serviceAllowInternalEgress: boolean
   customInstructions: string
   modelPresetId: ID | null
   webAppsOn: number
   publicWebApps: number
+  servicesOn: number
+  servicesDiskBytes: number
   created: string
   spentTodayUsd: number
   budgetAddableTodayUsd: number
@@ -105,6 +108,7 @@ export const EVENT_TYPES = [
   "rollback_approval_needed",
   "schedule_approval_needed",
   "web_site_approval_needed",
+  "service_approval_needed",
   "classifier_halted",
   "workspace_config_invalid",
   "resource_revoked",
@@ -115,6 +119,9 @@ export const EVENT_TYPES = [
   "quota_exceeded",
   "web_site_crashed",
   "web_vm_stopped",
+  "service_crashed",
+  "service_vm_stopped",
+  "service_update_failed",
   "schedule_check_failed",
   "schedule_check_error",
 ] as const
@@ -135,7 +142,15 @@ export type Notification = {
 export type FileEntry = { name: string; type: "file" | "dir" | "symlink" | "other"; size: number; modified: string; hasGit: boolean }
 export type FileListing = { path: string; hasGit: boolean; entries: FileEntry[]; truncated: boolean }
 export type GitResult = { output: string; exitCode: number | null; truncated: boolean }
-export type DiskUsage = { workspace: number; cache: number; uploads: number; shell: number; shellHomes: { userId: ID; bytes: number }[]; quotaBytes: number }
+export type DiskUsage = {
+  workspace: number
+  cache: number
+  uploads: number
+  shell: number
+  services: number
+  shellHomes: { userId: ID; bytes: number }[]
+  quotaBytes: number
+}
 
 export type Upload = {
   id: ID
@@ -555,7 +570,7 @@ export type SessionEvent = {
 }
 
 export type SessionAccess = {
-  kind: "data_source" | "web" | "web_logs" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp" | "schedule_check" | "schedule_logs"
+  kind: "data_source" | "web" | "web_logs" | "service_logs" | "trigger_channel" | "rollback" | "upload" | "browser" | "mcp" | "schedule_check" | "schedule_logs"
   ref: string
   label: string
   confidentiality: Confidentiality
@@ -565,7 +580,14 @@ export type SessionAccess = {
 }
 
 export type ApprovalKind =
-  "plan_to_execution" | "add_credential" | "add_mcp_server" | "rollback_to_plan" | "schedule_register" | "web_site_register" | "classifier_override"
+  | "plan_to_execution"
+  | "add_credential"
+  | "add_mcp_server"
+  | "rollback_to_plan"
+  | "schedule_register"
+  | "web_site_register"
+  | "service_register"
+  | "classifier_override"
 
 export type ApprovalPayload = {
   callId?: string
@@ -580,6 +602,7 @@ export type ApprovalPayload = {
   review?: ApprovalReview
   schedule?: ScheduleProposal
   site?: WebSiteProposal
+  service?: ServiceProposal
 }
 
 export type ApprovalReview = { warnings: { issue: string; quote: string }[]; taintedOrigin: boolean }
@@ -769,6 +792,66 @@ export type WebHosting = { baseDomain: string | null; maxSitesPerWorkspace: numb
 export type SiteLogLine = { seq: number; at: string; stream: "out" | "err"; text: string }
 export type SiteLogs = { lines: SiteLogLine[]; next: number }
 
+export type ServiceMount = { volumeId: ID | null; newName: string; mountPath: string; readOnly: boolean }
+export type EnvVar = { key: string; value: string }
+export type ServiceSpec = {
+  name: string
+  image: string
+  entrypoint: string
+  command: string
+  ports: number[]
+  env: EnvVar[]
+  credentialIds: ID[]
+  registryCredentialId: ID | null
+  healthcheck: string
+  memoryMb: number | null
+  stopGraceS: number
+  mounts: ServiceMount[]
+}
+export type ServiceProposal = ServiceSpec & { fromMode: Mode }
+export type ServiceProcess = { state: "starting" | "updating" | "running" | "crash_loop"; exitCode: number | null }
+export type ServiceError = "credential_revoked" | "image_pull_failed" | "disk_reset"
+export type ServiceRestart = { process: ServiceProcess | null; lastError: ServiceError | null }
+export type ContainerService = ServiceSpec & {
+  id: ID
+  workspaceId: ID
+  createdBy: ID | null
+  enabled: boolean
+  resolvedDigest: string | null
+  lastError: ServiceError | null
+  process: ServiceProcess | null
+  created: string
+  updated: string
+}
+export type ServiceVolume = {
+  id: ID
+  workspaceId: ID
+  name: string
+  lastServiceName: string | null
+  createdBy: ID | null
+  sizeBytes: number | null
+  created: string
+  updated: string
+}
+export type ServiceSandbox = {
+  workspaceId: ID
+  status: "starting" | "running" | "stopped" | "maintenance"
+  error: string | null
+  since: string
+  services: string[]
+}
+export type ServiceSettings = {
+  enabled: boolean
+  maxServicesPerWorkspace: number
+  maxVolumesPerWorkspace: number
+  allowedRegistries: string[] | null
+  maxSandboxes: number
+  cpus: number
+  memMb: number
+  temporaryContainers: boolean
+}
+export type ImageCacheStatus = { on: boolean; bytes: number; maxBytes: number }
+
 export type LoginVm = { id: ID; targetScope: Scope; targetCredentialId: ID | null; workspaceId: ID | null; expiresAt: string }
 export type LoginVmPreview = { domains: StorageDomain[]; captured: StorageDomain[] }
 
@@ -801,6 +884,10 @@ export type Snapshot = {
   webSites: WebSite[]
   webSandboxes: WebSandbox[]
   checkSandboxes: CheckSandbox[]
+  serviceSettings: ServiceSettings
+  services: ContainerService[]
+  serviceVolumes: ServiceVolume[]
+  serviceSandboxes: ServiceSandbox[]
   limits: Limits
   serverBlock: "paused" | "global_daily_usd" | null
   modelPresets: ModelPreset[]

@@ -6,6 +6,8 @@ import { destroyCheckVm } from "../engine/checkvm.ts"
 import { ApiError } from "../errors.ts"
 import { measure, paced } from "../fs-safe.ts"
 import type { DiskUsage } from "../runtime.ts"
+import { diskBytes } from "../services/disk.ts"
+import { stopServiceVm } from "../services/sandbox.ts"
 import { homeUsage, SAY, stopShells } from "../ssh/shells.ts"
 import { hostDiskLow } from "../vm/vm.ts"
 import { stopWebVm } from "../web/sandbox.ts"
@@ -31,6 +33,7 @@ export function workspaceUsage(ctx: Ctx, w: WorkspaceRow, maxAgeMs = USAGE_MAX_A
     cache: cache!,
     uploads: uploads!,
     shell: Object.values(shellHomes).reduce((sum, bytes) => sum + bytes, 0),
+    services: diskBytes(ctx, w.id),
     shellHomes,
   }))
   ctx.runtime.usage.set(w.id, { at: Date.now(), value })
@@ -38,7 +41,7 @@ export function workspaceUsage(ctx: Ctx, w: WorkspaceRow, maxAgeMs = USAGE_MAX_A
   return value
 }
 
-export const totalBytes = (usage: DiskUsage) => usage.workspace + usage.cache + usage.uploads + usage.shell
+export const totalBytes = (usage: DiskUsage) => usage.workspace + usage.cache + usage.uploads + usage.shell + usage.services
 export const quotaBytes = (w: WorkspaceRow) => w.quota_mb * MB
 
 export const hostDiskError = () => new ApiError(507, "host_disk_low", "The server is low on disk space. Ask a System Admin to free some up.")
@@ -58,7 +61,16 @@ export async function enforceDisk(ctx: Ctx): Promise<void> {
   const shellWorkspaces = [...ctx.runtime.shells.values()].map((shell) => shell.workspaceId)
   const webWorkspaces = [...ctx.runtime.webVms.values()].filter((state) => state.handle).map((state) => state.workspaceId)
   const checkWorkspaces = [...ctx.runtime.checkVms.keys()]
-  for (const workspaceId of new Set([...live.map((session) => session.workspace_id), ...shellWorkspaces, ...webWorkspaces, ...checkWorkspaces])) {
+  const serviceWorkspaces = [...ctx.runtime.serviceVms.values()]
+    .filter((state) => state.handle && state.status !== "maintenance")
+    .map((state) => state.workspaceId)
+  for (const workspaceId of new Set([
+    ...live.map((session) => session.workspace_id),
+    ...shellWorkspaces,
+    ...webWorkspaces,
+    ...checkWorkspaces,
+    ...serviceWorkspaces,
+  ])) {
     try {
       const w = getWorkspace(ctx, workspaceId)
       if (!w) continue
@@ -68,6 +80,8 @@ export async function enforceDisk(ctx: Ctx): Promise<void> {
       const stopped = stopShells(ctx, (shell) => shell.workspaceId === workspaceId, low ? SAY.hostDiskLow : SAY.overQuota)
       if (ctx.runtime.webVms.get(workspaceId)?.handle)
         void stopWebVm(ctx, workspaceId, low ? "host_disk_low" : "quota_exceeded", { notify: low ? "web_vm_stopped" : "quota_exceeded" })
+      if (serviceWorkspaces.includes(workspaceId))
+        void stopServiceVm(ctx, workspaceId, low ? "host_disk_low" : "quota_exceeded", { notify: low ? "service_vm_stopped" : "quota_exceeded" })
       destroyCheckVm(ctx, workspaceId, low ? "host_disk_low" : "quota_exceeded")
       ctx.db.tx(() => {
         for (const session of live.filter((s) => s.workspace_id === workspaceId)) {

@@ -1,6 +1,8 @@
 import type { Ctx } from "../context.ts"
 import { json } from "../db/index.ts"
-import type { ApprovalRow, ScheduleRow, SessionRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
+import type { ApprovalRow, ScheduleRow, ServiceRow, SessionRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
+import { credentialRefs } from "../services/credentials.ts"
+import { relaunch as relaunchServices, serviceVmOf, stopServiceVm } from "../services/sandbox.ts"
 import { relaunch, stopWebVm, webVmOf } from "../web/sandbox.ts"
 import { eligible, getLabeled, getWorkspace, usable, type AclKind } from "./acl.ts"
 import { enforceLoginVms } from "./loginvm.ts"
@@ -25,6 +27,7 @@ export function approvalRefs(approval: Pick<ApprovalRow, "payload">): Ref[] {
     mcpServerId?: string
     schedule?: { credentialIds?: string[]; mcpServerIds?: string[]; checkCredentialIds?: string[] }
     site?: { credentialIds?: string[] }
+    service?: { credentialIds?: string[]; registryCredentialId?: string | null }
   }>(approval.payload)
   return [
     ...refs(p.credentialIds, p.mcpServerIds),
@@ -32,6 +35,8 @@ export function approvalRefs(approval: Pick<ApprovalRow, "payload">): Ref[] {
     ...refs(p.schedule?.credentialIds, p.schedule?.mcpServerIds),
     ...refs(p.schedule?.checkCredentialIds),
     ...refs(p.site?.credentialIds),
+    ...refs(p.service?.credentialIds),
+    ...refs(p.service?.registryCredentialId ? [p.service.registryCredentialId] : []),
   ]
 }
 
@@ -112,6 +117,29 @@ function revokeSiteCredentials(ctx: Ctx): void {
   }
 }
 
+function revokeServiceCredentials(ctx: Ctx): void {
+  const affected = new Set<string>()
+  for (const service of ctx.db.all<ServiceRow>("SELECT * FROM workspace_services WHERE enabled = 1")) {
+    const w = getWorkspace(ctx, service.workspace_id)
+    if (!w || credentialRefs(service).every((id) => usable(ctx, w, "credential", id))) continue
+    ctx.db.run(
+      "UPDATE workspace_services SET enabled = 0, revision = revision + 1, last_error = 'credential_revoked', updated = ? WHERE id = ?",
+      new Date().toISOString(),
+      service.id,
+    )
+    emit(ctx, "credential_revoked", { workspaceId: w.id, service: service.name, serviceError: "credential_revoked" })
+    affected.add(w.id)
+  }
+  for (const workspaceId of affected) {
+    ctx.db.after(() => {
+      const state = serviceVmOf(ctx, workspaceId)
+      if (!state?.handle || (state.status !== "running" && state.status !== "starting")) return
+      void stopServiceVm(ctx, workspaceId, null)
+      void relaunchServices(ctx, workspaceId)
+    })
+  }
+}
+
 export function revalidate(ctx: Ctx): void {
   ctx.db.tx(() => {
     for (const w of ctx.db.all<WorkspaceRow>("SELECT * FROM workspaces")) {
@@ -124,6 +152,7 @@ export function revalidate(ctx: Ctx): void {
     enforceSessionResources(ctx)
     enforceLoginVms(ctx)
     revokeSiteCredentials(ctx)
+    revokeServiceCredentials(ctx)
     revokeSchedules(ctx)
   })
 }

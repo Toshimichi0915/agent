@@ -13,7 +13,7 @@ export type FakeLoginVm = { spec: VmSpec; destroyed: boolean; calls: { method: s
 
 export const portOf = (stream: { on(event: "data", listener: (chunk: Buffer) => void): unknown; write(data: Buffer): unknown }): Port => ({
   onData: (listener) => void stream.on("data", listener),
-  write: async (data) => void stream.write(data),
+  write: (data) => Promise.resolve().then(() => void stream.write(data)),
 })
 
 export async function fakeScreen(onConnection: () => void = () => {}): Promise<number> {

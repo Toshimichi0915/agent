@@ -4,9 +4,8 @@ import { capSplit, CHECK_OUTPUT_HEAD, CHECK_OUTPUT_TAIL, SYNC_TIMEOUT_MS, trimUt
 import type { CheckSandbox, CidrRule, Confidentiality } from "../../shared/model.ts"
 import { exitCodeHint, ownerProblemText, stoppedText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
-import { getWorkspace, isMember, isSysAdmin, sandboxWorkspace, usable } from "../core/acl.ts"
+import { getWorkspace, isMember, isSysAdmin, notifyMembers, ownerProblem, sandboxWorkspace, usable } from "../core/acl.ts"
 import { admitWorkspaceVm } from "../core/disk.ts"
-import { egressFor } from "../core/egress.ts"
 import { emit } from "../core/notify.ts"
 import { credentialEnv, type StorageState } from "../core/resources.ts"
 import { markWorkspaceMutated } from "../core/sessions.ts"
@@ -15,9 +14,9 @@ import { json } from "../db/index.ts"
 import type { CredentialRow, ScheduleRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, conflict, notFound } from "../errors.ts"
 import { keyedLock, type Scrubber } from "../runtime.ts"
+import { sandboxEgress } from "../services/network.ts"
 import { GuestUnresponsive } from "../vm/channel.ts"
 import type { Vm } from "../vm/vm.ts"
-import { changed, ownerProblem } from "../web/sandbox.ts"
 import { createScrubber, envSecrets, storageSecrets } from "./scrub.ts"
 
 export type CommandOutcome = {
@@ -105,7 +104,7 @@ function destroy(ctx: Ctx, handle: CheckVm, reason: string): void {
   if (ctx.runtime.checkVms.get(handle.workspaceId) === handle) ctx.runtime.checkVms.delete(handle.workspaceId)
   handle.onIdle?.()
   if (handle.vm) markWorkspaceMutated(ctx, handle.workspaceId)
-  changed(ctx, handle.workspaceId)
+  notifyMembers(ctx, handle.workspaceId)
 }
 
 function drain(ctx: Ctx, handle: CheckVm, cancelRunning = false): Promise<void> {
@@ -116,7 +115,7 @@ function drain(ctx: Ctx, handle: CheckVm, cancelRunning = false): Promise<void> 
   handle.state = "draining"
   handle.since = Date.now()
   if (handle.idleTimer) clearTimeout(handle.idleTimer)
-  changed(ctx, handle.workspaceId)
+  notifyMembers(ctx, handle.workspaceId)
   handle.drainPromise = (async () => {
     if (handle.running.size) await new Promise<void>((resolve) => (handle.onIdle = resolve))
     if (handle.state === "draining") await Promise.race([handle.vm!.exec.call("sync", {}).catch(() => {}), sleep(SYNC_TIMEOUT_MS, null, { ref: false })])
@@ -149,7 +148,7 @@ async function boot(ctx: Ctx, handle: CheckVm, w: WorkspaceRow): Promise<void> {
     const vm = await ctx.bootVm({
       kind: "check",
       share: w.fs_path,
-      egress: egressFor(ctx, { allow: "workspace", workspaceId: w.id }),
+      egress: sandboxEgress(ctx, "check", w.id),
       signal: handle.abort.signal,
     })
     if (handle.state !== "starting") return vm.destroy()
@@ -159,7 +158,7 @@ async function boot(ctx: Ctx, handle: CheckVm, w: WorkspaceRow): Promise<void> {
     handle.since = handle.bootedAt = handle.lastUsedAt = Date.now()
     markWorkspaceMutated(ctx, w.id)
     armIdle(ctx, handle)
-    changed(ctx, w.id)
+    notifyMembers(ctx, w.id)
   } catch (error) {
     if (handle.state !== "starting") return
     console.error(`hortusd: the check sandbox of workspace ${w.id} could not start: ${(error as Error).message}`)
@@ -196,7 +195,7 @@ function reserve(ctx: Ctx, w: WorkspaceRow, manual: boolean): { wait: Promise<vo
   }
   ctx.runtime.checkVms.set(w.id, handle)
   handle.bootPromise = boot(ctx, handle, w)
-  changed(ctx, w.id)
+  notifyMembers(ctx, w.id)
   return { wait: handle.bootPromise, booting: handle }
 }
 
@@ -397,7 +396,7 @@ async function execute(
       await Promise.race([handle.vm!.exec.call("check_forget", { id: secretsId }).catch(() => {}), sleep(SYNC_TIMEOUT_MS, null, { ref: false })])
   }
   whenIdle(ctx, handle)
-  changed(ctx, handle.workspaceId)
+  notifyMembers(ctx, handle.workspaceId)
   return { ...verdict, durationMs: Date.now() - started, confidentiality }
 }
 
@@ -419,11 +418,11 @@ export async function runCommandCheck(ctx: Ctx, schedule: ScheduleRow, options: 
       const run: Run = { scheduleId: schedule.id, abort: new AbortController(), reason: null }
       handle.running.add(run)
       if (handle.idleTimer) clearTimeout(handle.idleTimer)
-      changed(ctx, w.id)
+      notifyMembers(ctx, w.id)
       const detach = () => {
         handle.running.delete(run)
         whenIdle(ctx, handle)
-        changed(ctx, w.id)
+        notifyMembers(ctx, w.id)
       }
       const secretsId = await pushSecrets(ctx, w, handle, schedule, options).catch((error: unknown) => {
         detach()

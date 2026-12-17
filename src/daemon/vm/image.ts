@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync } f
 import { basename, dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { ApiError } from "../errors.ts"
+
 export const IMAGE_FILES = ["vmlinuz", "initramfs.img", "agent.ext4"] as const
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..")
@@ -11,6 +13,8 @@ export function imageProblem(imageDir: string): string | null {
   const missing = IMAGE_FILES.filter((file) => !existsSync(join(imageDir, file)))
   return missing.length ? `The VM image in ${imageDir} is missing ${missing.join(", ")}. Run "hortus image build".` : null
 }
+
+export const imageOutdated = () => new ApiError(503, "image_outdated", 'The VM image is out of date. Run "hortus image build".')
 
 function containerTool(): string {
   for (const tool of [process.env.HORTUS_CONTAINER_TOOL, "docker", "podman"]) {

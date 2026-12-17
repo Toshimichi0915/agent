@@ -7,6 +7,7 @@ import { SIGNALS, type ExitStatus, type OpenRequest } from "../../shared/ssh-mux
 import { isLoopback, splitHostPort } from "../config.ts"
 import type { Ctx } from "../context.ts"
 import { ipKey } from "../core/auth.ts"
+import { openServiceChannel, serviceByHost, serviceNameOf } from "../services/network.ts"
 import { fingerprintOf, hostKey, hostKeyFingerprint, keyOwner, recordKeyUse } from "./keys.ts"
 import type { MuxChannel } from "./mux.ts"
 import { readProxyHeader } from "./proxy.ts"
@@ -251,6 +252,12 @@ export async function startSsh(ctx: Ctx, listen = ctx.config.ssh.listen): Promis
         })
       }
 
+      async function openService(host: string, port: number): Promise<MuxChannel> {
+        const { workspaceId } = await admission
+        if (closing) throw new ShellRefused(closing)
+        return openServiceChannel(ctx, workspaceId, serviceByHost(ctx, workspaceId, host), port, "other")
+      }
+
       client.on("session", (accept) => {
         const session: Session = accept()
         let pty: OpenRequest["pty"]
@@ -307,10 +314,10 @@ export async function startSsh(ctx: Ctx, listen = ctx.config.ssh.listen): Promis
         session.on("subsystem", (accept, reject, info) => (info.name === "sftp" ? void run(accept, "sftp") : reject?.()))
       })
 
-      const forward = async (accept: () => ServerChannel, reject: () => void, request: Omit<OpenRequest, "window" | "conn">) => {
+      const forward = async (accept: () => ServerChannel, reject: () => void, open: () => Promise<MuxChannel>) => {
         let channel: MuxChannel
         try {
-          channel = await openGuest(request)
+          channel = await open()
         } catch {
           return reject()
         }
@@ -319,12 +326,14 @@ export async function startSsh(ctx: Ctx, listen = ctx.config.ssh.listen): Promis
         bridge(channel, stream, false)
       }
       client.on("tcpip", (accept, reject, info) => {
-        if (!LOOPBACK_DESTINATIONS.has(info.destIP) || !(info.destPort >= 1 && info.destPort <= 65535)) return reject()
-        void forward(accept, reject, { kind: "tcp", port: info.destPort })
+        if (!(info.destPort >= 1 && info.destPort <= 65535)) return reject()
+        if (serviceNameOf(info.destIP)) return void forward(accept, reject, () => openService(info.destIP, info.destPort))
+        if (!LOOPBACK_DESTINATIONS.has(info.destIP)) return reject()
+        void forward(accept, reject, () => openGuest({ kind: "tcp", port: info.destPort }))
       })
       client.on("openssh.streamlocal", (accept, reject, info) => {
         if (!info.socketPath || Buffer.byteLength(info.socketPath) > 107) return reject()
-        void forward(accept, reject, { kind: "unix", path: info.socketPath })
+        void forward(accept, reject, () => openGuest({ kind: "unix", path: info.socketPath }))
       })
     })
   })

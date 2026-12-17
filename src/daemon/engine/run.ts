@@ -263,7 +263,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
   let tools = [...builtinTools(ctx, session, snapshot), ...subagentTools(ctx), ...connectors.tools]
   let names = new Set(tools.map((tool) => tool.name))
   let schema = toolSchema(tools)
-  let system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, snapshot, names.has("web_search"))
+  let system = systemPrompt(ctx.config, session, w, catalog(ctx, w), { snapshot, webSearch: names.has("web_search") })
   const guest = guestFor(ctx, id, w, slot, signal)
   const limit = COMPACT_AT * contextWindow(ctx, w.id)
   let overhead = estimateTokens([system, schema])
@@ -339,7 +339,7 @@ async function converse(ctx: Ctx, id: string, turn: Turn, w: WorkspaceRow, slot:
         names = new Set(tools.map((tool) => tool.name))
         schema = toolSchema(tools)
       }
-      system = systemPrompt(session, w, catalog(ctx, w), ctx.config.web.base_domain, nextSnapshot, names.has("web_search"))
+      system = systemPrompt(ctx.config, session, w, catalog(ctx, w), { snapshot: nextSnapshot, webSearch: names.has("web_search") })
       if (toolsChanged) {
         overhead = estimateTokens([system, schema])
         messages = buildMessages(ctx, session, w, names)

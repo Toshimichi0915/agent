@@ -106,6 +106,7 @@ export function creatableScopes(db: Db, u: User): Scope[] {
 
 const usableIn = (w: Workspace, enabled: ID[]) => (item: { id: ID }) => enabled.includes(item.id) && !w.ineligibleIds.includes(item.id)
 export const usableCredentials = (db: Db, w: Workspace): Credential[] => db.credentials.filter(usableIn(w, w.enabledCredentialIds))
+export const envCredentials = (db: Db, w: Workspace): Credential[] => usableCredentials(db, w).filter((c) => c.kind === "env")
 export const usableConnectors = (db: Db, w: Workspace): McpServer[] => db.mcpServers.filter(usableIn(w, w.enabledMcpServerIds))
 
 export function unavailableAccess(db: Db, w: Workspace, credentialIds: ID[], mcpServerIds: ID[]): { id: ID; name: string }[] {
@@ -115,6 +116,11 @@ export function unavailableAccess(db: Db, w: Workspace, credentialIds: ID[], mcp
     id,
     name: known.find((r) => r.id === id)?.name ?? "A credential or connector you can't see",
   }))
+}
+
+export function restoredOwner(db: Db, w: Workspace, error: string | null | undefined): "user_disabled" | "no_active_admin" | null {
+  if (error === "user_disabled") return db.users.find((u) => u.id === w.ownerId)?.disabled === false ? error : null
+  return error === "no_active_admin" && activeAdmins(db, w.ownerId).length > 0 ? error : null
 }
 
 export function workspaceAdminNames(db: Db, w: Workspace): string[] {

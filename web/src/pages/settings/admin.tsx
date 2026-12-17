@@ -1,5 +1,6 @@
 import { cn } from "cn"
 import {
+  ContainerIcon,
   CpuIcon,
   GlobeIcon,
   KeyRoundIcon,
@@ -20,6 +21,7 @@ import { Link } from "react-router"
 import { CidrEditor, DialogForm, FieldBlock, FormDialog, RadioCards, useEdit, type Pending } from "@/components/editors"
 import { CredentialsManager, McpManager } from "@/components/resources"
 import { CheckSandboxesList } from "@/components/schedule-checks"
+import { ServiceSandboxesList } from "@/components/service-sandbox"
 import { BlockedNotice } from "@/components/sessions"
 import {
   BlockedDialog,
@@ -53,11 +55,13 @@ import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { WebSandboxesList } from "@/components/web"
 import { useBusy } from "@/hooks/use-busy"
+import { useRemote } from "@/hooks/use-remote"
 import {
   addGroupMember,
   createInvite,
   createWorkspace,
   deleteGroup,
+  purgeImageCache,
   removeGroupMember,
   resetUserPassword,
   revokeInvite,
@@ -71,21 +75,28 @@ import {
   updateWorkspace,
   type Result,
 } from "@/lib/actions"
-import { fullTime, isPast, listAnd, mb, plural, relTime, resetTime, usd } from "@/lib/format"
+import { bytes, fullTime, isPast, listAnd, mb, plural, relTime, resetTime, usd } from "@/lib/format"
 import { activeAdmins, isOnlyAdmin, ownerLabel, uncoveredFor, userName } from "@/lib/perms"
 import { defaultPreset, workspacePreset } from "@/lib/presets"
+import { servicesOn } from "@/lib/services"
 import { startBlocked } from "@/lib/sessions"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { CidrRule, Group, ID, Platform, Role, Snapshot, User, Workspace } from "@/lib/types"
+import type { CidrRule, Group, ID, ImageCacheStatus, Platform, Role, Snapshot, User, Workspace } from "@/lib/types"
 import { confirmDeleteWorkspace } from "./account"
 import { AiModels } from "./providers"
 import { ChatTriggers, DataSources, Integrations } from "./sources"
 
 function onlyAdminNote(db: Snapshot, userId: ID, groups: Group[] = db.groups): string {
-  const names = groups.filter((g) => isOnlyAdmin(db, g.id, userId)).map((g) => g.name)
-  if (!names.length) return ""
-  return `${userName(db, userId)} is the only admin of ${listAnd(names)}. Until someone else is made an admin, scheduled runs there are blocked and nobody can manage ${names.length === 1 ? "its" : "their"} workspaces.`
+  const only = groups.filter((g) => isOnlyAdmin(db, g.id, userId))
+  if (!only.length) return ""
+  const one = only.length === 1
+  const owning = db.workspaces.some((w) => w.ownerKind === "group" && only.some((g) => g.id === w.ownerId))
+  return `${userName(db, userId)} is the only admin of ${listAnd(only.map((g) => g.name))}. ${
+    owning
+      ? `Web apps and services in ${one ? "its" : "their"} workspaces stop, scheduled runs there are blocked and nobody can manage those workspaces until someone else is made an admin. That admin then has to start the web apps and services again.`
+      : `Until someone else is made an admin, nobody can manage ${one ? "that group" : "those groups"}.`
+  }`
 }
 
 function ExternalIdsForm({ user, onDone }: { user: User; onDone: () => void }) {
@@ -156,7 +167,7 @@ function Users() {
             <ul className="list-disc space-y-0.5 pl-5">
               <li>Sessions they are driving are aborted or handed back as “waiting”.</li>
               <li>Their SSH connections are closed and their SSH keys stop working.</li>
-              {personal > 0 && <li>Sessions in their {plural(personal, "personal workspace")} are aborted.</li>}
+              {personal > 0 && <li>Sessions in their {plural(personal, "personal workspace")} are aborted, and web apps and services there stop.</li>}
               <li>Their pending approvals are voided. Their data is kept.</li>
               {onlyAdmin && <li>{onlyAdmin}</li>}
             </ul>
@@ -813,6 +824,45 @@ function WorkspaceForm({ onDone }: { onDone: () => void }) {
   )
 }
 
+function ImageCache() {
+  const { data: cache, failure, reload } = useRemote<ImageCacheStatus>("/api/admin/oci-cache/status")
+  const [busy, run] = useBusy()
+  const purge = () =>
+    run(async () => {
+      const ok = await confirm({
+        title: "Empty the image cache?",
+        description:
+          "Public images are downloaded from the internet again the next time they're needed, which takes longer. Running containers and volumes aren't touched.",
+        confirmText: "Empty cache",
+      })
+      if (!ok) return
+      const r = await purgeImageCache()
+      if (toastResult(r)) toast.success(`Freed ${bytes(r.value.freedBytes)}`)
+      reload()
+    })
+  return (
+    <Section
+      title="Container image cache"
+      description="Public container images are downloaded once and shared by all sandboxes. Private images are never cached. When the cache is full, the images that weren't used for the longest time are removed."
+    >
+      <Rows>
+        <Row
+          label="Cache in use"
+          description={
+            cache
+              ? `${bytes(cache.bytes)} of ${bytes(cache.maxBytes)}. Doesn't count toward any workspace's disk quota.${cache.on ? "" : " The cache is turned off in hortusd.json."}`
+              : (failure?.error ?? "Loading…")
+          }
+        >
+          <Button variant="outline" aria-disabled={busy || undefined} disabled={!cache?.bytes} onClick={() => void purge()}>
+            Empty cache
+          </Button>
+        </Row>
+      </Rows>
+    </Section>
+  )
+}
+
 function AdminWorkspaces() {
   const db = useDb()
   const [open, setOpen] = React.useState(false)
@@ -822,7 +872,7 @@ function AdminWorkspaces() {
     <>
       <PageHeader
         title="Workspaces"
-        description="Every workspace on this instance. You can create and delete them and set their AI model preset, quota, daily ceiling, network, SSH and web app rules; workspace-level settings belong to each workspace's admins."
+        description="Every workspace on this instance. You can create and delete them and set their AI model preset, quota, daily ceiling, network, SSH, web app and service rules; workspace-level settings belong to each workspace's admins."
         actions={
           <Button onClick={() => setOpen(true)}>
             <PlusIcon /> New workspace
@@ -857,6 +907,7 @@ function AdminWorkspaces() {
                       {!w.sshEnabled ? <Pill>SSH off</Pill> : w.sshAllowInternalEgress && <Pill>SSH reaches internal network</Pill>}
                       {w.publicWebApps > 0 && <Pill tone="amber">Public web app</Pill>}
                       {w.webAllowInternalEgress && <Pill>Web apps reach internal network</Pill>}
+                      {w.serviceAllowInternalEgress && <Pill>Services reach internal network</Pill>}
                     </div>
                     <p className="truncate text-xs text-muted-foreground">
                       {w.ownerKind === "group" ? `Group · ${ownerLabel(db, w)}` : `Personal · ${ownerLabel(db, w)}`} · Models: {workspacePreset(db, w).name}
@@ -885,6 +936,11 @@ function AdminWorkspaces() {
                       <DropdownMenuItem asChild>
                         <Link to={`/settings/workspace/${w.id}/web`}>
                           <GlobeIcon /> Web apps
+                        </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <Link to={`/settings/workspace/${w.id}/services`}>
+                          <ContainerIcon /> Services & volumes
                         </Link>
                       </DropdownMenuItem>
                       <DropdownMenuItem asChild>
@@ -922,11 +978,22 @@ function AdminWorkspaces() {
         <WebSandboxesList />
       </Section>
       <Section
+        title="Service sandboxes"
+        description={
+          servicesOn(db)
+            ? `One per workspace that runs container services such as databases. They keep running until their services are turned off or someone stops them. At most ${db.serviceSettings.maxSandboxes} run at once.`
+            : "Container services are turned off. To turn them on, set services.enabled to true in hortusd.json and restart hortusd."
+        }
+      >
+        <ServiceSandboxesList />
+      </Section>
+      <Section
         title="Check sandboxes"
         description="One per workspace whose schedules run Command checks. Each shuts down by itself when no checks have run for a while. Other kinds of checks run on the hortus server without a sandbox."
       >
         <CheckSandboxesList />
       </Section>
+      <ImageCache />
       <FormDialog {...limits.dialog}>{limits.item && <WorkspaceLimitsForm workspace={limits.item} onDone={limits.close} />}</FormDialog>
       <FormDialog className="sm:max-w-md" open={open} onOpenChange={setOpen}>
         <WorkspaceForm onDone={() => setOpen(false)} />

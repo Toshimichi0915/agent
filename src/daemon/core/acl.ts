@@ -2,6 +2,7 @@ import type { Confidentiality, Principal, Scope } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import type { UserRow, WorkspaceRow } from "../db/rows.ts"
 import { forbidden, notFound } from "../errors.ts"
+import type { Stream } from "../runtime.ts"
 import type { DataSourceRow } from "./data-sources.ts"
 
 export type AclKind = "data_source" | "trigger_channel" | "credential" | "mcp_server"
@@ -149,6 +150,19 @@ export function ineligibility(ctx: Ctx, w: WorkspaceRow, kind: AclKind, resource
 }
 
 export const eligible = (ctx: Ctx, w: WorkspaceRow, kind: AclKind, resource: Labeled) => ineligibility(ctx, w, kind, resource) === null
+
+export function notifyMembers(ctx: Ctx, workspaceId: string): void {
+  const w = ctx.db.get<WorkspaceRow>("SELECT * FROM workspaces WHERE id = ?", workspaceId)
+  ctx.runtime.broadcast("changed", {}, (stream: Stream) => {
+    const user = getUser(ctx, stream.userId)
+    return !!user && (isSysAdmin(user) || (!!w && isMember(ctx, user.id, w)))
+  })
+}
+
+export function ownerProblem(ctx: Ctx, w: WorkspaceRow): "user_disabled" | "no_active_admin" | null {
+  if (w.owner_kind === "user") return getUser(ctx, w.owner_id)?.disabled === 0 ? null : "user_disabled"
+  return activeGroupAdminIds(ctx, w.owner_id).length ? null : "no_active_admin"
+}
 
 export const RESOURCE_TABLES = {
   data_source: "data_sources",

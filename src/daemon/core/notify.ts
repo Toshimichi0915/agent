@@ -15,13 +15,18 @@ const APPROVER_EVENTS: EventType[] = [
 const ADMIN_EVENTS: EventType[] = [
   "schedule_approval_needed",
   "web_site_approval_needed",
+  "service_approval_needed",
   "workspace_config_invalid",
   "web_site_crashed",
   "web_vm_stopped",
+  "service_crashed",
+  "service_vm_stopped",
+  "service_update_failed",
   "schedule_check_failed",
   "schedule_check_error",
 ]
 const WEB_EVENTS: EventType[] = ["web_site_crashed", "web_vm_stopped"]
+const SERVICE_EVENTS: EventType[] = ["service_crashed", "service_vm_stopped", "service_update_failed"]
 const REVOKED_EVENTS: EventType[] = ["resource_revoked", "credential_revoked"]
 const CHECK_EVENTS: EventType[] = ["schedule_check_failed", "schedule_check_error"]
 
@@ -48,6 +53,8 @@ export type EmitTarget = {
   workspaceId: string
   sessionId?: string
   alsoUserIds?: string[]
+  service?: string
+  serviceError?: string
   schedule?: { id: string; name: string; lastCheckStatus: CheckStatus | null }
 }
 
@@ -61,10 +68,13 @@ export function emit(ctx: Ctx, type: EventType, target: EmitTarget): void {
       ? sessionUrl(ctx, w.id, session.id)
       : WEB_EVENTS.includes(type)
         ? `${consoleBase(ctx)}/w/${w.id}/apps`
-        : target.schedule
-          ? `${consoleBase(ctx)}/w/${w.id}/schedules${CHECK_EVENTS.includes(type) ? `?log=${target.schedule.id}` : ""}`
-          : `${consoleBase(ctx)}/settings/workspace/${w.id}/general`
+        : SERVICE_EVENTS.includes(type) || target.service
+          ? `${consoleBase(ctx)}/w/${w.id}/services`
+          : target.schedule
+            ? `${consoleBase(ctx)}/w/${w.id}/schedules${CHECK_EVENTS.includes(type) ? `?log=${target.schedule.id}` : ""}`
+            : `${consoleBase(ctx)}/settings/workspace/${w.id}/general`
     const schedule = target.schedule ? { schedule_name: target.schedule.name, last_check_status: target.schedule.lastCheckStatus } : {}
+    const service = { ...(target.service && { service_name: target.service }), ...(target.serviceError && { last_error: target.serviceError }) }
     const delivered = [...new Set([...recipients(ctx, type, w, session), ...(target.alsoUserIds ?? [])])].filter((userId) => active.has(userId))
     ctx.db.after(
       () =>
@@ -74,6 +84,7 @@ export function emit(ctx: Ctx, type: EventType, target: EmitTarget): void {
           session_title: session?.title ?? null,
           console_url: url,
           ...schedule,
+          ...service,
         }),
     )
     for (const userId of delivered) {
@@ -83,7 +94,7 @@ export function emit(ctx: Ctx, type: EventType, target: EmitTarget): void {
         userId,
         session?.id ?? null,
         type,
-        session?.title ?? target.schedule?.name ?? w.name,
+        session?.title ?? target.schedule?.name ?? (target.service ? `Service “${target.service}” in ${w.name}` : w.name),
         url,
         nowIso(),
       )

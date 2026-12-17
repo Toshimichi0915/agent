@@ -20,6 +20,7 @@ const NEEDS_YOU: EventType[] = [
   "rollback_approval_needed",
   "schedule_approval_needed",
   "web_site_approval_needed",
+  "service_approval_needed",
   "classifier_halted",
 ]
 const PROBLEMS: EventType[] = [
@@ -31,6 +32,9 @@ const PROBLEMS: EventType[] = [
   "credential_revoked",
   "web_site_crashed",
   "web_vm_stopped",
+  "service_crashed",
+  "service_vm_stopped",
+  "service_update_failed",
   "schedule_check_failed",
   "schedule_check_error",
 ]

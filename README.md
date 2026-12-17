@@ -8,11 +8,13 @@ The package has three programs:
 | ------------- | -------------- | ------------------------------------------------------------------------------------------------ |
 | `hortusd`     | the host       | The daemon: HTTP API and web Console, agent engine, VM manager, user-space network stack, SQLite |
 | `hortus`      | the host       | Admin CLI. It talks to the local `hortusd` over a Unix socket                                    |
-| `hortus-exec` | inside each VM | Guest agent that serves file, shell, browser and git tools to the daemon, and SSH channels in a member's SSH sandbox |
+| `hortus-exec` | inside each VM | Guest agent that serves file, shell, browser and git tools to the daemon, SSH channels in a member's SSH sandbox, and web apps and container services in theirs |
 
 The web Console (`web/`, React + shadcn) is where users sign in, manage workspaces, chat with the agent, approve plans and schedules, and set up credentials and connectors. **Search** (`Ctrl+K`) finds pages, past sessions and the documents in data sources they can read, by keyword and by meaning; a document opens in a read-only preview, from which people can start a Plan session about it.
 
 Members can also open a workspace in their own terminal, code editor or file-transfer app over SSH and SFTP. `hortusd` runs its own SSH server: the user name is the workspace ID and people sign in with the SSH keys they add in the Console. Each person gets a private **SSH sandbox** per workspace, a microVM with the workspace folder at `/workspace`, a home folder of their own that is kept between connections, and none of the workspace's credentials, connectors or data sources.
+
+Workspaces can also run **container services**, such as a PostgreSQL or Redis next to the code that uses them. Workspace Admins add them in the Console, or approve one the agent asks for. Each workspace's services share one **service sandbox**, a microVM that runs them with rootless Podman, keeps their data in **volumes** on a disk image of its own, and has no access to the workspace's files. Execution sessions, web apps, command checks and SSH shells of the same workspace reach a service at `<name>.service.hortus:<port>`; nothing else can. For containers that are needed only for a moment, `docker`, `docker compose` and `podman` work inside Execution and SSH sandboxes, where everything they store is gone when the sandbox stops.
 
 Design choices made without a person's review, deviations from the spec and known limits are recorded in [DECISIONS.md](DECISIONS.md).
 
@@ -69,6 +71,17 @@ On first start, `hortusd` creates its home directory (`~/.hortus` by default) wi
 | `hortus ssh fingerprint`                                                    | Print the SSH server's host key fingerprint, so you can tell people what their SSH client should show on first connect.   |
 | `hortus web status`                                                         | List workspaces that host web apps and the state of their web sandboxes.                                                   |
 | `hortus web start\|stop\|reboot <workspace_id>`                              | Start, stop or restart a workspace's web sandbox. `reboot` starts a stopped sandbox.                                        |
+| `hortus service status` | List workspaces that have container services and the state of their service sandboxes. |
+| `hortus service list <workspace_id>` | List a workspace's services with their images, addresses and state. |
+| `hortus service start\|stop\|reboot <workspace_id>` | Start, stop or restart a workspace's service sandbox. `reboot` starts a stopped sandbox. |
+| `hortus service restart <workspace_id> <service>` | Restart one service, given by name or ID. |
+| `hortus service pull <workspace_id> <service>` | Download the newest version of a service's image, then switch to it. |
+| `hortus service logs <workspace_id> <service> [--lines 100]` | Print a service's latest output. |
+| `hortus service prune-images <workspace_id>` | Remove images no service uses. Volumes are never touched. |
+| `hortus service disk-reset <workspace_id> [--force]` | Erase the disk that holds a workspace's volumes and images, while its service sandbox is stopped. `--force` also deletes every volume and turns off every service, but only if the disk is damaged or container services are turned off on the server. |
+| `hortus volume list <workspace_id>` | List a workspace's volumes and the services that use them. |
+| `hortus volume delete <workspace_id> <volume> --confirm` | Delete a volume no service uses, with everything in it. |
+| `hortus oci-cache status` / `hortus oci-cache purge` | Show how much the cache of public container images holds, or empty it. |
 | `hortus check status` | List running check sandboxes and the checks running in them. |
 | `hortus check stop\|restart <workspace_id>` | Stop a workspace's check sandbox (checks running in it are skipped) or replace it with a fresh one. |
 | `hortus schedule list <workspace_id>` | List a workspace's schedules with the result of their latest check. |
@@ -99,8 +112,10 @@ Settings live in `~/.hortus/hortusd.json`. The file is created with every defaul
 | `model_presets`, `default_model_preset` | Named sets of models, `[{ id, name, description, system_admins_only, models }]`, and the `id` of the default one (one preset, `default`, with every role — `agent`, `subagent_fast`, `classifier_stage1`, `classifier_stage2`, `pi_detector` — unconfigured at first; `subagent_fast`, the model of read-only Explore subagents, is optional and falls back to `agent`). Each configured role stores `provider`, `model` and `usd_per_mtok: { input, output }` (optional `cache_read` and `cache_write`, defaulting to 10% and 125% of `input`). When picking a model in the Console, models are fetched from the provider's `/models` API and missing prices or context windows are auto-filled from `models.dev` (editable before saving). A workspace uses the default unless a preset is chosen in its AI models settings; `system_admins_only` presets can be chosen only by System Admins. An older file with a single `models` block is read as one preset named Default. Presets are managed under Settings → Admin → AI & models. |
 | `search`       | `max_results` (`10`, at most 20). The services themselves are added under Settings → Admin → AI & models or with `hortus provider set search:<service>`.                                                     |
 | `ssh`          | `listen` (`127.0.0.1:2222`, `null` turns SSH off), `public_host` (host and optional port shown in the Console, default: the Console's host and the listen port), `proxy_protocol` (`false`; only with a loopback `listen`), `keepalive_interval_s` (`30`), `keepalive_count_max` (`3`) |
-| `vm`           | `cpus` (`2`), `mem_mb` (`4096`), `scratch_mb` (`8192`), `max_concurrent` (`8`), `max_login` (`2`), `max_inspect` (`2`), `max_shell` (`4`), `max_web` (`4`), `web_cpus` (`2`), `web_mem_mb` (`2048`), `web_scratch_mb` (`4096`), `max_check` (`8`), `check_cpus` (`1`), `check_mem_mb` (`1024`), `check_scratch_mb` (`4096`), `check_idle_timeout_min` (`10`), `check_max_lifetime_hours` (`24`), `idle_timeout_min` (`15`), `shell_idle_timeout_min` (`10`), `boot_timeout_s` (`60`), `image_dir` (`~/.hortus/images/current`) |
+| `vm`           | `cpus` (`2`), `mem_mb` (`4096`), `scratch_mb` (`16384`), `max_concurrent` (`8`), `max_login` (`2`), `max_inspect` (`2`), `max_shell` (`4`), `max_web` (`4`), `web_cpus` (`2`), `web_mem_mb` (`2048`), `web_scratch_mb` (`4096`), `max_check` (`8`), `check_cpus` (`1`), `check_mem_mb` (`1024`), `check_scratch_mb` (`4096`), `check_idle_timeout_min` (`10`), `check_max_lifetime_hours` (`24`), `max_service` (`4`), `service_cpus` (`2`), `service_mem_mb` (`2048`), `service_scratch_mb` (`8192`), `service_disk_mb` (`16384`, the least size of a services disk; it is never smaller than the workspace's quota and takes up only what is stored on it), `idle_timeout_min` (`15`), `shell_idle_timeout_min` (`10`), `boot_timeout_s` (`60`), `image_dir` (`~/.hortus/images/current`) |
 | `web`          | `base_domain` (`null` turns web hosting off), `max_sites_per_workspace` (`5`), `max_conns_per_site` (`128`), `max_request_body_mb` (`25`), `request_timeout_s` (`60`), `stream_idle_timeout_s` (`300`), `public_rate_limit_rpm` (`600`), `public_max_conns_per_ip` (`48`), `public_max_stream_min` (`60`) |
+| `services`     | `enabled` (`true`), `max_services_per_workspace` (`8`), `max_volumes_per_workspace` (`16`), `pull_timeout_s` (`300`), `allowed_registries` (`null` allows every registry the sandbox can reach; a list such as `["docker.io", "ghcr.io"]` allows only those) |
+| `containers`   | `execution_podman_enabled` (`true`: `docker` and `podman` in Execution and SSH sandboxes), `registry_cache_enabled` (`true`), `registry_cache_max_mb` (`4096`), `max_blob_mb` (`2048`, larger image layers are passed on without being stored), `registry_mirrors` (`[{ prefix, location, insecure }]`, tried before the registry itself) |
 | `workspaces`   | `root_dir` (`~/.hortus/workspaces`), `default_quota_mb` (`10240`), `min_free_disk_mb` (`4096`), `max_upload_mb` (`50`)                                                                                         |
 | `network`      | `dns_resolvers` (`1.1.1.1`, `8.8.8.8`), `internal_dns_zones`, `egress_deny_cidrs`, `egress_allow_cidrs`. Write addresses and ranges in full, such as `10.0.0.0/8`.                                              |
 | `integrations` | `sync_interval_s` (`300`), `poll_interval_s` (`15`), `backfill_days` (`30`)                                                                                                                                    |
@@ -114,6 +129,8 @@ Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or w
 **SSH beyond localhost:** set `ssh.listen` to an address other machines can reach, such as `0.0.0.0:2222`, or keep it on loopback behind a TCP proxy that sends PROXY headers and set `proxy_protocol: true`. Set `ssh.public_host` when people connect through a different name or port than the Console's. `hortusd` warns at startup when SSH listens only on loopback while the Console is served to other machines.
 
 **Web apps:** set `web.base_domain` to a domain whose subdomains all point at this server, such as `apps.example.net` with a wildcard DNS record `*.apps.example.net`. Each app is served at `<name>.apps.example.net` on the same port and scheme as the Console, so a TLS certificate or reverse proxy must also cover `*.apps.example.net`. The Console must not live under that domain (use a sibling such as `hortus.example.net`). With `base_domain` set, requests whose `Host` is neither the Console nor an app get `421`. Sandboxes can't look up or reach names under `base_domain`.
+
+**Container services:** images from Docker Hub, `ghcr.io`, `quay.io`, `gcr.io`, `registry.k8s.io` and `mcr.microsoft.com` that need no sign-in go through a cache on the host, which every sandbox shares. Images that need a sign-in (an API key credential with `REGISTRY_USERNAME` and `REGISTRY_PASSWORD`) are downloaded by the service sandbox itself and never cached. Services reach the public internet only; a System Admin can let the services of one workspace reach the internal networks that workspace is allowed, for example for a company registry. hortus doesn't back up volumes.
 
 **Serving beyond localhost:** set `console.listen` and `console.base_url` to the public address. Then either give `console.tls` a certificate and key, or put a reverse proxy in front and set `trust_proxy: true`. `base_url` must match the address users' browsers use: the CSRF check compares `Origin`/`Host` against it, and passkeys are bound to its host name. Passkeys don't work when `base_url` is an IP address.
 
@@ -136,7 +153,9 @@ Paths may start with `~/.hortus/`, which is resolved against `HORTUS_HOME`, or w
 ├── master.key        encryption key for stored secrets: back it up, without it they can't be read
 ├── PAUSED            present while `hortus pause` is in effect
 ├── images/current    symlink to the active VM image build
-├── workspaces/       workspace folders; .shell_homes/<workspace>/<user> holds SSH home folders
+├── workspaces/       workspace folders; .shell_homes/<workspace>/<user> holds SSH home folders,
+│                     .service_disks/<workspace> the volumes and images of container services
+├── oci_cache/        cache of public container images; can be emptied at any time
 ├── data_source_blobs/, session_blobs/
 └── run/              CLI socket and per-VM runtime files
 ```
@@ -167,11 +186,13 @@ With the Vite dev server, set `console.base_url` to `http://localhost:5173` in t
 ```
 src/
 ├── daemon/          hortusd
+│   ├── containers/  cache of public container images, registry settings for sandboxes
 │   ├── core/        users, auth, ACLs, workspaces, files, uploads, integrations, usage…
 │   ├── engine/      agent loop, tools, safety classifier & gates, approvals, schedules, MCP connectors
 │   ├── http/        Hono app (REST + SSE), VNC proxy
 │   ├── llm/         provider layer (Anthropic, OpenAI Responses, OpenAI Chat Completions)
 │   ├── net/         user-space TCP/IP stack, DNS proxy, egress firewall
+│   ├── services/    container services: service sandboxes, volumes, connections between sandboxes
 │   ├── ssh/         SSH server, SSH keys, SSH sandboxes and the channel protocol to them
 │   ├── vm/          QEMU microVM lifecycle, image build, guest channel
 │   ├── web/         web app hosting: web sandboxes, app settings, sign-in for private apps, reverse proxy

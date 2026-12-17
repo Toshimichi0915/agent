@@ -30,6 +30,8 @@ export type EventPayload = {
   console_url: string
   schedule_name?: string
   last_check_status?: CheckStatus | null
+  service_name?: string
+  last_error?: string
 }
 
 type WebhookConfig = { url?: string; label?: string }
@@ -128,8 +130,10 @@ export function deleteChannel(ctx: Ctx, actor: UserRow, id: string): void {
 const slackSafe = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 const discordSafe = (text: string) => text.replace(/[\\[\]()<>`*_~|]/g, "\\$&")
 
-const messageText = (payload: EventPayload, safe: (text: string) => string) =>
-  `${EVENT_LABELS[payload.event_type]} · ${safe(payload.workspace_name)}${payload.session_title ? `: ${safe(payload.session_title)}` : payload.schedule_name ? `: ${safe(payload.schedule_name)}` : ""}\n${payload.console_url}`
+const messageText = (payload: EventPayload, safe: (text: string) => string) => {
+  const subject = payload.session_title || payload.schedule_name || payload.service_name
+  return `${EVENT_LABELS[payload.event_type]} · ${safe(payload.workspace_name)}${subject ? `: ${safe(subject)}` : ""}\n${payload.console_url}`
+}
 
 async function send(ctx: Ctx, row: ChannelRow, payload: EventPayload): Promise<void> {
   if (row.kind === "webhook") {

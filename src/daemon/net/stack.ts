@@ -4,7 +4,7 @@ import { Duplex } from "node:stream"
 import dnsPacket from "dns-packet"
 
 import { guestDnsExchange } from "./dns.ts"
-import { permits } from "./firewall.ts"
+import { isInternalIp, permits } from "./firewall.ts"
 import type { Egress } from "./http.ts"
 import * as p from "./packets.ts"
 
@@ -79,7 +79,7 @@ class TcpConnection {
     })
     upstream.on("error", () => this.abort())
     upstream.on("close", () => {
-      if (!(this.upstreamEnded && this.guestClosed)) this.abort()
+      if (!this.upstreamEnded) this.abort()
     })
   }
 
@@ -203,6 +203,7 @@ class TcpConnection {
     const inOrder = overlap >= 0 && overlap <= segment.data.length && !this.guestClosed
     const fresh = inOrder ? segment.data.subarray(overlap, overlap + this.free()) : segment.data.subarray(0, 0)
     if (fresh.length) {
+      if (this.upstream.destroyed) return this.abort()
       this.receiveNext = (this.receiveNext + fresh.length) >>> 0
       this.setOutgoing(this.outgoing + fresh.length)
       this.upstream.write(fresh, () => {
@@ -257,6 +258,8 @@ export class NetStack {
   private buffered: Buffer = Buffer.alloc(0)
   private readonly tcp = new Map<string, TcpConnection>()
   private readonly udp = new Map<string, UdpFlow>()
+  private readonly opening = new Set<string>()
+  private closed = false
   private dnsInFlight = 0
   pendingBytes = 0
   outgoingBytes = 0
@@ -270,6 +273,7 @@ export class NetStack {
   }
 
   close(): void {
+    this.closed = true
     for (const connection of [...this.tcp.values()]) connection.close()
     for (const flow of [...this.udp.values()]) flow.close()
   }
@@ -340,6 +344,8 @@ export class NetStack {
     if (existing) return existing.receive(segment)
     if ((segment.flags & (p.SYN | p.ACK | p.RST)) !== p.SYN) return this.refuse(ip, segment)
 
+    if (isInternalIp(ip)) return this.openInternal(key, ip, segment)
+
     const dns = ip === p.DNS_IP && segment.dstPort === 53
     const virtual = ip === p.GATEWAY_IP || ip === p.DNS_IP
     if (this.tcp.size >= MAX_TCP_CONNECTIONS || (virtual && !dns) || (!virtual && !permits(this.egress.policy(), ip, segment.dstPort)))
@@ -360,11 +366,29 @@ export class NetStack {
     socket.once("connect", () => connection.ready())
   }
 
+  private openInternal(key: string, ip: string, segment: p.Tcp): void {
+    if (this.opening.has(key)) return
+    if (!this.egress.internal || this.tcp.size + this.opening.size >= MAX_TCP_CONNECTIONS) return this.refuse(ip, segment)
+    this.opening.add(key)
+    this.egress.internal
+      .connect(ip, segment.dstPort)
+      .then(
+        (stream) => {
+          if (this.closed) return stream.destroy()
+          const connection = new TcpConnection(this, stream, ip, segment, () => () => {})
+          this.tcp.set(key, connection)
+          connection.ready()
+        },
+        () => this.refuse(ip, segment),
+      )
+      .finally(() => this.opening.delete(key))
+  }
+
   private async resolve(query: Buffer, tcp: boolean): Promise<Buffer | null> {
     if (this.dnsInFlight >= MAX_DNS_IN_FLIGHT) return null
     this.dnsInFlight++
     try {
-      return await guestDnsExchange(this.egress.policy(), query, tcp, this.egress.transport)
+      return await guestDnsExchange(this.egress.policy(), query, tcp, this.egress.transport, this.egress.internal?.address)
     } catch {
       return null
     } finally {

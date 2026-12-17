@@ -3,6 +3,7 @@ import ipaddr from "ipaddr.js"
 import { z } from "zod"
 
 import { hasControlChar, LLM_EFFORTS, MAX_MODEL_PRICE } from "../shared/llm.ts"
+import { isHostedHere, REGISTRY_RE } from "../shared/services.ts"
 import { normalCidr, parseEndpoint, settingIp, zoneName } from "./net/firewall.ts"
 import type { Paths } from "./paths.ts"
 
@@ -247,6 +248,16 @@ export const cidrRule = z.object({
     .optional(),
 })
 
+const registry = z
+  .string()
+  .refine((value) => REGISTRY_RE.test(value), "Write a registry host in lowercase with an optional port, such as ghcr.io or registry.example.com:5000.")
+const registryPath = z
+  .string()
+  .refine(
+    (value) => value === value.toLowerCase() && REGISTRY_RE.test(value.split("/")[0]!) && !/[\s"\\]|:\/\/|\/$/.test(value),
+    "Write a registry in lowercase without https://, such as ghcr.io or registry.example.com:5000/mirror.",
+  )
+
 export const withLegacyModels = (raw: unknown) => {
   if (raw && typeof raw === "object" && "active_model_preset" in raw && !("default_model_preset" in raw)) {
     const { active_model_preset: active, ...rest } = raw as Record<string, unknown>
@@ -323,6 +334,32 @@ export const configSchema = z
           .default(60),
       })
       .prefault({}),
+    services: z
+      .object({
+        enabled: z.boolean().default(true),
+        max_services_per_workspace: z.number().int().min(1).max(16).default(8),
+        max_volumes_per_workspace: z.number().int().min(1).max(64).default(16),
+        pull_timeout_s: z.number().int().min(30).max(1800).default(300),
+        allowed_registries: z
+          .array(registry)
+          .min(1, "List at least one registry in services.allowed_registries, or use null to allow every public registry.")
+          .nullable()
+          .default(null),
+      })
+      .prefault({}),
+    containers: z
+      .object({
+        execution_podman_enabled: z.boolean().default(true),
+        registry_cache_enabled: z.boolean().default(true),
+        registry_cache_max_mb: z.number().int().min(256).default(4096),
+        max_blob_mb: z.number().int().min(64).default(2048),
+        registry_mirrors: z.array(z.object({ prefix: registryPath, location: registryPath, insecure: z.boolean().default(false) })).default([]),
+      })
+      .refine((containers) => containers.max_blob_mb <= containers.registry_cache_max_mb, {
+        message: "containers.max_blob_mb can't be larger than containers.registry_cache_max_mb.",
+        path: ["max_blob_mb"],
+      })
+      .prefault({}),
     model_presets: z
       .array(modelPreset)
       .min(1, "model_presets needs at least one preset.")
@@ -342,7 +379,7 @@ export const configSchema = z
       .object({
         cpus: z.number().int().positive().default(2),
         mem_mb: z.number().int().positive().default(4096),
-        scratch_mb: z.number().int().positive().default(8192),
+        scratch_mb: z.number().int().positive().default(16384),
         max_concurrent: z.number().int().positive().default(8),
         max_login: z.number().int().positive().default(2),
         max_inspect: z.number().int().positive().default(2),
@@ -364,6 +401,11 @@ export const configSchema = z
         web_cpus: z.number().int().positive().default(2),
         web_mem_mb: z.number().int().positive().default(2048),
         web_scratch_mb: z.number().int().positive().default(4096),
+        max_service: z.number().int().positive().default(4),
+        service_cpus: z.number().int().positive().default(2),
+        service_mem_mb: z.number().int().min(512).default(2048),
+        service_scratch_mb: z.number().int().min(2048).default(8192),
+        service_disk_mb: z.number().int().min(2048).default(16384),
         max_check: z.number().int().positive().default(8),
         check_cpus: z.number().int().positive().default(1),
         check_mem_mb: z.number().int().positive().default(1024),
@@ -476,15 +518,17 @@ export const configSchema = z
   .refine(
     (config) => {
       const emb = config.data_source_search.embedding
-      if (emb.mode !== "api" || !emb.endpoint || !config.web.base_domain) return true
-      const host = new URL(emb.endpoint).hostname.toLowerCase().replace(/\.+$/, "")
-      return host !== config.web.base_domain && !host.endsWith(`.${config.web.base_domain}`)
+      return emb.mode !== "api" || !emb.endpoint || !isHostedHere(new URL(emb.endpoint).hostname, config.web.base_domain)
     },
     {
-      message: "data_source_search.embedding.endpoint can't point at a host under web.base_domain.",
+      message: "data_source_search.embedding.endpoint can't point at a container service, at a host under web.base_domain, or at an address in 198.18.0.0/15.",
       path: ["data_source_search", "embedding", "endpoint"],
     },
   )
+  .refine((config) => config.containers.registry_mirrors.every((mirror) => !isHostedHere(mirror.location.split("/")[0]!, config.web.base_domain)), {
+    message: "containers.registry_mirrors can't point at a service or web app of this server, or at an address in 198.18.0.0/15.",
+    path: ["containers", "registry_mirrors"],
+  })
   .refine((config) => new Set(config.model_presets.map((preset) => preset.id)).size === config.model_presets.length, {
     message: "Each model preset needs its own id.",
     path: ["model_presets"],

@@ -13,17 +13,31 @@ import { buildImage } from "../daemon/vm/image.ts"
 import type {
   CheckKind,
   CheckSandbox,
+  ContainerService,
   DataSourceReindexMode,
   DataSourceSearchStatus,
+  ImageCacheStatus,
   Schedule,
   ScheduleCheckRun,
   ScheduleMode,
+  ServiceRestart,
+  ServiceVolume,
+  SiteLogs,
   SubagentRun,
   WorkspaceSkills,
 } from "../shared/model.ts"
 import { WEB_SERVICE_IDS, WEB_SERVICES, webServiceOf } from "../shared/search.ts"
+import { serviceAddresses } from "../shared/services.ts"
 import { workspacePath } from "../shared/skills.ts"
-import { checkStatusText, scheduleErrorText, subagentOutcomeText, webErrorText } from "../shared/wording.ts"
+import {
+  checkStatusText,
+  notRestartedText,
+  scheduleErrorText,
+  SERVICE_STATE_TEXT,
+  serviceErrorText,
+  subagentOutcomeText,
+  webErrorText,
+} from "../shared/wording.ts"
 
 function call<T>(path: string, payload: unknown): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -230,6 +244,130 @@ for (const [action, description, done] of [
       console.log(`${done} the web sandbox of ${workspaceId}.`)
     })
 }
+
+const megabytes = (bytes: number) => `${Math.round(bytes / 1024 / 1024).toLocaleString("en-US")} MB`
+type ServiceList = { services: ContainerService[]; volumes: ServiceVolume[] }
+
+const service = program.command("service").description("container services, which run next to a workspace in a service sandbox")
+service
+  .command("status")
+  .description("list workspaces that have services and the state of their service sandboxes")
+  .action(async () => {
+    const { on, workspaces } = await call<{
+      on: boolean
+      workspaces: { id: string; name: string; services: number; enabled: number; status: string; error: string | null }[]
+    }>("/service/status", {})
+    console.log(on ? "Container services are on." : "Container services are off (services.enabled is false).")
+    for (const w of workspaces)
+      console.log(`${w.id}  ${w.name}  ${w.enabled}/${w.services} services on  ${w.status}${w.error ? `  ${serviceErrorText(w.error)}` : ""}`)
+  })
+service
+  .command("list <workspace_id>")
+  .description("list the services of a workspace with their images, addresses and state")
+  .action(async (workspaceId: string) => {
+    const { services } = await call<ServiceList>("/service/list", { workspaceId })
+    if (!services.length) console.log("This workspace has no services.")
+    for (const s of services) {
+      const state = !s.enabled ? "off" : s.process ? SERVICE_STATE_TEXT[s.process.state] : "not running"
+      console.log(
+        `${s.id}  ${s.name}  ${s.image}  ${serviceAddresses(s).join(", ") || "no ports"}  ${state}${s.lastError ? `  ${serviceErrorText(s.lastError)}` : ""}`,
+      )
+    }
+  })
+for (const [action, description, done] of [
+  ["start", "start the service sandbox of a workspace", "Started"],
+  ["stop", "stop the service sandbox of a workspace; its services stay stopped until someone starts it again", "Stopped"],
+  ["reboot", "restart the service sandbox of a workspace (starts it if it is stopped)", "Restarted"],
+] as const) {
+  service
+    .command(`${action} <workspace_id>`)
+    .description(description)
+    .action(async (workspaceId: string) => {
+      await call(`/service/${action}`, { workspaceId })
+      console.log(`${done} the service sandbox of ${workspaceId}.`)
+    })
+}
+service
+  .command("restart <workspace_id> <service>")
+  .description("restart one service, given by name or id")
+  .action(async (workspaceId: string, ref: string) => {
+    const { name, process, lastError } = await call<ServiceRestart & { name: string }>("/service/restart", { workspaceId, service: ref })
+    if (lastError === "image_pull_failed") throw new Error(`${notRestartedText(name, process)} See \`hortus service logs ${workspaceId} ${name}\`.`)
+    if (process?.state === "crash_loop") throw new Error(`${name} keeps stopping right after it starts. See \`hortus service logs ${workspaceId} ${name}\`.`)
+    console.log(`Restarted ${name}. Its state now: ${process ? SERVICE_STATE_TEXT[process.state] : "not running"}.`)
+  })
+service
+  .command("pull <workspace_id> <service>")
+  .description("download the newest version of a service's image and switch to it; the old version keeps running until then")
+  .action(async (workspaceId: string, ref: string) => {
+    const { name } = await call<{ name: string }>("/service/pull", { workspaceId, service: ref })
+    console.log(`Downloading the image of ${name}. See \`hortus service logs ${workspaceId} ${name}\` if it keeps running the old version.`)
+  })
+service
+  .command("logs <workspace_id> <service>")
+  .description("print the most recent output of a service")
+  .option("--lines <n>", "how many lines to print", "100")
+  .action(async (workspaceId: string, ref: string, options: { lines: string }) => {
+    const count = Number(options.lines)
+    if (!(Number.isInteger(count) && count > 0)) throw new Error("--lines must be a whole number greater than zero.")
+    const { lines } = await call<SiteLogs>("/service/logs", { workspaceId, service: ref })
+    if (!lines.length) console.log("No output yet.")
+    for (const line of lines.slice(-count)) console.log(`${line.at}  ${line.stream === "err" ? "err" : "out"}  ${line.text}`)
+  })
+service
+  .command("prune-images <workspace_id>")
+  .description("remove images no service of a workspace uses; volumes are never touched")
+  .action(async (workspaceId: string) => {
+    const { freedBytes } = await call<{ freedBytes: number }>("/service/prune-images", { workspaceId })
+    console.log(`Freed ${megabytes(freedBytes)}.`)
+  })
+service
+  .command("disk-reset <workspace_id>")
+  .description("erase the services disk of a workspace, which holds its volumes and images, while the service sandbox is stopped")
+  .option("--force", "also turn off every service and delete every volume with its data; possible when the disk is damaged or services are off on this server")
+  .action(async (workspaceId: string, options: { force?: boolean }) => {
+    await call("/service/disk-reset", { workspaceId, force: !!options.force })
+    console.log(`Erased the services disk of ${workspaceId}.`)
+  })
+
+const volume = program.command("volume").description("data volumes of container services")
+volume
+  .command("list <workspace_id>")
+  .description("list the volumes of a workspace and the services that use them")
+  .action(async (workspaceId: string) => {
+    const { services, volumes } = await call<ServiceList>("/service/list", { workspaceId })
+    if (!volumes.length) console.log("This workspace has no volumes.")
+    for (const v of volumes) {
+      const users = services.filter((s) => s.mounts.some((mount) => mount.volumeId === v.id)).map((s) => s.name)
+      const use = users.length ? `used by ${users.join(", ")}` : v.lastServiceName ? `not used, last by ${v.lastServiceName}` : "not used"
+      console.log(`${v.id}  ${v.name}  ${v.sizeBytes === null ? "size not known yet" : megabytes(v.sizeBytes)}  ${use}`)
+    }
+  })
+volume
+  .command("delete <workspace_id> <volume>")
+  .description("delete a volume no service uses, with everything in it")
+  .option("--confirm", "required: the data can't be recovered")
+  .action(async (workspaceId: string, ref: string, options: { confirm?: boolean }) => {
+    if (!options.confirm) throw new Error(`This deletes ${ref} with everything in it, and it can't be recovered. Add --confirm to go ahead.`)
+    const { name } = await call<{ name: string }>("/volume/delete", { workspaceId, volume: ref })
+    console.log(`Deleted ${name}.`)
+  })
+
+const imageCache = program.command("oci-cache").description("the server's cache of public container images")
+imageCache
+  .command("status")
+  .description("show how much the cache holds")
+  .action(async () => {
+    const { on, bytes, maxBytes } = await call<ImageCacheStatus>("/oci-cache/status", {})
+    console.log(`${megabytes(bytes)} of ${megabytes(maxBytes)} used.${on ? "" : " The cache is off (containers.registry_cache_enabled is false)."}`)
+  })
+imageCache
+  .command("purge")
+  .description("empty the cache; images are downloaded again when they are needed")
+  .action(async () => {
+    const { freedBytes } = await call<{ freedBytes: number }>("/oci-cache/purge", {})
+    console.log(`Freed ${megabytes(freedBytes)}.`)
+  })
 
 const SANDBOX_STATE: Record<CheckSandbox["status"], string> = { starting: "starting", running: "running", draining: "shutting down" }
 const MODE: Record<ScheduleMode, string> = { plan: "plan", execution: "execution", script: "notify only" }

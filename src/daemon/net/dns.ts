@@ -13,6 +13,7 @@ const ZONE_QTYPES = new Set(["A", "AAAA", "CNAME", "SRV"])
 const SERVFAIL = 2
 const NOTIMP = 4
 const NXDOMAIN = 3
+const SERVICE_TTL_S = 5
 
 export const networkTransport: DnsTransport = (server, query, tcp) =>
   new Promise((resolve, reject) => {
@@ -120,10 +121,28 @@ export async function dnsExchange(
 
 const MAX_TCP_MESSAGE = 0xffff
 
-export async function guestDnsExchange(policy: Policy, query: Buffer, tcp: boolean, transport?: DnsTransport): Promise<Buffer | null> {
+const serviceReply = (request: Packet, name: string, address: string | null) =>
+  dnsPacket.encode({
+    type: "response",
+    id: request.id,
+    flags: ((request.flags ?? 0) & dnsPacket.RECURSION_DESIRED) | dnsPacket.RECURSION_AVAILABLE | dnsPacket.AUTHORITATIVE_ANSWER,
+    questions: request.questions,
+    answers: address ? [{ type: "A", name, ttl: SERVICE_TTL_S, data: address }] : [],
+  })
+
+export async function guestDnsExchange(
+  policy: Policy,
+  query: Buffer,
+  tcp: boolean,
+  transport?: DnsTransport,
+  serviceAddress: (host: string) => string | null = () => null,
+): Promise<Buffer | null> {
   let request: Packet
   try {
     request = dnsPacket.decode(query)
+    const question = request.type === "query" && request.questions?.length === 1 ? request.questions[0]! : null
+    const address = question && serviceAddress(question.name)
+    if (address) return serviceReply(request, question.name, question.type === "A" ? address : null)
     if (request.type === "query" && request.questions?.length === 1 && request.questions[0]!.type === "AAAA") return reply(request, 0)
   } catch {
     return null

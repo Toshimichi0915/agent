@@ -77,6 +77,15 @@ describe.skipIf(!kvmUsable() || imageProblem(IMAGE) !== null)("real microVMs", {
     return dnsPacket.encode({ type: "response", id: request.id, questions: request.questions, answers })
   }
 
+  test("an image too old to know the requested kind of sandbox is reported as out of date", async () => {
+    const { ctx } = setup()
+    await expect(ctx.bootVm({ kind: "from-a-newer-hortus" as VmSpec["kind"] })).rejects.toMatchObject({
+      status: 503,
+      code: "image_outdated",
+      message: expect.stringContaining("hortus image build"),
+    })
+  })
+
   test("Execution VM: non-root agent, persistent /workspace and /cache, read-only /uploads, ephemeral root", async () => {
     const { ctx, share } = setup()
     const { sh, vm } = await boot(ctx, { kind: "execution", share, egress: egressFor(ctx, { allow: "none" }) })

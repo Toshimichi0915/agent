@@ -1,5 +1,6 @@
 import type { WebSiteInput } from "../../shared/api.ts"
 import type { ApprovalPayload, EventType, SafetyReason } from "../../shared/model.ts"
+import { serviceAddresses } from "../../shared/services.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
 import { accessibleWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
@@ -10,8 +11,9 @@ import { appendEvent, evictSession, getSession, sweepSubagents } from "../core/s
 import { capMessage, spendBlocked } from "../core/usage.ts"
 import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
-import type { ApprovalKind, ApprovalRow, SessionRow, UserRow } from "../db/rows.ts"
+import type { ApprovalKind, ApprovalRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
+import { addService, getService, requireServices, type ServiceInput } from "../services/services.ts"
 import { siteUrl } from "../web/auth.ts"
 import { addSite, requireHosting } from "../web/sites.ts"
 import { DENIAL, safetyReasons } from "./classifier.ts"
@@ -27,6 +29,7 @@ export type Decision = {
   credentialIds?: string[]
   mcpServerIds?: string[]
   site?: WebSiteInput
+  service?: ServiceInput
 }
 
 const NEEDED: Record<ApprovalKind, EventType> = {
@@ -36,7 +39,13 @@ const NEEDED: Record<ApprovalKind, EventType> = {
   rollback_to_plan: "rollback_approval_needed",
   schedule_register: "schedule_approval_needed",
   web_site_register: "web_site_approval_needed",
+  service_register: "service_approval_needed",
   classifier_override: "classifier_halted",
+}
+const ADMIN_APPROVES: Partial<Record<ApprovalKind, string>> = {
+  schedule_register: "a schedule",
+  web_site_register: "hosting a web app",
+  service_register: "adding a service",
 }
 const DENY_CAP_EXTENSION = 5
 const PRIVILEGES: SafetyReason[] = ["credentials", "connectors", "workspace_network", "server_network"]
@@ -47,6 +56,7 @@ const TOOL: Partial<Record<ApprovalKind, string>> = {
   rollback_to_plan: "request_plan_rollback",
   schedule_register: "request_schedule",
   web_site_register: "request_web_site",
+  service_register: "request_service",
 }
 
 export function openApproval(ctx: Ctx, session: SessionRow, kind: ApprovalKind, payload: ApprovalPayload): string {
@@ -118,12 +128,13 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
   const kind = first.approval.kind
   const approve = input.decision === "approve"
   const reason = input.reason?.trim() ?? ""
-  if (kind === "schedule_register" && approve && !isWorkspaceAdmin(ctx, actor.id, first.w))
-    throw forbidden("Only a Workspace Admin can approve a schedule. You can still reject it.")
-  if (kind === "web_site_register" && approve) {
-    if (!isWorkspaceAdmin(ctx, actor.id, first.w)) throw forbidden("Only a Workspace Admin can approve hosting a web app. You can still reject it.")
-    requireHosting(ctx)
+  const requireApprover = (w: WorkspaceRow) => {
+    if (approve && kind in ADMIN_APPROVES && !isWorkspaceAdmin(ctx, actor.id, w))
+      throw forbidden(`Only a Workspace Admin can approve ${ADMIN_APPROVES[kind]}. You can still reject it.`)
   }
+  requireApprover(first.w)
+  if (kind === "web_site_register" && approve) requireHosting(ctx)
+  if (kind === "service_register" && approve) requireServices(ctx)
   if (kind === "plan_to_execution" && !approve && !reason) throw invalid("Say what should change so the agent can revise the plan.")
   const block = kind === "plan_to_execution" && (approve || first.session.is_scheduled) ? spendBlocked(ctx, first.w.id) : null
   if (block)
@@ -132,7 +143,8 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       "limit_reached",
       `The plan was not ${approve ? "approved" : "sent back"}, because the agent can't start right now. ${capMessage(block)}`,
     )
-  if (kind !== "web_site_register") await admitWorkspaceVm(ctx, first.w)
+  const startsSandbox = kind === "web_site_register" || kind === "service_register"
+  if (!startsSandbox) await admitWorkspaceVm(ctx, first.w)
   const rollbackFlagged =
     approve && kind === "rollback_to_plan"
       ? await piFlagged(ctx, {
@@ -144,10 +156,9 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
         })
       : false
 
-  const commit = (siteId?: string) => {
+  const commit = (createdId?: string) => {
     const { approval, session, w, payload } = load()
-    if (kind === "web_site_register" && approve && !isWorkspaceAdmin(ctx, actor.id, w))
-      throw forbidden("Only a Workspace Admin can approve hosting a web app. You can still reject it.")
+    requireApprover(w)
     const now = nowIso()
     const answer = (output: string, isError = false) =>
       appendEvent(ctx, session, "tool_result", { callId: payload.callId, name: TOOL[kind] ?? payload.toolName, output, isError })
@@ -218,8 +229,12 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       const name = getLabeled(ctx, "mcp_server", payload.mcpServerId!)!.name
       answer(`Approved. Connector "${name}" is connected; its tools are named mcp__${name}__<tool>.`)
     } else if (kind === "web_site_register") {
-      const site = ctx.db.get<{ name: string; subdomain: string }>("SELECT name, subdomain FROM workspace_web_sites WHERE id = ?", siteId!)!
-      answer(JSON.stringify({ site_id: siteId, name: site.name, url: siteUrl(ctx, site), status: "starting" }))
+      const site = ctx.db.get<{ name: string; subdomain: string }>("SELECT name, subdomain FROM workspace_web_sites WHERE id = ?", createdId!)!
+      answer(JSON.stringify({ site_id: createdId, name: site.name, url: siteUrl(ctx, site), status: "starting" }))
+    } else if (kind === "service_register") {
+      const service = getService(ctx, createdId!)!
+      const addresses = serviceAddresses({ name: service.name, ports: json(service.ports) })
+      answer(JSON.stringify({ service_id: service.id, name: service.name, addresses, status: "starting" }))
     } else if (kind === "schedule_register") {
       const proposal = payload.schedule!
       const settings = {
@@ -249,7 +264,11 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
     ctx.db.run("UPDATE sessions SET status = 'queued', updated = ? WHERE id = ?", now, session.id)
     ctx.db.after(() => ctx.runtime.dispatch(session.id))
   }
-  if (kind !== "web_site_register" || !approve) return ctx.db.tx(() => commit())
+  if (!startsSandbox || !approve) return ctx.db.tx(() => commit())
+  if (kind === "service_register") {
+    await addService(ctx, first.w, actor.id, input.service ?? first.payload.service!, true, commit)
+    return
+  }
   const proposal = first.payload.site!
   const spec: WebSiteInput = input.site ?? proposal
   if (spec.credentialIds.some((id) => !proposal.credentialIds.includes(id))) throw invalid("Only credentials the agent asked for can be attached here.")

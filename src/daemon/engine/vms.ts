@@ -1,13 +1,13 @@
 import type { ExecMethods, GuestSecrets } from "../../shared/exec.ts"
 import type { Ctx } from "../context.ts"
 import { admitWorkspaceVm } from "../core/disk.ts"
-import { egressFor } from "../core/egress.ts"
 import { credentialEnv, type StorageState } from "../core/resources.ts"
 import { evictSession, getSession, markWorkspaceMutated } from "../core/sessions.ts"
 import { openJson } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, SessionRow, WorkspaceRow } from "../db/rows.ts"
 import type { SessionVm } from "../runtime.ts"
+import { sandboxEgress } from "../services/network.ts"
 import { hasShell } from "../ssh/shells.ts"
 import type { Vm } from "../vm/vm.ts"
 import { hideSecretsOf } from "./scrub.ts"
@@ -81,7 +81,7 @@ export async function acquireVm(ctx: Ctx, session: SessionRow, w: WorkspaceRow):
     vm = await ctx.bootVm({
       kind: session.mode,
       share: w.fs_path,
-      egress: session.mode === "execution" ? egressFor(ctx, { allow: "workspace", workspaceId: w.id }) : undefined,
+      egress: session.mode === "execution" ? sandboxEgress(ctx, "execution", w.id) : undefined,
     })
   } catch (error) {
     release()

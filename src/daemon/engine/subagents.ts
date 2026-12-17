@@ -58,6 +58,8 @@ const EXPLORE_TOOLS = new Set([
   "schedule_logs",
   "web_list",
   "web_logs",
+  "service_list",
+  "service_logs",
   "data_source_list",
   "data_source_search",
   "data_source_read",
@@ -299,7 +301,7 @@ async function converseChild(ctx: Ctx, runId: string, live: LiveSubagent, maxTur
   const tools = childTools(ctx, session, run, connectors)
   const names = new Set(tools.map((t) => t.name))
   const schema = toolSchema(tools)
-  const system = subagentPrompt(session, w, run, ctx.config.web.base_domain)
+  const system = subagentPrompt(ctx.config, session, w, run)
   const slot = ctx.runtime.sessionVms.get(session.id)
   const guest = inFolder(guestFor(ctx, session.id, w, slot?.vm ? (slot as Parameters<typeof guestFor>[3]) : null, signal), run.cwd)
   const events = ctx.db.all<{ seq: number; kind: "task_prompt"; payload: string }>(

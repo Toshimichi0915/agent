@@ -1,6 +1,7 @@
 import type { Duplex } from "node:stream"
 
 import { EXEC_PROTOCOL, type ExecEvent, type ExecMethods, type ExecReady, type ExecResponse } from "../../shared/exec.ts"
+import { imageOutdated } from "./image.ts"
 
 const MAX_LINE_BYTES = 32 * 1024 * 1024
 const MAX_LINE_VALUES = 200_000
@@ -65,7 +66,7 @@ export class ExecChannel {
       if ("event" in message) {
         if (message.event !== "ready") return this.onEvent(message)
         if (message.protocol === EXEC_PROTOCOL) markReady()
-        else failReady(new Error('The VM image is out of date. Run "hortus image build".'))
+        else failReady(imageOutdated())
         return
       }
       const waiting = this.pending.get(message.id)

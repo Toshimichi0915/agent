@@ -12,6 +12,8 @@ import { DEFAULT_MODEL_CATALOG_URL } from "./llm/catalog.ts"
 import { createLlm, type Llm } from "./llm/index.ts"
 import { expandHome, resolvePaths, type Paths } from "./paths.ts"
 import { Runtime } from "./runtime.ts"
+import { recheckServiceStreams } from "./services/network.ts"
+import { reconcileServices } from "./services/sandbox.ts"
 import { bootVm, type Vm, type VmSpec } from "./vm/vm.ts"
 import { recheckWebStreams } from "./web/proxy.ts"
 import { reconcileWeb } from "./web/sandbox.ts"
@@ -110,10 +112,13 @@ export function createContext(home?: string): Ctx {
     pending = true
     setImmediate(() => {
       pending = false
+      if (!ctx.db.raw.open) return
       ctx.runtime.broadcast("changed", {})
       recheckWebStreams(ctx)
+      recheckServiceStreams(ctx)
       recheckSearchRequests(ctx)
       reconcileWeb(ctx)
+      reconcileServices(ctx)
       reconcileCheckVms(ctx)
     })
   }

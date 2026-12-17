@@ -5,17 +5,19 @@ import { join } from "node:path"
 import type { Duplex } from "node:stream"
 import { setTimeout as sleep } from "node:timers/promises"
 
+import { serviceErrorText } from "../../shared/wording.ts"
 import type { Config } from "../config.ts"
+import { registryConfigs } from "../containers/registries.ts"
 import { newId } from "../crypto.ts"
 import { ApiError } from "../errors.ts"
 import type { Egress } from "../net/http.ts"
 import { NetStack } from "../net/stack.ts"
 import { expandHome, type Paths } from "../paths.ts"
 import { ExecChannel } from "./channel.ts"
-import { imageProblem } from "./image.ts"
+import { imageOutdated, imageProblem } from "./image.ts"
 
-export type VmKind = "plan" | "execution" | "inspect" | "login" | "shell" | "web" | "check"
-export type VmSpec = { kind: VmKind; share?: string; home?: string; egress?: Egress; signal?: AbortSignal }
+export type VmKind = "plan" | "execution" | "inspect" | "login" | "shell" | "web" | "check" | "service"
+export type VmSpec = { kind: VmKind; share?: string; home?: string; disk?: { file: string; format: boolean }; egress?: Egress; signal?: AbortSignal }
 export type VmHost = { config: Config; paths: Paths; workspacesRoot(): string }
 
 const MACHINES: Partial<Record<NodeJS.Architecture, { binary: string; machine: string; console: string }>> = {
@@ -31,9 +33,11 @@ const SHARE_FLAGS: Record<VmKind, string[] | null> = {
   shell: ["--cache=auto"],
   web: ["--cache=auto"],
   check: ["--cache=auto"],
+  service: null,
 }
-const HAS_NETWORK: Record<VmKind, boolean> = { plan: false, execution: true, inspect: false, login: true, shell: true, web: true, check: true }
-const SIDE_PORT: Partial<Record<VmKind, string>> = { login: "hortus.vnc", shell: "hortus.ssh", web: "hortus.web" }
+const NEEDS_NETWORK = new Set<VmKind>(["execution", "login", "shell", "web", "check"])
+const SIDE_PORT: Partial<Record<VmKind, string>> = { login: "hortus.vnc", shell: "hortus.ssh", web: "hortus.web", service: "hortus.svc" }
+export const DISK_DAMAGED = "service_disk_fsck_failed"
 const CONSOLE_TAIL_BYTES = 16 * 1024
 
 const MIN_VIRTIOFSD = [1, 12]
@@ -61,6 +65,9 @@ export function hostProblems(host: VmHost): string[] {
   return problems
 }
 
+export const runsContainers = (config: Config, kind: VmKind) =>
+  kind === "service" || ((kind === "execution" || kind === "shell") && config.containers.execution_podman_enabled)
+
 export function hostDiskLow(host: VmHost): boolean {
   return [host.workspacesRoot(), host.paths.vmRun].some((dir) => {
     const stats = statfsSync(dir)
@@ -75,6 +82,7 @@ export class Vm {
   readonly vnc: Duplex | null
   readonly ssh: Duplex | null
   readonly web: Duplex | null
+  readonly services: Duplex | null
   readonly exited: Promise<void>
   private readonly processes: ChildProcess[]
   private readonly dir: string
@@ -91,6 +99,7 @@ export class Vm {
     this.vnc = kind === "login" ? side : null
     this.ssh = kind === "shell" ? side : null
     this.web = kind === "web" ? side : null
+    this.services = kind === "service" ? side : null
     side?.on("error", () => {})
     this.exec = new ExecChannel(exec, () => this.destroy())
     const collect = (chunk: Buffer) => (this.consoleTail = (this.consoleTail + chunk.toString("utf8")).slice(-CONSOLE_TAIL_BYTES))
@@ -148,7 +157,10 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
       ? { ...config, cpus: config.web_cpus, mem_mb: config.web_mem_mb, scratch_mb: config.web_scratch_mb }
       : spec.kind === "check"
         ? { ...config, cpus: config.check_cpus, mem_mb: config.check_mem_mb, scratch_mb: config.check_scratch_mb }
-        : config
+        : spec.kind === "service"
+          ? { ...config, cpus: config.service_cpus, mem_mb: config.service_mem_mb, scratch_mb: config.service_scratch_mb }
+          : config
+  const podman = runsContainers(host.config, spec.kind)
   const memMb = settings.mem_mb === INITRD_CLASH_MB ? INITRD_CLASH_MB - 1 : settings.mem_mb
   const arch = MACHINES[process.arch]
   if (!arch) throw new ApiError(500, "unsupported_host", `hortus can't run sandboxes on ${process.arch}.`)
@@ -172,6 +184,12 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
     execFileSync("truncate", ["-s", `${settings.scratch_mb}M`, scratch])
     execFileSync("mke2fs", ["-q", "-t", "ext4", "-O", "^has_journal", "-m", "0", "-E", "lazy_itable_init=1,nodiscard", scratch], { stdio: "ignore" })
 
+    const flags = [
+      `hortus.kind=${spec.kind}`,
+      ...(podman && spec.kind !== "service" ? ["hortus.containers=1"] : []),
+      ...(spec.kind === "service" && !spec.egress ? ["hortus.offline=1"] : []),
+      ...(spec.disk?.format ? ["hortus.service_disk_format=1"] : []),
+    ]
     const args = [
       "-name",
       `hortus-${id}`,
@@ -205,7 +223,7 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
       "-initrd",
       join(imageDir, "initramfs.img"),
       "-append",
-      `console=${arch.console} quiet panic=-1 hortus.kind=${spec.kind}`,
+      `console=${arch.console} quiet panic=-1 ${flags.join(" ")}`,
       "-drive",
       `id=root,file=${join(imageDir, "agent.ext4")},format=raw,if=none,readonly=on`,
       "-device",
@@ -221,6 +239,16 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
       "-device",
       "virtserialport,chardev=exec,name=hortus.exec",
     ]
+
+    if (spec.kind === "service") {
+      if (!spec.disk) throw new Error("service VMs need a disk")
+      args.push(
+        "-drive",
+        `id=services,file=${spec.disk.file},format=raw,if=none,discard=unmap,detect-zeroes=unmap`,
+        "-device",
+        "virtio-blk-device,drive=services,serial=hortus-services",
+      )
+    }
 
     const shareFlags = SHARE_FLAGS[spec.kind]
     if (shareFlags) {
@@ -255,19 +283,20 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
         args.push("-chardev", `socket,id=${share.tag},path=${socket}`, "-device", `vhost-user-fs-device,chardev=${share.tag},tag=${share.tag}`)
       }
     }
-    if (HAS_NETWORK[spec.kind]) {
-      if (!spec.egress) throw new Error(`${spec.kind} VMs need an egress policy`)
+    if (NEEDS_NETWORK.has(spec.kind) && !spec.egress) throw new Error(`${spec.kind} VMs need an egress policy`)
+    const network = spec.egress && (NEEDS_NETWORK.has(spec.kind) || spec.kind === "service") ? spec.egress : null
+    if (network) {
       args.push("-netdev", "stream,id=net,addr.type=fd,addr.str=4", "-device", "virtio-net-device,netdev=net,mac=52:54:00:12:34:56")
     }
 
-    const sidePort = SIDE_PORT[spec.kind]
+    const sidePort = spec.kind === "service" && !network ? undefined : SIDE_PORT[spec.kind]
     if (sidePort) args.push("-chardev", "socket,id=side,fd=5", "-device", `virtserialport,chardev=side,name=${sidePort}`)
 
-    qemu = spawn(arch.binary, args, { stdio: ["ignore", "pipe", "pipe", "pipe", HAS_NETWORK[spec.kind] ? "pipe" : "ignore", sidePort ? "pipe" : "ignore"] })
+    qemu = spawn(arch.binary, args, { stdio: ["ignore", "pipe", "pipe", "pipe", network ? "pipe" : "ignore", sidePort ? "pipe" : "ignore"] })
     if (spec.signal?.aborted) cancel()
     recordPids(dir, [qemu, ...helpers])
     const [, , , exec, net, side] = qemu.stdio as unknown as Duplex[]
-    const stack = HAS_NETWORK[spec.kind] ? new NetStack(net!, spec.egress!) : null
+    const stack = network ? new NetStack(net!, network) : null
     const vm = new Vm(id, spec.kind, dir, qemu, helpers, exec!, stack, side ?? null)
     const timeout = sleep(settings.boot_timeout_s * 1000, "timeout", { ref: false })
     const outcome = await Promise.race([
@@ -280,14 +309,19 @@ export async function bootVm(host: VmHost, spec: VmSpec): Promise<Vm> {
     ])
     if (outcome !== "ready") {
       vm.destroy()
-      const detail = outcome instanceof Error ? outcome.message : outcome === "timeout" ? "It took too long to start." : "It stopped while starting."
-      console.error(`hortusd: ${spec.kind} VM ${id} failed to boot (${outcome instanceof Error ? outcome.message : outcome})\n${vm.console}`)
+      await vm.exited
+      if (vm.console.includes(DISK_DAMAGED)) throw new ApiError(503, DISK_DAMAGED, serviceErrorText(DISK_DAMAGED))
+      const failure = vm.console.includes("unknown VM kind") ? imageOutdated() : outcome
+      const detail = failure instanceof Error ? failure.message : failure === "timeout" ? "It took too long to start." : "It stopped while starting."
+      console.error(`hortusd: ${spec.kind} VM ${id} failed to boot (${failure instanceof Error ? failure.message : failure})\n${vm.console}`)
+      if (failure instanceof ApiError) throw failure
       throw new ApiError(
         503,
         spec.signal?.aborted ? "vm_boot_cancelled" : "vm_boot_failed",
         spec.signal?.aborted ? "Starting the sandbox was cancelled." : detail,
       )
     }
+    if (podman) await vm.exec.call("registries", registryConfigs(host.config))
     return vm
   } catch (error) {
     for (const child of helpers) child.kill("SIGKILL")

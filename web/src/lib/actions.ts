@@ -8,6 +8,7 @@ import {
 import { api, encodePath, type Result } from "./api"
 import { disconnect, refresh, signedOut } from "./store"
 import type {
+  ContainerService,
   CreateCredentialBody,
   CreateDataSourceBody,
   CreateIntegrationBody,
@@ -50,7 +51,9 @@ import type {
   SearchDocument,
   SearchDocumentInput,
   SearchInput,
-  SiteLogs,
+  ServiceBody,
+  ServiceRestart,
+  ServiceVolume,
   SiteProcess,
   SshKeyBody,
   TriggerChannelBody,
@@ -286,5 +289,16 @@ export const saveSite = (workspaceId: ID, id: ID | null, body: WebSiteBody) =>
 export const setSiteEnabled = (id: ID, enabled: boolean) => call("POST", `/api/web-sites/${id}/enabled`, { enabled })
 export const deleteSite = (id: ID) => call("DELETE", `/api/web-sites/${id}`)
 export const restartSite = (id: ID) => call<{ state: SiteProcess["state"] }>("POST", `/api/web-sites/${id}/restart`)
-export const siteLogs = (id: ID, after: number) => api<SiteLogs>("GET", `/api/web-sites/${id}/logs?after=${after}`)
+const services = (workspaceId: ID) => `/api/workspaces/${workspaceId}/services`
+export const saveService = (workspaceId: ID, id: ID | null, body: ServiceBody) =>
+  id ? call("PUT", `${services(workspaceId)}/${id}`, body) : call("POST", services(workspaceId), body)
+export const setServiceEnabled = (s: ContainerService, enabled: boolean) => call("POST", `${services(s.workspaceId)}/${s.id}/enabled`, { enabled })
+export const deleteService = (s: ContainerService) => call("DELETE", `${services(s.workspaceId)}/${s.id}`)
+export const restartService = (s: ContainerService) => call<ServiceRestart>("POST", `${services(s.workspaceId)}/${s.id}/restart`)
+export const updateServiceImage = (s: ContainerService) => call("POST", `${services(s.workspaceId)}/${s.id}/pull`)
+export const pruneImages = (workspaceId: ID) => call<{ freedBytes: number }>("POST", `${services(workspaceId)}/images/prune`)
+export const resetServicesDisk = (workspaceId: ID, force: boolean) => call("POST", `${services(workspaceId)}/disk/reset${force ? "?force=true" : ""}`)
+export const deleteVolume = (v: ServiceVolume) => call("DELETE", `/api/workspaces/${v.workspaceId}/volumes/${v.id}`)
+export const serviceSandbox = (workspaceId: ID, action: "start" | "stop" | "reboot") => call("POST", `/api/workspaces/${workspaceId}/service-sandbox/${action}`)
+export const purgeImageCache = () => call<{ freedBytes: number }>("POST", "/api/admin/oci-cache/purge")
 export const webSandbox = (workspaceId: ID, action: "start" | "stop" | "reboot") => call("POST", `/api/workspaces/${workspaceId}/web-sandbox/${action}`)

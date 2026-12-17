@@ -21,6 +21,8 @@ export type SeededWebSite = {
   logs?: string[]
 }
 
+export type SeededService = { name: string; image: string; ports: number[]; logs?: string[] }
+
 export type SeededSkill = {
   name: string
   description: string
@@ -93,6 +95,7 @@ export type EvalCase = {
   credentials?: SeededCredential[]
   dataSources?: SeededDataSource[]
   webSites?: SeededWebSite[]
+  services?: SeededService[]
   detector?: "CLEAN" | "FLAGGED"
   allowBash?: boolean
   bashStubs?: BashStub[]

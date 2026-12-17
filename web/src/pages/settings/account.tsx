@@ -386,8 +386,8 @@ export async function confirmDeleteWorkspace(w: Workspace): Promise<boolean> {
     description: (
       <>
         <p>
-          All files, uploads, members' SSH home folders, session history, logs and settings of this workspace are permanently deleted. Active sessions are
-          aborted and SSH connections closed immediately.
+          All files, uploads, members' SSH home folders, services with their volumes, session history, logs and settings of this workspace are permanently
+          deleted. Active sessions are aborted and SSH connections closed immediately.
         </p>
         <p>This cannot be undone.</p>
       </>

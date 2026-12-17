@@ -17,11 +17,10 @@ import { json } from "../db/index.ts"
 import type { ScheduleCheckRunRow, ScheduleRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, forbidden, invalid, notFound } from "../errors.ts"
 import { EgressBlocked, readCapped, safeFetch } from "../net/http.ts"
-import type { MuxChannel } from "../ssh/mux.ts"
+import { ChannelSocket, type MuxChannel } from "../ssh/mux.ts"
 import { originOf } from "../web/auth.ts"
-import { ChannelSocket } from "../web/proxy.ts"
 import { MAX_STREAMS, webVmOf } from "../web/sandbox.ts"
-import { getSite, logsArePrivate } from "../web/sites.ts"
+import { getSite, webLogsArePrivate } from "../web/sites.ts"
 import { runCommandCheck, type CommandOutcome } from "./checkvm.ts"
 import {
   activeRun,
@@ -147,7 +146,7 @@ async function probeSite(ctx: Ctx, row: ScheduleRow, cancel: AbortSignal): Promi
       confidentiality: "PUBLIC",
     })
   }
-  const confidentiality = logsArePrivate(ctx, site) ? "PRIVATE" : "PUBLIC"
+  const confidentiality = webLogsArePrivate(ctx, site) ? "PRIVATE" : "PUBLIC"
   if (!site.enabled)
     return result("check_error", { error: `Web app "${site.name}" is turned off. Turn it on in Apps, or choose another app to check.`, confidentiality })
   const config = configOf(row)

@@ -66,7 +66,7 @@ export function fakeWebVms(ctx: Ctx, options: { hold?: () => Promise<void> } = {
       sftpServer: "",
       agentDir: join(ctx.paths.home, `agent-${n}`),
       env: {},
-      appPorts: host.ports,
+      dial: host.dial,
     })
     let exit = () => {}
     const exited = new Promise<void>((resolve) => (exit = resolve))

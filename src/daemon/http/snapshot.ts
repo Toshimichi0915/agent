@@ -39,6 +39,9 @@ import { scheduleView } from "../engine/schedules.ts"
 import { approvalView, sessionView } from "../engine/views.ts"
 import { listProviders } from "../llm/index.ts"
 import { presetsView } from "../llm/presets.ts"
+import { diskBytes } from "../services/disk.ts"
+import { enabledServices, serviceSandboxViews } from "../services/sandbox.ts"
+import { serviceSettings, serviceViews, volumeViews } from "../services/services.ts"
 import { sshServerView } from "../ssh/server.ts"
 import { shellViews } from "../ssh/shells.ts"
 import { webSandboxViews } from "../web/sandbox.ts"
@@ -125,12 +128,15 @@ function workspaceView(ctx: Ctx, w: WorkspaceRow): Workspace {
     sshEnabled: !!w.ssh_enabled,
     sshAllowInternalEgress: !!w.ssh_allow_internal_egress,
     webAllowInternalEgress: !!w.web_allow_internal_egress,
+    serviceAllowInternalEgress: !!w.service_allow_internal_egress,
     customInstructions: w.custom_instructions,
     modelPresetId: w.model_preset_id,
     ...ctx.db.get<{ webAppsOn: number; publicWebApps: number }>(
       "SELECT COUNT(*) AS webAppsOn, COUNT(*) FILTER (WHERE visibility = 'public') AS publicWebApps FROM workspace_web_sites WHERE workspace_id = ? AND enabled = 1",
       w.id,
     )!,
+    servicesOn: enabledServices(ctx, w.id).length,
+    servicesDiskBytes: diskBytes(ctx, w.id),
     created: w.created,
     spentTodayUsd: spentToday(ctx, `workspace:${w.id}`),
     budgetAddableTodayUsd: budgetAddableToday(ctx, w),
@@ -375,6 +381,10 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
     webSites: siteViews(ctx, [...mineIds]),
     webSandboxes: webSandboxViews(ctx, me),
     checkSandboxes: checkSandboxViews(ctx, me),
+    serviceSettings: serviceSettings(ctx),
+    services: serviceViews(ctx, [...mineIds]),
+    serviceVolumes: volumeViews(ctx, [...mineIds]),
+    serviceSandboxes: serviceSandboxViews(ctx, me),
     limits: {
       maxPersonalWorkspacesPerUser: ctx.config.limits.max_personal_workspaces_per_user,
       defaultWorkspaceDailyUsd: ctx.config.limits.default_workspace_daily_usd,

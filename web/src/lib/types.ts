@@ -31,6 +31,7 @@ export type {
   SearchAttachmentInput,
   SearchDocumentInput,
   SearchInput,
+  ServiceBody,
   SshKeyBody,
   TriggerChannelBody,
   WebSiteBody,

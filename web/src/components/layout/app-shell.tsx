@@ -3,6 +3,7 @@ import {
   CalendarClockIcon,
   CheckIcon,
   ChevronsUpDownIcon,
+  ContainerIcon,
   FolderIcon,
   GlobeIcon,
   InboxIcon,
@@ -72,6 +73,7 @@ import { createWorkspace, logout } from "@/lib/actions"
 import { useFocusNet } from "@/lib/focus"
 import { dayBucket, fullTime, initials, shortTime } from "@/lib/format"
 import { atWorkspaceLimit, isSysAdmin, myWorkspaces, ownerLabel, personalWorkspaces } from "@/lib/perms"
+import { showServices } from "@/lib/services"
 import { liveStatusLabel, workingInBackground } from "@/lib/sessions"
 import { useConfirm, useDb, useMe, useStore } from "@/lib/store"
 import { useTheme } from "@/lib/theme"
@@ -414,6 +416,16 @@ function AppSidebar({ current }: { current: Workspace | undefined }) {
                     <Link to={`${overview}/apps`}>
                       <GlobeIcon />
                       <span>Web apps</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
+              {current && showServices(db, current) && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton asChild tooltip="Services & volumes" isActive={location.pathname === `${overview}/services`}>
+                    <Link to={`${overview}/services`}>
+                      <ContainerIcon />
+                      <span>Services & volumes</span>
                     </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
