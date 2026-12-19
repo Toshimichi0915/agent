@@ -1,13 +1,30 @@
-import { ExternalLinkIcon, GlobeIcon, LockIcon, PencilIcon, PlusIcon, PowerIcon, RotateCwIcon, ScrollTextIcon, ServerIcon, Trash2Icon } from "lucide-react"
+import { cn } from "cn"
+import {
+  EraserIcon,
+  ExternalLinkIcon,
+  GlobeIcon,
+  LinkIcon,
+  LockIcon,
+  PencilIcon,
+  PlusIcon,
+  PowerIcon,
+  RotateCwIcon,
+  ScrollTextIcon,
+  ServerIcon,
+  Trash2Icon,
+} from "lucide-react"
 import * as React from "react"
 import { Link } from "react-router"
 
+import { wwwAlias } from "@shared/domains"
 import { MAX_LOG_LINES } from "@shared/web"
-import { ownerRestoredText, webErrorText } from "@shared/wording"
-import { DialogForm, FieldBlock, FormDialog, RadioCards, useEdit } from "@/components/editors"
+import { ownerRestoredText, siteRejectionText, webErrorText } from "@shared/wording"
+import { CustomDomainPanel } from "@/components/custom-domain"
+import { DialogForm, FieldBlock, FormDialog, RadioCards, StringListEditor, useEdit, type Pending } from "@/components/editors"
+import { RetryCertificate } from "@/components/relay"
 import { Affixed, LogPanel, SandboxButtons, useStateChanges } from "@/components/sandbox"
 import { ResourceChecklist } from "@/components/sessions"
-import { Callout, CopyButton, EmptyState, Pill, RowMenu, toastResult, type Tone } from "@/components/shared"
+import { Callout, CopyButton, EmptyState, Pill, RowButton, RowMenu, StatusPill, toastResult, UnavailableMenuItem, type Tone } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
@@ -16,12 +33,13 @@ import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { useBusy } from "@/hooks/use-busy"
-import { deleteSite, restartSite, saveSite, setSiteEnabled, webSandbox } from "@/lib/actions"
+import { deleteSite, purgeSiteCache, restartSite, saveSite, setSiteEnabled, webSandbox } from "@/lib/actions"
 import { plural, relTime } from "@/lib/format"
 import { envCredentials, isMember, isSysAdmin, isWorkspaceAdmin, ownerLabel, restoredOwner, unavailableAccess } from "@/lib/perms"
+import { addressStatus, domainStatus, wwwStatus, type Status } from "@/lib/relay"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast, withPending } from "@/lib/toast"
-import type { ID, Snapshot, WebSandbox, WebSite, WebSiteSpec, Workspace } from "@/lib/types"
+import type { CacheMode, ID, Snapshot, WebSandbox, WebSite, WebSiteSpec, Workspace } from "@/lib/types"
 import {
   canRestartSite,
   emptySpec,
@@ -191,6 +209,8 @@ export function SiteFields({
         <Callout tone="amber" title="Public apps are on the open internet">
           hortus limits how fast visitors can send requests, but mistakes in the app itself, such as a missing login or serving files it shouldn't, are open to
           everyone. Don't give a public app credentials it doesn't need, and keep sensitive work in a separate workspace.
+          {db.webHosting.relay?.servesPublicApps &&
+            " This server's relay serves public apps, so its operator can read what visitors and the app send each other."}
         </Callout>
       )}
       <div className="space-y-1.5">
@@ -252,11 +272,19 @@ const confirmTurnOff = (site: WebSite) =>
     confirmText: "Turn off",
   })
 
+const CACHE_MODES = [
+  ["static_assets", "Files that rarely change", "Images, fonts, scripts and styles. Right for most apps."],
+  ["respect_origin", "Only what the app allows", "Responses whose Cache-Control header says that they may be stored."],
+  ["bypass", "Nothing", "Every request goes to the app."],
+] as const
+
 function SiteForm({ w, site, onDone }: { w: Workspace; site: WebSite | null; onDone: () => void }) {
   const db = useDb()
   const id = React.useId()
   const [spec, setSpec] = React.useState<WebSiteSpec>(() => (site ? specOf(site) : emptySpec(freePort(db, w.id))))
   const [enabled, setEnabled] = React.useState(site?.enabled ?? true)
+  const [cacheMode, setCacheMode] = React.useState<CacheMode>(site?.cacheMode ?? "static_assets")
+  const relay = db.webHosting.relay
   const ready = !hasProblems(specProblems(db, w, spec, site?.id))
   const save = async () => {
     const subdomain = spec.subdomain.trim().toLowerCase()
@@ -273,7 +301,7 @@ function SiteForm({ w, site, onDone }: { w: Workspace; site: WebSite | null; onD
     )
       return null
     if (site?.enabled && !enabled && !(await confirmTurnOff(site))) return null
-    return saveSite(w.id, site?.id ?? null, { ...spec, subdomain: site && !subdomain ? site.subdomain : subdomain, enabled })
+    return saveSite(w.id, site?.id ?? null, { ...spec, cacheMode, subdomain: site && !subdomain ? site.subdomain : subdomain, enabled })
   }
   return (
     <DialogForm
@@ -290,6 +318,17 @@ function SiteForm({ w, site, onDone }: { w: Workspace; site: WebSite | null; onD
       onCancel={onDone}
     >
       <SiteFields w={w} value={spec} onChange={setSpec} siteId={site?.id} idPrefix={id} />
+      {spec.visibility === "public" && relay?.servesPublicApps && (
+        <FieldBlock
+          label="What the relay keeps copies of"
+          hint="Visitors get copies faster, but see a changed file only once its copy has run out or was cleared."
+        >
+          <RadioCards idPrefix={`${id}-cache`} value={cacheMode} onChange={setCacheMode} options={CACHE_MODES} className="grid gap-2" />
+        </FieldBlock>
+      )}
+      {spec.visibility === "public" && !site && relay && !relay.noCustomDomains && (
+        <p className="text-xs text-muted-foreground">To use a domain of your own, add the app first, then choose Custom domain in its menu.</p>
+      )}
       <div className="flex items-start justify-between gap-4 rounded-lg border px-3 py-2.5">
         <div className="text-sm">
           <label htmlFor={`${id}-on`} className="font-medium">
@@ -347,13 +386,141 @@ function LogsDialog({ site, onClose }: { site: WebSite | undefined; onClose: () 
   )
 }
 
-function SiteRow({ site, w, onEdit, onLogs }: { site: WebSite; w: Workspace; onEdit: () => void; onLogs: () => void }) {
+function PurgeForm({ site, onDone }: { site: WebSite; onDone: () => void }) {
+  const id = React.useId()
+  const [scope, setScope] = React.useState<"site" | "paths">("site")
+  const [paths, setPaths] = React.useState<string[]>([])
+  const [isClearing, setClearing] = React.useState(false)
+  const pending = React.useRef<Pending<string>>(null)
+  const clear = async (prefixes?: string[]) => {
+    setClearing(true)
+    const r = await purgeSiteCache(site.id, prefixes)
+    setClearing(false)
+    return r
+  }
+  const save = async () => {
+    if (scope === "site") return clear()
+    const all = pending.current!.flush()
+    if (all?.length === 0) return { ok: false as const, error: "Add at least one path." }
+    return all && clear(all)
+  }
+  return (
+    <DialogForm
+      title={`Clear cached copies of ${site.name}`}
+      description="The relay keeps copies of some of the app's files. Clear them when visitors still see an old version. The relay then gets new ones from the app."
+      submitLabel="Clear copies"
+      errorTitle="Could not clear the copies"
+      save={save}
+      onSaved={() => {
+        toast.success("Cached copies cleared")
+        onDone()
+      }}
+      onCancel={onDone}
+    >
+      <FieldBlock label="Which copies">
+        <RadioCards
+          idPrefix={`${id}-scope`}
+          value={scope}
+          onChange={setScope}
+          options={[
+            ["site", "All of this app's copies"],
+            ["paths", "Only those under certain paths"],
+          ]}
+          className="grid gap-2 sm:grid-cols-2"
+        />
+      </FieldBlock>
+      {scope === "paths" && (
+        <FieldBlock
+          label="Paths"
+          hint="Clears every address that starts with one of these. It can miss copies that were stored under another spelling of the same path. To clear every copy for certain, choose all of them."
+        >
+          <StringListEditor ref={pending} value={paths} onChange={setPaths} placeholder="/assets/" label="Path to clear" />
+        </FieldBlock>
+      )}
+      <p role="status" className="text-xs text-muted-foreground">
+        {isClearing && "Waiting for the relay to confirm. This can take up to 40 seconds."}
+      </p>
+    </DialogForm>
+  )
+}
+
+const TEXT_TONE: Partial<Record<Tone, string>> = {
+  amber: "text-amber-800 dark:text-amber-300",
+  rose: "text-rose-700 dark:text-rose-300",
+}
+
+function AppLink({ url, text, isRunning }: { url: string; text: string; isRunning: boolean }) {
+  if (!isRunning) return <span className="truncate font-mono text-xs text-muted-foreground">{text}</span>
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex min-w-0 items-center gap-1 font-mono text-xs text-sky-700 underline-offset-2 hover:underline dark:text-sky-400"
+    >
+      <span className="truncate">{text}</span>
+      <ExternalLinkIcon className="size-3 shrink-0" aria-hidden />
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
+  )
+}
+
+function Detail({ status, lead }: { status: Status; lead?: string }) {
+  return (
+    <p className={cn("text-xs [overflow-wrap:anywhere]", TEXT_TONE[status.tone] ?? "text-muted-foreground")}>
+      {lead && <span className="font-medium">{lead} </span>}
+      {status.detail}
+    </p>
+  )
+}
+
+function RelayState({ site, onDomain }: { site: WebSite; onDomain: () => void }) {
+  const db = useDb()
+  const isAdmin = isSysAdmin(useMe())
+  const id = React.useId()
+  const relay = db.webHosting.relay
+  const address = addressStatus(site, relay, isAdmin)
+  const certificate = address && isAdmin && !site.relay?.edge && site.relay?.certificate
+  const domain = site.relay?.customDomain
+  const status = domain && domainStatus(site, domain, relay)
+  const www = domain && wwwStatus(domain, relay)
+  const rejected = site.enabled && site.relay?.rejected
+  if (!rejected && !address && !domain) return null
+  return (
+    <div id={id} className="basis-full space-y-2 pl-7 outline-none">
+      {rejected && <p className="text-xs text-rose-700 dark:text-rose-300">Nobody can reach this app through the relay. {siteRejectionText(rejected)}</p>}
+      {address && <Detail status={address} lead={address.tone === "emerald" ? undefined : `${address.label}.`} />}
+      {certificate && <RetryCertificate certificate={certificate} heir={id} />}
+      {domain && status && (
+        <div className="space-y-1 border-t pt-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <AppLink url={`https://${domain.domain}`} text={domain.unicodeDomain} isRunning={!!site.customAddress && siteState(db, site) === "running"} />
+            <StatusPill {...status} />
+            <RowButton variant="outline" size="xs" aria-label={`Details of ${domain.unicodeDomain}`} onClick={onDomain}>
+              {domain.status === "pending_dns" ? "DNS records" : "Details"}
+            </RowButton>
+          </div>
+          {status.tone !== "emerald" && <Detail status={status} />}
+          {www && www.tone !== "emerald" && domain.status !== "pending_dns" && <Detail status={www} lead={`${wwwAlias(domain.unicodeDomain)}:`} />}
+        </div>
+      )}
+    </div>
+  )
+}
+
+type RowActions = { onEdit: () => void; onLogs: () => void; onDomain: () => void; onPurge: () => void }
+
+function SiteRow({ site, w, onEdit, onLogs, onDomain, onPurge }: { site: WebSite; w: Workspace } & RowActions) {
   const db = useDb()
   const me = useMe()
   const [, run] = useBusy()
   const admin = isWorkspaceAdmin(db, me, w)
   const hosting = hostingOn(db)
   const state = siteState(db, site)
+  const relay = db.webHosting.relay
+  const domain = site.relay?.customDomain
+  const isPublic = site.visibility === "public"
+  const noDomain = isPublic ? relay?.noCustomDomains : "Only apps that are open to anyone can have one."
   const credentials = site.credentialIds.map((id) => db.credentials.find((c) => c.id === id)?.name ?? "a credential you can't see")
 
   const setEnabled = (on: boolean) =>
@@ -383,20 +550,7 @@ function SiteRow({ site, w, onEdit, onLogs }: { site: WebSite; w: Workspace; onE
         </p>
         {site.url && (
           <span className="mt-0.5 flex max-w-full items-center gap-0.5">
-            {state === "running" ? (
-              <a
-                href={site.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-w-0 items-center gap-1 font-mono text-xs text-sky-700 underline-offset-2 hover:underline dark:text-sky-400"
-              >
-                <span className="truncate">{shortUrl(site.url)}</span>
-                <ExternalLinkIcon className="size-3 shrink-0" aria-hidden />
-                <span className="sr-only">(opens in a new tab)</span>
-              </a>
-            ) : (
-              <span className="truncate font-mono text-xs text-muted-foreground">{shortUrl(site.url)}</span>
-            )}
+            <AppLink url={site.url} text={shortUrl(site.url)} isRunning={state === "running"} />
             <CopyButton text={site.url} label={`Copy address of ${site.name}`} className="size-6" />
           </span>
         )}
@@ -412,6 +566,11 @@ function SiteRow({ site, w, onEdit, onLogs }: { site: WebSite; w: Workspace; onE
           </p>
         )}
         {!site.enabled && site.lastError && <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">{webErrorText(site.lastError)}</p>}
+        {!domain && site.customAddress && (
+          <span className="mt-0.5 flex">
+            <AppLink url={`https://${site.customAddress.domain}`} text={site.customAddress.unicodeDomain} isRunning={state === "running"} />
+          </span>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <Button variant="outline" size="sm" aria-label={`Logs of ${site.name}`} onClick={onLogs}>
@@ -441,6 +600,24 @@ function SiteRow({ site, w, onEdit, onLogs }: { site: WebSite; w: Workspace; onE
                   <PowerIcon /> {site.enabled ? "Turn off" : "Turn on"}
                 </DropdownMenuItem>
               )}
+              {hosting && (relay?.isOn || domain) && (
+                <>
+                  {domain || !noDomain ? (
+                    <DropdownMenuItem onSelect={onDomain}>
+                      <LinkIcon /> Custom domain
+                    </DropdownMenuItem>
+                  ) : (
+                    <UnavailableMenuItem why={noDomain}>
+                      <LinkIcon /> Custom domain
+                    </UnavailableMenuItem>
+                  )}
+                  {relay?.servesPublicApps && isPublic && site.enabled && (
+                    <DropdownMenuItem onSelect={onPurge}>
+                      <EraserIcon /> Clear cached copies
+                    </DropdownMenuItem>
+                  )}
+                </>
+              )}
               <DropdownMenuItem variant="destructive" onSelect={() => void remove()}>
                 <Trash2Icon /> Delete
               </DropdownMenuItem>
@@ -448,19 +625,32 @@ function SiteRow({ site, w, onEdit, onLogs }: { site: WebSite; w: Workspace; onE
           )}
         </RowMenu>
       </div>
+      <RelayState site={site} onDomain={onDomain} />
     </li>
   )
+}
+
+function stateTexts(db: Snapshot, site: WebSite): [string, string][] {
+  const texts: [string, string][] = [[site.id, `${site.name}: ${SITE_STATE_LABEL[siteState(db, site)]}.`]]
+  const address = addressStatus(site, db.webHosting.relay, false)
+  if (address) texts.push([`${site.id} address`, `${site.name}: ${address.label}.`])
+  const domain = site.relay?.customDomain
+  if (domain) texts.push([`${site.id} domain`, `${domain.unicodeDomain}: ${domainStatus(site, domain, db.webHosting.relay).label}.`])
+  return texts
 }
 
 export function WebSitesList({ w }: { w: Workspace }) {
   const db = useDb()
   const me = useMe()
   const edit = useEdit<WebSite>()
+  const domainEdit = useEdit<WebSite>()
+  const purge = useEdit<WebSite>()
   const [logsOf, setLogsOf] = React.useState<ID | null>(null)
   const admin = isWorkspaceAdmin(db, me, w)
   const hosting = hostingOn(db)
   const sites = sitesOf(db, w.id)
-  const changes = useStateChanges(sites.map((s) => [s.id, `${s.name}: ${SITE_STATE_LABEL[siteState(db, s)]}.`]))
+  const changes = useStateChanges(sites.flatMap((s) => stateTexts(db, s)))
+  const domainSite = sites.find((s) => s.id === domainEdit.item?.id)
   const max = db.webHosting.maxSitesPerWorkspace
   const full = sites.length >= max
   const add = admin && hosting && (
@@ -500,7 +690,15 @@ export function WebSitesList({ w }: { w: Workspace }) {
           </p>
           <ul className="divide-y rounded-xl border bg-card">
             {sites.map((site) => (
-              <SiteRow key={site.id} site={site} w={w} onEdit={() => edit.open(site)} onLogs={() => setLogsOf(site.id)} />
+              <SiteRow
+                key={site.id}
+                site={site}
+                w={w}
+                onEdit={() => edit.open(site)}
+                onLogs={() => setLogsOf(site.id)}
+                onDomain={() => domainEdit.open(site)}
+                onPurge={() => purge.open(site)}
+              />
             ))}
           </ul>
           {!admin && hosting && (
@@ -513,6 +711,8 @@ export function WebSitesList({ w }: { w: Workspace }) {
       <FormDialog {...edit.dialog}>
         <SiteForm w={w} site={edit.item} onDone={edit.close} />
       </FormDialog>
+      <FormDialog {...domainEdit.dialog}>{domainSite && <CustomDomainPanel site={domainSite} onClose={domainEdit.close} />}</FormDialog>
+      <FormDialog {...purge.dialog}>{purge.item && <PurgeForm site={purge.item} onDone={purge.close} />}</FormDialog>
       <LogsDialog site={sites.find((s) => s.id === logsOf)} onClose={() => setLogsOf(null)} />
     </>
   )

@@ -43,6 +43,7 @@ type Refusal = Exclude<Verdict, "allowed"> | "no_address" | "hosted"
 
 const REFUSALS: Record<Refusal, string> = {
   hard_blocked: "it points at this server, a link-local address or a cloud metadata service, which are always blocked",
+  relay: "it is the relay through which people reach this server, which sandboxes can't connect to on ports 80 and 443",
   denied: "a System Admin has put that address on the egress deny list",
   dns_port: "DNS servers can't be contacted directly",
   not_public: "it is a private or internal address, and a System Admin has not added it to the egress allow list",

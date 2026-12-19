@@ -1,7 +1,8 @@
+import type { SecureContext } from "node:tls"
 import { RateLimiterMemory } from "rate-limiter-flexible"
 import type { Agent } from "undici"
 
-import type { Mode, Scope } from "../shared/model.ts"
+import type { Mode, RelaySaved, Scope } from "../shared/model.ts"
 import type { ImageCache } from "./containers/mirror.ts"
 import type { ProcessLog } from "./core/process-logs.ts"
 import type { SearchRequest } from "./core/search-requests.ts"
@@ -9,6 +10,7 @@ import type { CheckVm } from "./engine/checkvm.ts"
 import type { ModelCatalogCache } from "./llm/catalog.ts"
 import type { DnsTransport } from "./net/dns.ts"
 import { Connections } from "./net/http.ts"
+import type { RelayClient } from "./relay/client.ts"
 import type { ServiceAddresses, ServiceStream } from "./services/network.ts"
 import type { ServiceVm } from "./services/sandbox.ts"
 import type { Shell } from "./ssh/shells.ts"
@@ -106,6 +108,8 @@ export class Runtime {
   readonly usage = new Map<string, { at: number; value: Promise<DiskUsage> }>()
   readonly arrivingUploadBytes = new Map<string, number>()
   hardBlocked: ReadonlySet<string> = new Set()
+  relayAddresses: ReadonlySet<string> = new Set()
+  readonly resolvedHosts = new Map<string, string[]>()
   egressOverrides: { transport?: DnsTransport; route?: (ip: string, port: number) => { host: string; port: number } } = {}
   readonly sessionMcp = new Map<string, SessionMcp>()
   readonly loginVms = new Map<string, LoginVm>()
@@ -134,6 +138,12 @@ export class Runtime {
   readonly clearingCache = new Set<string>()
   readonly checkQuotaNotices = new Map<string, number>()
   modelCatalog: ModelCatalogCache | null = null
+  relay: RelayClient | null = null
+  relayAfterRestart: RelaySaved | null = null
+  readonly replacedRelayNames = new Set<string>()
+  readonly acmeChallenges = new Map<string, SecureContext>()
+  readonly acmeOrders = new Map<string, { cancel: AbortController; done: Promise<void> }>()
+  readonly tlsContexts = new Map<string, { sealedKey: Buffer; context: SecureContext }>()
 
   cancelScheduleCheck(scheduleId: string): void {
     this.scheduleChecks.get(scheduleId)?.abort()

@@ -41,6 +41,7 @@ import type {
   Platform,
   ProviderBody,
   ProviderModelOption,
+  RelaySettings,
   RequestSearchInput,
   ResourceKind,
   Role,
@@ -55,6 +56,7 @@ import type {
   ServiceBody,
   ServiceRestart,
   ServiceVolume,
+  SiteDomainBody,
   SiteProcess,
   SshKeyBody,
   TriggerChannelBody,
@@ -162,6 +164,11 @@ export const previewDocument = (params: SearchDocumentInput, signal?: AbortSigna
 export const searchAttachmentUrl = (params: SearchAttachmentInput) => withQuery("/api/search/attachment", params)
 export const getDataSourceSearchStatus = () => api<DataSourceSearchStatus>("GET", "/api/admin/data-source-search/status")
 export const reindexDataSourceSearch = (body: DataSourceReindexBody) => call("POST", "/api/admin/data-source-search/reindex", body)
+export const turnRelay = (enabled: boolean) => call("PUT", "/api/admin/relay/enabled", { enabled })
+export const changeRelaySettings = (settings: Partial<RelaySettings>) => call("PATCH", "/api/admin/relay/settings", settings)
+export const acceptRelayTerms = (directoryUrl: string) => call("POST", "/api/admin/relay/terms", { directoryUrl })
+export const reconnectRelay = () => call("POST", "/api/admin/relay/reconnect")
+export const retryRelayCertificate = (name: string) => call("POST", "/api/admin/relay/certificates/retry", { name })
 export const createProvider = (body: CreateProviderBody) => call("POST", "/api/admin/providers", body)
 export const saveProvider = (name: string, body: ProviderBody) => call("PUT", `/api/admin/providers/${encodeURIComponent(name)}`, body)
 export const deleteProvider = (name: string) => call("DELETE", `/api/admin/providers/${encodeURIComponent(name)}`)
@@ -303,4 +310,9 @@ export const resetServicesDisk = (workspaceId: ID, force: boolean) => call("POST
 export const deleteVolume = (v: ServiceVolume) => call("DELETE", `/api/workspaces/${v.workspaceId}/volumes/${v.id}`)
 export const serviceSandbox = (workspaceId: ID, action: "start" | "stop" | "reboot") => call("POST", `/api/workspaces/${workspaceId}/service-sandbox/${action}`)
 export const purgeImageCache = () => call<{ freedBytes: number }>("POST", "/api/admin/oci-cache/purge")
+export const purgeSiteCache = (id: ID, prefixes?: string[]) => call("POST", `/api/web-sites/${id}/purge-cache`, { prefixes })
+export const setSiteDomain = (id: ID, body: SiteDomainBody) => call("PUT", `/api/web-sites/${id}/domain`, body)
+export const removeSiteDomain = (id: ID) => call("DELETE", `/api/web-sites/${id}/domain`)
+export const resumeSiteDomain = (id: ID) => call("POST", `/api/web-sites/${id}/domain/resume`)
+export const checkSiteDomain = (id: ID) => call("POST", `/api/web-sites/${id}/domain/check`)
 export const webSandbox = (workspaceId: ID, action: "start" | "stop" | "reboot") => call("POST", `/api/workspaces/${workspaceId}/web-sandbox/${action}`)

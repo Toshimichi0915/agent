@@ -132,6 +132,11 @@ test("hortusd warns when SSH listens only on loopback while the Console is reach
   ctx.config.ssh.public_host = "ssh.example.com"
   expect(reachableOnlyHere(ctx)).toBe(false)
   ctx.config.ssh.public_host = null
+  ctx.config.relay.enabled = true
+  expect(reachableOnlyHere(ctx)).toBe(false)
+  ctx.config.relay.ssh_enabled = false
+  expect(reachableOnlyHere(ctx)).toBe(true)
+  ctx.config.relay.enabled = false
   ctx.config.console.base_url = "http://localhost:7443"
   expect(reachableOnlyHere(ctx)).toBe(false)
 })

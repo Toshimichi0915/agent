@@ -33,6 +33,7 @@ export type {
   SearchDocumentInput,
   SearchInput,
   ServiceBody,
+  SiteDomainBody,
   SshKeyBody,
   TriggerChannelBody,
   WebSiteBody,

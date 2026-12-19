@@ -11,6 +11,7 @@ import { startFakeModel } from "./fake-model.mjs"
 export const ROOT = fileURLToPath(new URL("../..", import.meta.url)).replace(/\/$/, "")
 export const ADMIN_PW = "correct horse battery"
 export const USER_PW = "user password one"
+export const NO_AUTHORITY = "https://localhost:1/directory"
 
 const freePort = () =>
   new Promise((resolve, reject) => {
@@ -68,7 +69,12 @@ export async function hortusd(HOME, config = {}, extraEnv = {}) {
     const BASE = `http://localhost:${port}`
     writeFileSync(
       `${HOME}/hortusd.json`,
-      JSON.stringify({ ...config, console: { listen: `127.0.0.1:${port}`, base_url: BASE }, ssh: { listen: `127.0.0.1:${SSH_PORT}`, ...config.ssh } }),
+      JSON.stringify({
+        ...config,
+        console: { listen: `127.0.0.1:${port}`, base_url: BASE },
+        ssh: { listen: `127.0.0.1:${SSH_PORT}`, ...config.ssh },
+        relay: { ...config.relay, acme: { directory_url: NO_AUTHORITY, ...config.relay?.acme } },
+      }),
     )
     try {
       await start()
@@ -85,9 +91,9 @@ const still = () => {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
 }
 
-export async function launch() {
+export async function launch(args = []) {
   const { chromium } = await import("playwright-core")
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true })
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true, args })
   const newContext = browser.newContext.bind(browser)
   browser.newContext = async (options) => {
     const context = await newContext(options)
@@ -97,12 +103,22 @@ export async function launch() {
   return browser
 }
 
-export async function setup(name, { model = false, vm = false, config = {}, catalogUrl = "" } = {}) {
+export async function hortus(HOME, args, input = "") {
+  const child = spawn("node", ["src/cli/main.ts", ...args], { cwd: ROOT, env: { ...process.env, HORTUS_HOME: HOME } })
+  child.stdin.end(input)
+  const exited = new Promise((resolve) => child.once("close", resolve))
+  const output = (await Promise.all([text(child.stdout), text(child.stderr)])).join("\n")
+  assert((await exited) === 0, `hortus ${args.join(" ")} failed:\n${output}`)
+  return output
+}
+
+export async function setup(name, { model = false, vm = false, relay = false, config = {}, catalogUrl = "" } = {}) {
   const HOME = `${process.env.E2E_HOME_ROOT ?? `${ROOT}/.tmp`}/e2e-${name}`
   rmSync(HOME, { recursive: true, force: true })
   mkdirSync(HOME, { recursive: true })
   if (vm) symlinkSync(`${ROOT}/.tmp/vmhome/images`, `${HOME}/images`)
-  const launching = launch()
+  const internet = relay ? await (await import("./fake-internet.mjs")).startFakeInternet(HOME) : null
+  const launching = launch(internet?.browserArgs)
   const fake = model ? await startFakeModel() : null
   const presetSeed = (model || vm) && !config.model_presets && !config.models ? E2E_MODEL_PRESETS : {}
   const daemon = await hortusd(
@@ -112,6 +128,7 @@ export async function setup(name, { model = false, vm = false, config = {}, cata
       data_source_search: { embedding: { auto_download: false } },
       ...(vm ? { vm: { mem_mb: 1024, scratch_mb: 1024 } } : {}),
       schedules: { tick_s: 1 },
+      ...internet?.config,
       ...config,
     },
     { HORTUS_MODEL_CATALOG_URL: catalogUrl },
@@ -129,15 +146,22 @@ export async function setup(name, { model = false, vm = false, config = {}, cata
   await cli("/init", { username: "admin", password: ADMIN_PW })
   if (fake) await setProvider(fake.url)
   const browser = await launching
-  const { BASE, SSH_PORT } = daemon
+  if (internet) {
+    await hortus(HOME, internet.enroll, internet.answers)
+    await daemon.stop()
+    await daemon.start()
+    await internet.untilReachable(internet.consoleHost)
+  }
+  const { SSH_PORT } = daemon
   const errors = []
   const pages = []
   const ctx = {
-    BASE,
+    BASE: internet ? `https://${internet.consoleHost}` : daemon.BASE,
     SSH_PORT,
     HOME,
     errors,
     model: fake,
+    internet,
     setProvider,
     db(use) {
       const db = new Database(`${HOME}/db.sqlite`, { timeout: 5000 })
@@ -158,7 +182,7 @@ export async function setup(name, { model = false, vm = false, config = {}, cata
       return page
     },
     async login(page, username, password) {
-      await page.goto(`${BASE}/login`)
+      await page.goto(`${ctx.BASE}/login`)
       await page.getByLabel("Username").fill(username)
       await page.getByLabel("Password").fill(password)
       await page.getByRole("button", { name: "Sign in", exact: true }).click()
@@ -180,7 +204,7 @@ export async function setup(name, { model = false, vm = false, config = {}, cata
     async addUser(adminPage, username, role = "member") {
       const inv = await ctx.api(adminPage, "POST", "/api/invites", { role, days: 7 })
       const p = await ctx.page()
-      await p.goto(`${BASE}/login`)
+      await p.goto(`${ctx.BASE}/login`)
       const r = await ctx.api(p, "POST", "/api/auth/enroll", { code: inv.body.code, username, password: USER_PW })
       if (r.status !== 200) throw new Error(`enroll failed ${JSON.stringify(r)}`)
       await p.context().close()
@@ -194,6 +218,7 @@ export async function setup(name, { model = false, vm = false, config = {}, cata
       await browser.close().catch(() => {})
       await daemon.stop()
       fake?.close()
+      await internet?.stop()
     },
   }
   return ctx
@@ -204,7 +229,11 @@ export async function run(name, fn, options) {
   let code = 0
   try {
     await fn(ctx)
-    assert(ctx.errors.length === 0, `page errors / CSP violations:\n  ${ctx.errors.join("\n  ")}`)
+    if (ctx.internet) {
+      await ctx.stopDaemon()
+      ctx.errors.push(...ctx.internet.violations())
+    }
+    assert(ctx.errors.length === 0, `page errors, CSP or protocol violations:\n  ${ctx.errors.join("\n  ")}`)
     console.log(`PASS ${name}`)
   } catch (e) {
     console.error(`FAIL ${name}: ${e.stack ?? e.message}`)

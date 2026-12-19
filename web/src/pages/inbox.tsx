@@ -40,7 +40,12 @@ const PROBLEMS: EventType[] = [
   "service_update_failed",
   "schedule_check_failed",
   "schedule_check_error",
+  "relay_problem",
+  "web_site_relay_problem",
+  "web_site_purge_failed",
+  "web_address_problem",
 ]
+const WHOLE_SENTENCES: EventType[] = ["relay_problem", "web_site_purge_failed", "web_address_problem"]
 const toneOf = (event: EventType): Tone => (NEEDS_YOU.includes(event) ? "amber" : PROBLEMS.includes(event) ? "rose" : "neutral")
 const loggedSchedule = (url: string) => new URL(url, location.origin).searchParams.get("log")
 
@@ -133,7 +138,9 @@ function Notifications() {
                       {relTime(n.created)}
                     </span>
                   </span>
-                  <span className={cn("mt-0.5 block truncate text-sm", !n.read && "font-medium")}>{n.title}</span>
+                  <span className={cn("mt-0.5 block text-sm", WHOLE_SENTENCES.includes(n.eventType) ? "break-words" : "truncate", !n.read && "font-medium")}>
+                    {n.title}
+                  </span>
                 </Link>
                 <IconBtn label={n.read ? `Mark “${n.title}” as unread` : `Mark “${n.title}” as read`} size="icon-sm" onClick={() => void mark(!n.read, [n.id])}>
                   {n.read ? <MailIcon /> : <MailOpenIcon />}

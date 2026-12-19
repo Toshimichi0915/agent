@@ -1,9 +1,11 @@
 import { randomInt } from "node:crypto"
 
 import type { WebSiteInput } from "../../shared/api.ts"
-import type { SiteProcess, WebHosting, WebSite } from "../../shared/model.ts"
+import { asciiDomain, customDomainProblem, MAX_HOST_NAME, wwwAlias } from "../../shared/domains.ts"
+import type { HostingRelay, SiteProcess, WebHosting, WebSite } from "../../shared/model.ts"
 import { commandProblem, cwdProblem, generatedSubdomain, portProblem, siteNameProblem, subdomainProblem } from "../../shared/web.ts"
 import { webErrorText } from "../../shared/wording.ts"
+import { splitHostPort } from "../config.ts"
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, administeredWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin, sandboxWorkspace, usable } from "../core/acl.ts"
 import { envCollision } from "../core/resources.ts"
@@ -12,13 +14,15 @@ import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, UserRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, conflict, invalid, notFound } from "../errors.ts"
+import { domainEvent, domainNamed, domainOf, isOn, newDomain, saveDomain, siteChanged, siteRelay, whyUnavailable } from "../relay/domains.ts"
+import { activeEnrollment, wantPurge } from "../relay/store.ts"
 import { siteUrl } from "./auth.ts"
 import { closeWebStreams, enabledSites, forgetLogs, readLog, restartSiteProcess, startOrPush, stopWebVm, webLock, webVmOf } from "./sandbox.ts"
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 const shortId = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("")
 
-export type SiteFields = Omit<WebSiteRow, "id" | "workspace_id" | "created_by_user_id" | "enabled" | "last_error" | "created" | "updated">
+export type SiteFields = Omit<WebSiteRow, "id" | "workspace_id" | "created_by_user_id" | "enabled" | "last_error" | "created" | "updated" | "sign_in_epoch">
 
 const hostingOff = () => new ApiError(409, "hosting_off", webErrorText("hosting_off"))
 
@@ -66,9 +70,23 @@ export function checkSite(ctx: Ctx, w: WorkspaceRow, input: WebSiteInput, existi
   const taken = (candidate: string) => !!ctx.db.get("SELECT 1 FROM workspace_web_sites WHERE subdomain = ? AND id != ?", candidate, existing?.id ?? "")
   if (input.subdomain && taken(subdomain)) throw conflict(`The address ${subdomain} is already used by another app. Choose another.`)
   while (taken(subdomain)) subdomain = generatedSubdomain(name, shortId())
+  const base = ctx.config.web.base_domain
+  const length = base ? `${subdomain}.${base}`.length : 0
+  if (length > MAX_HOST_NAME) {
+    throw invalid(`This app's full address would be ${length} characters long, but a host name can have at most ${MAX_HOST_NAME}. Choose a shorter address.`)
+  }
   const credentialIds = [...new Set(input.credentialIds)]
   checkCredentials(ctx, w, credentialIds)
-  return { name, subdomain, command: input.command, port: input.port, cwd, visibility: input.visibility, credential_ids: JSON.stringify(credentialIds) }
+  return {
+    name,
+    subdomain,
+    command: input.command,
+    port: input.port,
+    cwd,
+    visibility: input.visibility,
+    credential_ids: JSON.stringify(credentialIds),
+    cache_mode: input.cacheMode ?? existing?.cache_mode ?? "static_assets",
+  }
 }
 
 export function checkCredentials(ctx: Ctx, w: WorkspaceRow, credentialIds: string[]): void {
@@ -87,7 +105,7 @@ function insertSite(ctx: Ctx, w: WorkspaceRow, createdBy: string, fields: SiteFi
   const id = newId("site")
   const now = nowIso()
   ctx.db.run(
-    "INSERT INTO workspace_web_sites (id, workspace_id, created_by_user_id, name, subdomain, command, port, cwd, visibility, credential_ids, enabled, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO workspace_web_sites (id, workspace_id, created_by_user_id, name, subdomain, command, port, cwd, visibility, credential_ids, cache_mode, enabled, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     id,
     w.id,
     createdBy,
@@ -98,6 +116,7 @@ function insertSite(ctx: Ctx, w: WorkspaceRow, createdBy: string, fields: SiteFi
     fields.cwd,
     fields.visibility,
     fields.credential_ids,
+    fields.cache_mode,
     enabled ? 1 : 0,
     now,
     now,
@@ -155,8 +174,12 @@ export async function updateSite(ctx: Ctx, actor: UserRow, siteId: string, input
       const lw = getWorkspace(ctx, w.id)
       if (!live || !lw) throw notFound("App")
       const fields = checkSite(ctx, lw, input, live)
+      if (live.visibility === "private" && fields.visibility === "public") wantPurge(ctx, lw.id, siteId)
       ctx.db.run(
-        "UPDATE workspace_web_sites SET name = ?, subdomain = ?, command = ?, port = ?, cwd = ?, visibility = ?, credential_ids = ?, enabled = ?, last_error = ?, updated = ? WHERE id = ?",
+        `UPDATE workspace_web_sites SET sign_in_epoch = sign_in_epoch + (visibility = 'private' AND (? = 'public' OR ? != subdomain)), name = ?, subdomain = ?,
+           command = ?, port = ?, cwd = ?, visibility = ?, credential_ids = ?, cache_mode = ?, enabled = ?, last_error = ?, updated = ? WHERE id = ?`,
+        fields.visibility,
+        fields.subdomain,
         fields.name,
         fields.subdomain,
         fields.command,
@@ -164,11 +187,13 @@ export async function updateSite(ctx: Ctx, actor: UserRow, siteId: string, input
         fields.cwd,
         fields.visibility,
         fields.credential_ids,
+        fields.cache_mode,
         input.enabled ? 1 : 0,
         input.enabled ? null : live.last_error,
         nowIso(),
         siteId,
       )
+      siteChanged(ctx, live)
     })
   if (input.enabled && !site.enabled) await startOrPush(ctx, w, commit)
   else await webLock(ctx, w.id, commit)
@@ -177,7 +202,10 @@ export async function updateSite(ctx: Ctx, actor: UserRow, siteId: string, input
 export async function setSiteEnabled(ctx: Ctx, actor: UserRow, siteId: string, enabled: boolean): Promise<void> {
   const { site, w } = administeredSite(ctx, actor, siteId)
   if (!enabled) {
-    ctx.db.tx(() => ctx.db.run("UPDATE workspace_web_sites SET enabled = 0, updated = ? WHERE id = ?", nowIso(), site.id))
+    ctx.db.tx(() => {
+      ctx.db.run("UPDATE workspace_web_sites SET enabled = 0, updated = ? WHERE id = ?", nowIso(), site.id)
+      siteChanged(ctx, site)
+    })
     return
   }
   requireHosting(ctx)
@@ -189,6 +217,7 @@ export async function setSiteEnabled(ctx: Ctx, actor: UserRow, siteId: string, e
       if (!live || !lw) throw notFound("App")
       checkCredentials(ctx, lw, json(live.credential_ids))
       ctx.db.run("UPDATE workspace_web_sites SET enabled = 1, last_error = NULL, updated = ? WHERE id = ?", nowIso(), siteId)
+      siteChanged(ctx, live)
     }),
   )
 }
@@ -205,6 +234,89 @@ export async function restartSite(ctx: Ctx, actor: UserRow, siteId: string): Pro
   if (!site.enabled) throw conflict("This app is turned off. A Workspace Admin can turn it on.")
   const { state } = await restartSiteProcess(ctx, site.workspace_id, site.id)
   return state === "exited" ? "restarting" : state
+}
+
+export async function purgeSiteCache(ctx: Ctx, actor: UserRow, siteId: string, prefixes: string[] | undefined): Promise<void> {
+  const { site } = administeredSite(ctx, actor, siteId)
+  if (!ctx.config.relay.enabled) throw conflict("This server isn't using a relay, so there are no cached copies of this app to clear.")
+  if (!site.enabled || site.visibility !== "public") {
+    throw conflict("The relay keeps cached copies only of apps that are turned on and open to anyone, so there is nothing to clear for this one.")
+  }
+  await ctx.runtime.relay!.purgeCache(site.id, prefixes)
+}
+
+function allowedDomain(ctx: Ctx, siteId: string, typed: string, wwwRedirect: boolean): string {
+  const { console, web, relay } = ctx.config
+  const names = { console: new URL(console.base_url).hostname, web: web.base_domain, relay: relay.endpoint && splitHostPort(relay.endpoint, 443)!.host }
+  const problem = customDomainProblem(typed, wwwRedirect, names)
+  if (problem) throw invalid(problem)
+  const domain = asciiDomain(typed)!
+  const usedElsewhere = (name: string) => {
+    const other = domainNamed(ctx, name)
+    return other?.site_id === siteId ? undefined : other
+  }
+  if (usedElsewhere(domain)) throw conflict(`Another app on this server already uses ${domain}. Remove it there first, or use another domain.`)
+  if (wwwRedirect && usedElsewhere(wwwAlias(domain))) {
+    throw conflict(
+      `Another app on this server already uses ${wwwAlias(domain)}, so it can't redirect here. Turn the redirect from www off, or remove that custom domain first.`,
+    )
+  }
+  if (domain.startsWith("www.") && usedElsewhere(domain.slice(4))?.www_redirect) {
+    throw conflict(`${domain} already redirects to another app on this server. Turn that redirect off first, or use another domain.`)
+  }
+  return domain
+}
+
+function openToAnyone(site: WebSiteRow): void {
+  if (site.visibility !== "public") throw conflict("Only apps that are open to anyone can have a custom domain. Change who can open this app first.")
+}
+
+function requireCustomDomains(ctx: Ctx, siteId: string): void {
+  requireHosting(ctx)
+  const problem = whyUnavailable(ctx, siteId)
+  if (problem) throw conflict(problem)
+}
+
+export function setSiteDomain(ctx: Ctx, actor: UserRow, siteId: string, input: { domain: string; wwwRedirect: boolean }): void {
+  const { site } = administeredSite(ctx, actor, siteId)
+  openToAnyone(site)
+  requireCustomDomains(ctx, site.id)
+  const domain = allowedDomain(ctx, site.id, input.domain, input.wwwRedirect)
+  const www_redirect = input.wwwRedirect ? 1 : 0
+  const before = domainOf(ctx, site.id)
+  if (before?.domain === domain && before.www_redirect === www_redirect) return
+  const fresh = newDomain({ site_id: site.id, domain, www_redirect }, site.enabled ? "pending_dns" : "paused_disabled")
+  const { www_status, www_error, observed_www } = fresh
+  if (before?.domain !== domain) return saveDomain(ctx, fresh)
+  saveDomain(ctx, { ...before, www_redirect, www_status: isOn(before.status) ? www_status : "disabled", www_error, observed_www })
+}
+
+function siteWithDomain(ctx: Ctx, actor: UserRow, siteId: string) {
+  const { site } = administeredSite(ctx, actor, siteId)
+  const domain = domainOf(ctx, site.id)
+  if (!domain) throw conflict("This app has no custom domain. Add one first.")
+  return { site, domain }
+}
+
+export function removeSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): void {
+  const { site } = administeredSite(ctx, actor, siteId)
+  ctx.db.tx(() => ctx.db.run("DELETE FROM relay_domains WHERE site_id = ?", site.id))
+}
+
+export function resumeSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): void {
+  const { site, domain } = siteWithDomain(ctx, actor, siteId)
+  openToAnyone(site)
+  if (!site.enabled) throw conflict("This app is turned off. Turn it on first; its custom domain comes back with it.")
+  requireCustomDomains(ctx, site.id)
+  allowedDomain(ctx, site.id, domain.domain, !!domain.www_redirect)
+  domainEvent(ctx, domain, { event: "resumed" })
+}
+
+export async function checkSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): Promise<void> {
+  const { site, domain } = siteWithDomain(ctx, actor, siteId)
+  if (!isOn(domain.status)) throw conflict("This app's custom domain is paused. Turn it back on first, then check it.")
+  requireCustomDomains(ctx, site.id)
+  await ctx.runtime.relay!.checkDomain(site.id, domain.domain)
 }
 
 export function siteLogs(ctx: Ctx, actor: UserRow, siteId: string, after: number) {
@@ -245,12 +357,33 @@ export function voidWebApprovals(ctx: Ctx): void {
   for (const { id } of pending) voidApproval(ctx, id, "hosting_off")
 }
 
-export function webHosting(ctx: Ctx): WebHosting {
+function hostingRelay(ctx: Ctx): HostingRelay | null {
+  if (!activeEnrollment(ctx)) return null
+  const { enabled, l7_public_edge } = ctx.config.relay
+  const connection = ctx.runtime.relay?.current
+  return {
+    isOn: enabled,
+    isConnected: !!connection,
+    servesPublicApps: enabled && l7_public_edge && (connection?.capabilities.has("l7_public_edge") ?? true),
+    noCustomDomains: whyUnavailable(ctx, ""),
+  }
+}
+
+export function webHosting(ctx: Ctx, forAdmin: boolean): WebHosting {
   const { web, vm } = ctx.config
-  return { baseDomain: web.base_domain, maxSitesPerWorkspace: web.max_sites_per_workspace, maxSandboxes: vm.max_web, cpus: vm.web_cpus, memMb: vm.web_mem_mb }
+  return {
+    baseDomain: web.base_domain,
+    maxSitesPerWorkspace: web.max_sites_per_workspace,
+    maxSandboxes: vm.max_web,
+    cpus: vm.web_cpus,
+    memMb: vm.web_mem_mb,
+    relay: forAdmin ? hostingRelay(ctx) : null,
+  }
 }
 
 export function siteView(ctx: Ctx, row: WebSiteRow): WebSite {
+  const relay = siteRelay(ctx, row)
+  const domain = ctx.config.relay.enabled && relay?.customDomain?.status === "active" ? relay.customDomain : null
   const state = webVmOf(ctx, row.workspace_id)
   const process = row.enabled && state?.status === "running" ? (state.sites.get(row.id) ?? null) : null
   return {
@@ -264,22 +397,29 @@ export function siteView(ctx: Ctx, row: WebSiteRow): WebSite {
     cwd: row.cwd,
     visibility: row.visibility,
     credentialIds: json(row.credential_ids),
+    cacheMode: row.cache_mode,
     enabled: !!row.enabled,
     lastError: row.last_error,
     url: siteUrl(ctx, row),
+    customAddress: domain && { domain: domain.domain, unicodeDomain: domain.unicodeDomain },
     process: process && { state: process.state === "exited" ? "restarting" : process.state, exitCode: process.exitCode, signal: process.signal },
+    relay,
     created: row.created,
     updated: row.updated,
   }
 }
 
-export function siteViews(ctx: Ctx, workspaceIds: string[]): WebSite[] {
+export function siteViews(ctx: Ctx, workspaceIds: string[], administered: ReadonlySet<string>): WebSite[] {
   if (!workspaceIds.length) return []
   const rows = ctx.db.all<WebSiteRow>(
     `SELECT * FROM workspace_web_sites WHERE workspace_id IN (${workspaceIds.map(() => "?").join(", ")}) ORDER BY created, id`,
     ...workspaceIds,
   )
-  return rows.map((row) => siteView(ctx, row))
+  return rows.map((row) => {
+    const view = siteView(ctx, row)
+    if (administered.has(row.workspace_id) || !view.relay) return view
+    return { ...view, relay: { rejected: view.relay.rejected, edge: null, certificate: null, customDomain: null } }
+  })
 }
 
 export function webLogsArePrivate(ctx: Ctx, site: WebSiteRow): boolean {

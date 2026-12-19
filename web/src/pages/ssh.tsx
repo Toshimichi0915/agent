@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router"
 
 import { TopBar } from "@/components/layout/app-shell"
 import { Callout, CopyButton, EmptyState, Mono, PageHeader, Section } from "@/components/shared"
-import { ShellsList } from "@/components/ssh"
+import { ShellsList, useSshRoute } from "@/components/ssh"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { plural } from "@/lib/format"
@@ -40,9 +40,11 @@ function shellStatus(shell: ShellSandbox | undefined): string {
 }
 
 function Connect({ server, w }: { server: SshServer; w: Workspace }) {
+  const { hostKeyFingerprint } = server
   const db = useDb()
   const me = useMe()
-  const snippets = sshSnippets(server, w)
+  const { route, viaRelay, choice } = useSshRoute(server)
+  const snippets = sshSnippets(route, w)
   const hasKey = db.sshKeys.some((k) => k.userId === me.id)
   return (
     <>
@@ -62,6 +64,7 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
         </div>
       )}
       <Section title="Connect">
+        {choice && <div className="mb-3">{choice}</div>}
         <Tabs defaultValue="terminal">
           <TabsList className="mb-1">
             <TabsTrigger value="terminal">Terminal</TabsTrigger>
@@ -90,18 +93,20 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
               <Snippet label="Browse and transfer files" copyLabel="Copy sftp command" text={snippets.sftp} />
               <Snippet label="Copy a folder (uses the ~/.ssh/config entry from Code editor)" copyLabel="Copy rsync command" text={snippets.rsync} />
               <p className="text-[0.8125rem] text-muted-foreground">
-                scp, rsync and apps such as FileZilla or Cyberduck work too. Files you add this way skip the safety scan that uploads get, so only add files you
-                trust.
+                {viaRelay
+                  ? "scp works too with that entry. Apps with their own SSH client, such as FileZilla, usually can't connect through the relay."
+                  : "scp, rsync and apps such as FileZilla or Cyberduck work too."}{" "}
+                Files you add this way skip the safety scan that uploads get, so only add files you trust.
               </p>
             </TabsContent>
           </div>
         </Tabs>
-        {server.hostKeyFingerprint && (
+        {hostKeyFingerprint && (
           <div className="mt-3">
             <Callout icon={<ShieldCheckIcon />} title="First time connecting?">
               <p>
                 Your SSH client asks whether to trust this server. Continue only if the fingerprint it shows is{" "}
-                <Mono className="break-all">{server.hostKeyFingerprint}</Mono>.
+                <Mono className="break-all">{hostKeyFingerprint}</Mono>.
               </p>
               <p className="mt-2">
                 OpenSSH 10.1 and newer also warn that the connection is &ldquo;not using a post-quantum key exchange algorithm&rdquo;. hortus's SSH server

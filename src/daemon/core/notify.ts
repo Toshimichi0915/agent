@@ -24,8 +24,11 @@ const ADMIN_EVENTS: EventType[] = [
   "service_update_failed",
   "schedule_check_failed",
   "schedule_check_error",
+  "web_site_relay_problem",
+  "web_site_purge_failed",
+  "web_address_problem",
 ]
-const WEB_EVENTS: EventType[] = ["web_site_crashed", "web_vm_stopped"]
+const WEB_EVENTS: EventType[] = ["web_site_crashed", "web_vm_stopped", "web_site_relay_problem", "web_site_purge_failed", "web_address_problem"]
 const SERVICE_EVENTS: EventType[] = ["service_crashed", "service_vm_stopped", "service_update_failed"]
 const REVOKED_EVENTS: EventType[] = ["resource_revoked", "credential_revoked"]
 const CHECK_EVENTS: EventType[] = ["schedule_check_failed", "schedule_check_error"]
@@ -46,7 +49,7 @@ function recipients(ctx: Ctx, type: EventType, w: WorkspaceRow, session: Session
   return session && !session.is_scheduled ? actor : admins
 }
 
-const consoleBase = (ctx: Ctx) => ctx.config.console.base_url.replace(/\/$/, "")
+export const consoleBase = (ctx: Ctx) => ctx.config.console.base_url.replace(/\/$/, "")
 export const sessionUrl = (ctx: Ctx, workspaceId: string, sessionId: string) => `${consoleBase(ctx)}/w/${workspaceId}/s/${sessionId}`
 
 export type EmitTarget = {
@@ -56,6 +59,7 @@ export type EmitTarget = {
   service?: string
   serviceError?: string
   schedule?: { id: string; name: string; lastCheckStatus: CheckStatus | null }
+  title?: string
 }
 
 export function emit(ctx: Ctx, type: EventType, target: EmitTarget): void {
@@ -85,21 +89,27 @@ export function emit(ctx: Ctx, type: EventType, target: EmitTarget): void {
           console_url: url,
           ...schedule,
           ...service,
+          ...(target.title && { title: target.title }),
         }),
     )
-    for (const userId of delivered) {
-      ctx.db.run(
-        "INSERT INTO notifications (workspace_id, user_id, session_id, event_type, title, console_url, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        w.id,
-        userId,
-        session?.id ?? null,
-        type,
-        session?.title ?? target.schedule?.name ?? (target.service ? `Service “${target.service}” in ${w.name}` : w.name),
-        url,
-        nowIso(),
-      )
-    }
+    const title = session?.title ?? target.schedule?.name ?? target.title ?? (target.service ? `Service “${target.service}” in ${w.name}` : w.name)
+    for (const userId of delivered) notify(ctx, userId, type, { workspaceId: w.id, sessionId: session?.id ?? null, title, url })
   })
+}
+
+type Notice = { workspaceId: string | null; sessionId: string | null; title: string; url: string }
+
+export function notify(ctx: Ctx, userId: string, type: EventType, { workspaceId, sessionId, title, url }: Notice): void {
+  ctx.db.run(
+    "INSERT INTO notifications (workspace_id, user_id, session_id, event_type, title, console_url, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    workspaceId,
+    userId,
+    sessionId,
+    type,
+    title,
+    url,
+    nowIso(),
+  )
 }
 
 export function markNotificationsRead(ctx: Ctx, user: UserRow, input: { ids?: number[]; sessionId?: string; read: boolean }): void {

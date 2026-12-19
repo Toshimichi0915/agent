@@ -32,6 +32,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useBusy } from "@/hooks/use-busy"
 import type { Result } from "@/lib/api"
@@ -101,6 +102,14 @@ export function Pill({
       </TooltipTrigger>
       <TooltipContent className="max-w-72">{title}</TooltipContent>
     </Tooltip>
+  )
+}
+
+export function StatusPill({ tone, label, busy }: { tone: Tone; label: string; busy?: boolean }) {
+  return (
+    <Pill tone={tone} icon={busy ? <Spinner decorative className="size-3" /> : undefined}>
+      {label}
+    </Pill>
   )
 }
 
@@ -552,7 +561,7 @@ export function ConfirmHost() {
 }
 
 export function Mono({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <code className={cn("rounded bg-muted px-1 py-0.5 font-mono text-[0.8em]", className)}>{children}</code>
+  return <code className={cn("rounded bg-muted px-1 py-0.5 font-mono text-[0.8em] text-foreground", className)}>{children}</code>
 }
 
 export const PLATFORM_NAME: Record<Platform, string> = { slack: "Slack", discord: "Discord", github: "GitHub" }

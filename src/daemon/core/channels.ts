@@ -32,6 +32,7 @@ export type EventPayload = {
   last_check_status?: CheckStatus | null
   service_name?: string
   last_error?: string
+  title?: string
 }
 
 type WebhookConfig = { url?: string; label?: string }
@@ -39,6 +40,7 @@ type WebhookConfig = { url?: string; label?: string }
 const DM_PLATFORM: Partial<Record<Kind, Platform>> = { slack_dm: "slack", discord_dm: "discord" }
 const KIND_LABEL: Record<Kind, string> = { webhook: "Webhook", slack_dm: "Slack DM", discord_dm: "Discord DM" }
 const TIMEOUT_MS = 10_000
+const DISCORD_MESSAGE_LENGTH = 2000
 
 const getChannel = (ctx: Ctx, id: string) => ctx.db.get<ChannelRow>("SELECT * FROM notification_channels WHERE id = ?", id)
 
@@ -128,11 +130,18 @@ export function deleteChannel(ctx: Ctx, actor: UserRow, id: string): void {
 }
 
 const slackSafe = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-const discordSafe = (text: string) => text.replace(/[\\[\]()<>`*_~|]/g, "\\$&")
+const discordSafe = (text: string) => text.replace(/(https?:\/\/[\w.~:/?#@!$&'+,;=%-]+)|[\\[\]()<>`*_~|]/g, (match, link) => link ?? `\\${match}`)
 
 const messageText = (payload: EventPayload, safe: (text: string) => string) => {
-  const subject = payload.session_title || payload.schedule_name || payload.service_name
-  return `${EVENT_LABELS[payload.event_type]} · ${safe(payload.workspace_name)}${subject ? `: ${safe(subject)}` : ""}\n${payload.console_url}`
+  const about = payload.session_title || payload.schedule_name || payload.service_name || payload.title
+  return `${EVENT_LABELS[payload.event_type]} · ${safe(payload.workspace_name)}${about ? `: ${safe(about)}` : ""}`
+}
+const slackText = (payload: EventPayload) => `${messageText(payload, slackSafe)}\n${payload.console_url}`
+const discordText = (payload: EventPayload) => {
+  const end = `\n${payload.console_url}`
+  const text = messageText(payload, discordSafe)
+  const room = DISCORD_MESSAGE_LENGTH - end.length
+  return `${text.length > room ? `${text.slice(0, room - 1)}…` : text}${end}`
 }
 
 async function send(ctx: Ctx, row: ChannelRow, payload: EventPayload): Promise<void> {
@@ -142,7 +151,7 @@ async function send(ctx: Ctx, row: ChannelRow, payload: EventPayload): Promise<v
       dispatcher: dispatcherFor(ctx, row.owner_kind === "workspace" ? { allow: "workspace", workspaceId: row.owner_id } : { allow: "global" }),
       method: "POST",
       headers: { "content-type": "application/json", "user-agent": "hortus" },
-      body: JSON.stringify({ ...payload, text: messageText(payload, slackSafe), content: messageText(payload, discordSafe), allowed_mentions: { parse: [] } }),
+      body: JSON.stringify({ ...payload, text: slackText(payload), content: discordText(payload), allowed_mentions: { parse: [] } }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
       redirects: { max: 0 },
     })
@@ -159,7 +168,7 @@ async function send(ctx: Ctx, row: ChannelRow, payload: EventPayload): Promise<v
       "notification_failed",
       `No ${KIND_LABEL[row.kind].replace(" DM", "")} account is linked to this user yet. Ask a System Admin to link it.`,
     )
-  await directMessage(ctx, integration, mapped.external_id, messageText(payload, platform === "slack" ? slackSafe : discordSafe))
+  await directMessage(ctx, integration, mapped.external_id, (platform === "slack" ? slackText : discordText)(payload))
 }
 
 export async function testChannel(ctx: Ctx, actor: UserRow, id: string): Promise<void> {
@@ -174,7 +183,7 @@ export async function testChannel(ctx: Ctx, actor: UserRow, id: string): Promise
   }
 }
 
-export async function dispatchExternal(ctx: Ctx, workspaceId: string, recipientIds: string[], payload: EventPayload): Promise<void> {
+export async function dispatchExternal(ctx: Ctx, workspaceId: string | null, recipientIds: string[], payload: EventPayload): Promise<void> {
   const rows = ctx.db
     .all<ChannelRow>(
       `SELECT * FROM notification_channels WHERE enabled = 1

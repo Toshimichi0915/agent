@@ -22,6 +22,7 @@ import { FormDialog, useEdit } from "@/components/editors"
 import { LogPanel, useStateChanges } from "@/components/sandbox"
 import { confirmTurnOff, ServiceForm } from "@/components/service-form"
 import { Callout, CopyButton, CopyField, EmptyState, Mono, Pill, RowButton, RowMenu, toastResult, UnavailableMenuItem, type Tone } from "@/components/shared"
+import { useSshRoute } from "@/components/ssh"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
@@ -50,7 +51,7 @@ import {
 import { sshSnippets } from "@/lib/ssh"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast, withPending } from "@/lib/toast"
-import type { ContainerService, ID, RequestedItem, ServiceSpec, ServiceVolume, Snapshot, Workspace } from "@/lib/types"
+import type { ContainerService, ID, RequestedItem, ServiceSpec, ServiceVolume, Snapshot, SshServer, Workspace } from "@/lib/types"
 
 const STATE_TONE: Record<ServiceState, Tone> = {
   off: "neutral",
@@ -211,11 +212,34 @@ function localPorts(ports: number[]): number[] {
   })
 }
 
+function Tunnels({ service, server, w }: { service: ContainerService; server: SshServer; w: Workspace }) {
+  const { route, choice } = useSshRoute(server)
+  const { ssh } = sshSnippets(route, w)
+  const local = localPorts(service.ports)
+  return (
+    <>
+      {choice}
+      <p className="text-xs text-muted-foreground">
+        Run this and leave it open, then connect your database tool to <Mono>{`localhost:${local[0]}`}</Mono>. You need an{" "}
+        <Link className="underline underline-offset-2" to="/settings/ssh-keys">
+          SSH key
+        </Link>{" "}
+        in hortus.
+      </p>
+      {service.ports.map((port, i) => (
+        <CopyField
+          key={port}
+          value={ssh.replace(/^ssh/, `ssh -N -L ${local[i]}:${serviceHost(service.name)}:${port}`)}
+          label={`Copy SSH tunnel for port ${port}`}
+        />
+      ))}
+    </>
+  )
+}
+
 function ConnectInfo({ service, w }: { service: ContainerService; w: Workspace }) {
   const db = useDb()
   const server = w.sshEnabled ? db.ssh : null
-  const ssh = server && sshSnippets(server, w).ssh
-  const local = localPorts(service.ports)
   const unreachable = NOT_CONNECTABLE[serviceState(db, service)]
   return (
     <>
@@ -243,23 +267,8 @@ function ConnectInfo({ service, w }: { service: ContainerService; w: Workspace }
           </section>
           <section className="space-y-2">
             <h3 className="text-sm font-medium">From your own computer</h3>
-            {ssh ? (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  Run this and leave it open, then connect your database tool to <Mono>{`localhost:${local[0]}`}</Mono>. You need an{" "}
-                  <Link className="underline underline-offset-2" to="/settings/ssh-keys">
-                    SSH key
-                  </Link>{" "}
-                  in hortus.
-                </p>
-                {service.ports.map((port, i) => (
-                  <CopyField
-                    key={port}
-                    value={ssh.replace(/^ssh/, `ssh -N -L ${local[i]}:${serviceHost(service.name)}:${port}`)}
-                    label={`Copy SSH tunnel for port ${port}`}
-                  />
-                ))}
-              </>
+            {server ? (
+              <Tunnels service={service} server={server} w={w} />
             ) : (
               <p className="text-xs text-muted-foreground">
                 {server === null && w.sshEnabled

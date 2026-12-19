@@ -15,6 +15,7 @@ When a person later confirms or overrides an entry, remove it.
 ## Hard rules
 
 - **Never use the default `~/.hortus`.** It may hold real data. Every daemon, CLI or script you start must set `HORTUS_HOME` to a directory under `.tmp/` (the tests and e2e harness already do).
+- **Never reach a real certificate authority.** `relay.acme.directory_url` defaults to Let's Encrypt. Before you start a daemon by hand, write `{ "relay": { "acme": { "directory_url": "https://localhost:1/directory" } } }` to `hortusd.json` in its `HORTUS_HOME`. `testContext()`, `writeConfig(home, config)` in `test/helpers.ts` and `hortusd()` in `web/e2e/lib.mjs` do it for tests; use them instead of writing the file yourself.
 - **Temporary files go under `.tmp/`** (git-ignored), not `/tmp`.
 - **No comments unless absolutely necessary.** Behaviour is documented by tests. Don't add planning or analysis documents either; `DECISIONS.md` is the only such file.
 - **Keep it simple.** Prefer a well-known library over a lot of hand-written code, and don't add abstractions for one caller.
@@ -73,6 +74,7 @@ Text a person reads uses plain words: "sandbox" rather than "VM", "stop" rather 
 - One Vitest file per behaviour area; test names state the behaviour in a sentence.
 - `test/helpers.ts` gives a throwaway context (`testContext`) and builders such as `addUser`. `test/engine-helpers.ts` gives `engineWorld(script, guestHandlers)`, which runs the agent loop against a scripted model and a fake guest. `test/client.ts` calls the HTTP app in-process as a given user.
 - `test/vm-helpers.ts` boots real microVMs for the tests that need one.
+- Relay tests run against `test/fake-relay.ts` and the certificate authority in `test/fake-acme.ts`, never a real one. Both fail a test in which the daemon breaks the protocol. `relayWorld()` in `test/relay-helpers.ts` gives one connection to the fake relay, and `visitorWorld()` in `test/relay-visitors.ts` gives visitors.
 - When you fix a bug, first add a test that fails because of it.
 
 ### Prompt evals (`eval/`)
@@ -104,7 +106,8 @@ run("my-check", async (t) => {
 - Browser contexts play CSS animations at zero length and draw no backdrop blur, so dialogs and menus open and close at once. A script that needs a second browser gets the same from `launch()` in `lib.mjs`. This can hide focus races that need a closing dialog to stay mounted, so after changing focus handling also run the suite with `E2E_ANIMATIONS=1` (about 50 s).
 - `run.mjs` runs three scripts at once for every four CPU threads (`E2E_JOBS` overrides it), slowest first by the times it saved in `.tmp/e2e-times.json`, and stops a script still running after 3 minutes. Running more makes the suite slower and the VM scripts' pixel checks flaky.
 - `vm: true` uses the image under `.tmp/vmhome`. Scripts that boot VMs compare screen pixels with `watchScreen(canvas)` and are sensitive to load, so don't run other VM work beside the full suite.
+- `relay: true` puts the daemon behind a fake relay (`fake-internet.mjs`). It is enrolled with the real CLI and gets certificates from a fake authority, and `t.BASE` is `https://demo.hortus.test`, so every page reaches the Console through the relay. Web apps are under `demo.apps.test`; `hostApps` in the same file starts some. `t.internet` controls the relay, the visitors' address and the authority, and a script fails if the daemon broke either protocol. `hortus(t.HOME, args, input)` from `lib.mjs` runs the real CLI.
 - In a checkout whose path is long (a worktree), the daemon's socket paths don't fit; set `E2E_HOME_ROOT` to a short directory under the main checkout's `.tmp/`.
 - `t.db(fn)` opens the script's database for seeding; `t.model` scripts the fake model's replies. A reply with `until: promise` is held back until the promise settles. `t.setProvider(url)` points the model provider at a server the script started itself.
 - Scripts use Playwright's headless Chromium. Install it once with `pnpm --dir web exec playwright-core install --no-remove chromium-headless-shell` (`--no-remove` keeps other Playwright browsers), or set `CHROMIUM_PATH` to another Chromium; a full Chromium makes the suite about 15% slower.
-- `console.e2e.mjs` saves a screenshot of every page to `.tmp/e2e-shots` only with `E2E_SHOTS=1`.
+- `console.e2e.mjs` saves a screenshot of every page to `.tmp/e2e-shots`, and `relay-settings.e2e.mjs` of every state of the relay to `.tmp/e2e-shots-relay`, only with `E2E_SHOTS=1`.

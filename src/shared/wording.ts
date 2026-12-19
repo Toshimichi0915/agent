@@ -1,5 +1,19 @@
 import { LLM_ROLE_LABELS, type LlmRole } from "./llm.ts"
-import type { Approval, ApprovalKind, CheckKind, CheckStatus, EventType, RequestOutcome, ScheduleMode, ServiceProcess, SubagentStatus } from "./model.ts"
+import type {
+  Approval,
+  ApprovalKind,
+  CheckKind,
+  CheckStatus,
+  DomainError,
+  EventType,
+  LeftSetting,
+  RelayPlan,
+  RequestOutcome,
+  ScheduleMode,
+  ServiceProcess,
+  SiteRejection,
+  SubagentStatus,
+} from "./model.ts"
 import { workspacePath } from "./skills.ts"
 
 export const EVENT_LABELS: Record<EventType | "test", string> = {
@@ -26,6 +40,10 @@ export const EVENT_LABELS: Record<EventType | "test", string> = {
   service_update_failed: "Service image update failed",
   schedule_check_failed: "Schedule check needs attention",
   schedule_check_error: "Schedule check keeps failing to run",
+  relay_problem: "Problem with the relay",
+  web_site_relay_problem: "Web app refused by the relay",
+  web_site_purge_failed: "Relay may still show old pages of a web app",
+  web_address_problem: "Web app's address needs attention",
   test: "Test notification",
 }
 
@@ -273,6 +291,12 @@ const WEB_ERROR_TEXT: Record<string, string> = {
   hosting_off: "Web hosting is turned off on this hortus server. A System Admin can turn it on by setting web.base_domain in hortusd.json.",
   pool_full: "All web sandboxes on this server are in use, so these apps can't start. Try again later, or ask a System Admin to raise vm.max_web.",
   boot_failed: "The web sandbox could not start. Try again; if it keeps failing, ask a System Admin to check the hortusd log.",
+  relay_quota_exceeded:
+    "The relay doesn't allow this many web apps, so hortus turned this one off. Turn off another app first, or ask a System Admin about the relay's plan, then turn it back on.",
+  relay_blocked_sni:
+    "The relay blocks this app's address, so hortus turned the app off. Change its subdomain, or ask a System Admin to contact the relay's operator, then turn it back on.",
+  relay_public_requires_verification:
+    "The relay doesn't allow public apps for this server yet, so hortus turned this one off. Make it private, or ask a System Admin to contact the relay's operator, then turn it back on.",
 }
 
 export const webErrorText = (error: string) => WEB_ERROR_TEXT[error] ?? `It stopped because ${errorText(error)}.`
@@ -315,6 +339,102 @@ export const notRestartedText = (name: string, process: ServiceProcess | null) =
   `${name} was not restarted because its image could not be downloaded.${process?.state === "running" ? " The previous version keeps running." : ""}`
 
 export const serviceErrorText = (error: string) => SERVICE_ERROR_TEXT[error] ?? `It stopped because ${errorText(error)}.`
+
+const DOMAIN_ERROR_TEXT: Record<DomainError, string> = {
+  dns_txt_missing: "The TXT record that proves who owns the domain is missing or different. Add it exactly as shown, then check again.",
+  dns_target_mismatch: "It doesn't point at the relay. Change its DNS records as shown, then check again.",
+  dns_mixed_ips: "It also points at servers other than the relay. Remove those A and AAAA records, then check again.",
+  domain_in_use: "Another server on this relay uses it. It comes here once your TXT record is in DNS and the other server's is gone.",
+  domain_reclaimed:
+    "Another server on this relay proved that it owns the name and took it over, so it no longer leads to this app. To get it back, put your TXT record in DNS again, then turn the custom domain back on.",
+  caa_forbidden: "Its CAA records in DNS don't allow the relay to get a certificate. Add the relay's certificate authority there, or remove those records.",
+  acme_failed: "The relay couldn't get a certificate for it and keeps trying. Check its DNS records, and ask a System Admin if this lasts for more than a day.",
+  acme_rate_limited: "The certificate authority gave out too many certificates lately. The relay tries again by itself.",
+  txt_expiring: "The TXT record that proves who owns the domain is gone. Add it again within 7 days, or its certificate can't be renewed.",
+  blocked_domain: "The relay's operator blocks it. Use another domain, or ask a System Admin to contact the operator.",
+  custom_domains_disabled:
+    "The relay's plan doesn't include custom domains, so this one is paused. Ask a System Admin about the plan, then turn the custom domain back on.",
+  quota_exceeded:
+    "The relay's plan allows no more custom domains, so this one is paused. Remove another one or ask a System Admin about the plan, then turn the custom domain back on.",
+  invalid_domain: "The relay doesn't allow this name. Use another domain.",
+  duplicate_domain: "Another app on this server already uses this domain or its www address. Change that one first, then turn the custom domain back on.",
+  private_site_disallowed: "The app is private. Make it public, then turn the custom domain back on.",
+}
+
+export const domainErrorText = (error: DomainError) => DOMAIN_ERROR_TEXT[error]
+
+export const wwwErrorText = (error: DomainError) =>
+  error === "domain_reclaimed"
+    ? "Another server on this relay proved that it owns the name and took it over. To get it back, put your TXT record in DNS again, then turn the redirect from www off and on again."
+    : domainErrorText(error)
+
+const ADDRESS_ERROR_TEXT: Partial<Record<DomainError, string>> = {
+  acme_failed: "The relay couldn't get a certificate for this address and keeps trying. If this lasts for more than a day, ask a System Admin.",
+  caa_forbidden: "The CAA records in DNS don't allow the relay to get a certificate for this address. Ask a System Admin to change them.",
+}
+
+export const addressErrorText = (error: DomainError) => ADDRESS_ERROR_TEXT[error] ?? domainErrorText(error)
+
+const SITE_REJECTION_TEXT: Record<SiteRejection, string> = {
+  invalid_host: "The relay doesn't accept this address. Change the app's address.",
+  duplicate_host: "Another app already has this address on the relay. Change the app's address.",
+  web_hosting_disabled: "The relay has no domain for this server's web apps. Ask a System Admin to enroll the server with the relay again.",
+  blocked_sni: "The relay blocks this address. Change the app's address, or ask a System Admin to contact the relay's operator.",
+  public_requires_verification: "The relay doesn't allow public apps for this server yet. Ask a System Admin to contact the relay's operator.",
+  quota_exceeded: "The relay doesn't allow this many web apps. Turn off another app, or ask a System Admin about the relay's plan.",
+}
+
+export const siteRejectionText = (reason: SiteRejection) => SITE_REJECTION_TEXT[reason]
+
+const RECORDS_LIMIT = "The relay's limit on DNS records for certificates was reached."
+const NO_CERTIFICATE: [string, string] = ["Getting the certificate failed.", "The hortusd log says why."]
+const CHECK_RECORDS = "Check that the address's DNS records lead to the relay. The hortusd log has the authority's own words."
+const CERTIFICATE_ERROR_TEXT: Record<string, [reason: string, forSystemAdmins?: string]> = {
+  "tls-alpn-01_failed": ["The certificate authority couldn't check that the address leads to this server.", CHECK_RECORDS],
+  "dns-01_failed": ["The certificate authority couldn't check that the address belongs to this server.", CHECK_RECORDS],
+  caa: [
+    "The CAA records in DNS don't allow this certificate authority to give out the certificate.",
+    "Remove them, or add the ones that hortus relay caa prints on the server.",
+  ],
+  rateLimited: ["A limit of the certificate authority was reached.", "The hortusd log says which one."],
+  unreachable: ["This server can't reach the certificate authority.", "Check its internet connection and firewall."],
+  timeout: ["The certificate authority took too long.", "If this lasts, its status page may say why."],
+  externalAccountRequired: [
+    "The certificate authority only works with accounts that were set up with it in advance, which hortus doesn't support.",
+    "Choose another one with relay.acme.directory_url.",
+  ],
+  weak_chain: ["The certificate authority only offers certificates that browsers stop trusting.", "Choose another one with relay.acme.directory_url."],
+  relay_timeout: ["The relay didn't say in time that it had published the DNS record for the certificate.", "If this lasts, ask the relay's operator."],
+  dns01_backend_error: ["The relay couldn't publish the DNS record for the certificate.", "If this lasts, ask the relay's operator."],
+  dns01_rate_limited: [RECORDS_LIMIT],
+  dns01_limit_exceeded: [RECORDS_LIMIT],
+  closed: ["The connection to the relay was lost in the meantime."],
+}
+
+export const certificateErrorReason = (code: string) => (CERTIFICATE_ERROR_TEXT[code] ?? NO_CERTIFICATE)[0]
+export const certificateErrorText = (code: string) => (CERTIFICATE_ERROR_TEXT[code] ?? NO_CERTIFICATE).join(" ")
+
+export function leftSettingText({ setting, value, former }: LeftSetting, configFile: string): string {
+  const isConsole = setting === "console.base_url"
+  const things = isConsole ? "the Console" : "web apps"
+  if (former === undefined) {
+    const [it, to] = isConsole ? ["it", "another address"] : ["them", "a domain of your own, or to null to turn web hosting off,"]
+    const unreachable = `Nobody can open ${things} ${isConsole ? "at" : "under"} ${value} while the relay is off.`
+    return `${unreachable} To use ${it} without the relay, set ${setting} in ${configFile} to ${to} and restart hortusd.`
+  }
+  const effect = value ? `where nobody can open ${things} while the relay is off` : "which turns web hosting off"
+  return `Before you restart hortusd, set ${setting} in ${configFile} back to ${former}. It was changed to ${value}, ${effect}.`
+}
+
+const upTo = (count: number, thing: string) => `up to ${count} ${thing}${count === 1 ? "" : "s"}`
+
+export function planLimits({ maxApps, publicApps, customDomains, maxCustomDomains }: RelayPlan): string[] {
+  return [
+    ...(maxApps ? [upTo(maxApps, "web app")] : []),
+    ...(publicApps ? [] : ["no public apps"]),
+    ...(!customDomains ? ["no custom domains"] : maxCustomDomains ? [upTo(maxCustomDomains, "custom domain")] : []),
+  ]
+}
 
 export const roleInPreset = (role: LlmRole, presetName: string) => `${LLM_ROLE_LABELS[role]} in “${presetName}”`
 

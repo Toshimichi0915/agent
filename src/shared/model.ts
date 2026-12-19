@@ -124,6 +124,10 @@ export const EVENT_TYPES = [
   "service_update_failed",
   "schedule_check_failed",
   "schedule_check_error",
+  "relay_problem",
+  "web_site_relay_problem",
+  "web_site_purge_failed",
+  "web_address_problem",
 ] as const
 export type EventType = (typeof EVENT_TYPES)[number]
 
@@ -193,7 +197,42 @@ export type ModelPreset = {
   models: Record<LlmRole, ModelSettings | null>
 }
 export type ProviderModelOption = { id: string; contextTokens?: number; usdPerMtok?: ModelPrice; priceSource?: "provider" | "catalog" }
+export type RelaySettings = { ssh: boolean; publicApps: boolean; sharedCertificate: boolean }
+export type RelayCertificate = { name: string; validUntil: string | null; isOrdering: boolean; error: string | null; retryAt: string | null }
+export type RelayPlan = {
+  name: string | null
+  maxApps: number | null
+  publicApps: boolean
+  customDomains: boolean
+  maxCustomDomains: number | null
+  graceUntil: string | null
+  upgradeUrl: string | null
+}
+export type TermsOffer = { directoryUrl: string; name: string; termsUrl: string | null }
+export type RelaySaved = { enabled: boolean; consoleUrl: string; webBaseDomain: string | null }
+export type LeftSetting = { setting: "console.base_url" | "web.base_domain"; value: string | null; former?: string | null }
+export type RelayView = {
+  endpoint: string
+  instanceId: string
+  consoleHost: string
+  webBaseDomain: string | null
+  enabled: boolean
+  restart: RelaySaved | null
+  leftWhenOff: LeftSetting[]
+  leavingSince: string | null
+  connectedSince: string | null
+  problem: string | null
+  settings: RelaySettings
+  notOffered: (keyof RelaySettings)[]
+  sshServerOn: boolean
+  certificates: RelayCertificate[]
+  customDomains: number
+  plan: RelayPlan
+  terms: TermsOffer | null
+  carriesThisVisit: boolean
+}
 export type AdminSettings = {
+  relay: RelayView | null
   network: NetworkSettings
   globalDailyUsd: number
   spentTodayUsd: number
@@ -814,7 +853,11 @@ export const MAX_TIME_LIMIT_MIN = 24 * 60
 export const FRESH_SIGN_IN_MIN = 10
 
 export type SshKey = { id: ID; userId: ID; name: string; type: string; fingerprint: string; created: string; lastUse: string | null }
-export type SshServer = { host: string; port: number; hostKeyFingerprint: string | null }
+export type SshServer = {
+  direct: { host: string; port: number } | null
+  relay: { host: string; privateAuthority: boolean } | null
+  hostKeyFingerprint: string | null
+}
 export type ShellConnection = { id: number; keyName: string; address: string; since: string }
 export type ShellSandbox = {
   workspaceId: ID
@@ -826,17 +869,93 @@ export type ShellSandbox = {
 }
 
 export type WebVisibility = "private" | "public"
+
+export const CACHE_MODES = ["static_assets", "respect_origin", "bypass"] as const
+export type CacheMode = (typeof CACHE_MODES)[number]
+export const SITE_REJECTIONS = [
+  "invalid_host",
+  "duplicate_host",
+  "web_hosting_disabled",
+  "blocked_sni",
+  "public_requires_verification",
+  "quota_exceeded",
+] as const
+export type SiteRejection = (typeof SITE_REJECTIONS)[number]
+export const EDGE_STATUSES = ["provisioning_tls", "active"] as const
+export type EdgeStatus = (typeof EDGE_STATUSES)[number]
+export const RELAY_DOMAIN_STATUSES = ["pending_dns", "provisioning_tls", "active", "paused_quota", "blocked", "error"] as const
+export type CustomDomainStatus = (typeof RELAY_DOMAIN_STATUSES)[number] | "paused_disabled" | "paused_private"
+export const WWW_STATUSES = ["disabled", "pending_dns", "provisioning_tls", "active", "error"] as const
+export type WwwStatus = (typeof WWW_STATUSES)[number]
+export const DOMAIN_ERRORS = [
+  "dns_txt_missing",
+  "dns_target_mismatch",
+  "dns_mixed_ips",
+  "domain_in_use",
+  "domain_reclaimed",
+  "caa_forbidden",
+  "acme_failed",
+  "acme_rate_limited",
+  "txt_expiring",
+  "blocked_domain",
+  "custom_domains_disabled",
+  "quota_exceeded",
+  "invalid_domain",
+  "duplicate_domain",
+  "private_site_disallowed",
+] as const
+export type DomainError = (typeof DOMAIN_ERRORS)[number]
+
+export type EdgeState = {
+  status: EdgeStatus
+  error: DomainError | null
+  message: string | null
+  certNotAfter: string | null
+}
+export type ObservedDns = { cname: string | null; a: string[]; aaaa: string[]; unexpectedIps: string[]; caaWarning: string | null }
+export type CustomDomain = {
+  domain: string
+  unicodeDomain: string
+  wwwRedirect: boolean
+  status: CustomDomainStatus
+  wwwStatus: WwwStatus
+  error: DomainError | null
+  wwwError: DomainError | null
+  message: string | null
+  certNotAfter: string | null
+  observed: (ObservedDns & { txtMatched: boolean }) | null
+  observedWww: ObservedDns | null
+  checkedAt: string | null
+  dns: {
+    txt: { name: string; value: string }
+    cnameTarget: string | null
+    ipv4: string[]
+    ipv6: string[]
+    acmeAccountUri: string | null
+    caaIdentities: string[]
+  }
+}
+export type SiteRelay = {
+  rejected: SiteRejection | null
+  edge: EdgeState | null
+  certificate: RelayCertificate | null
+  customDomain: CustomDomain | null
+}
+
 export type WebSiteSpec = { name: string; subdomain: string; command: string; port: number; cwd: string; visibility: WebVisibility; credentialIds: ID[] }
 export type WebSiteProposal = WebSiteSpec & { fromMode: Mode }
 export type SiteProcess = { state: "starting" | "running" | "restarting" | "crash_loop"; exitCode: number | null; signal: string | null }
 export type WebSite = WebSiteSpec & {
+  cacheMode: CacheMode
   id: ID
   workspaceId: ID
   createdBy: ID | null
   enabled: boolean
   lastError: string | null
   url: string | null
+  customAddress: { domain: string; unicodeDomain: string } | null
   process: SiteProcess | null
+  relay: SiteRelay | null
   created: string
   updated: string
 }
@@ -847,7 +966,15 @@ export type WebSandbox = {
   since: string
   apps: { name: string; visibility: WebVisibility }[]
 }
-export type WebHosting = { baseDomain: string | null; maxSitesPerWorkspace: number; maxSandboxes: number; cpus: number; memMb: number }
+export type HostingRelay = { isOn: boolean; isConnected: boolean; servesPublicApps: boolean; noCustomDomains: string | null }
+export type WebHosting = {
+  baseDomain: string | null
+  maxSitesPerWorkspace: number
+  maxSandboxes: number
+  cpus: number
+  memMb: number
+  relay: HostingRelay | null
+}
 export type SiteLogLine = { seq: number; at: string; stream: "out" | "err"; text: string }
 export type SiteLogs = { lines: SiteLogLine[]; next: number }
 

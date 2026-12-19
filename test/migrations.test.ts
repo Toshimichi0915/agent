@@ -154,6 +154,27 @@ test("upgrading drops turn limits but keeps workspaces, their settings and their
   db.close()
 })
 
+test("upgrading keeps the sign-ins of private web apps, and ends those that public ones had while they were private", () => {
+  const path = oldestDatabase((db) => {
+    db.prepare("INSERT INTO workspaces (id, name, owner_kind, owner_id, fs_path, created) VALUES ('w1', 'team', 'user', 'u1', '/w1', '')").run()
+    for (const [id, visibility, port] of [
+      ["diary", "private", 5000],
+      ["blog", "public", 5001],
+    ]) {
+      db.prepare(
+        `INSERT INTO workspace_web_sites (id, workspace_id, name, subdomain, command, port, visibility, created, updated)
+         VALUES (?, 'w1', ?, ?, 'serve', ?, ?, '', '')`,
+      ).run(id, id, id, port, visibility)
+    }
+  })
+  const db = new Db(path)
+  expect(db.all("SELECT id, sign_in_epoch, cache_mode FROM workspace_web_sites ORDER BY id")).toEqual([
+    { id: "blog", sign_in_epoch: 1, cache_mode: "static_assets" },
+    { id: "diary", sign_in_epoch: 0, cache_mode: "static_assets" },
+  ])
+  db.close()
+})
+
 test("a migration can rebuild a table to change a CHECK constraint, and rows that point at the table survive", () => {
   const path = oldestDatabase(withUser)
   const db = new Db(path, [

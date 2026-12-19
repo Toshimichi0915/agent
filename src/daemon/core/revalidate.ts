@@ -1,6 +1,7 @@
 import type { Ctx } from "../context.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalRow, ScheduleRow, ServiceRow, SessionRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
+import { siteChanged } from "../relay/domains.ts"
 import { credentialRefs } from "../services/credentials.ts"
 import { relaunch as relaunchServices, serviceVmOf, stopServiceVm } from "../services/sandbox.ts"
 import { relaunch, stopWebVm, webVmOf } from "../web/sandbox.ts"
@@ -78,6 +79,7 @@ function revokeSiteCredentials(ctx: Ctx): void {
     const w = getWorkspace(ctx, site.workspace_id)
     if (!w || json<string[]>(site.credential_ids).every((id) => usable(ctx, w, "credential", id))) continue
     ctx.db.run("UPDATE workspace_web_sites SET enabled = 0, last_error = 'credential_revoked', updated = ? WHERE id = ?", new Date().toISOString(), site.id)
+    siteChanged(ctx, site)
     emit(ctx, "credential_revoked", { workspaceId: w.id })
     affected.add(w.id)
   }

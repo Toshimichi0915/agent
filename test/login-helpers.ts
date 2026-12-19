@@ -19,6 +19,7 @@ export const portOf = (stream: { on(event: "data", listener: (chunk: Buffer) => 
 export async function fakeScreen(onConnection: () => void = () => {}): Promise<number> {
   const server = createServer((socket) => {
     onConnection()
+    cleanup(() => socket.destroy())
     socket.on("error", () => {})
     socket.on("data", (data) => socket.write(Buffer.concat([Buffer.from("echo:"), data])))
     socket.write(BANNER)

@@ -1,7 +1,7 @@
 import { closeSync, createReadStream, existsSync, fstatSync } from "node:fs"
 import { extname, join } from "node:path"
 import { Readable } from "node:stream"
-import { getConnInfo } from "@hono/node-server/conninfo"
+import type { HttpBindings } from "@hono/node-server"
 import { serveStatic } from "@hono/node-server/serve-static"
 import { zValidator } from "@hono/zod-validator"
 import { Hono, type Context } from "hono"
@@ -38,6 +38,7 @@ import { syncNow } from "../core/sync.ts"
 import * as triggers from "../core/triggers.ts"
 import * as uploads from "../core/uploads.ts"
 import * as users from "../core/users.ts"
+import { visitOf } from "../core/visits.ts"
 import * as workspaces from "../core/workspaces.ts"
 import type { UserRow } from "../db/rows.ts"
 import * as sessions from "../engine/actions.ts"
@@ -51,6 +52,7 @@ import { sessionDetail } from "../engine/views.ts"
 import { ApiError, forbidden, invalid, notFound, unauthorized } from "../errors.ts"
 import * as llm from "../llm/index.ts"
 import * as presets from "../llm/presets.ts"
+import { acceptTerms, changeRelaySettings, turnRelay } from "../relay/admin.ts"
 import type { Stream } from "../runtime.ts"
 import * as services from "../services/services.ts"
 import { addSshKey, removeSshKey } from "../ssh/keys.ts"
@@ -143,6 +145,8 @@ const body = <T extends z.ZodType>(s: T) => {
   }) as typeof validate
 }
 
+const socketOf = (c: C) => (c.env as HttpBindings | undefined)?.incoming.socket
+
 export function createApp(ctx: Ctx, webDist?: string) {
   const app = new Hono<Env>()
   const base = () => new URL(ctx.config.console.base_url)
@@ -151,16 +155,12 @@ export function createApp(ctx: Ctx, webDist?: string) {
   let proxyWarned = false
   function clientMeta(c: C): auth.ClientMeta {
     const { tls, trust_proxy } = ctx.config.console
-    let peer: string | undefined
-    try {
-      peer = getConnInfo(c).remote.address
-    } catch {
-      /* no socket (in-process request) */
-    }
+    const socket = socketOf(c)
     const forwarded = c.req.header("x-forwarded-for")
-    const address = auth.clientAddress(ctx, peer, forwarded)
+    const address = auth.clientAddress(ctx, socket, forwarded)
+    const peer = socket?.remoteAddress
     const local = !!peer && ipaddr.isValid(peer) && ipaddr.process(peer).range() === "loopback"
-    if (forwarded && !auth.trustsProxy(ctx) && !proxyWarned && (trust_proxy || local)) {
+    if (forwarded && !visitOf(socket) && !auth.trustsProxy(ctx) && !proxyWarned && (trust_proxy || local)) {
       proxyWarned = true
       const why = trust_proxy
         ? `console.trust_proxy is on but is being ignored, because ${tls ? "hortusd serves TLS itself" : "console.listen is not a loopback address"} (a proxy is only trusted on this machine, in front of plain HTTP)`
@@ -306,7 +306,7 @@ export function createApp(ctx: Ctx, webDist?: string) {
     if (!session) return c.redirect(`/login?${new URLSearchParams({ next: `/auth/web?${new URLSearchParams({ site: site.id, return_to: returnTo })}` })}`, 302)
     if (!siteViewer(ctx, session.sessionHash, site))
       return c.text("You can't open this app, because you are not a member of its workspace. Ask a Workspace Admin to add you.", 403)
-    const ticket = mintTicket(ctx, { sessionHash: session.sessionHash, userId: session.user.id, siteId: site.id, returnTo })
+    const ticket = mintTicket(ctx, { sessionHash: session.sessionHash, userId: session.user.id, siteId: site.id, epoch: site.sign_in_epoch, returnTo })
     return c.redirect(`${originOf(ctx, site)}/__hortus_auth/callback?${new URLSearchParams({ ticket, return_to: returnTo })}`, 302)
   })
 
@@ -362,7 +362,7 @@ export function createApp(ctx: Ctx, webDist?: string) {
     })
   })
 
-  app.get("/api/snapshot", (c) => c.json(buildSnapshot(ctx, c.var.user, c.var.sessionHash)))
+  app.get("/api/snapshot", (c) => c.json(buildSnapshot(ctx, c.var.user, c.var.sessionHash, !!visitOf(socketOf(c)))))
 
   app.get("/api/events", (c) => {
     if (c.req.method === "HEAD") return c.body(null)
@@ -578,6 +578,17 @@ export function createApp(ctx: Ctx, webDist?: string) {
   })
   app.delete("/api/web-sites/:id", (c) => (sites.deleteSite(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/web-sites/:id/restart", async (c) => c.json({ state: await sites.restartSite(ctx, c.var.user, c.req.param("id")) }))
+  app.post("/api/web-sites/:id/purge-cache", body(schema.purgeCacheBody), async (c) => {
+    await sites.purgeSiteCache(ctx, c.var.user, c.req.param("id"), c.req.valid("json").prefixes)
+    return c.json({ ok: true })
+  })
+  app.put("/api/web-sites/:id/domain", body(schema.siteDomainBody), (c) => {
+    sites.setSiteDomain(ctx, c.var.user, c.req.param("id"), c.req.valid("json"))
+    return c.json({ ok: true })
+  })
+  app.delete("/api/web-sites/:id/domain", (c) => (sites.removeSiteDomain(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/web-sites/:id/domain/resume", (c) => (sites.resumeSiteDomain(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/web-sites/:id/domain/check", async (c) => (await sites.checkSiteDomain(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.get("/api/web-sites/:id/logs", (c) => c.json(sites.siteLogs(ctx, c.var.user, c.req.param("id"), Number(c.req.query("after") ?? 0) || 0)))
   app.post("/api/workspaces/:id/web-sandbox/start", async (c) => (await sites.startWebSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/workspaces/:id/web-sandbox/stop", async (c) => (await sites.stopWebSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
@@ -734,6 +745,21 @@ export function createApp(ctx: Ctx, webDist?: string) {
     ctx.embeddings.enqueueReindex({ dataSourceId, mode })
     return c.json({ ok: true, queued: true }, 202)
   })
+  app.use("/api/admin/relay/*", async (c, next) => {
+    requireSysAdmin(ctx, c.var.user)
+    await next()
+  })
+  app.put("/api/admin/relay/enabled", body(schema.relayEnabledBody), async (c) => c.json(await turnRelay(ctx, c.req.valid("json").enabled)))
+  app.patch("/api/admin/relay/settings", body(schema.relaySettingsBody), async (c) => {
+    await changeRelaySettings(ctx, c.req.valid("json"))
+    return c.json({ ok: true })
+  })
+  app.post("/api/admin/relay/terms", body(schema.relayTermsBody), (c) => (acceptTerms(ctx, c.req.valid("json").directoryUrl), c.json({ ok: true })))
+  app.post("/api/admin/relay/certificates/retry", body(schema.relayCertificateBody), (c) => {
+    ctx.runtime.relay!.retryCertificate(c.req.valid("json").name)
+    return c.json({ ok: true })
+  })
+  app.post("/api/admin/relay/reconnect", (c) => (ctx.runtime.relay?.settingsChanged(), c.json({ ok: true })))
   app.post("/api/admin/providers", body(schema.createProviderBody), (c) => {
     const { name, ...rest } = c.req.valid("json")
     llm.setProvider(ctx, name, rest, { actor: c.var.user, createOnly: true })
