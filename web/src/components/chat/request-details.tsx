@@ -14,19 +14,30 @@ import {
 } from "lucide-react"
 import * as React from "react"
 
-import { workspacePath } from "@shared/skills"
 import { actionText, requestCancelledText, triedText } from "@shared/wording"
 import { Markdown } from "@/components/chat/markdown"
 import { ServiceDetails } from "@/components/services"
-import { ModeBadge, SignInOverlaps } from "@/components/sessions"
+import { SignInOverlaps } from "@/components/sessions"
+import { SettingChanges, SettingList } from "@/components/setting-list"
 import { Callout, ConfBadge, CopyButton, IntegrityBadge, KindBadge, PiBadge, Pill } from "@/components/shared"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { CHECK_KIND_LABEL, checkSummary, triggerText, whenFound } from "@/lib/checks"
-import { ACCESS_NOUN, CREDENTIAL_NOUN, fullTime, namesYouSee, plural } from "@/lib/format"
-import { describeRule, nextRuns, NO_RUNS, ruleReadable, runTime, startText, type RuleSpec } from "@/lib/rrule"
+import { fullTime, plural } from "@/lib/format"
 import { SOURCE_LABEL } from "@/lib/sessions"
+import {
+  GONE_ACCESS,
+  GONE_CREDENTIAL,
+  MODE_NAME,
+  nextRunsRow,
+  PROMPT_LABEL,
+  scheduleRows,
+  serviceRows,
+  siteRows,
+  UNSEEN_ACCESS,
+  withSwitch,
+  type SettingRow,
+} from "@/lib/setting-rows"
 import { useDb } from "@/lib/store"
-import type { Approval, ApprovalKind, ApprovalRecord, ApprovalReview, ID, ReadSources, RequestedItem, ScheduleSpec, WebSiteSpec } from "@/lib/types"
+import type { Approval, ApprovalKind, ApprovalReview, ChangeTarget, ID, ReadSources, RequestedItem, ScheduleSpec } from "@/lib/types"
 
 export const REQUEST_ICON: Record<ApprovalKind, typeof KeyRoundIcon> = {
   plan_to_execution: ClipboardCheckIcon,
@@ -34,8 +45,11 @@ export const REQUEST_ICON: Record<ApprovalKind, typeof KeyRoundIcon> = {
   add_mcp_server: PlugIcon,
   rollback_to_plan: Undo2Icon,
   schedule_register: CalendarClockIcon,
+  schedule_update: CalendarClockIcon,
   web_site_register: GlobeIcon,
+  web_site_update: GlobeIcon,
   service_register: ContainerIcon,
+  service_update: ContainerIcon,
   classifier_override: ShieldAlertIcon,
 }
 export const HEADING = "mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
@@ -131,17 +145,11 @@ export function Review({ review, subject, past }: { review: ApprovalReview | und
 }
 
 const DELETED_OR_HIDDEN = "deleted or hidden from you"
-const MODE_NAME = { plan: "Plan", execution: "Execution", script: "Notify only" } as const
-const repeats = (spec: RuleSpec) => `${describeRule(spec)}, starting ${startText(spec.dtstart)}`
 
-function Earlier({ label, value, next }: { label: string; value: string; next: string }) {
-  if (value === next) return null
-  return (
-    <span className="block text-xs font-normal break-words text-muted-foreground">
-      {label}: {value}
-    </span>
-  )
-}
+const askedInstead = <S extends object>(decided: S, asked: object, edited: string[] = []): S => ({
+  ...decided,
+  ...Object.fromEntries(edited.map((key) => [key, asked[key as keyof typeof asked]])),
+})
 
 export function AgentReason({ text }: { text: string | undefined }) {
   return (
@@ -154,111 +162,23 @@ export function AgentReason({ text }: { text: string | undefined }) {
   )
 }
 
-export function ScheduleFacts({
-  schedule,
-  changed,
-  pending,
-  applied,
-  items = [],
-}: {
-  schedule: ScheduleSpec
-  changed?: ScheduleSpec | null
-  pending?: boolean
-  applied?: boolean
-  items?: RequestedItem[]
-}) {
+export function ScheduleSignIns({ schedule }: { schedule: ScheduleSpec }) {
   const db = useDb()
-  const hidden = pending ? undefined : DELETED_OR_HIDDEN
-  const named = (live: { id: ID; name: string }[]) => (pending ? live : [...items, ...live.filter((x) => !items.some((i) => i.id === x.id))])
-  const accessNames = (credentialIds: ID[], mcpServerIds: ID[], none: string) => {
-    const ids = [...credentialIds, ...mcpServerIds]
-    const names = named([...db.credentials, ...db.mcpServers])
-      .filter((x) => ids.includes(x.id))
-      .map((x) => x.name)
-    return namesYouSee(names, ids.length, none, mcpServerIds.length ? ACCESS_NOUN : CREDENTIAL_NOUN, hidden)
-  }
-  const access = (spec: ScheduleSpec) => accessNames(spec.credentialIds, spec.mcpServerIds, "No credentials or connectors")
-  const commandAccess = (spec: ScheduleSpec) => accessNames(spec.checkCredentialIds, [], "No credentials")
-  const checkLine = (spec: ScheduleSpec) =>
-    spec.checkKind === "none"
-      ? CHECK_KIND_LABEL.none
-      : `${CHECK_KIND_LABEL[spec.checkKind]}: ${checkSummary({ webSites: named(db.webSites), dataSources: named(db.dataSources) }, spec, hidden)}`
-  const earlier = pending ? "Currently" : applied ? "Before" : "At the time"
+  return [schedule.credentialIds, schedule.checkCredentialIds].map((ids, i) => (
+    <SignInOverlaps key={i} credentials={db.credentials.filter((c) => ids.includes(c.id))} />
+  ))
+}
+
+export function ScheduleFacts({ schedule, pending, items = [] }: { schedule: ScheduleSpec; pending?: boolean; items?: RequestedItem[] }) {
+  const db = useDb()
+  const names = { known: [...items, ...db.credentials, ...db.mcpServers], missing: pending ? UNSEEN_ACCESS : GONE_ACCESS }
+  const checked = { webSites: [...items, ...db.webSites], dataSources: [...items, ...db.dataSources], hidden: pending ? undefined : DELETED_OR_HIDDEN }
+  const rows = scheduleRows(names, checked).filter((row) => row.label !== PROMPT_LABEL)
   return (
-    <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
-      <dt className="text-muted-foreground">Name</dt>
-      <dd className="font-medium break-words">
-        {schedule.name}
-        {changed && <Earlier label={earlier} value={changed.name} next={schedule.name} />}
-      </dd>
-      <dt className="text-muted-foreground">Check first</dt>
-      <dd className="break-words">
-        {checkLine(schedule)}
-        {changed && <Earlier label={earlier} value={checkLine(changed)} next={checkLine(schedule)} />}
-      </dd>
-      {schedule.checkKind !== "none" && (
-        <>
-          <dt className="text-muted-foreground">When to act</dt>
-          <dd>
-            {triggerText(schedule)}
-            {changed && changed.checkKind !== "none" && <Earlier label={earlier} value={triggerText(changed)} next={triggerText(schedule)} />}
-          </dd>
-        </>
-      )}
-      {schedule.checkKind === "command" && (
-        <>
-          <dt className="text-muted-foreground">Command uses</dt>
-          <dd>
-            {commandAccess(schedule)}
-            {pending && (
-              <div className="mt-1.5 space-y-1.5 empty:hidden">
-                <SignInOverlaps credentials={db.credentials.filter((c) => schedule.checkCredentialIds.includes(c.id))} />
-              </div>
-            )}
-            {changed && <Earlier label={earlier} value={commandAccess(changed)} next={commandAccess(schedule)} />}
-          </dd>
-        </>
-      )}
-      <dt className="text-muted-foreground">{schedule.checkKind === "none" ? "Each run starts in" : whenFound(schedule.checkKind)}</dt>
-      <dd>
-        <ModeBadge mode={schedule.mode} />
-        {changed && <Earlier label={earlier} value={MODE_NAME[changed.mode]} next={MODE_NAME[schedule.mode]} />}
-      </dd>
-      <dt className="text-muted-foreground">Repeats</dt>
-      <dd>
-        {repeats(schedule)}
-        {changed && <Earlier label={earlier} value={repeats(changed)} next={repeats(schedule)} />}
-      </dd>
-      {pending && (
-        <>
-          <dt className="text-muted-foreground">{schedule.checkKind === "none" ? "Next runs" : "Next checks"}</dt>
-          <dd>
-            {nextRuns(schedule, 5)
-              .map((run) => runTime(run, schedule.tzid))
-              .join(" · ") || (ruleReadable(schedule) ? NO_RUNS : "None")}
-          </dd>
-        </>
-      )}
-      {schedule.mode !== "script" && (
-        <>
-          <dt className="text-muted-foreground">Time limit</dt>
-          <dd>
-            {schedule.maxRuntimeMin} minutes per run
-            {changed && <Earlier label={earlier} value={`${changed.maxRuntimeMin} minutes per run`} next={`${schedule.maxRuntimeMin} minutes per run`} />}
-          </dd>
-          <dt className="text-muted-foreground">Access</dt>
-          <dd>
-            {access(schedule)}
-            {pending && (
-              <div className="mt-1.5 space-y-1.5 empty:hidden">
-                <SignInOverlaps credentials={db.credentials.filter((c) => schedule.credentialIds.includes(c.id))} />
-              </div>
-            )}
-            {changed && <Earlier label={earlier} value={access(changed)} next={access(schedule)} />}
-          </dd>
-        </>
-      )}
-    </dl>
+    <>
+      <SettingList rows={pending ? [...rows, nextRunsRow(schedule)] : rows} value={schedule} />
+      {pending && <ScheduleSignIns schedule={schedule} />}
+    </>
   )
 }
 
@@ -365,46 +285,55 @@ function AccessAsked({ ids, items, given }: { ids: ID[]; items: RequestedItem[];
   )
 }
 
-function SiteFacts({ record, asked, editor }: { record: ApprovalRecord; asked: WebSiteSpec; editor: string }) {
-  const { items, site = asked, webDomain } = record
-  const changed = record.edits.site ?? []
-  const credentials = (s: WebSiteSpec) =>
-    namesYouSee(
-      items.filter((c) => s.credentialIds.includes(c.id)).map((c) => c.name),
-      s.credentialIds.length,
-      "None",
-      CREDENTIAL_NOUN,
-      DELETED_OR_HIDDEN,
+function ChangeFacts({ approval: a, editor }: { approval: Approval; editor: string }) {
+  const db = useDb()
+  const { payload: p, status } = a
+  const record = a.record!
+  const names = { known: [...record.items, ...db.credentials, ...db.mcpServers, ...db.serviceVolumes], missing: GONE_CREDENTIAL }
+  const checked = { webSites: [...record.items, ...db.webSites], dataSources: [...record.items, ...db.dataSources], hidden: DELETED_OR_HIDDEN }
+  const approved = status === "approved"
+  const facts = <S extends { name: string }>(
+    rows: SettingRow<S>[],
+    proposal: (S & { enabled?: boolean; target?: ChangeTarget<S> }) | undefined,
+    decided: (S & { enabled?: boolean }) | undefined,
+    edited: string[] | undefined,
+    live: { id: ID; name: string }[],
+    noun: string,
+  ) => {
+    const before = proposal?.target?.before
+    if (!proposal?.target) return null
+    const current = live.find((x) => x.id === proposal.target!.id)
+    const after = decided ?? proposal
+    const all = withSwitch(rows)
+    return (
+      <Part title={approved ? `Approved change to the ${noun}` : `Change to the ${noun}`}>
+        <p className="mb-2">
+          This {approved ? "changed" : "would have changed"} the {noun} <span className="font-medium">{(before ?? current ?? proposal).name}</span>.
+          {!current && " It has been deleted since then."}
+        </p>
+        {Object.keys(record.edits).length > 0 && <p className="mb-2 text-xs text-muted-foreground">{editor} changed the settings before approving.</p>}
+        {before && (
+          <SettingChanges
+            rows={all}
+            before={before}
+            after={after}
+            asked={decided && askedInstead(decided, proposal, edited)}
+            applied={approved}
+            labels={approved ? ["Before", "After"] : ["At the time", "Asked for"]}
+            none="The settings stayed as they were."
+          />
+        )}
+        <details className="mt-2" open={!before}>
+          <summary className="cursor-pointer text-xs text-muted-foreground">All settings {approved ? "after the change" : "with the change"}</summary>
+          <SettingList rows={all} value={after} />
+        </details>
+      </Part>
     )
-  const rows: { key: keyof WebSiteSpec; label: string; text: (s: WebSiteSpec) => string; mono?: boolean }[] = [
-    { key: "name", label: "Name", text: (s) => s.name, mono: true },
-    { key: "command", label: "Start command", text: (s) => s.command, mono: true },
-    { key: "cwd", label: "Folder", text: (s) => workspacePath(s.cwd === "." ? "" : s.cwd), mono: true },
-    { key: "port", label: "Port", text: (s) => String(s.port), mono: true },
-    {
-      key: "subdomain",
-      label: "Address",
-      text: (s) => (s.subdomain ? [s.subdomain, webDomain].filter(Boolean).join(".") : "An address made from the name"),
-      mono: !!site.subdomain,
-    },
-    { key: "visibility", label: "Who can open it", text: (s) => (s.visibility === "public" ? "Anyone with the link" : "Workspace members") },
-    { key: "credentialIds", label: "Credentials", text: credentials },
-  ]
+  }
   return (
-    <>
-      {changed.length > 0 && <p className="mb-2 text-xs text-muted-foreground">{editor} changed the settings before approving.</p>}
-      <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-[auto_1fr]">
-        {rows.map(({ key, label, text, mono }) => (
-          <React.Fragment key={key}>
-            <dt className="text-muted-foreground">{label}</dt>
-            <dd className="min-w-0 break-words">
-              <span className={cn(mono && "font-mono text-[0.8125rem] break-all")}>{text(site)}</span>
-              {changed.includes(key) && <span className="block text-xs break-words text-muted-foreground">The agent asked for: {text(asked)}</span>}
-            </dd>
-          </React.Fragment>
-        ))}
-      </dl>
-    </>
+    facts(siteRows(names, record.webDomain), p.site, record.site, record.edits.site, db.webSites, "web app") ??
+    facts(serviceRows(names), p.service, record.service, record.edits.service, db.services, "service") ??
+    facts(scheduleRows({ ...names, missing: GONE_ACCESS }, checked), p.schedule, record.schedule, record.edits.schedule, db.schedules, "schedule")
   )
 }
 
@@ -412,7 +341,7 @@ export function RequestDetails({ approval: a, isScheduled, fullHeight }: { appro
   const db = useDb()
   const p = a.payload
   const record = a.record!
-  const { edits, items, previousSchedule: previous } = record
+  const { edits, items } = record
   const approved = a.status === "approved"
   const decider = a.decidedBy ? a.usernames[a.decidedBy] : "someone"
   const plan = a.kind === "plan_to_execution"
@@ -424,7 +353,8 @@ export function RequestDetails({ approval: a, isScheduled, fullHeight }: { appro
   const scroll = (label: string) => (fullHeight ? {} : { tabIndex: 0, role: "group", "aria-label": label })
   const given = [edits.credentialIds ?? p.credentialIds ?? [], edits.mcpServerIds ?? p.mcpServerIds ?? [], p.credentialId ?? [], p.mcpServerId ?? []].flat()
   const asked = [p.credentialIds ?? [], p.mcpServerIds ?? [], p.credentialId ?? [], p.mcpServerId ?? []].flat()
-  const schedule = p.schedule && { ...p.schedule, prompt: edits.prompt ?? p.schedule.prompt }
+  const changing = a.kind.endsWith("_update")
+  const schedule = a.kind === "schedule_register" && p.schedule && { ...p.schedule, prompt: edits.prompt ?? p.schedule.prompt }
   const fromMode = (p.schedule ?? p.site ?? p.service)?.fromMode
   return (
     <div className="text-sm">
@@ -434,7 +364,7 @@ export function RequestDetails({ approval: a, isScheduled, fullHeight }: { appro
           {fullTime(a.created)}
           {a.requestedBy && `, ${paused ? "while working for" : "on behalf of"} ${a.usernames[a.requestedBy]}`}
           {fromMode && `, while working in ${MODE_NAME[fromMode]} mode`}
-          {fromMode === "execution" && schedule && ", so no plan review came before it"}
+          {fromMode === "execution" && p.schedule && ", so no plan review came before it"}
         </dd>
         <dt className="text-muted-foreground">{a.status === "voided" ? "Cancelled" : "Decided"}</dt>
         <dd className="break-words">
@@ -453,7 +383,7 @@ export function RequestDetails({ approval: a, isScheduled, fullHeight }: { appro
         <div className="border-t px-4 py-3.5">
           <Callout title="Part of this record is missing">
             This request was closed before hortus started keeping full records. Below is what the agent asked for, with the names things have today.
-            {approved && (plan || schedule || p.site || p.service) && " If the approver changed anything first, it isn't shown."}
+            {approved && (plan || p.schedule || p.site || p.service) && " If the approver changed anything first, it isn't shown."}
           </Callout>
         </div>
       )}
@@ -483,23 +413,11 @@ export function RequestDetails({ approval: a, isScheduled, fullHeight }: { appro
       {schedule && (
         <>
           <Part title={approved ? "Approved schedule" : "Schedule"}>
-            {schedule.scheduleId && (
-              <p className="mb-2 text-xs text-muted-foreground">
-                {approved ? "This changed" : "This would have changed"} the existing schedule{previous ? ` “${previous.name}”` : ""}.
-                {!db.schedules.some((x) => x.id === schedule.scheduleId) && " That schedule has been deleted since then."}
-              </p>
-            )}
-            <ScheduleFacts schedule={schedule} changed={previous} applied={approved} items={items} />
-            {previous?.prompt.trim() && previous.prompt.trim() !== schedule.prompt.trim() && (
-              <details className="mt-2">
-                <summary className="cursor-pointer text-xs text-muted-foreground">What each run was told {approved ? "before" : "at the time"}</summary>
-                <p className="mt-1.5 rounded-lg bg-muted/50 px-3 py-2 break-words whitespace-pre-wrap">{previous.prompt}</p>
-              </details>
-            )}
+            <ScheduleFacts schedule={schedule} items={items} />
           </Part>
           {schedule.mode !== "script" && (
             <ApprovedText
-              title="What each run is told to do"
+              title={PROMPT_LABEL}
               noun="instructions"
               asked={p.schedule?.prompt ?? ""}
               edited={edits.prompt}
@@ -507,7 +425,7 @@ export function RequestDetails({ approval: a, isScheduled, fullHeight }: { appro
               focusable={!fullHeight}
             >
               {(text) => (
-                <div className={box} {...scroll("What each run is told to do")}>
+                <div className={box} {...scroll(PROMPT_LABEL)}>
                   <p className="break-words whitespace-pre-wrap">{text}</p>
                 </div>
               )}
@@ -516,16 +434,23 @@ export function RequestDetails({ approval: a, isScheduled, fullHeight }: { appro
         </>
       )}
 
-      {p.site && (
+      {changing && <ChangeFacts approval={a} editor={decider} />}
+
+      {a.kind === "web_site_register" && p.site && (
         <Part title={approved ? "Approved web app" : "Web app"}>
-          <SiteFacts record={record} asked={p.site} editor={decider} />
+          {edits.site && <p className="text-xs text-muted-foreground">{decider} changed the settings before approving.</p>}
+          <SettingList
+            rows={siteRows({ known: [...items, ...db.credentials], missing: GONE_CREDENTIAL }, record.webDomain)}
+            value={record.site ?? p.site}
+            asked={askedInstead(record.site ?? p.site, p.site, edits.site)}
+          />
         </Part>
       )}
 
-      {p.service && (
+      {a.kind === "service_register" && p.service && (
         <Part title={approved ? "Approved service" : "Service"}>
           {edits.service && <p className="text-xs text-muted-foreground">{decider} changed the settings before approving.</p>}
-          <ServiceDetails service={record.service ?? p.service} past={{ items, asked: p.service, changed: edits.service ?? [] }} />
+          <ServiceDetails service={record.service ?? p.service} past={{ items, asked: askedInstead(record.service ?? p.service, p.service, edits.service) }} />
         </Part>
       )}
 

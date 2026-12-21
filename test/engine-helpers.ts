@@ -116,6 +116,7 @@ export function engineWorld(script: Script[] = [], handlers: GuestHandlers = {})
   const llm = scriptedLlm(ctx, script)
   const vms = fakeVms(ctx, handlers)
   const stop = startEngine(ctx)
+  onTestFinished(stop)
   const api = client(ctx, w.alice)
   const row = (id: string) => ctx.db.get<SessionRow>("SELECT * FROM sessions WHERE id = ?", id)!
   const detail = (id: string) => api.json<SessionDetail>("GET", `/api/sessions/${id}`)

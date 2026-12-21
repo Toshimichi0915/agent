@@ -53,17 +53,19 @@ const TOOLS: Record<string, [done: string, now: string, base: string, arg?: stri
   browser_screenshot: ["Took a screenshot", "Taking a screenshot", "take a screenshot"],
   submit_plan: ["Submitted a plan", "Submitting a plan", "submit a plan"],
   request_schedule: ["Asked for a schedule", "Asking for a schedule", "ask for a schedule", "name"],
-  request_schedule_change: ["Asked to change a schedule", "Asking to change a schedule", "ask to change a schedule", "name"],
+  request_schedule_update: ["Asked to change schedule", "Asking to change schedule", "ask to change schedule", "schedule"],
   schedule_list: ["Listed schedules", "Listing schedules", "list schedules"],
   schedule_logs: ["Read the check log of schedule", "Reading the check log of schedule", "read the check log of schedule", "schedule"],
   request_credential: ["Asked for a credential", "Asking for a credential", "ask for a credential", "name"],
   request_mcp_server: ["Asked for a connector", "Asking for a connector", "ask for a connector", "name"],
   request_plan_rollback: ["Asked to go back to Plan mode", "Asking to go back to Plan mode", "ask to go back to Plan mode"],
   request_web_site: ["Asked to host a web app", "Asking to host a web app", "ask to host a web app", "name"],
+  request_web_site_update: ["Asked to change web app", "Asking to change web app", "ask to change web app", "site"],
   web_list: ["Listed web apps", "Listing web apps", "list web apps"],
   web_logs: ["Read the logs of web app", "Reading the logs of web app", "read the logs of web app", "site"],
   web_restart: ["Restarted web app", "Restarting web app", "restart web app", "site"],
   request_service: ["Asked to add a service", "Asking to add a service", "ask to add a service", "name"],
+  request_service_update: ["Asked to change service", "Asking to change service", "ask to change service", "service"],
   service_list: ["Listed services", "Listing services", "list services"],
   service_logs: ["Read the logs of service", "Reading the logs of service", "read the logs of service", "service"],
   service_restart: ["Restarted service", "Restarting service", "restart service", "service"],
@@ -94,7 +96,7 @@ export function toolSummary(name: string, args: unknown, form: Form = "done"): {
     }
     return { verb: verb(form, TOOLS.web_fetch!), target: withLine(url, input?.start_line) }
   }
-  const tool = TOOLS[name === "request_schedule" && input?.schedule_id ? "request_schedule_change" : name]
+  const tool = TOOLS[name]
   const value = tool?.[3] ? input?.[tool[3]] : ""
   const target = typeof value === "string" && value ? value : name === "LS" ? "/workspace" : ""
   const fromLine = name === "Read" ? input?.offset : name === "data_source_read" || name === "data_source_read_attachment" ? input?.start_line : undefined
@@ -147,13 +149,24 @@ const REQUEST_TITLE: Record<ApprovalKind, string> = {
   add_mcp_server: "Connector request",
   rollback_to_plan: "Request to return to Plan mode",
   schedule_register: "Schedule request",
+  schedule_update: "Request to change a schedule",
   web_site_register: "Request to host a web app",
+  web_site_update: "Request to change a web app",
   service_register: "Request to add a service",
+  service_update: "Request to change a service",
   classifier_override: "Paused by a safety check",
 }
 
-export function approvalTitle(a: Pick<Approval, "kind" | "payload" | "status">): string {
-  if (a.payload.schedule?.scheduleId) return "Schedule change request"
+export const ADMIN_APPROVES: Partial<Record<ApprovalKind, string>> = {
+  schedule_register: "a schedule",
+  schedule_update: "a change to a schedule",
+  web_site_register: "a web app",
+  web_site_update: "a change to a web app",
+  service_register: "a service",
+  service_update: "a change to a service",
+}
+
+export function approvalTitle(a: Pick<Approval, "kind" | "status">): string {
   return a.kind === "plan_to_execution" && a.status !== "pending" ? "Plan" : REQUEST_TITLE[a.kind]
 }
 
@@ -183,6 +196,7 @@ export function requestSummary({ kind, payload: p, record }: Pick<Approval, "kin
       .replace(/[*`]+/g, "")
       .trim()
   const name = record?.items.find((item) => item.id === (p.credentialId ?? p.mcpServerId))?.name
+  const site = record?.site ?? p.site
   const service = record?.service ?? p.service
   const text: Record<ApprovalKind, () => string | undefined> = {
     plan_to_execution: () => plainLine(record?.edits.planMd ?? p.planMd ?? ""),
@@ -190,8 +204,11 @@ export function requestSummary({ kind, payload: p, record }: Pick<Approval, "kin
     add_mcp_server: () => [name, p.reason].filter(Boolean).join(": "),
     rollback_to_plan: () => p.reason,
     schedule_register: () => p.schedule?.name,
-    web_site_register: () => (record?.site ?? p.site)?.name,
+    schedule_update: () => (record?.schedule ?? p.schedule?.target?.before ?? p.schedule)?.name,
+    web_site_register: () => site?.name,
+    web_site_update: () => (record?.site ?? p.site?.target?.before ?? p.site)?.name,
     service_register: () => service && `${service.name} (${service.image})`,
+    service_update: () => (record?.service ?? p.service?.target?.before ?? p.service)?.name,
     classifier_override: () => triedText(p.toolName ?? "", p.args),
   }
   return truncate(text[kind]() ?? "", 160)
@@ -202,7 +219,12 @@ const REQUEST_CANCELLED_TEXT: Record<string, string> = {
   access_revoked: "The person the agent was working for lost access to this workspace.",
   hosting_off: "Web hosting was turned off on this server.",
   services_off: "Container services were turned off on this server.",
+  schedule_changed: "The schedule was changed while the request was waiting.",
   schedule_deleted: "The schedule it would have changed was deleted.",
+  site_changed: "The web app was changed while the request was waiting.",
+  site_deleted: "The web app it was about was deleted.",
+  service_changed: "The service was changed while the request was waiting.",
+  service_deleted: "The service it would have changed was deleted.",
 }
 
 export function requestCancelledText({ record, usernames }: Pick<Approval, "record" | "usernames">, isScheduled: boolean): string {

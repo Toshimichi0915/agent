@@ -4,9 +4,11 @@ import * as React from "react"
 
 import { filledEnv, SERVICE_FIELD_LABELS, serviceSpecOf, type ServiceProblems } from "@shared/services"
 import { readSources } from "@shared/sources"
-import { actionText, approvalTitle, requestOutcome, requestOutcomeText, requestSummary, triedText } from "@shared/wording"
+import { actionText, ADMIN_APPROVES, approvalTitle, requestOutcome, requestOutcomeText, requestSummary, triedText } from "@shared/wording"
+import { changeProblem, ChangeRequest, changesNothing, editsOf, proposedChange, resultingChange, withEdits } from "@/components/chat/change-request"
 import { Markdown } from "@/components/chat/markdown"
 import { AgentReason, HEADING, REQUEST_ICON, RequestDetails, Review, ScheduleFacts, SourcesRead } from "@/components/chat/request-details"
+import { STOP_RUN } from "@/components/schedule-form"
 import { ServiceFields } from "@/components/service-form"
 import { ServiceDetails } from "@/components/services"
 import { BlockedNotice, confirmAbort, envClashes, ModeBadge, ResourceChecklist } from "@/components/sessions"
@@ -24,8 +26,8 @@ import { fullTime, listAnd, plural, relTime } from "@/lib/format"
 import { userName, workspaceAdminNames } from "@/lib/perms"
 import { newServiceProblem, problemsOf } from "@/lib/services"
 import { startBlocked } from "@/lib/sessions"
-import { setDraft, useDb, useDraft } from "@/lib/store"
-import type { Approval, ApprovalKind, DecideApprovalBody, RequestOutcome, ServiceSpec, Session, SessionAccess, SessionContext, WebSiteSpec } from "@/lib/types"
+import { confirm, setDraft, useDb, useDraft } from "@/lib/store"
+import type { Approval, DecideApprovalBody, RequestOutcome, ServiceSpec, Session, SessionAccess, SessionContext, WebSiteSpec } from "@/lib/types"
 import { hasProblems, hostingOn, specOf, specProblems } from "@/lib/web"
 
 const PLAN_LIMIT = 32 * 1024
@@ -97,17 +99,11 @@ function DecidedRequest({ approval: a, isScheduled, titleId, reveal }: { approva
   )
 }
 
-const APPROVES: Partial<Record<ApprovalKind, string>> = {
-  schedule_register: "a schedule",
-  web_site_register: "a web app",
-  service_register: "a service",
-}
-
 function whoDecides(a: Approval, session: Session, actor: string, admins: string[]): string | null {
   const adminText = admins.length ? `a Workspace Admin (${admins.join(", ")})` : "a Workspace Admin"
   if (!a.canDecide)
     return `You can view this request but not decide it. It is waiting for ${session.currentActorUserId || session.initiatorUserId ? `${actor}, who is driving this session, or ` : ""}${adminText}.`
-  if (!a.canApprove) return `Only ${adminText} can approve ${APPROVES[a.kind] ?? "this"}. You can still reject it.`
+  if (!a.canApprove) return `Only ${adminText} can approve ${ADMIN_APPROVES[a.kind] ?? "this"}. You can still reject it.`
   return null
 }
 
@@ -138,6 +134,7 @@ export function ApprovalCard({
   const [prompt, setPrompt] = React.useState(a.payload.schedule?.prompt ?? "")
   const [site, setSite] = React.useState<WebSiteSpec | null>(() => (a.payload.site ? specOf(a.payload.site) : null))
   const [service, setService] = React.useState<ServiceSpec | null>(() => (a.payload.service ? serviceSpecOf(a.payload.service) : null))
+  const [edits, setEdits] = React.useState<object>({})
   const [rejecting, setRejecting] = React.useState(false)
   const [reason, setReason] = React.useState("")
   const [busy, run] = useBusy()
@@ -178,18 +175,24 @@ export function ApprovalCard({
   const planBytes = new Blob([planMd]).size
   const planProblem =
     plan && (planBytes > PLAN_LIMIT || !planMd.trim() || envClashes(requestedCredentials.filter((c) => credentialIds.includes(c.id))).length > 0)
-  const schedule = a.payload.schedule
+  const changing = a.kind.endsWith("_update")
+  const askedChange = proposedChange(db, a)
+  const change = withEdits(askedChange, edits)
+  const { blocked: changeBlocked, fields: changeProblems = [] } = changing ? changeProblem(db, w, change) : {}
+  const schedule = a.kind === "schedule_register" ? a.payload.schedule : undefined
   const promptBytes = new Blob([prompt]).size
   const script = schedule?.mode === "script"
   const promptProblem = !!schedule && !script && (!prompt.trim() || promptBytes > PLAN_LIMIT)
-  const changed = schedule?.scheduleId ? (db.schedules.find((x) => x.id === schedule.scheduleId) ?? null) : undefined
   const siteProblem = a.kind === "web_site_register" && (!site || !hostingOn(db) || hasProblems(specProblems(db, w, site)))
-  const serviceBlocked = service && newServiceProblem(db, w)
-  const invalid = service ? problemsOf(db, w, service) : {}
+  const newService = a.kind === "service_register" ? service : null
+  const cantApprove = newService ? newServiceProblem(db, w) : changeBlocked
+  const invalid = newService ? problemsOf(db, w, newService) : {}
   const serviceProblems = (Object.keys(SERVICE_FIELD_LABELS) as (keyof ServiceProblems)[])
     .filter((field) => invalid[field])
     .map((field) => SERVICE_FIELD_LABELS[field])
-  const serviceProblem = a.kind === "service_register" && (!service || !!serviceBlocked || serviceProblems.length > 0)
+  const serviceProblem = a.kind === "service_register" && (!service || serviceProblems.length > 0)
+  const toFix = newService ? serviceProblems : changeProblems
+  const fix = toFix.length > 0 && `To approve this, fix the ${toFix.length === 1 ? "problem" : "problems"} under ${listAnd(toFix)} first.`
   const actor = userName(db, session.currentActorUserId ?? session.initiatorUserId)
   const note = whoDecides(a, session, actor, workspaceAdminNames(db, w))
   const blocked = plan ? startBlocked(db, w) : null
@@ -197,11 +200,25 @@ export function ApprovalCard({
 
   const decide = (body: DecideApprovalBody, done: string) =>
     run(async () => {
-      if (!toastResult(await decideApproval(a.id, body), done)) return
+      let result = await decideApproval(a.id, body)
+      if (!result.ok && result.code === "schedule_running") {
+        if (!(await confirm({ ...STOP_RUN, confirmText: "Stop run and approve" }))) return
+        result = await decideApproval(a.id, body, true)
+      }
+      if (!toastResult(result, done)) return
       setRejecting(false)
       root.current?.focus()
     })
   const approve = async () => {
+    if (changing) {
+      const result = resultingChange(change)
+      const { site, service, schedule } = result
+      if (site?.after.visibility === "public" && site.before.visibility !== "public" && !(await confirmPublic())) return
+      return decide(
+        { decision: "approve", ...(Object.keys(edits).length > 0 && { site: site?.after, service: service?.after, schedule: schedule?.after }) },
+        changesNothing(result) ? "Approved. These were already the settings, so nothing changed." : "Approved. The change was made.",
+      )
+    }
     if (site?.visibility === "public" && !(await confirmPublic())) return
     await decide(
       {
@@ -362,20 +379,7 @@ export function ApprovalCard({
                 The agent asked for this while already working in Execution mode, so no plan review came before it. Read the prompt carefully.
               </Callout>
             )}
-            <div id={`${id}-gone`} role="status" className="empty:hidden">
-              {changed === null && (
-                <Callout tone="rose" title="The schedule this request would change has been deleted">
-                  Reject the request; the agent can then ask for a new schedule.
-                </Callout>
-              )}
-            </div>
-            {changed && (
-              <Callout title={`This changes the existing schedule “${changed.name}”`}>
-                Approving replaces its settings with the ones below; “Currently” shows what it does today.
-                {changed.enabled ? "" : " It is turned off and stays off."}
-              </Callout>
-            )}
-            <ScheduleFacts schedule={schedule} changed={changed} pending />
+            <ScheduleFacts schedule={schedule} pending />
             {script ? (
               <p className="text-sm text-muted-foreground">
                 Notify only: the AI never runs. {whenFound(schedule.checkKind)}, the Workspace Admins get a notification.
@@ -400,15 +404,27 @@ export function ApprovalCard({
                       ? "Shorten it."
                       : `Runs happen on their own, with nobody watching.${a.canApprove ? " You can edit this text before approving." : ""}`}
                 </p>
-                {changed && changed.prompt !== prompt && (
-                  <details className="text-sm">
-                    <summary className="cursor-pointer text-xs text-muted-foreground">What each run is told today</summary>
-                    <p className="mt-1.5 max-h-60 overflow-y-auto rounded-lg bg-muted/50 px-3 py-2 whitespace-pre-wrap">{changed.prompt}</p>
-                  </details>
-                )}
               </div>
             )}
           </div>
+          <div className="border-t px-4 py-3.5">
+            <h3 className={HEADING}>What the agent read before asking</h3>
+            <SourcesRead sources={sources} empty="Nothing private or untrusted." />
+          </div>
+        </>
+      )}
+
+      {changing && (
+        <>
+          <Review review={a.payload.review} subject="request" />
+          <ChangeRequest
+            approval={a}
+            w={w}
+            asked={askedChange}
+            change={change}
+            onEdit={(after) => setEdits(editsOf(askedChange, { ...edits, ...after }))}
+            fix={!!fix}
+          />
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>What the agent read before asking</h3>
             <SourcesRead sources={sources} empty="Nothing private or untrusted." />
@@ -499,17 +515,18 @@ export function ApprovalCard({
           </p>
         )}
         <BlockedNotice
-          block={serviceBlocked ? { text: serviceBlocked } : null}
+          block={cantApprove ? { text: cantApprove } : null}
           title="This request can't be approved right now"
           id={`${id}-blocked`}
           className="mb-2"
         />
-        {a.canApprove && !serviceBlocked && serviceProblems.length > 0 && (
-          <p id={`${id}-problems`} className="mb-2 flex items-start gap-1.5 text-xs text-destructive">
-            <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden /> To approve this, fix the{" "}
-            {serviceProblems.length === 1 ? "problem" : "problems"} under {listAnd(serviceProblems)} first.
-          </p>
-        )}
+        <div aria-live="polite">
+          {a.canApprove && !cantApprove && fix && (
+            <p id={`${id}-problems`} className="mb-2 flex items-start gap-1.5 text-xs text-destructive">
+              <TriangleAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden /> {fix}
+            </p>
+          )}
+        </div>
         {rejecting ? (
           <form
             className="space-y-2"
@@ -543,25 +560,23 @@ export function ApprovalCard({
             <Button
               variant={override ? "outline" : "default"}
               onClick={() => void approve()}
-              disabled={busy || !a.canApprove || planProblem || promptProblem || siteProblem || serviceProblem || changed === null || !!blocked}
-              aria-describedby={
-                blocked || serviceBlocked ? `${id}-blocked` : changed === null ? `${id}-gone` : serviceProblems.length ? `${id}-problems` : undefined
-              }
+              disabled={busy || !a.canApprove || planProblem || promptProblem || siteProblem || serviceProblem || !!fix || !!cantApprove || !!blocked}
+              aria-describedby={blocked || cantApprove ? `${id}-blocked` : fix ? `${id}-problems` : undefined}
             >
               <CheckIcon />{" "}
               {override
                 ? "Allow this once"
                 : plan
                   ? "Approve and start"
-                  : schedule
-                    ? schedule.scheduleId
-                      ? "Approve change"
-                      : "Approve schedule"
-                    : site
-                      ? "Approve and start app"
-                      : service
-                        ? "Approve and start service"
-                        : "Approve"}
+                  : changing
+                    ? "Approve change"
+                    : schedule
+                      ? "Approve schedule"
+                      : site
+                        ? "Approve and start app"
+                        : service
+                          ? "Approve and start service"
+                          : "Approve"}
             </Button>
             {override ? (
               <Button onClick={() => void decide({ decision: "reject" }, "Kept blocked. The agent continues.")} disabled={busy || !a.canDecide}>

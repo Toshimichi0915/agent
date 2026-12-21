@@ -78,10 +78,12 @@ export function checkServicesAccept(ctx: Ctx, credentialId: string, env: { key: 
     credentialIds: json<string[]>(row.credential_ids),
     registryCredentialId: row.registry_credential_id,
   }))
-  const proposed = ctx.db.all<{ payload: string }>("SELECT payload FROM approvals WHERE status = 'pending' AND kind = 'service_register'").flatMap((row) => {
-    const { service } = json<Proposed>(row.payload)
-    return service ? [{ ...service, keys: service.env.map((entry) => entry.key) }] : []
-  })
+  const proposed = ctx.db
+    .all<{ payload: string }>("SELECT payload FROM approvals WHERE status = 'pending' AND kind IN ('service_register', 'service_update')")
+    .flatMap((row) => {
+      const { service } = json<Proposed>(row.payload)
+      return service ? [{ ...service, keys: service.env.map((entry) => entry.key) }] : []
+    })
   for (const service of [...services, ...proposed]) {
     const clash = service.credentialIds.includes(credentialId) && env.find((entry) => service.keys.includes(entry.key))
     if (clash) throw conflict(`The service ${service.name} uses this credential and already sets ${clash.key} itself. Remove it from one of them.`)

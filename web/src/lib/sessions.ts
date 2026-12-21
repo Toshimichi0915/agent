@@ -25,9 +25,9 @@ export function approvalSummary(a: Approval, db: Pick<Snapshot, "credentials" | 
   const asked = (p.credentialIds?.length ?? 0) + (p.mcpServerIds?.length ?? 0)
   if (a.kind === "plan_to_execution")
     return asked ? `${plural(asked, "credential or connector", "credentials or connectors")} requested` : "No access requested"
-  if (a.kind === "schedule_register") return p.schedule?.name ?? ""
-  if (a.kind === "web_site_register") return p.site?.name ?? ""
   if (a.kind === "service_register") return p.service ? `${p.service.name} (${p.service.image})` : ""
+  const changing = p.schedule ?? p.site ?? p.service
+  if (changing) return changing.target?.before?.name ?? changing.name
   if (a.kind === "classifier_override") return truncate(triedText(p.toolName ?? "", p.args), 120)
   return ""
 }

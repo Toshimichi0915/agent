@@ -2,12 +2,13 @@ import { setTimeout as sleep } from "node:timers/promises"
 import type { z } from "zod"
 
 import type { serviceSpec } from "../../shared/api.ts"
-import type { ContainerService, ServiceRestart, ServiceSettings, ServiceSpec, ServiceVolume } from "../../shared/model.ts"
+import type { ContainerService, ServiceRestart, ServiceSettings, ServiceSpec, ServiceVolume, Settings } from "../../shared/model.ts"
 import { cleanSpec, maxServiceMemory, parseArgs, quoteArgs, SERVICE_FIELD_LABELS, serviceProblems, type ServiceContext } from "../../shared/services.ts"
 import { serviceErrorText } from "../../shared/wording.ts"
 import { imageCacheOf } from "../containers/mirror.ts"
 import type { Ctx } from "../context.ts"
-import { accessibleWorkspace, administeredWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin, sandboxWorkspace, usable } from "../core/acl.ts"
+import { accessibleWorkspace, administeredWorkspace, getWorkspace, isWorkspaceAdmin, sandboxWorkspace, usable } from "../core/acl.ts"
+import { applyChange, cancelChangeRequests, keepServiceRequests, type ApprovedChange } from "../core/change-requests.ts"
 import { requireHostDisk } from "../core/disk.ts"
 import { readProcessLog } from "../core/process-logs.ts"
 import { credentialEnv } from "../core/resources.ts"
@@ -39,7 +40,7 @@ export type ServiceInput = z.output<typeof serviceSpec>
 
 const PRUNE_MS = 100_000
 const RESTART_WAIT_MS = 15_000
-const SERVICE_REQUEST_CANCELLED = "Container services were turned off on this server, so the request to add one was cancelled."
+const SERVICE_REQUEST_CANCELLED = "Container services were turned off on this server, so the request was cancelled."
 
 export function requireServices(ctx: Ctx): void {
   if (!ctx.config.services.enabled) throw new ApiError(409, "services_off", serviceErrorText("services_off"))
@@ -80,7 +81,9 @@ function usableEnvCredentials(ctx: Ctx, w: WorkspaceRow): { id: string; name: st
     })
 }
 
-export function checkService(ctx: Ctx, w: WorkspaceRow, input: ServiceInput, serviceId?: string): ServiceSpec {
+const tidyArgs = (text: string) => quoteArgs(parseArgs(text) ?? [])
+
+export function checkService(ctx: Ctx, w: WorkspaceRow, input: ServiceInput, serviceId?: string, switchedOffFrom?: ServiceSpec): ServiceSpec {
   const spec = cleanSpec(input)
   const services = servicesIn(ctx, w.id)
   const credentials = usableEnvCredentials(ctx, w)
@@ -96,6 +99,7 @@ export function checkService(ctx: Ctx, w: WorkspaceRow, input: ServiceInput, ser
     services: services.map((row) => ({ id: row.id, name: row.name, mounts: mountViews(ctx, row.id) })),
     volumes: volumesIn(ctx, w.id),
     credentials,
+    switchedOffFrom,
   }
   const problems = serviceProblems(spec, context)
   for (const field of Object.keys(SERVICE_FIELD_LABELS) as (keyof typeof problems)[]) {
@@ -105,7 +109,11 @@ export function checkService(ctx: Ctx, w: WorkspaceRow, input: ServiceInput, ser
   if (registry?.problem) throw invalid(`${SERVICE_FIELD_LABELS.registry}: ${registry.name} can't be used. ${registry.problem}`)
   if (!serviceId && services.length >= max_services_per_workspace)
     throw conflict(`A workspace can have at most ${max_services_per_workspace} services. Delete one first.`)
-  return spec
+  return { ...spec, entrypoint: tidyArgs(spec.entrypoint), command: tidyArgs(spec.command) }
+}
+
+export function checkServiceChange(ctx: Ctx, w: WorkspaceRow, service: ServiceRow, input: Settings<ServiceInput>): ServiceSpec {
+  return checkService(ctx, w, input, service.id, service.enabled && !input.enabled ? specOf(ctx, service) : undefined)
 }
 
 const args = (text: string) => {
@@ -231,36 +239,59 @@ export async function updateService(
   input: ServiceInput & { enabled: boolean },
 ): Promise<void> {
   const { service, w } = administeredService(ctx, actor, workspaceId, serviceId)
+  await changeService(ctx, w, service, actor.id, input)
+}
+
+export async function changeService(
+  ctx: Ctx,
+  w: WorkspaceRow,
+  service: ServiceRow,
+  changedBy: string,
+  input: Settings<ServiceInput>,
+  approved?: ApprovedChange<Settings<ServiceSpec>>,
+): Promise<void> {
   requireServices(ctx)
-  checkService(ctx, w, input, serviceId)
+  checkServiceChange(ctx, w, service, input)
   const commit = () =>
     ctx.db.tx(() => {
-      const live = getService(ctx, serviceId)
+      const live = getService(ctx, service.id)
       const lw = getWorkspace(ctx, w.id)
       if (!live || !lw) throw notFound("Service")
-      const spec = checkService(ctx, lw, input, serviceId)
+      const spec = checkServiceChange(ctx, lw, live, input)
       const fields = columns(spec)
-      ctx.db.run(
-        `UPDATE workspace_services SET ${fields.map(([column]) => `${column} = ?`).join(", ")}, resolved_digest = ?, last_error = ?, enabled = ?, updated = ?, revision = revision + 1 WHERE id = ?`,
-        ...fields.map(([, value]) => value),
-        spec.image === live.image ? live.resolved_digest : null,
-        input.enabled ? null : live.last_error,
-        input.enabled ? 1 : 0,
-        nowIso(),
-        serviceId,
-      )
-      writeMounts(ctx, live, spec, actor.id)
+      const write = () => {
+        ctx.db.run(
+          `UPDATE workspace_services SET ${fields.map(([column]) => `${column} = ?`).join(", ")}, resolved_digest = ?, last_error = ?, enabled = ?, updated = ?, revision = revision + 1 WHERE id = ?`,
+          ...fields.map(([, value]) => value),
+          spec.image === live.image ? live.resolved_digest : null,
+          input.enabled || approved ? null : live.last_error,
+          input.enabled ? 1 : 0,
+          nowIso(),
+          live.id,
+        )
+        writeMounts(ctx, live, spec, changedBy)
+      }
+      const settings = { before: serviceSettingsOf(ctx, live), after: { ...spec, enabled: input.enabled } }
+      applyChange(ctx, { what: "service", id: live.id, revision: live.revision }, settings, write, approved)
     })
-  if (input.enabled && !service.enabled) await startOrSync(ctx, w, commit)
-  else await serviceLock(ctx, w.id, commit)
+  if (input.enabled && !service.enabled) return startOrSync(ctx, w, commit)
+  await serviceLock(ctx, w.id, () => {
+    commit()
+    discardIfUnused(ctx, w.id)
+  })
 }
 
 export async function setServiceEnabled(ctx: Ctx, actor: UserRow, workspaceId: string, serviceId: string, enabled: boolean): Promise<void> {
   const { w } = administeredService(ctx, actor, workspaceId, serviceId)
   if (!enabled) {
-    ctx.db.tx(() =>
-      ctx.db.run("UPDATE workspace_services SET enabled = 0, revision = revision + 1, updated = ? WHERE id = ? AND enabled = 1", nowIso(), serviceId),
-    )
+    ctx.db.tx(() => {
+      const off = ctx.db.run(
+        "UPDATE workspace_services SET enabled = 0, revision = revision + 1, updated = ? WHERE id = ? AND enabled = 1",
+        nowIso(),
+        serviceId,
+      )
+      if (off.changes) cancelChangeRequests(ctx, "service", serviceId)
+    })
     return serviceLock(ctx, w.id, () => discardIfUnused(ctx, w.id))
   }
   requireServices(ctx)
@@ -274,7 +305,10 @@ export async function setServiceEnabled(ctx: Ctx, actor: UserRow, workspaceId: s
   await startOrSync(ctx, w, () =>
     ctx.db.tx(() => {
       check()
+      const { enabled } = getService(ctx, serviceId)!
       ctx.db.run("UPDATE workspace_services SET enabled = 1, last_error = NULL, revision = revision + 1, updated = ? WHERE id = ?", nowIso(), serviceId)
+      if (enabled) keepServiceRequests(ctx, serviceId)
+      else cancelChangeRequests(ctx, "service", serviceId)
     }),
   )
 }
@@ -284,20 +318,24 @@ export async function deleteService(ctx: Ctx, actor: UserRow, workspaceId: strin
   ctx.db.tx(() => {
     noteLastService(ctx, service.id, service.name)
     ctx.db.run("DELETE FROM workspace_services WHERE id = ?", service.id)
+    cancelChangeRequests(ctx, "service", service.id, "deleted")
   })
   ctx.runtime.serviceLogs.delete(service.id)
   await serviceLock(ctx, w.id, () => discardIfUnused(ctx, w.id))
 }
 
-const bumpRevision = (ctx: Ctx, serviceId: string) =>
-  ctx.db.tx(() => ctx.db.run("UPDATE workspace_services SET revision = revision + 1, last_error = NULL WHERE id = ?", serviceId))
+const recreate = (ctx: Ctx, serviceId: string, settleRequests: () => void) =>
+  ctx.db.tx(() => {
+    ctx.db.run("UPDATE workspace_services SET revision = revision + 1, last_error = NULL WHERE id = ?", serviceId)
+    settleRequests()
+  })
 
 export async function restartService(ctx: Ctx, actor: Actor, workspaceId: string, serviceId: string, signal?: AbortSignal): Promise<ServiceRestart> {
   return restartContainer(ctx, memberService(ctx, actor, workspaceId, serviceId).service, signal)
 }
 
 export async function restartContainer(ctx: Ctx, service: ServiceRow, signal?: AbortSignal): Promise<ServiceRestart> {
-  await updateContainer(ctx, service.id, { latest: false, signal, before: () => bumpRevision(ctx, service.id) })
+  await updateContainer(ctx, service.id, { latest: false, signal, before: () => recreate(ctx, service.id, () => keepServiceRequests(ctx, service.id)) })
   const until = Date.now() + RESTART_WAIT_MS + service.stop_grace_s * 1000
   const read = (): ServiceRestart => {
     const row = getService(ctx, service.id)
@@ -312,7 +350,7 @@ export async function updateServiceImage(ctx: Ctx, actor: Actor, workspaceId: st
   requireServices(ctx)
   checkService(ctx, w, specOf(ctx, service), serviceId)
   imageCacheOf(ctx).forgetTag(service.image)
-  await updateContainer(ctx, serviceId, { latest: true, before: () => bumpRevision(ctx, serviceId) })
+  await updateContainer(ctx, serviceId, { latest: true, before: () => recreate(ctx, serviceId, () => cancelChangeRequests(ctx, "service", serviceId)) })
 }
 
 export function serviceLogs(ctx: Ctx, actor: Actor, workspaceId: string, serviceId: string, after: number) {
@@ -435,6 +473,7 @@ export async function resetServicesDisk(ctx: Ctx, actor: Actor, workspaceId: str
           w.id,
         )
         ctx.db.run("DELETE FROM workspace_service_volumes WHERE workspace_id = ?", w.id)
+        for (const { id } of servicesIn(ctx, w.id)) cancelChangeRequests(ctx, "service", id)
       }
       ctx.db.run("UPDATE workspace_services SET resolved_digest = NULL WHERE workspace_id = ?", w.id)
       ctx.db.run("DELETE FROM workspace_volumes WHERE workspace_id = ?", w.id)
@@ -446,7 +485,7 @@ export async function resetServicesDisk(ctx: Ctx, actor: Actor, workspaceId: str
 
 export function voidServiceApprovals(ctx: Ctx): void {
   if (ctx.config.services.enabled) return
-  for (const { id } of ctx.db.all<{ id: string }>("SELECT id FROM approvals WHERE status = 'pending' AND kind = 'service_register'")) {
+  for (const { id } of ctx.db.all<{ id: string }>("SELECT id FROM approvals WHERE status = 'pending' AND kind IN ('service_register', 'service_update')")) {
     ctx.db.tx(() => {
       const session = voidApproval(ctx, id, "services_off")
       if (session) appendEvent(ctx, session, "system_notice", { text: SERVICE_REQUEST_CANCELLED })
@@ -468,6 +507,8 @@ export function serviceSettings(ctx: Ctx): ServiceSettings {
   }
 }
 
+export const serviceSettingsOf = (ctx: Ctx, row: ServiceRow): Settings<ServiceSpec> => ({ ...specOf(ctx, row), enabled: !!row.enabled })
+
 const specOf = (ctx: Ctx, row: ServiceRow): ServiceSpec => ({
   name: row.name,
   image: row.image,
@@ -487,11 +528,10 @@ export function serviceViews(ctx: Ctx, workspaceIds: string[]): ContainerService
   return workspaceIds
     .flatMap((id) => servicesIn(ctx, id))
     .map((row) => ({
-      ...specOf(ctx, row),
+      ...serviceSettingsOf(ctx, row),
       id: row.id,
       workspaceId: row.workspace_id,
       createdBy: row.created_by_user_id,
-      enabled: !!row.enabled,
       resolvedDigest: row.resolved_digest,
       lastError: row.last_error,
       process: serviceProcess(ctx, row),
@@ -514,6 +554,3 @@ export function volumeViews(ctx: Ctx, workspaceIds: string[]): ServiceVolume[] {
     })),
   )
 }
-
-export const credentialNames = (ctx: Ctx, w: WorkspaceRow, ids: string[]) =>
-  ids.map((id) => (usable(ctx, w, "credential", id) ? (getLabeled(ctx, "credential", id)?.name ?? "[revoked]") : "[revoked]"))

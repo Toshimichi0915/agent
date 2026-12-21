@@ -79,6 +79,7 @@ export function SiteFields({
   idPrefix,
   disabled,
   offered,
+  showMissing,
 }: {
   w: Workspace
   value: WebSiteSpec
@@ -87,6 +88,7 @@ export function SiteFields({
   idPrefix: string
   disabled?: boolean
   offered?: ID[]
+  showMissing?: boolean
 }) {
   const db = useDb()
   const set = (patch: Partial<WebSiteSpec>) => onChange({ ...value, ...patch })
@@ -100,7 +102,7 @@ export function SiteFields({
         label="Name"
         htmlFor={`${idPrefix}-name`}
         hint="Letters, digits, - and _. Shown in lists, and the agent uses it to refer to the app."
-        error={value.name.trim() ? problems.name : null}
+        error={showMissing || value.name.trim() ? problems.name : null}
       >
         <Input
           id={`${idPrefix}-name`}
@@ -116,7 +118,7 @@ export function SiteFields({
         label="Start command"
         htmlFor={`${idPrefix}-command`}
         hint="Runs in the folder below and keeps running. The app must listen on the port below, which is also in the PORT environment variable."
-        error={value.command.trim() ? problems.command : null}
+        error={showMissing || value.command.trim() ? problems.command : null}
       >
         <Textarea
           id={`${idPrefix}-command`}

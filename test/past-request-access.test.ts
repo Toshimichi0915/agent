@@ -62,7 +62,7 @@ test("a schedule change request doesn't reveal a credential that was already hid
   const scheduleId = createSchedule(w.ctx, w.alice, w.teamWs, { ...schedule, credentialIds: [id] })
   restrictAndRename(w, id)
   setResourceEnabled(w.ctx, w.alice, w.teamWs, "credential", id, false)
-  w.llm.script.push(use(["request_schedule", { schedule_id: scheduleId, mode: "plan", reason: "It no longer needs access." }]), say("ok"))
+  w.llm.script.push(use(["request_schedule_update", { schedule: scheduleId, mode: "plan", reason: "It no longer needs access." }]), say("ok"))
   const session = await w.start({ text: "change it" })
   await w.decide(session, { decision: "reject" })
 

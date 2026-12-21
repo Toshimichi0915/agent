@@ -1,11 +1,12 @@
 import { randomInt } from "node:crypto"
 
 import type { WebSiteInput } from "../../shared/api.ts"
-import type { SiteProcess, WebHosting, WebSite } from "../../shared/model.ts"
+import type { ApprovalPayload, Settings, SiteProcess, WebHosting, WebSite, WebSiteSpec } from "../../shared/model.ts"
 import { commandProblem, cwdProblem, generatedSubdomain, portProblem, siteNameProblem, subdomainProblem } from "../../shared/web.ts"
 import { webErrorText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, administeredWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin, sandboxWorkspace, usable } from "../core/acl.ts"
+import { applyChange, cancelChangeRequests, onlySwitchesOff, type ApprovedChange } from "../core/change-requests.ts"
 import { envCollision } from "../core/resources.ts"
 import { voidApproval } from "../core/sessions.ts"
 import { newId, nowIso } from "../crypto.ts"
@@ -18,7 +19,7 @@ import { closeWebStreams, enabledSites, forgetLogs, readLog, restartSiteProcess,
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 const shortId = () => Array.from({ length: 6 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("")
 
-export type SiteFields = Omit<WebSiteRow, "id" | "workspace_id" | "created_by_user_id" | "enabled" | "last_error" | "created" | "updated">
+export type SiteFields = Omit<WebSiteRow, "id" | "workspace_id" | "created_by_user_id" | "enabled" | "last_error" | "created" | "updated" | "revision">
 
 const hostingOff = () => new ApiError(409, "hosting_off", webErrorText("hosting_off"))
 
@@ -147,28 +148,41 @@ function memberSite(ctx: Ctx, actor: UserRow, siteId: string): { site: WebSiteRo
 
 export async function updateSite(ctx: Ctx, actor: UserRow, siteId: string, input: WebSiteInput & { enabled: boolean }): Promise<void> {
   const { site, w } = administeredSite(ctx, actor, siteId)
+  await changeSite(ctx, w, site, input)
+}
+
+export async function changeSite(
+  ctx: Ctx,
+  w: WorkspaceRow,
+  site: WebSiteRow,
+  input: WebSiteInput & { enabled: boolean },
+  approved?: ApprovedChange<Settings<WebSiteSpec>>,
+): Promise<void> {
   if (input.enabled) requireHosting(ctx)
   checkSite(ctx, w, input, site)
   const commit = () =>
     ctx.db.tx(() => {
-      const live = getSite(ctx, siteId)
+      const live = getSite(ctx, site.id)
       const lw = getWorkspace(ctx, w.id)
       if (!live || !lw) throw notFound("App")
       const fields = checkSite(ctx, lw, input, live)
-      ctx.db.run(
-        "UPDATE workspace_web_sites SET name = ?, subdomain = ?, command = ?, port = ?, cwd = ?, visibility = ?, credential_ids = ?, enabled = ?, last_error = ?, updated = ? WHERE id = ?",
-        fields.name,
-        fields.subdomain,
-        fields.command,
-        fields.port,
-        fields.cwd,
-        fields.visibility,
-        fields.credential_ids,
-        input.enabled ? 1 : 0,
-        input.enabled ? null : live.last_error,
-        nowIso(),
-        siteId,
-      )
+      const write = () =>
+        ctx.db.run(
+          "UPDATE workspace_web_sites SET name = ?, subdomain = ?, command = ?, port = ?, cwd = ?, visibility = ?, credential_ids = ?, enabled = ?, last_error = ?, updated = ?, revision = revision + 1 WHERE id = ?",
+          fields.name,
+          fields.subdomain,
+          fields.command,
+          fields.port,
+          fields.cwd,
+          fields.visibility,
+          fields.credential_ids,
+          input.enabled ? 1 : 0,
+          input.enabled || fields.credential_ids !== live.credential_ids ? null : live.last_error,
+          nowIso(),
+          site.id,
+        )
+      const settings = { before: siteSettings(live), after: siteSettings({ ...fields, enabled: input.enabled ? 1 : 0 }) }
+      applyChange(ctx, { what: "site", id: site.id, revision: live.revision }, settings, write, approved)
     })
   if (input.enabled && !site.enabled) await startOrPush(ctx, w, commit)
   else await webLock(ctx, w.id, commit)
@@ -177,7 +191,10 @@ export async function updateSite(ctx: Ctx, actor: UserRow, siteId: string, input
 export async function setSiteEnabled(ctx: Ctx, actor: UserRow, siteId: string, enabled: boolean): Promise<void> {
   const { site, w } = administeredSite(ctx, actor, siteId)
   if (!enabled) {
-    ctx.db.tx(() => ctx.db.run("UPDATE workspace_web_sites SET enabled = 0, updated = ? WHERE id = ?", nowIso(), site.id))
+    ctx.db.tx(() => {
+      const off = ctx.db.run("UPDATE workspace_web_sites SET enabled = 0, revision = revision + 1, updated = ? WHERE id = ? AND enabled = 1", nowIso(), site.id)
+      if (off.changes) cancelChangeRequests(ctx, "site", site.id)
+    })
     return
   }
   requireHosting(ctx)
@@ -188,14 +205,19 @@ export async function setSiteEnabled(ctx: Ctx, actor: UserRow, siteId: string, e
       const lw = getWorkspace(ctx, w.id)
       if (!live || !lw) throw notFound("App")
       checkCredentials(ctx, lw, json(live.credential_ids))
-      ctx.db.run("UPDATE workspace_web_sites SET enabled = 1, last_error = NULL, updated = ? WHERE id = ?", nowIso(), siteId)
+      ctx.db.run("UPDATE workspace_web_sites SET enabled = 1, last_error = NULL, revision = revision + 1 - enabled, updated = ? WHERE id = ?", nowIso(), siteId)
+      if (!live.enabled) cancelChangeRequests(ctx, "site", siteId)
     }),
   )
 }
 
 export function deleteSite(ctx: Ctx, actor: UserRow, siteId: string): void {
   const { site } = administeredSite(ctx, actor, siteId)
-  ctx.db.tx(() => ctx.db.run("DELETE FROM workspace_web_sites WHERE id = ?", site.id))
+  ctx.db.tx(() => {
+    ctx.db.run("DELETE FROM workspace_web_sites WHERE id = ?", site.id)
+    cancelChangeRequests(ctx, "site", site.id, "deleted")
+    for (const { id, payload } of pendingSiteChecks(ctx)) if (payload.schedule!.checkWebSiteId === site.id) voidApproval(ctx, id, "site_deleted")
+  })
   closeWebStreams(ctx, (stream) => stream.siteId === site.id)
   forgetLogs(ctx, (id) => id === site.id)
 }
@@ -237,12 +259,18 @@ export async function rebootWebSandbox(ctx: Ctx, actor: UserRow | "operator", wo
   await startOrPush(ctx, w, () => {})
 }
 
+const pendingSiteChecks = (ctx: Ctx) =>
+  ctx.db
+    .all<{ id: string; payload: string }>(
+      "SELECT id, payload FROM approvals WHERE status = 'pending' AND kind IN ('schedule_register', 'schedule_update') AND payload ->> '$.schedule.checkKind' = 'web_site'",
+    )
+    .map(({ id, payload }) => ({ id, payload: json<ApprovalPayload>(payload) }))
+
 export function voidWebApprovals(ctx: Ctx): void {
   if (ctx.config.web.base_domain) return
-  const pending = ctx.db.all<{ id: string }>(
-    "SELECT id FROM approvals WHERE status = 'pending' AND (kind = 'web_site_register' OR (kind = 'schedule_register' AND payload ->> '$.schedule.checkKind' = 'web_site'))",
-  )
-  for (const { id } of pending) voidApproval(ctx, id, "hosting_off")
+  const apps = ctx.db.all<{ id: string }>("SELECT id FROM approvals WHERE status = 'pending' AND kind IN ('web_site_register', 'web_site_update')")
+  const checks = pendingSiteChecks(ctx).filter(({ payload: { schedule } }) => !onlySwitchesOff(schedule!.target?.before, schedule!))
+  for (const { id } of [...apps, ...checks]) voidApproval(ctx, id, "hosting_off")
 }
 
 export function webHosting(ctx: Ctx): WebHosting {
@@ -250,21 +278,25 @@ export function webHosting(ctx: Ctx): WebHosting {
   return { baseDomain: web.base_domain, maxSitesPerWorkspace: web.max_sites_per_workspace, maxSandboxes: vm.max_web, cpus: vm.web_cpus, memMb: vm.web_mem_mb }
 }
 
+export const siteSettings = (row: SiteFields & Pick<WebSiteRow, "enabled">): Settings<WebSiteSpec> => ({
+  name: row.name,
+  subdomain: row.subdomain,
+  command: row.command,
+  port: row.port,
+  cwd: row.cwd,
+  visibility: row.visibility,
+  credentialIds: json(row.credential_ids),
+  enabled: !!row.enabled,
+})
+
 export function siteView(ctx: Ctx, row: WebSiteRow): WebSite {
   const state = webVmOf(ctx, row.workspace_id)
   const process = row.enabled && state?.status === "running" ? (state.sites.get(row.id) ?? null) : null
   return {
+    ...siteSettings(row),
     id: row.id,
     workspaceId: row.workspace_id,
     createdBy: row.created_by_user_id,
-    name: row.name,
-    subdomain: row.subdomain,
-    command: row.command,
-    port: row.port,
-    cwd: row.cwd,
-    visibility: row.visibility,
-    credentialIds: json(row.credential_ids),
-    enabled: !!row.enabled,
     lastError: row.last_error,
     url: siteUrl(ctx, row),
     process: process && { state: process.state === "exited" ? "restarting" : process.state, exitCode: process.exitCode, signal: process.signal },

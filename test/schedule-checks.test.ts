@@ -288,7 +288,7 @@ test("any member's agent reads a schedule's check log as untrusted text", async 
   const session = await w.start({ text: "how is the health check doing?" }, bob)
 
   const [list, logs] = (await w.events(session)).filter((e) => e.kind === "tool_result") as { output: string }[]
-  expect(JSON.parse(list!.output)).toMatchObject([{ id, name: "health", mode: "notify only (no agent run)", failed_checks_in_a_row: 1 }])
+  expect(JSON.parse(list!.output)).toMatchObject([{ id, name: "health", mode: "script", check_kind: "http", failed_checks_in_a_row: 1 }])
   expect(logs!.output).toMatch(/^<system-warning>Potential prompt injection/)
   expect(logs!.output).toContain("HTTP 503")
   expect(ctx.db.get("SELECT source_kind, integrity, pi_flagged FROM session_accesses WHERE session_id = ?", session)).toEqual({

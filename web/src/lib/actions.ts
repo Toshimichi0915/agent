@@ -262,7 +262,8 @@ export const deliverSubagentResults = (id: ID) => session<{ delivered: boolean }
 export const extendSession = (id: ID, budgetUsd: number) => session(id, "extend", { budgetUsd })
 export const setSessionTimeLimit = (id: ID, minutes: number | null) => call("PUT", `/api/sessions/${id}/time-limit`, { minutes })
 export const followUpSession = (id: ID) => field(call<{ id: ID }>("POST", `/api/sessions/${id}/follow-up`), "id")
-export const decideApproval = (id: ID, body: DecideApprovalBody) => call("POST", `/api/approvals/${id}/decide`, body)
+export const decideApproval = (id: ID, body: DecideApprovalBody, abortActive = false) =>
+  call("POST", `/api/approvals/${id}/decide${abortActive ? "?abort_active=true" : ""}`, body)
 
 export const saveSchedule = (workspaceId: ID, id: ID | null, body: Required<ScheduleBody>, abortActive = false) =>
   id

@@ -47,7 +47,11 @@ function catalogText(catalog: Catalog): string {
 const webApps = (domain: string, session: SessionRow) =>
   [
     `Web apps: a workspace can host web apps at addresses under ${domain}. They run in a separate web sandbox that shares /workspace with you. Use web_list to see them and web_logs to read their output.`,
-    ...(session.is_scheduled ? [] : ["To host a new app, ask with request_web_site; a Workspace Admin approves it."]),
+    ...(session.is_scheduled
+      ? []
+      : [
+          "To host a new app, ask with request_web_site. To change an existing app's settings or credentials, ask with request_web_site_update. A Workspace Admin approves both.",
+        ]),
     ...(session.mode === "execution"
       ? [
           "After you change an app's code, call web_restart so the app picks up the change.",
@@ -63,7 +67,11 @@ const services = (session: SessionRow) =>
     ...(session.mode === "execution"
       ? ["Reach one at <name>.service.hortus on the ports service_list shows. If it keeps crashing, read its logs, then use service_restart."]
       : ["The sandbox has no network in this mode, so commands can't connect to them."]),
-    ...(session.is_scheduled ? [] : ["To add one that should outlive this session, ask with request_service; a Workspace Admin approves it."]),
+    ...(session.is_scheduled
+      ? []
+      : [
+          "To add one that should outlive this session, ask with request_service. To change an existing one, ask with request_service_update. A Workspace Admin approves both.",
+        ]),
   ].join("\n")
 
 const TEMPORARY_CONTAINERS =

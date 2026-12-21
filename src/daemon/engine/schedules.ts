@@ -2,14 +2,15 @@ import { existsSync } from "node:fs"
 import { RRuleTemporal } from "rrule-temporal"
 import { Temporal } from "temporal-polyfill"
 
-import type { CheckConfig, CheckKind, Schedule, ScheduleSpec } from "../../shared/model.ts"
+import type { CheckConfig, CheckKind, Schedule, ScheduleSpec, Settings } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { scheduleAuthorized } from "../core/access.ts"
 import { accessibleWorkspace, administeredWorkspace, getLabeled, getWorkspace, usable } from "../core/acl.ts"
+import { applyChange, cancelChangeRequests, type ApprovedChange } from "../core/change-requests.ts"
 import { getDataSource } from "../core/data-sources.ts"
 import { envCollision } from "../core/resources.ts"
 import { revalidate } from "../core/revalidate.ts"
-import { abortSession, getSession, isTerminal, voidApproval } from "../core/sessions.ts"
+import { abortSession, getSession, isTerminal } from "../core/sessions.ts"
 import { newId, nowIso, sha256hex } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ScheduleRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
@@ -152,7 +153,7 @@ function firstFiring(ctx: Ctx, spec: RuleSpec & { checkKind: CheckKind }, now: D
   const firings = firingsAfter(spec, now, LOOKAHEAD)
   if (!firings.length && enabled) throw invalid("That schedule would never run again. Check the start time and the repeat rule.")
   const minimum = minimumMinutes(ctx, spec.checkKind)
-  if (shortestGap(firings) < minimum * 60_000) {
+  if (enabled && shortestGap(firings) < minimum * 60_000) {
     throw invalid(
       hasCheck(spec.checkKind)
         ? `Schedules with a check can run at most once every ${minimum} minute${minimum === 1 ? "" : "s"}.`
@@ -417,7 +418,7 @@ export function visibleSchedule(ctx: Ctx, actor: UserRow, workspaceId: string, i
   return { row, w }
 }
 
-function nameTaken(ctx: Ctx, workspaceId: string, name: string, id: string | null): void {
+export function requireFreeName(ctx: Ctx, workspaceId: string, name: string, id: string | null): void {
   const other = ctx.db.get<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? AND name = ? AND id IS NOT ?", workspaceId, name, id)
   if (other) throw conflict(`Another schedule in this workspace is already named "${name}". Choose a different name.`)
 }
@@ -432,7 +433,7 @@ function withStagger(id: string, columns: ScheduleColumns & { nextFireAt: string
 
 export function insertSchedule(ctx: Ctx, w: WorkspaceRow, creatorId: string, input: ScheduleInput): string {
   const { nextFireAt, ...columns } = checkSchedule(ctx, w, input)
-  nameTaken(ctx, w.id, columns.name, null)
+  requireFreeName(ctx, w.id, columns.name, null)
   const id = newId("sch")
   const row = {
     id,
@@ -453,10 +454,22 @@ export function createSchedule(ctx: Ctx, actor: UserRow, workspaceId: string, in
 }
 
 export function updateSchedule(ctx: Ctx, actor: UserRow, workspaceId: string, id: string, input: ScheduleInput, abortActive = false): void {
-  ctx.db.tx(() => rewriteSchedule(ctx, managed(ctx, actor, workspaceId, id).w, id, input, abortActive))
+  ctx.db.tx(() => {
+    const { row, w } = managed(ctx, actor, workspaceId, id)
+    changeSchedule(ctx, w, row, input, abortActive)
+  })
 }
 
-const CHECK_COLUMNS = ["check_kind", "check_command", "check_cwd", "check_config", "check_web_site_id", "check_data_source_id"] as const
+const CHECK_COLUMNS = [
+  "check_kind",
+  "check_command",
+  "check_cwd",
+  "check_timeout_s",
+  "check_credential_ids",
+  "check_config",
+  "check_web_site_id",
+  "check_data_source_id",
+] as const
 
 function releaseCheckSecrets(ctx: Ctx, before: ScheduleRow, after?: Pick<ScheduleRow, "enabled" | "check_credential_ids">): void {
   if (!json<string[]>(before.check_credential_ids).length) return
@@ -471,10 +484,29 @@ export function activeRun(ctx: Ctx, row: Pick<ScheduleRow, "active_session_id">)
 
 export const noActiveAdmin = (ctx: Ctx, w: WorkspaceRow) => (scheduleAuthorized(ctx, w) ? null : "the workspace has no active admin")
 
-export function rewriteSchedule(ctx: Ctx, w: WorkspaceRow, id: string, input: ScheduleInput, abortActive = false): void {
-  const current = getSchedule(ctx, id)!
+export function changeSchedule(
+  ctx: Ctx,
+  w: WorkspaceRow,
+  current: ScheduleRow,
+  input: ScheduleInput,
+  abortActive: boolean,
+  approved?: ApprovedChange<Settings<ScheduleSpec>>,
+): void {
   const { nextFireAt, ...columns } = checkSchedule(ctx, w, input)
-  nameTaken(ctx, w.id, columns.name, id)
+  requireFreeName(ctx, w.id, columns.name, current.id)
+  const target = { what: "schedule", id: current.id, revision: current.revision } as const
+  const settings = { before: scheduleSettings(current), after: scheduleSettings(columns) }
+  applyChange(ctx, target, settings, () => writeSchedule(ctx, w, current, { ...columns, nextFireAt }, abortActive), approved)
+}
+
+function writeSchedule(
+  ctx: Ctx,
+  w: WorkspaceRow,
+  current: ScheduleRow,
+  { nextFireAt, ...columns }: ScheduleColumns & { nextFireAt: string | null },
+  abortActive: boolean,
+): void {
+  const { id } = current
   if (columns.mode === "script" && current.mode !== "script") {
     const active = activeRun(ctx, current)
     if (active) {
@@ -491,6 +523,7 @@ export function rewriteSchedule(ctx: Ctx, w: WorkspaceRow, id: string, input: Sc
   const checkChanged = CHECK_COLUMNS.some((column) => columns[column] !== current[column])
   const enabling = !current.enabled && !!columns.enabled
   const resetCounters = checkChanged || enabling || columns.check_kind === "none"
+  const clearError = resetCounters || columns.credential_ids !== current.credential_ids || columns.mcp_server_ids !== current.mcp_server_ids
   const query = (row: { check_config: string | null }) => (row.check_config ? json<StoredCheckConfig>(row.check_config).query : undefined)
   const resetCursor =
     columns.check_kind === "data_source" &&
@@ -501,7 +534,8 @@ export function rewriteSchedule(ctx: Ctx, w: WorkspaceRow, id: string, input: Sc
     revision: current.revision + 1,
     next_fire_at: next ?? current.next_fire_at,
     check_cursor: columns.check_kind !== "data_source" ? null : resetCursor ? cursorNow() : current.check_cursor,
-    ...(resetCounters ? { consecutive_failures: 0, consecutive_check_errors: 0, triggered_since_ok: 0, last_error: null } : {}),
+    ...(resetCounters ? { consecutive_failures: 0, consecutive_check_errors: 0, triggered_since_ok: 0 } : {}),
+    ...(clearError ? { last_error: null } : {}),
     ...(columns.check_kind === "none" ? { last_check_at: null, last_check_status: null } : {}),
   }
   ctx.db.run(`UPDATE schedules SET ${Object.keys(updates).map((key) => `${key} = ?`)} WHERE id = ?`, ...Object.values(updates), id)
@@ -522,11 +556,7 @@ export function deleteSchedule(ctx: Ctx, actor: UserRow, workspaceId: string, id
       abortSession(ctx, active.id, "schedule_deleted")
     }
     ctx.db.run("DELETE FROM schedules WHERE id = ?", id)
-    const changes = ctx.db.all<{ id: string }>(
-      "SELECT id FROM approvals WHERE kind = 'schedule_register' AND status = 'pending' AND payload ->> '$.schedule.scheduleId' = ?",
-      id,
-    )
-    for (const approval of changes) voidApproval(ctx, approval.id, "schedule_deleted")
+    cancelChangeRequests(ctx, "schedule", id, "deleted")
     ctx.db.after(() => ctx.runtime.cancelScheduleCheck(id))
     releaseCheckSecrets(ctx, row)
     revalidate(ctx)
@@ -623,10 +653,12 @@ export function advance(ctx: Ctx, id: string, now: Date): Due | null {
       return null
     }
     ctx.db.run("UPDATE schedules SET enabled = 0 WHERE id = ?", id)
+    cancelChangeRequests(ctx, "schedule", id)
     recordSkip(ctx, id, now.toISOString(), "its repeat rule could not be worked out, so it was switched off")
     return null
   }
   ctx.db.run("UPDATE schedules SET next_fire_at = coalesce(?, next_fire_at), enabled = ? WHERE id = ?", next?.toISOString() ?? null, next ? 1 : 0, id)
+  if (!next) cancelChangeRequests(ctx, "schedule", id)
   const w = getWorkspace(ctx, row.workspace_id)
   if (!w || ctx.runtime.deletingWorkspaces.has(w.id)) return null
   return { row, w, stagger }
@@ -686,7 +718,7 @@ export const nextRuns = (spec: RuleSpec, stagger = 0) =>
 export const todayUtc = (now = new Date()) => now.toISOString().slice(0, 10)
 export const triggersToday = (row: ScheduleRow, now = new Date()) => (row.triggers_today_day === todayUtc(now) ? row.triggers_today_count : 0)
 
-export function specOf(row: ScheduleRow): ScheduleSpec {
+export function scheduleSettings(row: ScheduleColumns): Settings<ScheduleSpec> {
   return {
     name: row.name,
     mode: row.mode,
@@ -709,16 +741,16 @@ export function specOf(row: ScheduleRow): ScheduleSpec {
     cooldownMin: row.cooldown_min,
     retriggerPolicy: row.retrigger_policy,
     maxTriggersPerDay: row.max_triggers_per_day,
+    enabled: !!row.enabled,
   }
 }
 
 export function scheduleView(row: ScheduleRow): Schedule {
   return {
-    ...specOf(row),
+    ...scheduleSettings(row),
     id: row.id,
     workspaceId: row.workspace_id,
     createdByUserId: row.created_by_user_id,
-    enabled: !!row.enabled,
     revision: row.revision,
     activeSessionId: row.active_session_id,
     lastFireAt: row.last_fire_at,

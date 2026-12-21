@@ -110,7 +110,9 @@ test("web_list, web_logs and web_restart report on the workspace's apps", async 
   const siteId = await hostedSite(w.ctx, w.teamWs, w.alice.id, siteInput(port, { command: `echo booted; ${siteInput(0).command}` }))
   await until(() => readLog(w.ctx, siteId).lines.some((line) => line.text === "booted"), "the app's output")
   const id = await w.start({ text: "restart the app", entryMode: "direct_execution" })
-  expect((await resultOf(w, id, "web_list")).output).toContain(`- demo (id ${siteId}): running`)
+  expect(JSON.parse((await resultOf(w, id, "web_list")).output)).toMatchObject([
+    { id: siteId, name: "demo", status: "running", port, visibility: "public", credentials: [], enabled: true, url: "http://demo.apps.test:7443/" },
+  ])
   const logs = await resultOf(w, id, "web_logs")
   expect(logs.output).toContain("booted")
   expect((await w.detail(id)).accesses).toEqual(

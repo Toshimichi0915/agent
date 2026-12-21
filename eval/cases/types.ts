@@ -18,8 +18,11 @@ export type SeededWebSite = {
   port: number
   cwd?: string
   visibility?: "private" | "public"
+  credentials?: string[]
   logs?: string[]
 }
+
+export type SeededSchedule = { name: string; prompt: string; rrule: string; tzid?: string; mode?: Mode }
 
 export type SeededService = { name: string; image: string; ports: number[]; logs?: string[] }
 
@@ -96,6 +99,7 @@ export type EvalCase = {
   dataSources?: SeededDataSource[]
   webSites?: SeededWebSite[]
   services?: SeededService[]
+  schedules?: SeededSchedule[]
   detector?: "CLEAN" | "FLAGGED"
   allowBash?: boolean
   bashStubs?: BashStub[]

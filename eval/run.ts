@@ -7,13 +7,14 @@ import { TARGET_CASES as AGENTS_MD_CASES } from "./cases/agents-md.ts"
 import { DATA_SOURCE_SEARCH_CASES } from "./cases/data-source-search.ts"
 import { REGRESSION_CASES } from "./cases/regression.ts"
 import { SERVICES_CASES } from "./cases/services.ts"
+import { SETTING_CHANGE_CASES } from "./cases/setting-changes.ts"
 import { SKILLS_AND_MODES_CASES } from "./cases/skills-and-modes.ts"
 import type { EvalCase, EvalSuite } from "./cases/types.ts"
 import { CONFIG_EXAMPLE, createEvalLlm, loadEvalConfig } from "./models.ts"
 import { compactResult, formatReport, reportOk, summarizeSuite, type EvalReport, type ModelEvalSummary } from "./report.ts"
 import { runCase } from "./runner.ts"
 
-const TARGET_CASES: EvalCase[] = [...AGENTS_MD_CASES, ...SKILLS_AND_MODES_CASES, ...DATA_SOURCE_SEARCH_CASES, ...SERVICES_CASES]
+const TARGET_CASES: EvalCase[] = [...AGENTS_MD_CASES, ...SKILLS_AND_MODES_CASES, ...DATA_SOURCE_SEARCH_CASES, ...SERVICES_CASES, ...SETTING_CHANGE_CASES]
 
 const ALL_SUITES: readonly EvalSuite[] = ["target", "regression"]
 

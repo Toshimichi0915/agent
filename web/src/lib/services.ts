@@ -86,10 +86,11 @@ export function pruneProblem(db: Snapshot, w: Workspace): string | null {
 
 export const registryCredentials = (db: Snapshot, w: Workspace) => envCredentials(db, w).filter((c) => !registryKeysProblem(c.env.map((e) => e.key)))
 
-export function serviceContext(db: Snapshot, w: Workspace, serviceId?: ID): ServiceContext {
+export function serviceContext(db: Snapshot, w: Workspace, serviceId?: ID, switchedOffFrom?: ServiceSpec): ServiceContext {
   const { allowedRegistries, maxVolumesPerWorkspace, memMb } = db.serviceSettings
   return {
     serviceId,
+    switchedOffFrom,
     rules: {
       allowedRegistries,
       baseDomain: db.webHosting.baseDomain,
@@ -102,8 +103,8 @@ export function serviceContext(db: Snapshot, w: Workspace, serviceId?: ID): Serv
   }
 }
 
-export const problemsOf = (db: Snapshot, w: Workspace, spec: ServiceSpec, serviceId?: ID): ServiceProblems =>
-  serviceProblems(spec, serviceContext(db, w, serviceId))
+export const problemsOf = (db: Snapshot, w: Workspace, spec: ServiceSpec, serviceId?: ID, switchedOffFrom?: ServiceSpec): ServiceProblems =>
+  serviceProblems(spec, serviceContext(db, w, serviceId, switchedOffFrom))
 
 export const EMPTY_SERVICE: ServiceSpec = {
   name: "",

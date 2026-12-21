@@ -114,6 +114,12 @@ test("requests that can't work are answered right away", async () => {
   expect(w.pending(id)).toBeUndefined()
 })
 
+test("an empty registry_credential on a new service means none", async () => {
+  const w = setup([use(["request_service", { ...POSTGRES, registry_credential: "" }])])
+  const session = await w.start({ text: "add a database" })
+  expect(JSON.parse(w.pending(session)!.payload).service.registryCredentialId).toBeNull()
+})
+
 test("a request is dropped when services are turned off, and when a credential it uses is turned off", async () => {
   const w = setup([use(["request_service", { ...POSTGRES, credentials: ["pw"] }]), use(["request_service", POSTGRES]), say("ok")])
   const pw = w.secret("pw", ["PASSWORD"])
@@ -143,11 +149,20 @@ test("service_list, service_logs and service_restart report on the workspace's s
   w.serviceVms[0]!.emit({ event: "log", id: service, stream: "out", text: "ready to accept connections\n" })
   await until(() => services.serviceLogs(w.ctx, w.alice, w.teamWs, service, 0).lines.length > 0, "the output")
   const id = await w.start({ text: "restart the database", entryMode: "direct_execution" })
-  const list = (await w.result(id, "service_list")).output
-  expect(list).toContain(`- db (id ${service}): running`)
-  expect(list).toContain("addresses: db.service.hortus:5432")
-  expect(list).toContain('environment variables: MODE="dev"')
-  expect(list).toContain("volumes: pg at /data")
+  expect(JSON.parse((await w.result(id, "service_list")).output)).toMatchObject({
+    services: [
+      {
+        id: service,
+        name: "db",
+        status: "running",
+        addresses: ["db.service.hortus:5432"],
+        env_vars: { MODE: "dev" },
+        volumes: [{ name: "pg", mount_path: "/data", read_only: false }],
+        entrypoint: null,
+        memory_mb: null,
+      },
+    ],
+  })
   expect((await w.detail(id)).accesses).toEqual(
     expect.arrayContaining([expect.objectContaining({ kind: "service_logs", label: "db", integrity: "TAINTED", confidentiality: "PUBLIC" })]),
   )

@@ -39,7 +39,7 @@ import {
 import { skillLocation, useWorkspaceSkills } from "@/lib/skills"
 import { confirm, useDb } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { CheckConfig, CheckKind, Credential, ID, RetriggerPolicy, Schedule, ScheduleMode, Snapshot, Workspace } from "@/lib/types"
+import type { CheckConfig, CheckKind, Credential, ID, RetriggerPolicy, Schedule, ScheduleMode, ScheduleSpec, Settings, Snapshot, Workspace } from "@/lib/types"
 import { hostingOn, sitesOf } from "@/lib/web"
 
 type Form = {
@@ -99,7 +99,7 @@ const RETRIGGER = [
   ["cooldown", "Act again after the wait", "For example, keep trying to fix it while the check keeps failing."],
   ["on_transition", "Act once, until the check passes again", "Good for outages: one alert per problem."],
 ] as const
-const STOP_RUN = {
+export const STOP_RUN = {
   title: "Stop the run in progress?",
   description: "A run this schedule started is still going. Switching to Notify only stops it now. Files it already changed are kept.",
   confirmText: "Stop run and save",
@@ -116,7 +116,7 @@ const today = () => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`
 }
 
-function initial(schedule: Schedule | null): Form {
+function initial(schedule: Settings<ScheduleSpec> | null): Form {
   const c: CheckConfig = schedule?.checkConfig ?? {}
   const checks = {
     checkKind: schedule?.checkKind ?? "none",
@@ -203,16 +203,15 @@ function checkProblems(f: Form) {
 function checkFields(f: Form) {
   const kind = f.checkKind
   const statusRange: [number, number] = [Number(f.statusFrom), Number(f.statusTo)]
-  const texts = f.method === "HEAD" && kind === "http" ? {} : { expectSubstring: f.mustContain || undefined, failSubstring: f.mustNotContain || undefined }
+  const noBody = f.method === "HEAD" && kind === "http"
+  const texts = { expectSubstring: noBody ? "" : f.mustContain, failSubstring: noBody ? "" : f.mustNotContain }
   const checkConfig: CheckConfig | null =
     kind === "http"
       ? { url: f.url.trim(), method: f.method, expectStatus: statusRange, ...texts }
       : kind === "web_site"
         ? { path: f.path, expectStatus: statusRange, ...texts }
         : kind === "data_source"
-          ? f.query
-            ? { query: f.query }
-            : {}
+          ? { query: f.query }
           : null
   const none = kind === "none"
   return {
@@ -703,19 +702,35 @@ function RepeatFields({
   )
 }
 
-export function ScheduleForm({ workspace, schedule, onDone }: { workspace: Workspace; schedule: Schedule | null; onDone: () => void }) {
+export function ScheduleForm({
+  workspace,
+  schedule,
+  onDone,
+  onDraft,
+}: {
+  workspace: Workspace
+  schedule: (Settings<ScheduleSpec> & Partial<Pick<Schedule, "id" | "activeSessionId">>) | null
+  onDone: () => void
+  onDraft?: (settings: Settings<ScheduleSpec>) => void
+}) {
   const db = useDb()
-  const [f, setF] = React.useState(() => initial(schedule))
+  const [opened] = React.useState(() => initial(schedule))
+  const [f, setF] = React.useState(opened)
   const set = (patch: Partial<Form>) => setF((old) => ({ ...old, ...patch }))
   const check = f.checkKind !== "none"
   const script = f.mode === "script"
   const execution = f.mode === "execution"
-  const spec = { rrule: ruleFromRepeat(f.repeat), dtstart: `${f.date}T${startTime(f.repeat, schedule?.dtstart.slice(11, 16) || undefined)}:00`, tzid: f.tzid }
+  const sameTimes = !!schedule && f.repeat === opened.repeat && f.date === opened.date
+  const spec = {
+    rrule: sameTimes ? schedule.rrule : ruleFromRepeat(f.repeat),
+    dtstart: sameTimes ? schedule.dtstart : `${f.date}T${startTime(f.repeat, schedule?.dtstart.slice(11, 16) || undefined)}:00`,
+    tzid: f.tzid,
+  }
   const dateProblem = f.date && !/^\d{4}-\d\d-\d\d$/.test(f.date) ? "Type a start date with a four-digit year." : null
   const unreadable = f.repeat.preset === "custom" && !repeatProblem(f.repeat) && !!f.date && !dateProblem && !ruleReadable(spec)
   const fastest = check ? db.limits.minCheckIntervalMin : db.limits.minScheduleIntervalMin
   const tooOften =
-    f.repeat.preset === "minutes" && whole(f.repeat.interval, 1, 59) && Number(f.repeat.interval) < fastest
+    f.enabled && f.repeat.preset === "minutes" && whole(f.repeat.interval, 1, 59) && Number(f.repeat.interval) < fastest
       ? `${check ? "With a check" : "Without a check"}, a schedule can run at most once every ${plural(fastest, "minute")}.`
       : null
   const problem = repeatProblem(f.repeat) ?? dateProblem ?? (unreadable ? "This repeat rule can't be read. Check the rule above." : null)
@@ -757,11 +772,15 @@ export function ScheduleForm({ workspace, schedule, onDone }: { workspace: Works
       enabled: f.enabled,
       ...checkFields(f),
     }
+    if (onDraft) {
+      onDraft(body)
+      return { ok: true, value: undefined } as const
+    }
     const switching = !!schedule && script && schedule.mode !== "script"
     if (switching && schedule.activeSessionId && !(await confirm(STOP_RUN))) return null
     const r = await saveSchedule(workspace.id, schedule?.id ?? null, body, switching && !!schedule.activeSessionId)
     if (r.ok || r.code !== "schedule_running" || !switching) return r
-    return (await confirm(STOP_RUN)) ? saveSchedule(workspace.id, schedule.id, body, true) : null
+    return (await confirm(STOP_RUN)) ? saveSchedule(workspace.id, schedule.id ?? null, body, true) : null
   }
   const modes = check ? [...MODES, NOTIFY] : MODES
   const found = whenFound(f.checkKind)
@@ -774,19 +793,19 @@ export function ScheduleForm({ workspace, schedule, onDone }: { workspace: Works
   ].filter((x) => typeof x === "string")
   return (
     <DialogForm
-      title={schedule ? "Edit schedule" : "New schedule"}
+      title={onDraft ? "Edit the requested change" : schedule ? "Edit schedule" : "New schedule"}
       description={
         script
           ? `A schedule runs its check by itself at the times you set. With Notify only, the AI never runs. ${found}, the Workspace Admins get a notification.`
           : `A schedule ${check ? `runs its check by itself at the times you set and starts a session only ${found.toLowerCase()}` : "starts a session by itself at the times you set"}, and nobody can reply to a run. ${execution ? "An Execution run acts right away with the instructions and access you choose here; no person reviews it first." : "A Plan run only reads and researches; if it proposes a plan, that plan waits for a person to approve it."}`
       }
-      submitLabel={schedule ? "Save changes" : "Create schedule"}
+      submitLabel={onDraft ? "Use these settings" : schedule ? "Save changes" : "Create schedule"}
       canSubmit={
         !!f.name.trim() && (script || !!f.prompt.trim()) && !!f.date && !clash && !problem && !tooOften && !runtimeProblem && !promptProblem && !checkProblem
       }
       save={save}
       onSaved={() => {
-        toast.success(schedule ? "Schedule updated" : "Schedule created")
+        if (!onDraft) toast.success(schedule ? "Schedule updated" : "Schedule created")
         onDone()
       }}
       onCancel={onDone}
@@ -961,7 +980,7 @@ export function ScheduleForm({ workspace, schedule, onDone }: { workspace: Works
       </label>
       {missing.length > 0 && (
         <p className="text-xs text-muted-foreground">
-          Still needed to {schedule ? "save" : "create"} the schedule: {listAnd(missing)}.
+          Still needed{onDraft ? "" : ` to ${schedule ? "save" : "create"} the schedule`}: {listAnd(missing)}.
         </p>
       )}
     </DialogForm>

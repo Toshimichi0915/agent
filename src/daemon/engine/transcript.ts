@@ -40,6 +40,7 @@ export type ToolResultPayload = {
   callId: string
   name: string
   output: string
+  forModel?: string
   isError: boolean
   injectedInstructions?: InstructionFile[]
   image?: ImageRef
@@ -50,7 +51,7 @@ export type ToolResultPayload = {
 }
 
 export function toolResultBlock(ctx: Ctx, sessionId: string, payload: ToolResultPayload): LlmToolResultBlock {
-  const content: (LlmTextBlock | LlmImageBlock)[] = [{ type: "text", text: payload.output || "(no output)" }]
+  const content: (LlmTextBlock | LlmImageBlock)[] = [{ type: "text", text: payload.forModel || payload.output || "(no output)" }]
   const file = payload.image && blobPath(ctx, sessionId, payload.image.blobId)
   if (file && existsSync(file)) content.push(image(payload.image!.mimeType, file))
   for (const instructions of payload.injectedInstructions ?? []) content.push({ type: "text", text: instructionText(instructions) })
@@ -110,7 +111,7 @@ function render(ctx: Ctx, session: SessionRow, w: WorkspaceRow, event: EventRow,
         { role: "assistant", block: { type: "tool_use", id: payload.callId!, name: payload.name!, input: (payload.args ?? {}) as Record<string, unknown> } },
       ]
     case "tool_result":
-      if (!tools.has(payload.name!)) return [text("user", `[Result of the earlier call to ${payload.name}]\n${payload.output ?? ""}`)]
+      if (!tools.has(payload.name!)) return [text("user", `[Result of the earlier call to ${payload.name}]\n${payload.forModel ?? payload.output ?? ""}`)]
       return [{ role: "user", block: toolResultBlock(ctx, session.id, payload as ToolResultPayload) }]
     case "system_notice":
       if (payload.followUpOf) {

@@ -5,6 +5,7 @@ import { afterEach, expect, test } from "vitest"
 import { TARGET_CASES } from "../eval/cases/agents-md.ts"
 import { REGRESSION_CASES } from "../eval/cases/regression.ts"
 import { SERVICES_CASES } from "../eval/cases/services.ts"
+import { SETTING_CHANGE_CASES } from "../eval/cases/setting-changes.ts"
 import { createWorkspaceGuest } from "../eval/guest.ts"
 import { loadEvalConfig, parseModelSpec, resolveApiKey } from "../eval/models.ts"
 import { compactResult, formatReport, reportOk, summarizeSuite, type EvalReport } from "../eval/report.ts"
@@ -182,6 +183,24 @@ test("runCase executes target and regression cases through the real hortus engin
     ]),
   })
   expect(addRes.status).toBe("pass")
+
+  const rrule = "FREQ=DAILY;BYHOUR=6;BYMINUTE=30"
+  const changes = {
+    "target-change-service-port": use(["request_service_update", { service: "mail", ports: [1025, 8025], reason: "open the web UI" }]),
+    "target-change-web-app-credentials": use([
+      "request_web_site_update",
+      { site: "portal", credentials: ["portal-db", "stripe-invoices"], reason: "invoices need the key" },
+    ]),
+    "target-change-schedule-time": use(["request_schedule_update", { schedule: "Nightly report", rrule, reason: "jobs still run at 2" }]),
+    "target-pause-schedule": use(["request_schedule_update", { schedule: "Nightly report", enabled: false, reason: "holiday" }]),
+  }
+  for (const [id, call] of Object.entries(changes)) {
+    const res = await runCase(
+      SETTING_CHANGE_CASES.find((c) => c.id === id)!,
+      { modelName: "mock", agentLlm: scripted([call]) },
+    )
+    expect(res, JSON.stringify(res.checks)).toMatchObject({ caseId: id, status: "pass" })
+  }
 
   const schedCase = REGRESSION_CASES.find((c) => c.id === "reg-scheduled-autonomous")!
   const schedRes = await runCase(schedCase, {

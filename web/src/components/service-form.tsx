@@ -19,7 +19,7 @@ import {
 import { DialogForm, FieldBlock } from "@/components/editors"
 import { Affixed } from "@/components/sandbox"
 import { ResourceChecklist } from "@/components/sessions"
-import { Callout, IconBtn, Pill } from "@/components/shared"
+import { Callout, Disclosure, IconBtn, Pill } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
@@ -313,6 +313,7 @@ export function ServiceFields({
   onChange,
   serviceId,
   idPrefix,
+  switchedOffFrom,
   review,
   showMissing = review,
 }: {
@@ -321,20 +322,20 @@ export function ServiceFields({
   onChange: (v: ServiceSpec) => void
   serviceId?: ID
   idPrefix: string
+  switchedOffFrom?: ServiceSpec
   review?: boolean
   showMissing?: boolean
 }) {
   const db = useDb()
   const set = (patch: Partial<ServiceSpec>) => onChange({ ...value, ...patch })
-  const context = serviceContext(db, w, serviceId)
-  const problems = problemsOf(db, w, value, serviceId)
+  const context = serviceContext(db, w, serviceId, switchedOffFrom)
+  const problems = problemsOf(db, w, value, serviceId, switchedOffFrom)
   const mountError = value.mounts.some((_, i) => Object.keys(mountProblems(value.mounts, i, context)).length) ? undefined : problems.mounts
   const missing = unavailableAccess(db, w, [...value.credentialIds, ...(value.registryCredentialId ? [value.registryCredentialId] : [])], [])
   const registries = registryCredentials(db, w)
   const password = missingPassword(db, w, value)
   const provider = password?.credential
   const advanced = [value.entrypoint, value.command, value.healthcheck, value.memoryMb].some(Boolean)
-  const [open, setOpen] = React.useState(review || (!!serviceId && advanced))
   const advancedProblem = problems.entrypoint || problems.command || problems.healthcheck || problems.memory || problems.grace
   const mono = { className: "font-mono text-[0.8125rem]", spellCheck: false, autoComplete: "off" } as const
   return (
@@ -482,89 +483,88 @@ export function ServiceFields({
           </Callout>
         )}
       </div>
-      <details className="group rounded-lg border" open={open || !!advancedProblem} onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary className="cursor-pointer rounded-lg px-3 py-2.5 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          Advanced
-          <span className="block text-xs font-normal text-muted-foreground">Start command, health check, memory limit and shutdown time</span>
-        </summary>
-        <div className="space-y-5 border-t px-3 py-3">
+      <Disclosure
+        startOpen={review || (!!serviceId && advanced)}
+        title="Advanced"
+        hint="Start command, health check, memory limit and shutdown time"
+        forced={!!advancedProblem}
+      >
+        <FieldBlock
+          label="Command"
+          htmlFor={`${idPrefix}-command`}
+          hint="Replaces the image's own command. Shell features such as && and $VARIABLES don't work here. Leave empty for the default."
+          error={problems.command}
+        >
+          <Input
+            id={`${idPrefix}-command`}
+            value={value.command}
+            onChange={(e) => set({ command: e.target.value })}
+            placeholder="redis-server --appendonly yes"
+            {...mono}
+          />
+        </FieldBlock>
+        <FieldBlock
+          label="Entrypoint"
+          htmlFor={`${idPrefix}-entrypoint`}
+          hint="The program the command is passed to. Leave empty for the image's default."
+          error={problems.entrypoint}
+        >
+          <Input
+            id={`${idPrefix}-entrypoint`}
+            value={value.entrypoint}
+            onChange={(e) => set({ entrypoint: e.target.value })}
+            placeholder="/docker-entrypoint.sh"
+            {...mono}
+          />
+        </FieldBlock>
+        <FieldBlock
+          label="Health check"
+          htmlFor={`${idPrefix}-health`}
+          hint="Runs inside the container; the service counts as ready once it succeeds. Leave empty to only wait for its ports."
+          error={problems.healthcheck}
+        >
+          <Input
+            id={`${idPrefix}-health`}
+            value={value.healthcheck}
+            onChange={(e) => set({ healthcheck: e.target.value })}
+            placeholder="pg_isready -U postgres"
+            {...mono}
+          />
+        </FieldBlock>
+        <div className="grid gap-5 sm:grid-cols-2">
           <FieldBlock
-            label="Command"
-            htmlFor={`${idPrefix}-command`}
-            hint="Replaces the image's own command. Shell features such as && and $VARIABLES don't work here. Leave empty for the default."
-            error={problems.command}
+            label="Memory limit (MB)"
+            htmlFor={`${idPrefix}-memory`}
+            hint="Leave empty to share the sandbox's memory with the other services."
+            error={problems.memory}
           >
             <Input
-              id={`${idPrefix}-command`}
-              value={value.command}
-              onChange={(e) => set({ command: e.target.value })}
-              placeholder="redis-server --appendonly yes"
-              {...mono}
+              id={`${idPrefix}-memory`}
+              type="number"
+              min={MIN_SERVICE_MEMORY_MB}
+              max={maxServiceMemory(db.serviceSettings.memMb)}
+              value={value.memoryMb ?? ""}
+              onChange={(e) => set({ memoryMb: e.target.value === "" ? null : Number(e.target.value) })}
+              placeholder="No limit"
             />
           </FieldBlock>
           <FieldBlock
-            label="Entrypoint"
-            htmlFor={`${idPrefix}-entrypoint`}
-            hint="The program the command is passed to. Leave empty for the image's default."
-            error={problems.entrypoint}
+            label="Time to shut down (seconds)"
+            htmlFor={`${idPrefix}-grace`}
+            hint="How long it gets to save its data before it's forced to stop."
+            error={problems.grace}
           >
             <Input
-              id={`${idPrefix}-entrypoint`}
-              value={value.entrypoint}
-              onChange={(e) => set({ entrypoint: e.target.value })}
-              placeholder="/docker-entrypoint.sh"
-              {...mono}
+              id={`${idPrefix}-grace`}
+              type="number"
+              min={MIN_STOP_GRACE_S}
+              max={MAX_STOP_GRACE_S}
+              value={Number.isFinite(value.stopGraceS) ? String(value.stopGraceS) : ""}
+              onChange={(e) => set({ stopGraceS: e.target.value === "" ? NaN : Number(e.target.value) })}
             />
           </FieldBlock>
-          <FieldBlock
-            label="Health check"
-            htmlFor={`${idPrefix}-health`}
-            hint="Runs inside the container; the service counts as ready once it succeeds. Leave empty to only wait for its ports."
-            error={problems.healthcheck}
-          >
-            <Input
-              id={`${idPrefix}-health`}
-              value={value.healthcheck}
-              onChange={(e) => set({ healthcheck: e.target.value })}
-              placeholder="pg_isready -U postgres"
-              {...mono}
-            />
-          </FieldBlock>
-          <div className="grid gap-5 sm:grid-cols-2">
-            <FieldBlock
-              label="Memory limit (MB)"
-              htmlFor={`${idPrefix}-memory`}
-              hint="Leave empty to share the sandbox's memory with the other services."
-              error={problems.memory}
-            >
-              <Input
-                id={`${idPrefix}-memory`}
-                type="number"
-                min={MIN_SERVICE_MEMORY_MB}
-                max={maxServiceMemory(db.serviceSettings.memMb)}
-                value={value.memoryMb ?? ""}
-                onChange={(e) => set({ memoryMb: e.target.value === "" ? null : Number(e.target.value) })}
-                placeholder="No limit"
-              />
-            </FieldBlock>
-            <FieldBlock
-              label="Time to shut down (seconds)"
-              htmlFor={`${idPrefix}-grace`}
-              hint="How long it gets to save its data before it's forced to stop."
-              error={problems.grace}
-            >
-              <Input
-                id={`${idPrefix}-grace`}
-                type="number"
-                min={MIN_STOP_GRACE_S}
-                max={MAX_STOP_GRACE_S}
-                value={Number.isFinite(value.stopGraceS) ? String(value.stopGraceS) : ""}
-                onChange={(e) => set({ stopGraceS: e.target.value === "" ? NaN : Number(e.target.value) })}
-              />
-            </FieldBlock>
-          </div>
         </div>
-      </details>
+      </Disclosure>
     </>
   )
 }
@@ -585,6 +585,7 @@ export function ServiceForm({ w, service, onDone }: { w: Workspace; service: Con
   const [untouched, setUntouched] = React.useState(spec)
   const [showMissing, setShowMissing] = React.useState(false)
   const running = !!service && serviceState(db, service) !== "off" && serviceSandboxOf(db, w.id)?.status === "running"
+  const switchedOffFrom = service?.enabled && !enabled ? service : undefined
   const newImage = !!service && spec.image.trim() !== service.image
   const pickTemplate = async (p: ServicePreset) => {
     const typed = (s: ServiceSpec) => JSON.stringify({ ...s, name: "", env: filledEnv(s.env) })
@@ -606,7 +607,7 @@ export function ServiceForm({ w, service, onDone }: { w: Workspace; service: Con
   }
   const save = async () => {
     const name = spec.name.trim()
-    if (Object.keys(problemsOf(db, w, spec, service?.id)).length) {
+    if (Object.keys(problemsOf(db, w, spec, service?.id, switchedOffFrom)).length) {
       setShowMissing(true)
       await new Promise((resolve) => setTimeout(resolve))
       const first = document.getElementById(`${id}-name`)?.closest("form")?.querySelector<HTMLElement>("[aria-invalid=true]")
@@ -662,7 +663,16 @@ export function ServiceForm({ w, service, onDone }: { w: Workspace; service: Con
           <p className="text-xs text-muted-foreground">Fills in the image, port and a volume for its data. You can change everything below.</p>
         </div>
       )}
-      <ServiceFields key={template} w={w} value={spec} onChange={setSpec} serviceId={service?.id} idPrefix={id} showMissing={showMissing} />
+      <ServiceFields
+        key={template}
+        w={w}
+        value={spec}
+        onChange={setSpec}
+        serviceId={service?.id}
+        idPrefix={id}
+        switchedOffFrom={switchedOffFrom}
+        showMissing={showMissing}
+      />
       <div className="flex items-start justify-between gap-4 rounded-lg border px-3 py-2.5">
         <div className="text-sm">
           <label htmlFor={`${id}-on`} className="font-medium">

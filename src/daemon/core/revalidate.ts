@@ -6,6 +6,7 @@ import { relaunch as relaunchServices, serviceVmOf, stopServiceVm } from "../ser
 import { relaunch, stopWebVm, webVmOf } from "../web/sandbox.ts"
 import { eligible, getLabeled, getWorkspace, usable, type AclKind } from "./acl.ts"
 import { payloadRefs, refs, type Ref } from "./approval-records.ts"
+import { cancelChangeRequests } from "./change-requests.ts"
 import { enforceLoginVms } from "./loginvm.ts"
 import { emit } from "./notify.ts"
 import { abortSession, NON_TERMINAL_SQL, voidApproval } from "./sessions.ts"
@@ -67,6 +68,7 @@ function revokeSchedules(ctx: Ctx): void {
     const error = w && scheduleRevocation(ctx, w, schedule)
     if (!w || !error) continue
     ctx.db.run("UPDATE schedules SET enabled = 0, revision = revision + 1, last_error = ? WHERE id = ?", error, schedule.id)
+    cancelChangeRequests(ctx, "schedule", schedule.id)
     emit(ctx, error, { workspaceId: w.id, schedule: { id: schedule.id, name: schedule.name, lastCheckStatus: schedule.last_check_status } })
     ctx.db.after(() => ctx.runtime.cancelScheduleCheck(schedule.id))
   }
@@ -77,7 +79,12 @@ function revokeSiteCredentials(ctx: Ctx): void {
   for (const site of ctx.db.all<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE enabled = 1")) {
     const w = getWorkspace(ctx, site.workspace_id)
     if (!w || json<string[]>(site.credential_ids).every((id) => usable(ctx, w, "credential", id))) continue
-    ctx.db.run("UPDATE workspace_web_sites SET enabled = 0, last_error = 'credential_revoked', updated = ? WHERE id = ?", new Date().toISOString(), site.id)
+    ctx.db.run(
+      "UPDATE workspace_web_sites SET enabled = 0, revision = revision + 1, last_error = 'credential_revoked', updated = ? WHERE id = ?",
+      new Date().toISOString(),
+      site.id,
+    )
+    cancelChangeRequests(ctx, "site", site.id)
     emit(ctx, "credential_revoked", { workspaceId: w.id })
     affected.add(w.id)
   }
@@ -100,6 +107,7 @@ function revokeServiceCredentials(ctx: Ctx): void {
       new Date().toISOString(),
       service.id,
     )
+    cancelChangeRequests(ctx, "service", service.id)
     emit(ctx, "credential_revoked", { workspaceId: w.id, service: service.name, serviceError: "credential_revoked" })
     affected.add(w.id)
   }

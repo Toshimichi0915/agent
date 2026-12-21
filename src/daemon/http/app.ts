@@ -713,7 +713,7 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.get("/api/approvals", params(schema.requestSearchParams), (c) => c.json(pastRequests(ctx, c.var.user, c.req.valid("query"))))
   app.get("/api/approvals/:id", (c) => c.json(pastRequest(ctx, c.var.user, c.req.param("id"))))
   app.post("/api/approvals/:id/decide", body(schema.decideApprovalBody), async (c) => {
-    await decideApproval(ctx, c.var.user, c.req.param("id"), c.req.valid("json"))
+    await decideApproval(ctx, c.var.user, c.req.param("id"), c.req.valid("json"), c.req.query("abort_active") === "true")
     return c.json({ ok: true })
   })
 

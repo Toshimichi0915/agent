@@ -33,7 +33,10 @@ test("switching a command check to an address check does not carry the command's
     checkConfig: null,
     checkCredentialIds: [token],
   })
-  w.llm.script.push(use(["request_schedule", { schedule_id: id, check_kind: "http", check_config: { url: "http://151.101.1.1/health" } }]), say("asked"))
+  w.llm.script.push(
+    use(["request_schedule_update", { schedule: id, check_kind: "http", check_config: { url: "http://151.101.1.1/health" }, reason: "simpler" }]),
+    say("asked"),
+  )
   const session = await w.start({ text: "check the address instead" })
 
   const payload = JSON.parse(w.pending(session)!.payload) as Payload

@@ -13,11 +13,12 @@ import { newId, nowIso } from "../src/daemon/crypto.ts"
 import { json } from "../src/daemon/db/index.ts"
 import type { ApprovalKind, SessionRow, WorkspaceRow } from "../src/daemon/db/rows.ts"
 import { settled, startEngine } from "../src/daemon/engine/run.ts"
+import { createSchedule } from "../src/daemon/engine/schedules.ts"
 import { createScrubber } from "../src/daemon/engine/scrub.ts"
 import type { Llm, LlmReply } from "../src/daemon/llm/index.ts"
 import { createService } from "../src/daemon/services/services.ts"
 import type { Vm } from "../src/daemon/vm/vm.ts"
-import { serviceSpec } from "../src/shared/api.ts"
+import { scheduleBody, serviceSpec } from "../src/shared/api.ts"
 import type { ExecMethods } from "../src/shared/exec.ts"
 import type { InstructionFile } from "../src/shared/model.ts"
 import type { CaseTrace, CheckOutcome, EvalCase, EvalSuite, RubricItem } from "./cases/types.ts"
@@ -75,7 +76,7 @@ function collectWorkspaceFiles(root: string): Record<string, string> {
   return out
 }
 
-function seedWebSites(ctx: Ctx, w: WorkspaceRow, evalCase: EvalCase, vm: Vm): void {
+function seedWebSites(ctx: Ctx, w: WorkspaceRow, evalCase: EvalCase, vm: Vm, credentialIds: Map<string, string>): void {
   const sites = evalCase.webSites ?? []
   if (!sites.length) return
   const now = nowIso()
@@ -85,7 +86,7 @@ function seedWebSites(ctx: Ctx, w: WorkspaceRow, evalCase: EvalCase, vm: Vm): vo
     const subdomain = site.name.toLowerCase().replace(/[^a-z0-9-]/g, "-")
     ctx.db.run(
       `INSERT INTO workspace_web_sites (id, workspace_id, name, subdomain, command, port, cwd, visibility, credential_ids, enabled, created, updated)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', 1, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       id,
       w.id,
       site.name,
@@ -94,6 +95,7 @@ function seedWebSites(ctx: Ctx, w: WorkspaceRow, evalCase: EvalCase, vm: Vm): vo
       site.port,
       site.cwd ?? ".",
       site.visibility ?? "private",
+      JSON.stringify((site.credentials ?? []).map((name) => credentialIds.get(name))),
       now,
       now,
     )
@@ -233,6 +235,7 @@ export async function runCase(
       )
     }
 
+    const credentialIds = new Map<string, string>()
     for (const cred of evalCase.credentials ?? []) {
       const credId = createCredential(ctx, root, {
         scope: "global",
@@ -245,6 +248,7 @@ export async function runCase(
         env: (cred.keys ?? ["TOKEN"]).map((key) => ({ key, value: `${cred.name}-${key}-eval-secret`, secret: true })),
       })
       setResourceEnabled(ctx, alice, wsId, "credential", credId, true)
+      credentialIds.set(cred.name, credId)
     }
 
     for (const dataSource of evalCase.dataSources ?? []) {
@@ -316,7 +320,9 @@ export async function runCase(
     }
 
     ctx.bootVm = async () => makeFakeVm()
-    if (evalCase.webSites?.length) seedWebSites(ctx, w, evalCase, makeFakeVm())
+    if (evalCase.webSites?.length) seedWebSites(ctx, w, evalCase, makeFakeVm(), credentialIds)
+    for (const schedule of evalCase.schedules ?? [])
+      createSchedule(ctx, alice, wsId, scheduleBody.parse({ mode: "plan", tzid: "UTC", dtstart: "2026-01-01T00:00:00", ...schedule }))
     for (const { logs = [], ...service } of evalCase.services ?? []) {
       const id = await createService(ctx, alice, wsId, { ...serviceSpec.parse(service), enabled: false })
       ctx.db.run("UPDATE workspace_services SET enabled = 1 WHERE id = ?", id)

@@ -187,7 +187,7 @@ test("a failed download is reported also when the service was saved unchanged wh
   expect(told()).toEqual(["service_update_failed"])
 })
 
-test("a download that failed is tried again when the service is saved again, or turned off and on", async () => {
+test("a download that failed is tried again when the service is saved again, turned off and on, or turned on while it is on", async () => {
   let down = true
   const { ctx, alice, teamWs, vms, row, add, edit } = setup({
     pull: ({ image }) => {
@@ -204,6 +204,12 @@ test("a download that failed is tried again when the service is saved again, or 
   await services.setServiceEnabled(ctx, alice, teamWs, cache, false)
   await services.setServiceEnabled(ctx, alice, teamWs, cache, true)
   await serviceUp(ctx, teamWs, cache)
+  down = true
+  await edit(id, { image: "postgres:19" })
+  await until(() => row(id).last_error === "image_pull_failed", "the failed download")
+  down = false
+  await services.setServiceEnabled(ctx, alice, teamWs, id, true)
+  await until(() => vms[0]!.containers.get(id)?.image === "docker.io/library/postgres:19", "the image after turning it on again")
 })
 
 test("taking a volume or a credential away stops the old container before the new one is prepared", async () => {

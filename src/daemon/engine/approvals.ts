@@ -1,6 +1,9 @@
 import type { WebSiteInput } from "../../shared/api.ts"
-import type { ApprovalEdits, ApprovalPayload, ApprovalRecord, EventType, SafetyReason, ServiceSpec, WebSiteProposal, WebSiteSpec } from "../../shared/model.ts"
+import { changedKeys, differs, proposedSettings } from "../../shared/changes.ts"
+import { capText } from "../../shared/exec.ts"
+import type { ApprovalEdits, ApprovalPayload, ApprovalRecord, EventType, SafetyReason, Settings, WebSiteProposal, WebSiteSpec } from "../../shared/model.ts"
 import { cleanSpec, serviceAddresses, serviceSpecOf } from "../../shared/services.ts"
+import { ADMIN_APPROVES } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess } from "../core/access.ts"
 import { accessibleWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin } from "../core/acl.ts"
@@ -9,17 +12,19 @@ import { admitWorkspaceVm } from "../core/disk.ts"
 import { eligibleApprovers, emit } from "../core/notify.ts"
 import { piFlagged } from "../core/pi.ts"
 import { appendEvent, evictSession, getSession, sweepSubagents } from "../core/sessions.ts"
-import { capMessage, spendBlocked } from "../core/usage.ts"
+import { capMessage, capReached, spendBlocked } from "../core/usage.ts"
 import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalKind, ApprovalRow, SessionRow, UserRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
-import { addService, getService, requireServices, type ServiceInput } from "../services/services.ts"
+import { stateAfterChange } from "../services/sandbox.ts"
+import { addService, changeService, getService, requireServices, serviceSettingsOf, type ServiceInput } from "../services/services.ts"
 import { siteUrl } from "../web/auth.ts"
-import { addSite, getSite, normalizeCwd, requireHosting, siteView } from "../web/sites.ts"
+import { addSite, changeSite, getSite, normalizeCwd, requireHosting, siteSettings, siteView } from "../web/sites.ts"
 import { DENIAL, safetyReasons } from "./classifier.ts"
+import { fieldName, hideWorkspaceSecrets, scheduleItem, serviceItem, siteItem } from "./listings.ts"
 import { assertMountable, MAX_PLAN_BYTES } from "./mounts.ts"
-import { getSchedule, insertSchedule, rewriteSchedule } from "./schedules.ts"
+import { activeRun, changeSchedule, getSchedule, insertSchedule, scheduleSettings, type ScheduleInput } from "./schedules.ts"
 import { hideSecretsOf, scrubberOf } from "./scrub.ts"
 import { sourcesRead } from "./views.ts"
 
@@ -30,9 +35,12 @@ export type Decision = {
   prompt?: string
   credentialIds?: string[]
   mcpServerIds?: string[]
-  site?: WebSiteInput
-  service?: ServiceInput
+  schedule?: ScheduleInput
+  site?: WebSiteInput & { enabled?: boolean }
+  service?: ServiceInput & { enabled?: boolean }
 }
+
+type Applied = { edits: ApprovalEdits; result: object } & Pick<ApprovalRecord, "schedule" | "site" | "service">
 
 const NEEDED: Record<ApprovalKind, EventType> = {
   plan_to_execution: "plan_approval_needed",
@@ -40,14 +48,12 @@ const NEEDED: Record<ApprovalKind, EventType> = {
   add_mcp_server: "mcp_approval_needed",
   rollback_to_plan: "rollback_approval_needed",
   schedule_register: "schedule_approval_needed",
+  schedule_update: "schedule_approval_needed",
   web_site_register: "web_site_approval_needed",
+  web_site_update: "web_site_approval_needed",
   service_register: "service_approval_needed",
+  service_update: "service_approval_needed",
   classifier_override: "classifier_halted",
-}
-const ADMIN_APPROVES: Partial<Record<ApprovalKind, string>> = {
-  schedule_register: "a schedule",
-  web_site_register: "hosting a web app",
-  service_register: "adding a service",
 }
 const DENY_CAP_EXTENSION = 5
 const PRIVILEGES: SafetyReason[] = ["credentials", "connectors", "workspace_network", "server_network"]
@@ -57,8 +63,11 @@ const TOOL: Partial<Record<ApprovalKind, string>> = {
   add_mcp_server: "request_mcp_server",
   rollback_to_plan: "request_plan_rollback",
   schedule_register: "request_schedule",
+  schedule_update: "request_schedule_update",
   web_site_register: "request_web_site",
+  web_site_update: "request_web_site_update",
   service_register: "request_service",
+  service_update: "request_service_update",
 }
 
 export function openApproval(ctx: Ctx, session: SessionRow, kind: ApprovalKind, payload: ApprovalPayload): string {
@@ -119,28 +128,29 @@ function subset(requested: string[] | undefined, chosen: string[] | undefined): 
   return chosen ?? allowed
 }
 
-function hostedSpec(ctx: Ctx, siteId: string): WebSiteSpec {
-  const { name, subdomain, command, port, cwd, visibility, credentialIds } = siteView(ctx, getSite(ctx, siteId)!)
-  return { name, subdomain, command, port, cwd, visibility, credentialIds }
-}
-
-const differs = (a: unknown, b: unknown) => JSON.stringify(Array.isArray(a) ? a.toSorted() : a) !== JSON.stringify(Array.isArray(b) ? b.toSorted() : b)
-
-function siteEdits(proposal: WebSiteProposal, site: WebSiteSpec, typedAddress: boolean): ApprovalEdits {
-  const asked: WebSiteSpec = {
+function siteEdits(proposal: WebSiteProposal, site: Settings<WebSiteSpec>, typedAddress: boolean): ApprovalEdits {
+  const asked: Settings<WebSiteSpec> = {
     ...proposal,
+    enabled: true,
     name: proposal.name.trim(),
     cwd: normalizeCwd(proposal.cwd),
     subdomain: proposal.subdomain || typedAddress ? proposal.subdomain : site.subdomain,
   }
-  const changed = (Object.keys(site) as (keyof WebSiteSpec)[]).filter((key) => differs(asked[key], site[key]))
+  const changed = changedKeys(asked, site)
   return changed.length ? { site: changed } : {}
 }
 
-function serviceEdits(proposal: ServiceSpec, service: ServiceSpec): ApprovalEdits {
-  const asked = cleanSpec(proposal)
-  const changed = (Object.keys(service) as (keyof ServiceSpec)[]).filter((key) => differs(asked[key], service[key]))
-  return changed.length ? { service: changed } : {}
+function compareChange<T extends object>(asked: T, before: T, after: T) {
+  const changed = changedKeys(before, after)
+  const edited = changedKeys(asked, after)
+  return {
+    edited: edited.length ? edited : undefined,
+    summary: {
+      changed_fields: changed.map((key) => fieldName(String(key))),
+      ...(edited.length ? { admin_edited: true } : {}),
+      ...(changed.length ? {} : { unchanged: true }),
+    },
+  }
 }
 
 function approverEdits(payload: ApprovalPayload, input: Decision): ApprovalEdits {
@@ -156,7 +166,7 @@ function approverEdits(payload: ApprovalPayload, input: Decision): ApprovalEdits
   return edits
 }
 
-export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: string, input: Decision): Promise<void> {
+export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: string, input: Decision, abortActive = false): Promise<void> {
   const load = () => {
     const approval = ctx.db.get<ApprovalRow>("SELECT * FROM approvals WHERE id = ?", approvalId)
     const session = approval && getSession(ctx, approval.session_id)
@@ -176,8 +186,10 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       throw forbidden(`Only a Workspace Admin can approve ${ADMIN_APPROVES[kind]}. You can still reject it.`)
   }
   requireApprover(first.w)
-  if (kind === "web_site_register" && approve) requireHosting(ctx)
-  if (kind === "service_register" && approve) requireServices(ctx)
+  const forSite = kind === "web_site_register" || kind === "web_site_update"
+  const forService = kind === "service_register" || kind === "service_update"
+  if (forSite && approve) requireHosting(ctx)
+  if (forService && approve) requireServices(ctx)
   if (kind === "plan_to_execution" && !approve && !reason) throw invalid("Say what should change so the agent can revise the plan.")
   const block = kind === "plan_to_execution" && (approve || first.session.is_scheduled) ? spendBlocked(ctx, first.w.id) : null
   if (block)
@@ -186,8 +198,9 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       "limit_reached",
       `The plan was not ${approve ? "approved" : "sent back"}, because the agent can't start right now. ${capMessage(block)}`,
     )
-  const startsSandbox = kind === "web_site_register" || kind === "service_register"
-  if (!startsSandbox) await admitWorkspaceVm(ctx, first.w)
+  const cap = approve && kind.endsWith("_update") ? capReached(ctx, first.session) : null
+  if (cap) throw new ApiError(409, "limit_reached", `The change was not made, because the agent can't continue right now. ${capMessage(cap)}`)
+  await admitWorkspaceVm(ctx, first.w)
   const rollbackFlagged =
     approve && kind === "rollback_to_plan"
       ? await piFlagged(ctx, {
@@ -199,27 +212,14 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
         })
       : false
 
-  const commit = (createdId?: string) => {
+  const commit = (applied?: Applied) => {
     const { approval, session, w, payload } = load()
     requireApprover(w)
     const now = nowIso()
     const answer = (output: string, isError = false) =>
       appendEvent(ctx, session, "tool_result", { callId: payload.callId, name: TOOL[kind] ?? payload.toolName, output, isError })
-    const site = createdId && kind === "web_site_register" ? hostedSpec(ctx, createdId) : undefined
-    const service = createdId && kind === "service_register" ? cleanSpec(serviceSpecOf(input.service ?? payload.service!)) : undefined
-    const edits = site
-      ? siteEdits(payload.site!, site, !!input.site?.subdomain)
-      : service
-        ? serviceEdits(payload.service!, service)
-        : approverEdits(payload, input)
-    closeApproval(ctx, session, approval, {
-      status: approve ? "approved" : "rejected",
-      decidedBy: actor.id,
-      reason,
-      edits: approve ? edits : {},
-      site,
-      service,
-    })
+    const { edits, result, ...settings } = applied ?? { edits: approve ? approverEdits(payload, input) : {} }
+    closeApproval(ctx, session, approval, { status: approve ? "approved" : "rejected", decidedBy: actor.id, reason, edits, ...settings })
 
     if (kind === "classifier_override") {
       if (approve) {
@@ -278,35 +278,19 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       )
       const name = getLabeled(ctx, "mcp_server", payload.mcpServerId!)!.name
       answer(`Approved. Connector "${name}" is connected; its tools are named mcp__${name}__<tool>.`)
-    } else if (kind === "web_site_register") {
-      const site = ctx.db.get<{ name: string; subdomain: string }>("SELECT name, subdomain FROM workspace_web_sites WHERE id = ?", createdId!)!
-      answer(JSON.stringify({ site_id: createdId, name: site.name, url: siteUrl(ctx, site), status: "starting" }))
-    } else if (kind === "service_register") {
-      const service = getService(ctx, createdId!)!
-      const addresses = serviceAddresses({ name: service.name, ports: json(service.ports) })
-      answer(JSON.stringify({ service_id: service.id, name: service.name, addresses, status: "starting" }))
     } else if (kind === "schedule_register") {
       const proposal = payload.schedule!
-      const settings = {
+      const scheduleId = insertSchedule(ctx, w, actor.id, {
         ...proposal,
         prompt: input.prompt ?? proposal.prompt,
         credentialIds: payload.credentialIds ?? [],
         mcpServerIds: payload.mcpServerIds ?? [],
-      }
-      if (proposal.scheduleId) {
-        const current = getSchedule(ctx, proposal.scheduleId)
-        if (current?.workspace_id !== w.id)
-          throw conflict("The schedule this request would change has been deleted. Reject the request; the agent can then ask for a new schedule.")
-        rewriteSchedule(ctx, w, current.id, { ...settings, enabled: !!current.enabled })
-        const changed = getSchedule(ctx, current.id)!
-        answer(
-          `Approved. The schedule "${changed.name}" was changed; ${changed.enabled ? `its next run is at ${changed.next_fire_at}` : "it is switched off, so it won't run until a Workspace Admin switches it on in Schedules"}.`,
-        )
-      } else {
-        const scheduleId = insertSchedule(ctx, w, actor.id, { ...settings, enabled: true })
-        const created = getSchedule(ctx, scheduleId)!
-        answer(`Approved. The schedule "${created.name}" was created; its first run is at ${created.next_fire_at}.`)
-      }
+        enabled: true,
+      })
+      const created = getSchedule(ctx, scheduleId)!
+      answer(`Approved. The schedule "${created.name}" was created; its first run is at ${created.next_fire_at}.`)
+    } else if (result) {
+      answer(capText(JSON.stringify(hideWorkspaceSecrets(ctx, w, result), null, 2)))
     } else {
       answer("Rollback approved.")
       rollbackToPlan(ctx, session, { text: payload.reason ?? "", flagged: rollbackFlagged })
@@ -314,13 +298,92 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
     ctx.db.run("UPDATE sessions SET status = 'queued', updated = ? WHERE id = ?", now, session.id)
     ctx.db.after(() => ctx.runtime.dispatch(session.id))
   }
-  if (!startsSandbox || !approve) return ctx.db.tx(() => commit())
-  if (kind === "service_register") {
-    await addService(ctx, first.w, actor.id, input.service ?? first.payload.service!, true, commit)
-    return
+  const requireSameRevision = (revision: number) => {
+    const { payload } = load()
+    if ((payload.schedule ?? payload.site ?? payload.service)!.target!.revision !== revision)
+      throw conflict("These settings were changed after the agent asked, so this request no longer fits them. Reject it; the agent can then ask again.")
   }
-  const proposal = first.payload.site!
-  const spec: WebSiteInput = input.site ?? proposal
-  if (spec.credentialIds.some((id) => !proposal.credentialIds.includes(id))) throw invalid("Only credentials the agent asked for can be attached here.")
-  await addSite(ctx, first.w, actor.id, spec, true, commit)
+  const { schedule, site, service } = first.payload
+  if (approve && kind === "web_site_register") {
+    const spec: WebSiteInput = input.site ?? site!
+    if (spec.credentialIds.some((id) => !site!.credentialIds.includes(id))) throw invalid("Only credentials the agent asked for can be attached here.")
+    await addSite(ctx, first.w, actor.id, spec, true, (id) => {
+      const row = getSite(ctx, id)!
+      const added = siteSettings(row)
+      commit({
+        site: added,
+        edits: siteEdits(site!, added, !!input.site?.subdomain),
+        result: { site_id: id, name: row.name, url: siteUrl(ctx, row), status: "starting" },
+      })
+    })
+  } else if (approve && kind === "service_register") {
+    await addService(ctx, first.w, actor.id, input.service ?? service!, true, (id) => {
+      const added = cleanSpec(serviceSpecOf(input.service ?? service!))
+      const edited = changedKeys(cleanSpec(serviceSpecOf(service!)), added)
+      commit({
+        service: added,
+        edits: edited.length ? { service: edited } : {},
+        result: { service_id: id, name: added.name, addresses: serviceAddresses(added), status: "starting" },
+      })
+    })
+  } else if (approve && kind === "web_site_update") {
+    const { id } = site!.target!
+    const row = getSite(ctx, id)
+    if (!row) throw notFound("App")
+    const asked = proposedSettings(siteSettings(row), site!)
+    await changeSite(
+      ctx,
+      first.w,
+      row,
+      { ...asked, ...input.site },
+      {
+        requireSameRevision,
+        decided: (before, after) => {
+          const { edited, summary } = compareChange(asked, before, after)
+          const live = getSite(ctx, id)!
+          const restarts =
+            !before.enabled ||
+            (!!siteView(ctx, live).process && (["port", "command", "cwd", "credentialIds"] as const).some((key) => differs(before[key], after[key])))
+          commit({ site: after, edits: { site: edited }, result: { ...siteItem(ctx, first.w, live, restarts ? "starting" : undefined), ...summary } })
+        },
+      },
+    )
+  } else if (approve && kind === "service_update") {
+    const { id } = service!.target!
+    const row = getService(ctx, id)
+    if (!row) throw notFound("Service")
+    const asked = proposedSettings(serviceSettingsOf(ctx, row), service!)
+    await changeService(
+      ctx,
+      first.w,
+      row,
+      actor.id,
+      { ...asked, ...input.service },
+      {
+        requireSameRevision,
+        decided: (before, after) => {
+          const { edited, summary } = compareChange(asked, before, after)
+          const live = getService(ctx, id)!
+          const next = stateAfterChange(ctx, live) ?? (before.enabled ? undefined : "starting")
+          commit({ service: after, edits: { service: edited }, result: { ...serviceItem(ctx, first.w, live, next), ...summary } })
+        },
+      },
+    )
+  } else if (approve && kind === "schedule_update") {
+    ctx.db.tx(() => {
+      const { id } = schedule!.target!
+      const row = getSchedule(ctx, id)
+      if (!row) throw notFound("Schedule")
+      const asked = proposedSettings(scheduleSettings(row), schedule!)
+      const running = activeRun(ctx, row)?.id
+      changeSchedule(ctx, load().w, row, { ...asked, ...input.schedule }, abortActive, {
+        requireSameRevision,
+        decided: (before, after) => {
+          const { edited, summary } = compareChange(asked, before, after)
+          const aborted = running && before.mode !== "script" && after.mode === "script" ? { aborted_session_id: running } : {}
+          commit({ schedule: after, edits: { schedule: edited }, result: { ...scheduleItem(ctx, first.w, getSchedule(ctx, id)!), ...summary, ...aborted } })
+        },
+      })
+    })
+  } else ctx.db.tx(() => commit())
 }

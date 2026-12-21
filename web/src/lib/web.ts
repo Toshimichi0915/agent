@@ -54,6 +54,15 @@ export function freePort(db: Snapshot, workspaceId: ID): number {
 
 export type SpecProblems = Partial<Record<"name" | "command" | "cwd" | "port" | "subdomain" | "credentials", string>>
 
+export const SITE_FIELD_LABELS: Record<keyof SpecProblems, string> = {
+  name: "Name",
+  command: "Start command",
+  cwd: "Folder",
+  port: "Port",
+  subdomain: "Address",
+  credentials: "Credentials",
+}
+
 export function specProblems(db: Snapshot, w: Workspace, spec: WebSiteSpec, siteId?: ID): SpecProblems {
   const others = sitesOf(db, w.id).filter((s) => s.id !== siteId)
   const name = spec.name.trim()

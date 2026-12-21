@@ -1,9 +1,8 @@
-import type { ApprovalPayload, ApprovalRecord, RequestedItem, ScheduleSpec, ServiceSpec } from "../../shared/model.ts"
+import type { ApprovalPayload, ApprovalRecord, RequestedItem, ScheduleSpec, ServiceSpec, WebSiteSpec } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalRow, CredentialRow, McpServerRow, SessionRow, VolumeRow, WorkspaceRow } from "../db/rows.ts"
-import { getSchedule, specOf } from "../engine/schedules.ts"
 import { scrubberOf } from "../engine/scrub.ts"
 import { getSite } from "../web/sites.ts"
 import { eligible, getLabeled, getWorkspace, type AclKind } from "./acl.ts"
@@ -23,14 +22,12 @@ const scheduleRefs = (s?: Pick<ScheduleSpec, "credentialIds" | "mcpServerIds" | 
 
 const serviceRefs = (s?: ServiceSpec): Ref[] => [...refs(s?.credentialIds), ...refs(s?.registryCredentialId ? [s.registryCredentialId] : [])]
 
+type Specs = { schedule?: ScheduleSpec; site?: WebSiteSpec; service?: ServiceSpec }
+
+const specRefs = ({ schedule, site, service }: Specs): Ref[] => [...scheduleRefs(schedule), ...refs(site?.credentialIds), ...serviceRefs(service)]
+
 export function payloadRefs(p: ApprovalPayload): Ref[] {
-  return [
-    ...refs(p.credentialIds, p.mcpServerIds),
-    ...refs(p.credentialId ? [p.credentialId] : [], p.mcpServerId ? [p.mcpServerId] : []),
-    ...scheduleRefs(p.schedule),
-    ...refs(p.site?.credentialIds),
-    ...serviceRefs(p.service),
-  ]
+  return [...refs(p.credentialIds, p.mcpServerIds), ...refs(p.credentialId ? [p.credentialId] : [], p.mcpServerId ? [p.mcpServerId] : []), ...specRefs(p)]
 }
 
 function currentItem(ctx: Ctx, kind: RequestedItem["kind"], id: string): RequestedItem | undefined {
@@ -59,15 +56,15 @@ export function everyMemberMaySee(ctx: Ctx, w: WorkspaceRow, kind: AclKind | Req
   return !resource || eligible(ctx, w, kind, resource)
 }
 
-export function describeRequest(ctx: Ctx, payload: ApprovalPayload, w?: WorkspaceRow, kept?: ApprovalRecord, started?: ServiceSpec): ApprovalRecord {
-  const changing = payload.schedule?.scheduleId ? getSchedule(ctx, payload.schedule.scheduleId) : undefined
-  const previousSchedule = changing ? specOf(changing) : kept?.previousSchedule
-  const schedules = [payload.schedule, previousSchedule].filter((spec): spec is ScheduleSpec => !!spec)
-  const services = [payload.service, started].filter((spec): spec is ServiceSpec => !!spec)
+export function describeRequest(ctx: Ctx, payload: ApprovalPayload, w?: WorkspaceRow, kept?: ApprovalRecord, decided: Specs = {}): ApprovalRecord {
+  const { schedule, site, service } = payload
+  const before: Specs = { schedule: schedule?.target?.before, site: site?.target?.before, service: service?.target?.before }
+  const schedules = [schedule, before.schedule, decided.schedule].filter((spec) => !!spec)
+  const services = [service, before.service, decided.service].filter((spec) => !!spec)
   const mentioned = [
     ...payloadRefs(payload),
-    ...scheduleRefs(previousSchedule),
-    ...serviceRefs(started),
+    ...specRefs(before),
+    ...specRefs(decided),
     ...schedules.flatMap((spec) => (spec.checkWebSiteId ? [{ kind: "web_site" as const, id: spec.checkWebSiteId }] : [])),
     ...schedules.flatMap((spec) => (spec.checkDataSourceId ? [{ kind: "data_source" as const, id: spec.checkDataSourceId }] : [])),
     ...services.flatMap((spec) => spec.mounts).flatMap((mount) => (mount.volumeId ? [{ kind: "volume" as const, id: mount.volumeId }] : [])),
@@ -79,18 +76,17 @@ export function describeRequest(ctx: Ctx, payload: ApprovalPayload, w?: Workspac
     items: [...kinds].flatMap(([id, kind]) => describe(id, kind)),
     edits: {},
     read: kept?.read,
-    previousSchedule,
     webDomain: payload.site ? (ctx.config.web.base_domain ?? kept?.webDomain) : undefined,
   }
 }
 
 type Closing = { status: "approved" | "rejected" | "voided"; decidedBy?: string; reason?: string } & Partial<
-  Pick<ApprovalRecord, "edits" | "site" | "service" | "cancelled">
+  Pick<ApprovalRecord, "edits" | "schedule" | "site" | "service" | "cancelled">
 >
 
 export function closeApproval(ctx: Ctx, session: SessionRow, approval: ApprovalRow, { status, decidedBy, reason, ...outcome }: Closing): void {
   const kept = approval.record ? json<ApprovalRecord>(approval.record) : undefined
-  const record = { ...describeRequest(ctx, json(approval.payload), getWorkspace(ctx, session.workspace_id), kept, outcome.service), ...outcome }
+  const record = { ...describeRequest(ctx, json(approval.payload), getWorkspace(ctx, session.workspace_id), kept, outcome), ...outcome }
   ctx.db.run(
     "UPDATE approvals SET status = ?, decided_by_user_id = ?, reason = ?, decided_at = ?, record = ? WHERE id = ?",
     status,

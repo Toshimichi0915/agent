@@ -584,8 +584,11 @@ export const APPROVAL_KINDS = [
   "add_credential",
   "add_mcp_server",
   "schedule_register",
+  "schedule_update",
   "web_site_register",
+  "web_site_update",
   "service_register",
+  "service_update",
   "rollback_to_plan",
   "classifier_override",
 ] as const
@@ -608,7 +611,12 @@ export type ApprovalPayload = {
 }
 
 export type ApprovalReview = { warnings: { issue: string; quote: string }[]; taintedOrigin: boolean }
-export type ScheduleProposal = ScheduleSpec & { fromMode: Mode; upcoming: string[]; scheduleId?: ID }
+export type Settings<Spec> = Spec & { enabled: boolean }
+export type ChangeTarget<Spec> = { id: ID; revision: number; before?: Settings<Spec> }
+type Proposal<Spec> = Spec & { fromMode: Mode; enabled?: boolean; target?: ChangeTarget<Spec> }
+export type ScheduleProposal = Proposal<ScheduleSpec> & { upcoming: string[] }
+export type WebSiteProposal = Proposal<WebSiteSpec>
+export type ServiceProposal = Proposal<ServiceSpec>
 
 export type RequestedItem = {
   id: ID
@@ -631,18 +639,19 @@ export type ApprovalEdits = {
   prompt?: string
   credentialIds?: ID[]
   mcpServerIds?: ID[]
-  site?: (keyof WebSiteSpec)[]
-  service?: (keyof ServiceSpec)[]
+  schedule?: (keyof Settings<ScheduleSpec>)[]
+  site?: (keyof Settings<WebSiteSpec>)[]
+  service?: (keyof Settings<ServiceSpec>)[]
 }
 
 export type ApprovalRecord = {
   items: RequestedItem[]
   edits: ApprovalEdits
   read?: ReadSources
-  previousSchedule?: ScheduleSpec
-  site?: WebSiteSpec
+  schedule?: Settings<ScheduleSpec>
+  site?: WebSiteSpec & { enabled?: boolean }
   webDomain?: string
-  service?: ServiceSpec
+  service?: ServiceSpec & { enabled?: boolean }
   cancelled?: { error: string | null; sessionEnded: boolean; userId?: ID; itemId?: ID }
   incomplete?: boolean
 }
@@ -827,7 +836,6 @@ export type ShellSandbox = {
 
 export type WebVisibility = "private" | "public"
 export type WebSiteSpec = { name: string; subdomain: string; command: string; port: number; cwd: string; visibility: WebVisibility; credentialIds: ID[] }
-export type WebSiteProposal = WebSiteSpec & { fromMode: Mode }
 export type SiteProcess = { state: "starting" | "running" | "restarting" | "crash_loop"; exitCode: number | null; signal: string | null }
 export type WebSite = WebSiteSpec & {
   id: ID
@@ -867,7 +875,6 @@ export type ServiceSpec = {
   stopGraceS: number
   mounts: ServiceMount[]
 }
-export type ServiceProposal = ServiceSpec & { fromMode: Mode }
 export type ServiceProcess = { state: "starting" | "updating" | "running" | "crash_loop"; exitCode: number | null }
 export type ServiceError = "credential_revoked" | "image_pull_failed" | "disk_reset"
 export type ServiceRestart = { process: ServiceProcess | null; lastError: ServiceError | null }

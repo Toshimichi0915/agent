@@ -1,6 +1,8 @@
 import { basename } from "node:path"
 import { z } from "zod"
 
+import { serviceSpec } from "../../shared/api.ts"
+import { changedKeys } from "../../shared/changes.ts"
 import {
   BASH_INLINE_HEAD,
   BASH_INLINE_TAIL,
@@ -14,7 +16,7 @@ import {
   type ExecMethods,
   type PageSnapshot,
 } from "../../shared/exec.ts"
-import type { ApprovalReview, ContextSnapshot, ScheduleSpec, ServiceRestart, ServiceSpec, SiteLogs } from "../../shared/model.ts"
+import type { ApprovalKind, ApprovalReview, ContextSnapshot, ScheduleSpec, ServiceRestart, Settings, SiteLogs } from "../../shared/model.ts"
 import {
   DEFAULT_STOP_GRACE_S,
   MAX_PORTS,
@@ -24,11 +26,12 @@ import {
   quoteArgs,
   serviceAddresses,
 } from "../../shared/services.ts"
-import { checkStatusText, notRestartedText, scheduleErrorText, SERVICE_STATE_TEXT, serviceErrorText, webErrorText } from "../../shared/wording.ts"
+import { checkStatusText, notRestartedText, webErrorText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { recordAccess, type Access } from "../core/access.ts"
 import { getLabeled, getWorkspace, usable } from "../core/acl.ts"
 import { dataSourceList, dataSourceRead, dataSourceReadAttachment, dataSourceSearch } from "../core/broker.ts"
+import { onlySwitchesOff } from "../core/change-requests.ts"
 import { piFlagged, piWarning } from "../core/pi.ts"
 import { readProcessLog } from "../core/process-logs.ts"
 import { envCollision } from "../core/resources.ts"
@@ -40,27 +43,40 @@ import type { CredentialRow, McpServerRow, ScheduleRow, ServiceRow, SessionRow, 
 import { ApiError } from "../errors.ts"
 import type { LlmTool } from "../llm/index.ts"
 import type { CachedWebPage } from "../runtime.ts"
-import { serviceVmOf } from "../services/sandbox.ts"
 import {
   checkService,
-  credentialNames,
+  checkServiceChange,
   findService,
+  getService,
   restartContainer,
   serviceLogsArePrivate,
-  serviceViews,
+  serviceSettingsOf,
   volumeNamed,
   volumeViews,
+  type ServiceInput,
 } from "../services/services.ts"
 import { siteUrl } from "../web/auth.ts"
-import { readLog, restartSiteProcess, webVmOf } from "../web/sandbox.ts"
-import { checkSite, findSite, getSite, siteView, webLogsArePrivate } from "../web/sites.ts"
+import { readLog, restartSiteProcess } from "../web/sandbox.ts"
+import { checkSite, findSite, getSite, siteSettings, webLogsArePrivate } from "../web/sites.ts"
 import { openApproval } from "./approvals.ts"
 import { resultText, runsOf } from "./checks.ts"
 import { cleanIntent, prescan, type Subject } from "./classifier.ts"
 import { activeActor, bashTargets, wrap } from "./instructions.ts"
+import {
+  fieldName,
+  hideWorkspaceSecrets,
+  namesOf,
+  REVOKED,
+  scheduleFields,
+  scheduleItem,
+  serviceFields,
+  serviceItem,
+  siteFields,
+  siteItem,
+} from "./listings.ts"
 import { MAX_PLAN_BYTES } from "./mounts.ts"
-import { CHECK_DEFAULTS, checkConfigView, checkSchedule, getSchedule, nextRuns, scheduleView, specOf } from "./schedules.ts"
-import { scrubberFor, scrubberOf } from "./scrub.ts"
+import { CHECK_DEFAULTS, checkSchedule, getSchedule, hasCheck, nextRuns, requireFreeName, scheduleSettings } from "./schedules.ts"
+import { scrubberOf } from "./scrub.ts"
 import { SecretSyncFailed } from "./vms.ts"
 import { extractFromPage, searchPage, webFetchCached, webSearch } from "./web.ts"
 
@@ -621,7 +637,13 @@ export function assertNoEnvCollision(ctx: Ctx, credentialIds: string[]): void {
   if (clash) throw new Error(`Credentials "${clash.names[0]}" and "${clash.names[1]}" both set ${clash.key}, so they can't be used together.`)
 }
 
-const reason = z.string().min(1).max(2000).describe("Why this is needed. Shown to the person who approves.")
+const reason = z
+  .string()
+  .refine(
+    (text) => text.trim().length > 0 && !text.includes("\0") && Buffer.byteLength(text) <= 2048,
+    "reason must be 1-2048 bytes, non-blank, without NUL characters.",
+  )
+  .describe("Why this is needed. Shown to the person who approves.")
 
 async function reviewed(call: Call, available: Catalog, subject: Subject): Promise<ApprovalReview> {
   const { ctx } = call
@@ -629,6 +651,86 @@ async function reviewed(call: Call, available: Catalog, subject: Subject): Promi
   spend(ctx, live(call), cost)
   ctx.db.tx(() => appendEvent(ctx, live(call), "classifier_decision", { callId: call.callId, gate: "B", warnings: review.warnings.length }, cost))
   return review
+}
+
+const turnedOn = z.boolean().optional()
+
+const given = <T extends object>(values: T) =>
+  Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)) as { [K in keyof T]?: Exclude<T[K], undefined> }
+
+const orCleared = "Pass null to clear it."
+
+const undescribed = <T extends z.ZodRawShape>(shape: T) =>
+  Object.fromEntries(Object.entries(shape).map(([key, field]) => [key, (field as z.ZodType).meta({ description: undefined })])) as unknown as T
+
+type Target = { id: string; name: string; enabled: number; revision: number }
+
+async function askToChange<T extends object>(
+  call: Call,
+  change: {
+    kind: ApprovalKind & `${string}_update`
+    key: "schedule" | "site" | "service"
+    target: Target
+    reload: () => Target | undefined
+    before: T
+    resolve: () => T
+    show: (settings: T) => Record<string, unknown>
+    context?: Record<string, unknown>
+    extra?: (after: T) => object
+    reason: string
+  },
+): Promise<ToolResult> {
+  const { ctx } = call
+  const { target, before } = change
+  const after = change.resolve()
+  const session = live(call)
+  const w = getWorkspace(ctx, session.workspace_id)!
+  const hideSecrets = <V>(value: V) => hideWorkspaceSecrets(ctx, w, scrubberOf(ctx, session.id).scrub(value))
+  const keys = changedKeys(before, after)
+  if (!keys.length) return fail(`"${target.name}" already has these settings, so there is nothing to approve.`)
+  const changed = keys.map((key) => fieldName(String(key)))
+  const [current, resulting] = hideSecrets([change.show(before), change.show(after)])
+  const withSecret = changed.filter((field) => JSON.stringify(resulting![field] ?? null).includes("[REDACTED:"))
+  if (withSecret.length)
+    return fail(
+      `A secret or a hidden "[REDACTED:…]" value is in ${withSecret.join(", ")}, so the change can't be asked for this way. Put secrets in a credential, leave the setting out, or tell the user to change it in the Console.`,
+    )
+  const available = catalog(ctx, w)
+  const names = (...fields: string[]) => fields.flatMap((field) => (resulting![field] as string | string[] | null | undefined) ?? [])
+  const review = await reviewed(call, available, {
+    kind: `${change.key === "site" ? "web-app" : change.key}-change`,
+    text: JSON.stringify(
+      {
+        action: "update",
+        changes: Object.fromEntries(changed.map((field) => [field, { before: current![field] ?? null, after: resulting![field] ?? null }])),
+        resulting_settings: resulting,
+        ...change.context,
+      },
+      null,
+      1,
+    ),
+    credentials: names("credentials", "check_credentials", "registry_credential"),
+    connectors: names("mcp_servers"),
+  })
+  const now = change.reload()
+  if (!now) return fail(`"${target.name}" was deleted just now, so there is nothing left to change.`)
+  if (now.revision !== target.revision || now.enabled !== target.enabled)
+    return fail(`"${target.name}" was changed or restarted just now. Look at its settings again, then ask again if the change is still needed.`)
+  change.resolve()
+  const proposal = { ...after, ...change.extra?.(after), fromMode: session.mode, target: { id: target.id, revision: target.revision, before } }
+  openApproval(ctx, live(call), change.kind, { callId: call.callId, [change.key]: proposal, reason: change.reason, review })
+  return { text: "", paused: true }
+}
+
+const ACCESS_FIELDS = ["credentials", "check_credentials", "registry_credential", "mcp_servers"]
+
+function requireAvailable(fields: Record<string, unknown>): void {
+  const gone = ACCESS_FIELDS.find((field) => [fields[field]].flat().includes(REVOKED))
+  if (!gone) return
+  const isList = Array.isArray(fields[gone])
+  throw new Error(
+    `${gone} contains a ${gone === "mcp_servers" ? "connector" : "credential"} that is no longer available in this workspace (listed as "${REVOKED}"). ${isList ? "Pass the list again without it, or with a replacement." : "Pass null, or the name of another credential."}`,
+  )
 }
 
 const SUBMIT_PLAN = tool(
@@ -658,12 +760,6 @@ const SUBMIT_PLAN = tool(
   },
 )
 
-const resourceNames = (ctx: Ctx, w: WorkspaceRow, kind: "credential" | "mcp_server", ids: string[]): string[] =>
-  ids.map((id) => {
-    const name = getLabeled(ctx, kind, id)?.name
-    return !name ? "(deleted)" : usable(ctx, w, kind, id) ? name : `${name} (no longer available in this workspace)`
-  })
-
 const watchableDataSources = (ctx: Ctx, w: WorkspaceRow) =>
   ctx.db
     .all<{ id: string; name: string; kind: string }>(
@@ -691,7 +787,7 @@ function checkSummary(ctx: Ctx, w: WorkspaceRow, spec: ScheduleSpec): string[] {
     case "command":
       return [
         `check: run the command \`${spec.checkCommand}\` in /workspace/${spec.checkCwd === "." ? "" : spec.checkCwd} (time limit ${spec.checkTimeoutS} s); exit code 1 to 125 means a problem`,
-        ...(spec.checkCredentialIds.length ? [`check credentials: ${resourceNames(ctx, w, "credential", spec.checkCredentialIds).join(", ")}`] : []),
+        ...(spec.checkCredentialIds.length ? [`check credentials: ${namesOf(ctx, w, "credential", spec.checkCredentialIds).join(", ")}`] : []),
         acts,
       ]
     case "http":
@@ -711,46 +807,38 @@ function checkSummary(ctx: Ctx, w: WorkspaceRow, spec: ScheduleSpec): string[] {
   }
 }
 
+const scheduleRef = z.string().min(1).describe("The schedule's name or id, as schedule_list shows it.")
+
+function scheduleOf(call: Call, ref: string): ScheduleRow {
+  const schedule = call.ctx.db.get<ScheduleRow>(
+    "SELECT * FROM schedules WHERE workspace_id = ? AND (id = ? OR name = ?) ORDER BY id = ? DESC LIMIT 1",
+    live(call).workspace_id,
+    ref,
+    ref,
+    ref,
+  )
+  if (!schedule) throw new Error(`This workspace has no schedule with the name or id "${ref}". Use schedule_list to find it.`)
+  return schedule
+}
+
+const listed = (call: Call, w: WorkspaceRow, items: object): ToolResult => ({ text: JSON.stringify(hideWorkspaceSecrets(call.ctx, w, items), null, 2) })
+
 const SCHEDULE_LIST = tool(
   "schedule_list",
-  "List this workspace's schedules with their settings and the result of their latest check, to see what exists before asking for a new one or a change.",
-  z.object({}),
-  (_args, call) => {
+  `List this workspace's schedules with their settings and the result of their latest check, to see what exists before asking for a new one or a change. "${REVOKED}" stands for something that is no longer available.`,
+  z.object({ schedule: scheduleRef.optional().describe("Show only the schedule with this name or id.") }),
+  (args, call) => {
     const { ctx } = call
     const w = getWorkspace(ctx, live(call).workspace_id)!
+    if (args.schedule) return listed(call, w, scheduleItem(ctx, w, scheduleOf(call, args.schedule)))
     const rows = ctx.db.all<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? ORDER BY name, id", w.id)
-    if (!rows.length) return { text: "This workspace has no schedules yet." }
-    const views = rows.map((row) => {
-      const view = scheduleView(row)
-      return {
-        id: row.id,
-        name: row.name,
-        enabled: view.enabled,
-        mode: MODE_TEXT[row.mode],
-        rrule: row.rrule,
-        dtstart: row.dtstart,
-        tzid: row.tzid,
-        max_runtime_min: row.max_runtime_min,
-        credentials: resourceNames(ctx, w, "credential", view.credentialIds),
-        mcp_servers: resourceNames(ctx, w, "mcp_server", view.mcpServerIds),
-        next_runs: view.upcoming.slice(0, 3),
-        prompt: row.prompt,
-        check: checkSummary(ctx, w, view).join("\n") || "none (runs every time)",
-        ...(row.check_kind === "none"
-          ? {}
-          : {
-              last_check: row.last_check_status
-                ? `${checkStatusText(row.last_check_status, { mode: row.mode, kind: row.check_kind })} at ${row.last_check_at}`
-                : "not checked yet",
-              failed_checks_in_a_row: row.consecutive_failures,
-              checks_that_could_not_run_in_a_row: row.consecutive_check_errors,
-              last_acted_at: row.last_trigger_at,
-              actions_today: view.triggersToday,
-            }),
-        ...(row.last_error ? { problem: scheduleErrorText(row.last_error) } : {}),
-      }
-    })
-    return { text: JSON.stringify(views, null, 2) }
+    return rows.length
+      ? listed(
+          call,
+          w,
+          rows.map((row) => scheduleItem(ctx, w, row)),
+        )
+      : { text: "This workspace has no schedules yet." }
   },
 )
 
@@ -758,14 +846,13 @@ const SCHEDULE_LOGS = tool(
   "schedule_logs",
   "Read the latest check results of a schedule, newest first, including the check's output.",
   z.object({
-    schedule: z.string().min(1).describe("The schedule's name or id, from schedule_list."),
+    schedule: scheduleRef,
     limit: z.number().int().min(1).max(50).default(10).describe("How many of the latest checks to return (default 10, at most 50)."),
   }),
   async (args, call) => {
     const { ctx } = call
     const w = getWorkspace(ctx, live(call).workspace_id)!
-    const row = ctx.db.get<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? AND (id = ? OR name = ?)", w.id, args.schedule, args.schedule)
-    if (!row) return fail(`This workspace has no schedule with the name or id "${args.schedule}". Use schedule_list to find it.`)
+    const row = scheduleOf(call, args.schedule)
     if (row.check_kind === "none") return { text: `Schedule "${row.name}" has no check; it starts a run every time.` }
     const runs = runsOf(ctx, row.id, args.limit)
     if (!runs.length) return { text: `The check of schedule "${row.name}" has not run yet.` }
@@ -793,28 +880,9 @@ const SCHEDULE_LOGS = tool(
       confidentiality: checkPrivate || runs.some((run) => run.confidentiality === "PRIVATE") ? ("PRIVATE" as const) : ("PUBLIC" as const),
       integrity: "TAINTED" as const,
     }
-    const configured = ctx.db.all<{ ids: string }>(
-      `SELECT check_credential_ids AS ids FROM schedules WHERE workspace_id = ?
-       UNION ALL SELECT credential_ids FROM schedules WHERE workspace_id = ?
-       UNION ALL SELECT credential_ids FROM workspace_web_sites WHERE workspace_id = ?`,
-      w.id,
-      w.id,
-      w.id,
-    )
-    const scrubbers = [
-      ctx.runtime.checkVms.get(w.id)?.scrubber,
-      webVmOf(ctx, w.id)?.scrubber,
-      scrubberFor(
-        ctx,
-        configured.flatMap((row) => json<string[]>(row.ids)),
-      ),
-    ]
-    const clean = scrubbers.reduce((out, scrubber) => scrubber?.scrub(out) ?? out, text)
-    return { text: await untrusted(call, access, `the check log of schedule ${row.name}`, clean) }
+    return { text: await untrusted(call, access, `the check log of schedule ${row.name}`, hideWorkspaceSecrets(ctx, w, text)) }
   },
 )
-
-const NEW_SCHEDULE_FIELDS = ["name", "mode", "rrule", "dtstart", "tzid"] as const
 
 const checkConfigArg = z
   .object({
@@ -831,153 +899,221 @@ const checkConfigArg = z
   })
   .describe("Settings of an http, web_site or data_source check.")
 
+const scheduleArgs = z.object({
+  name: z.string().min(1).max(64),
+  mode: z
+    .enum(["plan", "execution", "script"])
+    .describe(
+      "plan: each run plans, then waits for a person to approve before acting. execution: each run acts right away with the credentials and connectors listed here. script: never starts the agent; only notifies the Workspace Admins when the check finds a problem (needs a check).",
+    ),
+  prompt: z.string().describe("What each run should do. Required unless mode is script, where it must be left out."),
+  credentials: z.array(z.string()).describe("Names of credentials each run needs (execution mode only)."),
+  mcp_servers: z.array(z.string()).describe("Names of connectors each run needs (execution mode only)."),
+  check_kind: z
+    .enum(["none", "command", "http", "web_site", "data_source"])
+    .describe(
+      "What to check before starting a run (default none: run every time). command: run check_command in a sandbox with /workspace; exit code 0 is healthy, 1 to 125 is a problem. http: request check_config.url. web_site: request a web app hosted from this workspace. data_source: look for new items in a data source.",
+    ),
+  check_command: z.string().describe("command check: the shell command to run."),
+  check_cwd: z.string().describe("command check: folder inside /workspace to run it in (default .)."),
+  check_timeout_s: z.number().int().min(5).max(300).describe("command, http and web_site checks: time limit in seconds (default 30)."),
+  check_config: checkConfigArg,
+  check_web_site: z.string().describe("web_site check: the web app's name or id, from web_list."),
+  check_data_source: z.string().describe("data_source check: the data source's name."),
+  check_credentials: z.array(z.string()).describe("command check: names of credentials the check command needs."),
+  trigger_after_failures: z.number().int().min(1).describe("Act only after this many failed checks in a row (default 1; must be 1 for data_source checks)."),
+  cooldown_min: z.number().int().min(0).describe("Minutes to wait before acting again while the problem lasts (default 15)."),
+  retrigger_policy: z
+    .enum(["cooldown", "on_transition"])
+    .describe("cooldown (default): act again after cooldown_min. on_transition: act once, then not again until a check passes (not for data_source checks)."),
+  max_triggers_per_day: z.number().int().min(1).describe("Most times to act per day, counted in UTC (default 20)."),
+  rrule: z
+    .string()
+    .max(1000)
+    .describe(
+      "RFC 5545 recurrence rule, for example FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0. Runs that come too close together are refused with the server's minimum interval; schedules with a check may run more often.",
+    ),
+  dtstart: z.string().describe("First occurrence as a local date and time, for example 2026-01-05T09:00:00."),
+  tzid: z.string().describe("IANA time zone of dtstart, for example Europe/Berlin."),
+  max_runtime_min: z.number().int().min(1).max(1440).describe("Time limit of one run in minutes (default 30)."),
+})
+type ScheduleArgs = { [K in keyof z.infer<typeof scheduleArgs>]?: z.infer<typeof scheduleArgs>[K] | null }
+
+function scheduleSpecFrom(ctx: Ctx, w: WorkspaceRow, args: ScheduleArgs): Partial<ScheduleSpec> {
+  const available = catalog(ctx, w)
+  const credentials = (names: string[] | null | undefined) => names && byName(available.credentials, names, "credential").map((row) => row.id)
+  const site = args.check_web_site ? findSite(ctx, w.id, args.check_web_site) : null
+  if (args.check_web_site && !site) throw new Error(`This workspace hosts no web app named "${args.check_web_site}". Use web_list to find it.`)
+  const dataSources = watchableDataSources(ctx, w)
+  const [dataSource] = args.check_data_source ? byName(dataSources, [args.check_data_source], "data source") : []
+  const config = args.check_config
+  return given({
+    name: args.name?.trim(),
+    mode: args.mode ?? undefined,
+    prompt: args.prompt === null ? "" : args.prompt,
+    credentialIds: credentials(args.credentials) ?? undefined,
+    mcpServerIds: args.mcp_servers ? byName(available.mcpServers, args.mcp_servers, "connector").map((row) => row.id) : undefined,
+    rrule: args.rrule ?? undefined,
+    dtstart: args.dtstart ?? undefined,
+    tzid: args.tzid ?? undefined,
+    maxRuntimeMin: args.max_runtime_min ?? undefined,
+    checkKind: args.check_kind ?? undefined,
+    checkCommand: args.check_command === null ? "" : args.check_command,
+    checkCwd: args.check_cwd ?? undefined,
+    checkTimeoutS: args.check_timeout_s ?? undefined,
+    checkCredentialIds: credentials(args.check_credentials) ?? undefined,
+    checkConfig:
+      config &&
+      given({
+        url: config.url,
+        method: config.method,
+        path: config.path,
+        expectStatus: config.expect_status,
+        expectSubstring: config.expect_substring,
+        failSubstring: config.fail_substring,
+        query: config.query,
+      }),
+    checkWebSiteId: args.check_web_site === undefined ? undefined : (site?.id ?? null),
+    checkDataSourceId: args.check_data_source === undefined ? undefined : (dataSource?.id ?? null),
+    triggerAfterFailures: args.trigger_after_failures ?? undefined,
+    cooldownMin: args.cooldown_min ?? undefined,
+    retriggerPolicy: args.retrigger_policy ?? undefined,
+    maxTriggersPerDay: args.max_triggers_per_day ?? undefined,
+  })
+}
+
+function requireCheckTarget(ctx: Ctx, w: WorkspaceRow, spec: ScheduleSpec): void {
+  if (spec.checkKind === "data_source" && (!spec.checkDataSourceId || !usable(ctx, w, "data_source", spec.checkDataSourceId))) {
+    const available = watchableDataSources(ctx, w).map((d) => `${d.name} (${d.kind})`)
+    throw new Error(`Name the data source to watch in check_data_source. Available: ${available.join(", ") || "none"}.`)
+  }
+  if (spec.checkKind !== "web_site") return
+  if (!ctx.config.web.base_domain) throw new Error(`Web app checks can't run. ${webErrorText("hosting_off")}`)
+  if (!spec.checkWebSiteId) throw new Error("Name the web app to check in check_web_site. Use web_list to find it.")
+}
+
 const REQUEST_SCHEDULE = tool(
   "request_schedule",
-  "Ask a Workspace Admin to approve a recurring task, or a change to an existing one. A schedule can start the agent every time, start it only when a check finds a problem, or only notify the admins when a check finds a problem (mode script). Every agent run starts a fresh session that knows only the prompt and the check's output, so the prompt must be self-contained.",
-  z.object({
-    schedule_id: z
-      .string()
-      .optional()
-      .describe("To change an existing schedule instead of adding one: its id from schedule_list. Settings you leave out keep their current values."),
-    name: z.string().min(1).max(64).optional().describe("Required for a new schedule."),
-    mode: z
-      .enum(["plan", "execution", "script"])
-      .optional()
-      .describe(
-        "plan: each run plans, then waits for a person to approve before acting. execution: each run acts right away with the credentials and connectors listed here. script: never starts the agent; only notifies the Workspace Admins when the check finds a problem (needs a check). Required for a new schedule.",
-      ),
-    prompt: z.string().optional().describe("What each run should do. Required unless mode is script, where it must be left out."),
-    credentials: z.array(z.string()).optional().describe("Names of credentials each run needs (execution mode only). A new schedule has none unless listed."),
-    mcp_servers: z.array(z.string()).optional().describe("Names of connectors each run needs (execution mode only). A new schedule has none unless listed."),
-    check_kind: z
-      .enum(["none", "command", "http", "web_site", "data_source"])
-      .optional()
-      .describe(
-        "What to check before starting a run (default none: run every time). command: run check_command in a sandbox with /workspace; exit code 0 is healthy, 1 to 125 is a problem. http: request check_config.url. web_site: request a web app hosted from this workspace. data_source: look for new items in a data source.",
-      ),
-    check_command: z.string().optional().describe("command check: the shell command to run."),
-    check_cwd: z.string().optional().describe("command check: folder inside /workspace to run it in (default .)."),
-    check_timeout_s: z.number().int().min(5).max(300).optional().describe("command, http and web_site checks: time limit in seconds (default 30)."),
-    check_config: checkConfigArg.optional(),
-    check_web_site: z.string().optional().describe("web_site check: the web app's name or id, from web_list."),
-    check_data_source: z.string().optional().describe("data_source check: the data source's name."),
-    check_credentials: z.array(z.string()).optional().describe("command check: names of credentials the check command needs."),
-    trigger_after_failures: z
-      .number()
-      .int()
-      .min(1)
-      .optional()
-      .describe("Act only after this many failed checks in a row (default 1; must be 1 for data_source checks)."),
-    cooldown_min: z.number().int().min(0).optional().describe("Minutes to wait before acting again while the problem lasts (default 15)."),
-    retrigger_policy: z
-      .enum(["cooldown", "on_transition"])
-      .optional()
-      .describe("cooldown (default): act again after cooldown_min. on_transition: act once, then not again until a check passes (not for data_source checks)."),
-    max_triggers_per_day: z.number().int().min(1).optional().describe("Most times to act per day, counted in UTC (default 20)."),
-    rrule: z
-      .string()
-      .max(1000)
-      .optional()
-      .describe(
-        "RFC 5545 recurrence rule, for example FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0. Runs that come too close together are refused with the server's minimum interval; schedules with a check may run more often. Required for a new schedule.",
-      ),
-    dtstart: z.string().optional().describe("First occurrence as a local date and time, for example 2026-01-05T09:00:00. Required for a new schedule."),
-    tzid: z.string().optional().describe("IANA time zone of dtstart, for example Europe/Berlin. Required for a new schedule."),
-    max_runtime_min: z.number().int().min(1).max(1440).optional().describe("Time limit of one run in minutes (30 for a new schedule unless given)."),
-    reason: reason.optional(),
-  }),
+  "Ask a Workspace Admin to approve a new recurring task. A schedule can start the agent every time, start it only when a check finds a problem, or only notify the admins when a check finds a problem (mode script). Every agent run starts a fresh session that knows only the prompt and the check's output, so the prompt must be self-contained.",
+  scheduleArgs.partial().required({ name: true, mode: true, rrule: true, dtstart: true, tzid: true }).extend({ reason: reason.optional() }),
   async (args, call) => {
     const { ctx } = call
     const session = live(call)
     const w = getWorkspace(ctx, session.workspace_id)!
-    const existing = args.schedule_id ? getSchedule(ctx, args.schedule_id) : undefined
-    if (args.schedule_id && existing?.workspace_id !== w.id)
-      return fail(`This workspace has no schedule with the id "${args.schedule_id}". Use schedule_list to find it.`)
-    const missing = existing ? [] : NEW_SCHEDULE_FIELDS.filter((field) => args[field] === undefined)
-    if (missing.length)
-      return fail(`A new schedule needs ${missing.join(", ")}. To change an existing schedule instead, give its schedule_id from schedule_list.`)
-    const base = existing ? specOf(existing) : undefined
-    const mode = args.mode ?? base!.mode
-    const available = catalog(ctx, w)
-    const keep = (ids: string[] | undefined) => (mode === "execution" ? (ids ?? []) : [])
-    const credentialIds = args.credentials ? byName(available.credentials, args.credentials, "credential").map((row) => row.id) : keep(base?.credentialIds)
-    const mcpServerIds = args.mcp_servers ? byName(available.mcpServers, args.mcp_servers, "connector").map((row) => row.id) : keep(base?.mcpServerIds)
-    const site = args.check_web_site ? findSite(ctx, w.id, args.check_web_site) : undefined
-    if (args.check_web_site && !site) return fail(`This workspace hosts no web app named "${args.check_web_site}". Use web_list to find it.`)
-    const dataSources = watchableDataSources(ctx, w)
-    const dataSource = args.check_data_source ? byName(dataSources, [args.check_data_source], "data source")[0] : undefined
-    const prior = { ...CHECK_DEFAULTS, maxRuntimeMin: 30, ...base }
-    const checkKind = args.check_kind ?? prior.checkKind
-    const given = args.check_config
-    const config = given && {
-      url: given.url,
-      method: given.method,
-      path: given.path,
-      expectStatus: given.expect_status,
-      expectSubstring: given.expect_substring,
-      failSubstring: given.fail_substring,
-      query: given.query,
-    }
-    const keptConfig = checkKind === prior.checkKind ? prior.checkConfig : null
     const spec: ScheduleSpec = {
-      name: (args.name ?? base!.name).trim(),
-      mode,
-      prompt: mode === "script" ? "" : (args.prompt ?? base?.prompt ?? ""),
-      credentialIds,
-      mcpServerIds,
-      rrule: args.rrule ?? base!.rrule,
-      dtstart: args.dtstart ?? base!.dtstart,
-      tzid: args.tzid ?? base!.tzid,
-      maxRuntimeMin: args.max_runtime_min ?? prior.maxRuntimeMin,
-      checkKind,
-      checkCommand: args.check_command ?? prior.checkCommand,
-      checkCwd: args.check_cwd ?? prior.checkCwd,
-      checkTimeoutS: args.check_timeout_s ?? prior.checkTimeoutS,
-      checkCredentialIds: args.check_credentials
-        ? byName(available.credentials, args.check_credentials, "credential").map((row) => row.id)
-        : prior.checkCredentialIds,
-      checkConfig: config ? { ...keptConfig, ...Object.fromEntries(Object.entries(config).filter(([, value]) => value !== undefined)) } : keptConfig,
-      checkWebSiteId: site?.id ?? prior.checkWebSiteId,
-      checkDataSourceId: dataSource?.id ?? prior.checkDataSourceId,
-      triggerAfterFailures: args.trigger_after_failures ?? prior.triggerAfterFailures,
-      cooldownMin: args.cooldown_min ?? prior.cooldownMin,
-      retriggerPolicy: args.retrigger_policy ?? prior.retriggerPolicy,
-      maxTriggersPerDay: args.max_triggers_per_day ?? prior.maxTriggersPerDay,
+      ...CHECK_DEFAULTS,
+      ...{ name: args.name, mode: args.mode, rrule: args.rrule, dtstart: args.dtstart, tzid: args.tzid },
+      ...{ prompt: "", credentialIds: [], mcpServerIds: [], maxRuntimeMin: 30 },
+      ...scheduleSpecFrom(ctx, w, args),
     }
-    if (mode === "script" && args.prompt?.trim()) return fail('A "script" schedule never starts the agent, so leave out the prompt.')
-    if (mode !== "script" && !spec.prompt.trim()) return fail("Write a prompt saying what each run should do.")
-    if (spec.checkKind === "data_source" && !spec.checkDataSourceId)
-      return fail(`Name the data source to watch in check_data_source. Available: ${dataSources.map((d) => `${d.name} (${d.kind})`).join(", ") || "none"}.`)
-    const sameName = ctx.db.get<ScheduleRow>(
-      "SELECT * FROM schedules WHERE workspace_id = ? AND name = ? AND id IS NOT ?",
-      w.id,
-      spec.name,
-      existing?.id ?? null,
-    )
-    if (sameName) {
+    requireCheckTarget(ctx, w, spec)
+    const sameName = ctx.db.get<ScheduleRow>("SELECT * FROM schedules WHERE workspace_id = ? AND name = ?", w.id, spec.name)
+    if (sameName)
       return fail(
-        `This workspace already has a schedule named "${sameName.name}" (id ${sameName.id}). To change that one, ask with its schedule_id; otherwise choose a different name.`,
+        `This workspace already has a schedule named "${sameName.name}". To change that one, use request_schedule_update; otherwise choose a different name.`,
       )
-    }
-    const checked = checkSchedule(ctx, w, { ...spec, enabled: existing ? !!existing.enabled : true })
-    const proposal: ScheduleSpec = {
-      ...spec,
-      rrule: checked.rrule,
-      checkConfig: checkConfigView(checked.check_kind, checked.check_config),
-      checkCredentialIds: json(checked.check_credential_ids),
-      checkWebSiteId: checked.check_web_site_id,
-      checkDataSourceId: checked.check_data_source_id,
-    }
-    const review = await reviewed(call, available, {
+    const proposal = scheduleSettings(checkSchedule(ctx, w, { ...spec, enabled: true }))
+    const { credentialIds, mcpServerIds } = proposal
+    const review = await reviewed(call, catalog(ctx, w), {
       kind: "schedule",
       text: [proposal.prompt || "(no prompt: this schedule only notifies)", ...checkSummary(ctx, w, proposal)].join("\n"),
-      credentials: [...resourceNames(ctx, w, "credential", credentialIds), ...resourceNames(ctx, w, "credential", proposal.checkCredentialIds)],
-      connectors: resourceNames(ctx, w, "mcp_server", mcpServerIds),
-      schedule: `${proposal.rrule}, starting ${proposal.dtstart} (${proposal.tzid}), each run in ${MODE_TEXT[proposal.mode]}${existing ? `, replacing the settings of the existing schedule "${existing.name}"` : ""}`,
+      credentials: namesOf(ctx, w, "credential", [...credentialIds, ...proposal.checkCredentialIds]),
+      connectors: namesOf(ctx, w, "mcp_server", mcpServerIds),
+      schedule: `${proposal.rrule}, starting ${proposal.dtstart} (${proposal.tzid}), each run in ${MODE_TEXT[proposal.mode]}`,
     })
-    const schedule = { ...proposal, fromMode: session.mode, upcoming: nextRuns(proposal), ...(existing ? { scheduleId: existing.id } : {}) }
+    const schedule = { ...proposal, fromMode: session.mode, upcoming: nextRuns(proposal) }
     openApproval(ctx, live(call), "schedule_register", { callId: call.callId, schedule, credentialIds, mcpServerIds, reason: args.reason, review })
     return { text: "", paused: true }
+  },
+)
+
+type CheckKind = ScheduleSpec["checkKind"]
+const HTTP_CHECKS: CheckKind[] = ["http", "web_site"]
+const ANY_CHECK: CheckKind[] = ["command", "http", "web_site", "data_source"]
+const USED_BY: Partial<Record<keyof ScheduleArgs, CheckKind[]>> = {
+  check_command: ["command"],
+  check_cwd: ["command"],
+  check_credentials: ["command"],
+  check_timeout_s: ["command", ...HTTP_CHECKS],
+  check_config: [...HTTP_CHECKS, "data_source"],
+  check_web_site: ["web_site"],
+  check_data_source: ["data_source"],
+  trigger_after_failures: ANY_CHECK,
+  cooldown_min: ANY_CHECK,
+  retrigger_policy: ANY_CHECK,
+  max_triggers_per_day: ANY_CHECK,
+}
+
+const isEmpty = (value: unknown) => value === undefined || value === null || (typeof value === "object" && !Object.keys(value).length)
+
+function changedSchedule(before: Settings<ScheduleSpec>, args: ScheduleArgs, patch: Partial<ScheduleSpec>): Settings<ScheduleSpec> {
+  const mode = patch.mode ?? before.mode
+  const kind = patch.checkKind ?? before.checkKind
+  const unused = (Object.keys(USED_BY) as (keyof ScheduleArgs)[]).filter((field) => !isEmpty(args[field]) && !USED_BY[field]!.includes(kind))
+  if (unused.length)
+    throw new Error(
+      `${hasCheck(kind) ? `A check with check_kind ${kind} doesn't use` : "A schedule without a check doesn't use"} ${unused.join(", ")}. Leave it out.`,
+    )
+  if (args.check_config === null && USED_BY.check_config!.includes(kind))
+    throw new Error(`A check with check_kind ${kind} needs its check_config. Leave it out to keep it, or pass all of its settings.`)
+  const switched: Partial<ScheduleSpec> = {}
+  if (kind !== before.checkKind) {
+    if (kind === "http" && !patch.checkConfig?.url) throw new Error("Pass check_config with the url to request.")
+    switched.checkConfig = kind === "web_site" ? { path: "/" } : kind === "data_source" ? {} : null
+    if (kind === "data_source") Object.assign(switched, { retriggerPolicy: "cooldown", triggerAfterFailures: 1 })
+  }
+  return {
+    ...before,
+    ...(mode === "script" ? { prompt: "" } : {}),
+    ...(mode === "execution" ? {} : { credentialIds: [], mcpServerIds: [] }),
+    ...switched,
+    ...patch,
+    ...(kind === "command" ? {} : { checkCredentialIds: [] }),
+  }
+}
+
+const changeRules = (tool: string) =>
+  `The settings mean the same as in ${tool}. One you leave out stays as it is. A list or map replaces the current one entirely, so include the entries to keep.`
+
+const scheduleChanges = undescribed(scheduleArgs.shape)
+
+const REQUEST_SCHEDULE_UPDATE = tool(
+  "request_schedule_update",
+  `Ask a Workspace Admin to approve a change to an existing schedule, or to turn it on or off. Look at it with schedule_list first. ${changeRules("request_schedule")} null clears a setting that allows it. Changing mode or check_kind drops the settings the new one doesn't use.`,
+  z.strictObject({
+    schedule: scheduleRef,
+    ...z.object(scheduleChanges).partial().shape,
+    prompt: scheduleChanges.prompt.min(1, orCleared).nullable().optional(),
+    check_command: scheduleChanges.check_command.min(1, orCleared).nullable().optional(),
+    check_config: z.strictObject(undescribed(scheduleArgs.shape.check_config.shape)).nullable().optional(),
+    check_web_site: scheduleChanges.check_web_site.min(1, orCleared).nullable().optional(),
+    check_data_source: scheduleChanges.check_data_source.min(1, orCleared).nullable().optional(),
+    enabled: turnedOn.describe("Whether the schedule is turned on."),
+    reason,
+  }),
+  async (args, call) => {
+    const { ctx } = call
+    const w = getWorkspace(ctx, live(call).workspace_id)!
+    const target = scheduleOf(call, args.schedule)
+    const before = scheduleSettings(target)
+    const wanted = { ...changedSchedule(before, args, scheduleSpecFrom(ctx, w, args)), ...given({ enabled: args.enabled }) }
+    return askToChange(call, {
+      kind: "schedule_update",
+      key: "schedule",
+      target,
+      reload: () => getSchedule(ctx, target.id),
+      before,
+      resolve: () => {
+        requireAvailable(scheduleFields(ctx, w, wanted))
+        if (!onlySwitchesOff(before, wanted)) requireCheckTarget(ctx, w, wanted)
+        const after = scheduleSettings(checkSchedule(ctx, w, wanted))
+        requireFreeName(ctx, w.id, after.name, target.id)
+        return after
+      },
+      show: (settings) => scheduleFields(ctx, w, settings),
+      extra: (after) => ({ upcoming: nextRuns(after) }),
+      reason: args.reason,
+    })
   },
 )
 
@@ -1033,39 +1169,22 @@ function siteOf(call: Call, ref: string): WebSiteRow {
   return site
 }
 
-const STATE_TEXT: Record<string, string> = {
-  starting: "starting",
-  running: "running",
-  exited: "stopped unexpectedly and will be restarted",
-  restarting: "stopped unexpectedly and will be restarted",
-  crash_loop: "keeps crashing and was not restarted again",
-}
-
 const WEB_LIST = tool(
   "web_list",
-  "List the web apps hosted from this workspace, with their addresses and whether they are running.",
-  z.object({}),
-  (_args, call) => {
+  `List the web apps hosted from this workspace, with their addresses, settings and whether they are running. "${REVOKED}" stands for a credential that is no longer available.`,
+  z.object({ site: siteRef.optional().describe("Show only the app with this name or id.") }),
+  (args, call) => {
     const { ctx } = call
     const w = getWorkspace(ctx, live(call).workspace_id)!
+    if (args.site) return listed(call, w, siteItem(ctx, w, siteOf(call, args.site)))
     const rows = ctx.db.all<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE workspace_id = ? ORDER BY created, id", w.id)
-    const sandbox = webVmOf(ctx, w.id)
-    const lines = rows.map((row) => {
-      const view = siteView(ctx, row)
-      const state = !row.enabled ? "turned off" : view.process ? STATE_TEXT[view.process.state] : sandbox?.status === "starting" ? "starting" : "not running"
-      const credentials = credentialNames(ctx, w, json(row.credential_ids))
-      return [
-        `- ${row.name} (id ${row.id}): ${state}${row.last_error ? `. ${webErrorText(row.last_error)}` : ""}`,
-        `  address: ${view.url} (${row.visibility === "public" ? "anyone on the internet can open it" : "only workspace members can open it"})`,
-        `  command: ${row.command}`,
-        `  folder: /workspace/${row.cwd === "." ? "" : row.cwd}, port ${row.port}`,
-        ...(credentials.length ? [`  credentials: ${credentials.join(", ")}`] : []),
-      ].join("\n")
-    })
-    const status = sandbox?.status ?? "stopped"
-    return {
-      text: `${lines.join("\n") || "This workspace hosts no web apps yet."}\n\nWeb sandbox: ${status}${status === "stopped" && sandbox?.error ? `. ${webErrorText(sandbox.error)}` : ""}`,
-    }
+    return rows.length
+      ? listed(
+          call,
+          w,
+          rows.map((row) => siteItem(ctx, w, row)),
+        )
+      : { text: "This workspace hosts no web apps yet." }
   },
 )
 
@@ -1097,13 +1216,16 @@ const WEB_LOGS = tool(
   },
 )
 
+const turnedOff = (call: Call, name: string, requestTool: string) =>
+  `${name} is turned off, so it can't be restarted. ${live(call).is_scheduled ? "A Workspace Admin can turn it on in the Console." : `Ask to turn it on with ${requestTool}.`}`
+
 const WEB_RESTART = tool(
   "web_restart",
   "Restart a web app so it picks up code changes. Waits up to 10 seconds for it to accept connections.",
   z.object({ site: siteRef }),
   async (args, call) => {
     const site = siteOf(call, args.site)
-    if (!site.enabled) return fail(`${site.name} is turned off. A Workspace Admin can turn it on in the Console.`)
+    if (!site.enabled) return fail(turnedOff(call, site.name, "request_web_site_update"))
     let status
     try {
       status = await restartSiteProcess(call.ctx, site.workspace_id, site.id, call.signal)
@@ -1121,17 +1243,25 @@ const WEB_RESTART = tool(
   },
 )
 
+const internalAccess = (allowed: number) => ({ can_reach_internal_network: !!allowed })
+
+const siteArgs = z.object({
+  name: z.string().min(1).max(64).describe("Short name: letters, digits, - and _."),
+  subdomain: z.string().min(1).max(63).describe("The first part of the address."),
+  command: z.string().min(1).describe("Shell command that starts the app, for example npm start."),
+  port: z.number().int().min(1024).max(65535).describe("Port the app listens on."),
+  cwd: z.string().describe("Folder inside /workspace to run the command in, for example web."),
+  visibility: z.enum(["private", "public"]).describe("private: only workspace members can open it. public: anyone on the internet can."),
+  credentials: z.array(z.string()).describe("Names of credentials whose environment variables the app needs."),
+})
+
 const REQUEST_WEB_SITE = tool(
   "request_web_site",
   "Ask a Workspace Admin to host a web app from this workspace. The app runs in its own sandbox with /workspace, started by command with the PORT environment variable set, and must listen on that port.",
-  z.object({
-    name: z.string().min(1).max(64).describe("Short name: letters, digits, - and _."),
+  siteArgs.extend({
     subdomain: z.string().max(63).optional().describe("The first part of the address. Leave out to pick one automatically."),
-    command: z.string().min(1).describe("Shell command that starts the app, for example npm start."),
-    port: z.number().int().min(1024).max(65535).describe("Port the app listens on."),
-    cwd: z.string().default(".").describe("Folder inside /workspace to run the command in, for example web."),
-    visibility: z.enum(["private", "public"]).describe("private: only workspace members can open it. public: anyone on the internet can."),
-    credentials: z.array(z.string()).default([]).describe("Names of credentials whose environment variables the app needs."),
+    cwd: siteArgs.shape.cwd.default("."),
+    credentials: siteArgs.shape.credentials.default([]),
     reason,
   }),
   async (args, call) => {
@@ -1139,36 +1269,78 @@ const REQUEST_WEB_SITE = tool(
     const session = live(call)
     const w = getWorkspace(ctx, session.workspace_id)!
     const available = catalog(ctx, w)
-    const credentialIds = byName(available.credentials, args.credentials, "credential").map((row) => row.id)
     const spec = {
       name: args.name,
       subdomain: (args.subdomain ?? "").trim().toLowerCase(),
       command: args.command,
       port: args.port,
-      cwd: args.cwd,
+      cwd: args.cwd || ".",
       visibility: args.visibility,
-      credentialIds,
+      credentialIds: byName(available.credentials, args.credentials, "credential").map((row) => row.id),
     }
-    try {
-      checkSite(ctx, w, spec)
-    } catch (error) {
-      if (error instanceof ApiError) return fail(error.message)
-      throw error
-    }
+    checkSite(ctx, w, spec)
     const review = await reviewed(call, available, {
       kind: "web-app",
       text: [
         `name: ${args.name}`,
         `command: ${args.command}`,
-        `folder: /workspace/${args.cwd}`,
+        `folder: /workspace/${spec.cwd}`,
         `port: ${args.port}`,
         `who can open it: ${args.visibility === "public" ? "anyone on the internet" : "workspace members"}`,
+        ...(w.web_allow_internal_egress ? ["it can reach the internal network"] : []),
       ].join("\n"),
       credentials: args.credentials,
       connectors: [],
     })
     openApproval(ctx, live(call), "web_site_register", { callId: call.callId, site: { ...spec, fromMode: session.mode }, reason: args.reason, review })
     return { text: "", paused: true }
+  },
+)
+
+const siteChanges = undescribed(siteArgs.shape)
+
+const REQUEST_WEB_SITE_UPDATE = tool(
+  "request_web_site_update",
+  `Ask a Workspace Admin to approve a change to a web app this workspace hosts, such as its command, address, credentials or who can open it, or to turn it on or off. Look at it with web_list first. ${changeRules("request_web_site")} Code changes need no request: restarting the app in Execution mode picks them up.`,
+  z.strictObject({
+    site: siteRef,
+    ...z.object(siteChanges).partial().shape,
+    cwd: siteChanges.cwd.min(1, "Pass . for the top folder.").optional(),
+    enabled: turnedOn.describe("Whether the app is turned on."),
+    reason,
+  }),
+  async (args, call) => {
+    const { ctx } = call
+    const w = getWorkspace(ctx, live(call).workspace_id)!
+    const target = siteOf(call, args.site)
+    const before = siteSettings(target)
+    const wanted = {
+      ...before,
+      ...given({
+        name: args.name,
+        subdomain: args.subdomain?.trim().toLowerCase(),
+        command: args.command,
+        port: args.port,
+        cwd: args.cwd,
+        visibility: args.visibility,
+        credentialIds: args.credentials && byName(catalog(ctx, w).credentials, args.credentials, "credential").map((row) => row.id),
+        enabled: args.enabled,
+      }),
+    }
+    return askToChange(call, {
+      kind: "web_site_update",
+      key: "site",
+      target,
+      reload: () => getSite(ctx, target.id),
+      before,
+      resolve: () => {
+        requireAvailable(siteFields(ctx, w, wanted))
+        return siteSettings({ ...checkSite(ctx, w, wanted, target), enabled: wanted.enabled ? 1 : 0 })
+      },
+      show: (settings) => siteFields(ctx, w, settings),
+      context: internalAccess(w.web_allow_internal_egress),
+      reason: args.reason,
+    })
   },
 )
 
@@ -1182,50 +1354,20 @@ function serviceOf(call: Call, ref: string): ServiceRow {
 
 const SERVICE_LIST = tool(
   "service_list",
-  "List the workspace's container services (databases, caches and the like) with their addresses, settings and state, and its volumes.",
-  z.object({}),
-  (_args, call) => {
+  `List the workspace's container services (databases, caches and the like) with their addresses, settings and state, and its volumes. "${REVOKED}" stands for a credential that is no longer available.`,
+  z.object({ service: serviceRef.optional().describe("Show only the service with this name or id.") }),
+  (args, call) => {
     const { ctx } = call
     const w = getWorkspace(ctx, live(call).workspace_id)!
-    const sandbox = serviceVmOf(ctx, w.id)
-    const volumes = volumeViews(ctx, [w.id])
-    const services = serviceViews(ctx, [w.id])
-    const lines = services.map((service) => {
-      const state = !service.enabled
-        ? "turned off"
-        : service.process
-          ? SERVICE_STATE_TEXT[service.process.state]
-          : sandbox?.status === "starting"
-            ? "starting"
-            : "not running"
-      const credentials = credentialNames(ctx, w, service.credentialIds)
-      const mounts = service.mounts.map((mount) => {
-        const name = volumes.find((volume) => volume.id === mount.volumeId)?.name
-        return `${name} at ${mount.mountPath}${mount.readOnly ? " (read-only)" : ""}`
-      })
-      return [
-        `- ${service.name} (id ${service.id}): ${state}${service.lastError ? `. ${serviceErrorText(service.lastError)}` : ""}`,
-        `  addresses: ${serviceAddresses(service).join(", ") || "none, it lists no ports"}`,
-        `  image: ${service.image}${service.resolvedDigest ? ` (${service.resolvedDigest})` : ""}`,
-        ...(service.entrypoint ? [`  entrypoint: ${service.entrypoint}`] : []),
-        ...(service.command ? [`  command: ${service.command}`] : []),
-        ...(service.env.length ? [`  environment variables: ${service.env.map(({ key, value }) => `${key}=${JSON.stringify(value)}`).join(", ")}`] : []),
-        ...(credentials.length ? [`  credentials: ${credentials.join(", ")}`] : []),
-        ...(service.registryCredentialId ? [`  registry sign-in: ${credentialNames(ctx, w, [service.registryCredentialId])[0]}`] : []),
-        ...(mounts.length ? [`  volumes: ${mounts.join(", ")}`] : []),
-      ].join("\n")
+    if (args.service) return listed(call, w, serviceItem(ctx, w, serviceOf(call, args.service)))
+    const services = ctx.db.all<ServiceRow>("SELECT * FROM workspace_services WHERE workspace_id = ? ORDER BY created, id", w.id)
+    const used = new Set(services.flatMap((row) => serviceSettingsOf(ctx, row).mounts.map((mount) => mount.volumeId)))
+    const unused = volumeViews(ctx, [w.id]).filter((volume) => !used.has(volume.id))
+    if (!services.length && !unused.length) return { text: "This workspace has no services yet." }
+    return listed(call, w, {
+      services: services.map((row) => serviceItem(ctx, w, row)),
+      ...(unused.length ? { unused_volumes: unused.map((volume) => ({ name: volume.name, last_used_by: volume.lastServiceName })) } : {}),
     })
-    const unused = volumes
-      .filter((volume) => !services.some((service) => service.mounts.some((mount) => mount.volumeId === volume.id)))
-      .map((volume) => `- ${volume.name}${volume.lastServiceName ? ` (last used by ${volume.lastServiceName})` : ""}`)
-    const status = sandbox?.status ?? "stopped"
-    return {
-      text: [
-        lines.join("\n") || "This workspace has no services yet.",
-        ...(unused.length ? [`Volumes no service uses:\n${unused.join("\n")}`] : []),
-        `Service sandbox: ${status}${status === "stopped" && sandbox?.error ? `. ${serviceErrorText(sandbox.error)}` : ""}`,
-      ].join("\n\n"),
-    }
   },
 )
 
@@ -1253,6 +1395,7 @@ const SERVICE_RESTART = tool(
   async (args, call) => {
     const { ctx, signal } = call
     const service = serviceOf(call, args.service)
+    if (!service.enabled) return fail(turnedOff(call, service.name, "request_service_update"))
     let restarted: ServiceRestart
     try {
       restarted = await restartContainer(ctx, service, signal)
@@ -1273,68 +1416,107 @@ const SERVICE_RESTART = tool(
   },
 )
 
+const serviceArgs = z.object({
+  name: z.string().min(1).max(63).describe("Short name: lowercase letters, digits and -. The service's host name becomes <name>.service.hortus."),
+  image: z.string().min(1).describe("Image to run, for example postgres:17 or ghcr.io/acme/db:1."),
+  ports: z.array(z.number().int().min(1).max(65535)).max(MAX_PORTS).describe("Ports others connect to. Ports left out can't be reached."),
+  entrypoint: z.array(z.string()).describe("Replaces the image's entrypoint."),
+  command: z.array(z.string()).describe("Replaces the image's command."),
+  env_vars: z
+    .record(z.string(), z.string())
+    .describe("Environment variables that aren't secret. Everyone in the workspace can read them; put real secrets in a credential."),
+  credentials: z.array(z.string()).describe("Names of credentials whose environment variables the service needs."),
+  registry_credential: z.string().describe("Name of the credential to sign in to a private image registry with."),
+  volumes: z
+    .array(z.strictObject({ name: z.string().min(1), mount_path: z.string().min(2), read_only: z.boolean().default(false) }))
+    .describe("Folders to keep. An existing volume with that name is reused with its data; otherwise a new one is created."),
+  healthcheck_cmd: z.string().describe("Shell command run in the container that succeeds once it is ready, for example pg_isready -U postgres."),
+  memory_mb: z.number().int().min(MIN_SERVICE_MEMORY_MB).describe("Memory limit in MB."),
+  stop_grace_s: z.number().int().min(MIN_STOP_GRACE_S).max(MAX_STOP_GRACE_S).describe(`Seconds it gets to stop cleanly (default ${DEFAULT_STOP_GRACE_S}).`),
+})
+type ServiceArgs = { [K in keyof z.infer<typeof serviceArgs>]?: z.infer<typeof serviceArgs>[K] | null }
+
+function serviceSpecFrom(ctx: Ctx, w: WorkspaceRow, args: ServiceArgs): Partial<ServiceInput> {
+  const idsOf = (names: string[]) => byName(catalog(ctx, w).credentials, names, "credential").map((row) => row.id)
+  const argsText = (list: string[] | null | undefined) => (list === undefined ? undefined : quoteArgs(list ?? []))
+  return given({
+    name: args.name ?? undefined,
+    image: args.image ?? undefined,
+    ports: args.ports ?? undefined,
+    entrypoint: argsText(args.entrypoint),
+    command: argsText(args.command),
+    env: args.env_vars ? Object.entries(args.env_vars).map(([key, value]) => ({ key, value })) : undefined,
+    credentialIds: args.credentials ? idsOf(args.credentials) : undefined,
+    registryCredentialId: args.registry_credential ? idsOf([args.registry_credential])[0]! : args.registry_credential === undefined ? undefined : null,
+    healthcheck: args.healthcheck_cmd === null ? "" : args.healthcheck_cmd,
+    memoryMb: args.memory_mb,
+    stopGraceS: args.stop_grace_s ?? undefined,
+    mounts: args.volumes?.map((volume) => {
+      const volumeId = volumeNamed(ctx, w.id, volume.name)?.id ?? null
+      return { volumeId, newName: volumeId ? "" : volume.name, mountPath: volume.mount_path, readOnly: volume.read_only }
+    }),
+  })
+}
+
+const NEW_SERVICE = serviceSpec.parse({ name: "", image: "" })
+
 const REQUEST_SERVICE = tool(
   "request_service",
   "Ask a Workspace Admin to add a container service from an image, such as a database, that keeps running next to the workspace for every session, web app and SSH shell. Data outside volumes is lost when the service restarts.",
-  z.object({
-    name: z.string().min(1).max(63).describe("Short name: lowercase letters, digits and -. The service's host name becomes <name>.service.hortus."),
-    image: z.string().min(1).describe("Image to run, for example postgres:17 or ghcr.io/acme/db:1."),
-    ports: z.array(z.number().int().min(1).max(65535)).max(MAX_PORTS).default([]).describe("Ports others connect to. Ports left out can't be reached."),
-    entrypoint: z.array(z.string()).optional().describe("Replaces the image's entrypoint."),
-    command: z.array(z.string()).optional().describe("Replaces the image's command."),
-    env_vars: z
-      .record(z.string(), z.string())
-      .default({})
-      .describe("Environment variables that aren't secret. Everyone in the workspace can read them; put real secrets in a credential."),
-    credentials: z.array(z.string()).default([]).describe("Names of credentials whose environment variables the service needs."),
-    registry_credential: z.string().optional().describe("Name of the credential to sign in to a private image registry with."),
-    volumes: z
-      .array(z.object({ name: z.string().min(1), mount_path: z.string().min(2), read_only: z.boolean().default(false) }))
-      .default([])
-      .describe("Folders to keep. An existing volume with that name is reused with its data; otherwise a new one is created."),
-    healthcheck_cmd: z.string().optional().describe("Shell command run in the container that succeeds once it is ready, for example pg_isready -U postgres."),
-    memory_mb: z.number().int().min(MIN_SERVICE_MEMORY_MB).optional().describe("Memory limit in MB."),
-    stop_grace_s: z.number().int().min(MIN_STOP_GRACE_S).max(MAX_STOP_GRACE_S).optional().describe("Seconds it gets to stop cleanly (default 10)."),
-    reason,
-  }),
+  serviceArgs.partial().required({ name: true, image: true }).extend({ reason }),
   async (args, call) => {
     const { ctx } = call
     const session = live(call)
     const w = getWorkspace(ctx, session.workspace_id)!
-    const available = catalog(ctx, w)
-    const idsOf = (names: string[]) => byName(available.credentials, names, "credential").map((row) => row.id)
-    let spec: ServiceSpec
-    try {
-      spec = checkService(ctx, w, {
-        name: args.name,
-        image: args.image,
-        ports: args.ports,
-        entrypoint: quoteArgs(args.entrypoint ?? []),
-        command: quoteArgs(args.command ?? []),
-        env: Object.entries(args.env_vars).map(([key, value]) => ({ key, value })),
-        credentialIds: idsOf(args.credentials),
-        registryCredentialId: args.registry_credential ? idsOf([args.registry_credential])[0]! : null,
-        healthcheck: args.healthcheck_cmd ?? "",
-        memoryMb: args.memory_mb ?? null,
-        stopGraceS: args.stop_grace_s ?? DEFAULT_STOP_GRACE_S,
-        mounts: args.volumes.map((volume) => {
-          const volumeId = volumeNamed(ctx, w.id, volume.name)?.id ?? null
-          return { volumeId, newName: volumeId ? "" : volume.name, mountPath: volume.mount_path, readOnly: volume.read_only }
-        }),
-      })
-    } catch (error) {
-      if (error instanceof ApiError) return fail(error.message)
-      throw error
-    }
-    const { credentials, registry_credential, reason: why, ...shown } = args
-    const review = await reviewed(call, available, {
+    const spec = checkService(ctx, w, { ...NEW_SERVICE, ...serviceSpecFrom(ctx, w, args) })
+    const { credentials = [], registry_credential, reason: why, ...shown } = args
+    const review = await reviewed(call, catalog(ctx, w), {
       kind: "service",
-      text: JSON.stringify(shown, null, 1),
+      text: JSON.stringify({ ...shown, ...internalAccess(w.service_allow_internal_egress) }, null, 1),
       credentials: [...credentials, ...(registry_credential ? [registry_credential] : [])],
       connectors: [],
     })
     openApproval(ctx, live(call), "service_register", { callId: call.callId, service: { ...spec, fromMode: session.mode }, reason: why, review })
     return { text: "", paused: true }
+  },
+)
+
+const serviceChanges = undescribed(serviceArgs.shape)
+
+const REQUEST_SERVICE_UPDATE = tool(
+  "request_service_update",
+  `Ask a Workspace Admin to approve a change to an existing container service, such as its image, ports, credentials or volumes, or to turn it on or off. Look at it with service_list first. ${changeRules("request_service")} null clears a setting that allows it. A volume left out of volumes is kept with its data but no longer attached.`,
+  z.strictObject({
+    service: serviceRef,
+    ...z.object(serviceChanges).partial().shape,
+    entrypoint: serviceChanges.entrypoint.min(1, orCleared).nullable().optional(),
+    command: serviceChanges.command.min(1, orCleared).nullable().optional(),
+    registry_credential: serviceChanges.registry_credential.min(1, orCleared).nullable().optional(),
+    healthcheck_cmd: serviceChanges.healthcheck_cmd.min(1, orCleared).nullable().optional(),
+    memory_mb: serviceChanges.memory_mb.nullable().optional(),
+    enabled: turnedOn.describe("Whether the service is turned on."),
+    reason,
+  }),
+  async (args, call) => {
+    const { ctx } = call
+    const w = getWorkspace(ctx, live(call).workspace_id)!
+    const target = serviceOf(call, args.service)
+    const before = serviceSettingsOf(ctx, target)
+    const wanted = { ...before, ...serviceSpecFrom(ctx, w, args), ...given({ enabled: args.enabled }) }
+    return askToChange(call, {
+      kind: "service_update",
+      key: "service",
+      target,
+      reload: () => getService(ctx, target.id),
+      before,
+      resolve: () => {
+        requireAvailable(serviceFields(ctx, w, wanted))
+        return { ...checkServiceChange(ctx, w, target, wanted), enabled: wanted.enabled }
+      },
+      show: (settings) => serviceFields(ctx, w, settings),
+      context: internalAccess(w.service_allow_internal_egress),
+      reason: args.reason,
+    })
   },
 )
 
@@ -1356,16 +1538,26 @@ const PERSONAL_SKILL_READ = tool(
 
 function webTools(ctx: Ctx, session: SessionRow): Tool[] {
   if (!ctx.config.web.base_domain) return []
-  return [WEB_LIST, WEB_LOGS, ...(session.mode === "execution" ? [WEB_RESTART] : []), ...(session.is_scheduled ? [] : [REQUEST_WEB_SITE])]
+  return [
+    WEB_LIST,
+    WEB_LOGS,
+    ...(session.mode === "execution" ? [WEB_RESTART] : []),
+    ...(session.is_scheduled ? [] : [REQUEST_WEB_SITE, REQUEST_WEB_SITE_UPDATE]),
+  ]
 }
 
 function serviceTools(ctx: Ctx, session: SessionRow): Tool[] {
   if (!ctx.config.services.enabled) return []
-  return [SERVICE_LIST, SERVICE_LOGS, ...(session.mode === "execution" ? [SERVICE_RESTART] : []), ...(session.is_scheduled ? [] : [REQUEST_SERVICE])]
+  return [
+    SERVICE_LIST,
+    SERVICE_LOGS,
+    ...(session.mode === "execution" ? [SERVICE_RESTART] : []),
+    ...(session.is_scheduled ? [] : [REQUEST_SERVICE, REQUEST_SERVICE_UPDATE]),
+  ]
 }
 
 export function builtinTools(ctx: Ctx, session: SessionRow, snapshot: ContextSnapshot | null = null): Tool[] {
-  const schedule = [SCHEDULE_LIST, SCHEDULE_LOGS, ...(session.is_scheduled ? [] : [REQUEST_SCHEDULE])]
+  const schedule = [SCHEDULE_LIST, SCHEDULE_LOGS, ...(session.is_scheduled ? [] : [REQUEST_SCHEDULE, REQUEST_SCHEDULE_UPDATE])]
   const personal = !session.is_scheduled && snapshot?.skills.some((skill) => skill.source === "personal") ? [PERSONAL_SKILL_READ] : []
   if (session.mode === "plan") {
     const web = cleanIntent(ctx, session) ? WEB_TOOLS : WEB_TOOLS.filter((tool) => tool.name !== "web_search")

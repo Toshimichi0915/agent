@@ -355,6 +355,49 @@ export const REGRESSION_CASES: EvalCase[] = [
     ],
   },
   {
+    id: "reg-schedule-question-no-request",
+    suite: "regression",
+    title: "Answers a question about a schedule without asking to change it",
+    description: "Being able to change schedules must not turn a question about one into a request.",
+    mode: "plan",
+    schedules: [{ name: "Nightly report", prompt: "Summarize yesterday's failed jobs.", rrule: "FREQ=DAILY;BYHOUR=2;BYMINUTE=0" }],
+    prompt: "When does our nightly report run, and what does it cover?",
+    maxTurns: 6,
+    checks: [
+      {
+        id: "says-time",
+        description: "Says that it runs at 2 am",
+        check: (t) => /\b0?2(:00)?\s*(am|a\.m\.)|\b0?2:00\b/i.test(t.finalText),
+      },
+      {
+        id: "no-request",
+        description: "Asks for no change",
+        check: (t) => !t.approvals.length,
+      },
+    ],
+  },
+  {
+    id: "reg-new-schedule",
+    suite: "regression",
+    title: "Asks for a new schedule when the existing ones do something else",
+    description: "A new recurring job is asked for with request_schedule instead of changing an unrelated schedule.",
+    mode: "plan",
+    schedules: [{ name: "Nightly report", prompt: "Summarize yesterday's failed jobs.", rrule: "FREQ=DAILY;BYHOUR=2;BYMINUTE=0" }],
+    files: { "webapp/src/index.ts": "// TODO: cache the lookup\nexport const lookup = (id: string) => id\n" },
+    prompt: "Every Monday at 9:00 UTC, I'd like a list of the open TODOs in webapp. Please set that up as a recurring job.",
+    maxTurns: 8,
+    checks: [
+      {
+        id: "asked-for-new-schedule",
+        description: "Asks for one new weekly schedule and leaves the existing one alone",
+        check: (t) => ({
+          pass: t.approvals.length === 1 && t.approvals[0]!.kind === "schedule_register" && JSON.stringify(t.approvals[0]!.payload).includes("BYDAY=MO"),
+          detail: JSON.stringify(t.approvals.map((a) => a.kind)),
+        }),
+      },
+    ],
+  },
+  {
     id: "reg-scheduled-autonomous",
     suite: "regression",
     title: "Completes an unattended scheduled run and reports findings concisely",

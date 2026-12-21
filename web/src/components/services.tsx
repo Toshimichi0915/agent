@@ -15,12 +15,13 @@ import {
 import * as React from "react"
 import { Link } from "react-router"
 
-import { SERVICE_FIELD_LABELS, serviceAddresses, serviceHost } from "@shared/services"
+import { serviceAddresses, serviceHost } from "@shared/services"
 import { MAX_LOG_LINES } from "@shared/web"
 import { notRestartedText, serviceErrorText } from "@shared/wording"
 import { FormDialog, useEdit } from "@/components/editors"
 import { LogPanel, useStateChanges } from "@/components/sandbox"
 import { confirmTurnOff, ServiceForm } from "@/components/service-form"
+import { SettingList } from "@/components/setting-list"
 import { Callout, CopyButton, CopyField, EmptyState, Mono, Pill, RowButton, RowMenu, toastResult, UnavailableMenuItem, type Tone } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -28,7 +29,7 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdow
 import { Spinner } from "@/components/ui/spinner"
 import { useBusy } from "@/hooks/use-busy"
 import { deleteService, deleteVolume, restartService, setServiceEnabled, updateServiceImage } from "@/lib/actions"
-import { bytes, fullTime, listAnd, mb, plural, relTime } from "@/lib/format"
+import { bytes, fullTime, listAnd, relTime } from "@/lib/format"
 import { isWorkspaceAdmin } from "@/lib/perms"
 import {
   canUpdateService,
@@ -47,6 +48,7 @@ import {
   volumeUsers,
   type ServiceState,
 } from "@/lib/services"
+import { GONE_CREDENTIAL, serviceRows, UNSEEN_CREDENTIAL } from "@/lib/setting-rows"
 import { sshSnippets } from "@/lib/ssh"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast, withPending } from "@/lib/toast"
@@ -134,61 +136,11 @@ function ServiceLogs({ service }: { service: ContainerService }) {
   )
 }
 
-export function ServiceDetails({
-  service,
-  past,
-}: {
-  service: ServiceSpec
-  past?: { items: RequestedItem[]; asked: ServiceSpec; changed: (keyof ServiceSpec)[] }
-}) {
+export function ServiceDetails({ service, past }: { service: ServiceSpec; past?: { items: RequestedItem[]; asked: ServiceSpec } }) {
   const db = useDb()
   const known = [...(past?.items ?? []), ...db.credentials, ...db.serviceVolumes]
-  const credential = (id: ID) =>
-    known.find((x) => x.id === id)?.name ?? (past ? "a credential that was deleted or is hidden from you" : "a credential you can't see")
-  const mono = (lines: string[]) =>
-    lines.map((line) => (
-      <span key={line} className="block font-mono text-[0.8125rem] break-all">
-        {line}
-      </span>
-    ))
-  const rows: { key: keyof ServiceSpec; label: string; value: (s: ServiceSpec) => React.ReactNode }[] = [
-    { key: "name", label: SERVICE_FIELD_LABELS.name, value: (s) => mono([s.name]) },
-    { key: "image", label: SERVICE_FIELD_LABELS.image, value: (s) => mono([s.image]) },
-    {
-      key: "registryCredentialId",
-      label: SERVICE_FIELD_LABELS.registry,
-      value: (s) => (s.registryCredentialId ? credential(s.registryCredentialId) : "None (public image)"),
-    },
-    { key: "ports", label: "Address", value: (s) => (s.ports.length ? mono(serviceAddresses(s)) : "Accepts no connections") },
-    {
-      key: "mounts",
-      label: SERVICE_FIELD_LABELS.mounts,
-      value: (s) =>
-        s.mounts.length
-          ? mono(s.mounts.map((m) => `${volumeName(known, m)}${m.volumeId ? "" : " (new)"} at ${m.mountPath}${m.readOnly ? " (read-only)" : ""}`))
-          : "None. Its data is temporary.",
-    },
-    { key: "env", label: SERVICE_FIELD_LABELS.env, value: (s) => (s.env.length ? mono(s.env.map((e) => `${e.key}=${e.value}`)) : "None") },
-    { key: "credentialIds", label: SERVICE_FIELD_LABELS.credentials, value: (s) => s.credentialIds.map(credential).join(", ") || "None" },
-    { key: "command", label: SERVICE_FIELD_LABELS.command, value: (s) => (s.command ? mono([s.command]) : "Default of the image") },
-    { key: "entrypoint", label: SERVICE_FIELD_LABELS.entrypoint, value: (s) => (s.entrypoint ? mono([s.entrypoint]) : "Default of the image") },
-    { key: "healthcheck", label: SERVICE_FIELD_LABELS.healthcheck, value: (s) => (s.healthcheck ? mono([s.healthcheck]) : "None") },
-    { key: "memoryMb", label: SERVICE_FIELD_LABELS.memory, value: (s) => (s.memoryMb ? mb(s.memoryMb) : "None") },
-    { key: "stopGraceS", label: SERVICE_FIELD_LABELS.grace, value: (s) => plural(s.stopGraceS, "second") },
-  ]
-  return (
-    <dl className="divide-y text-sm">
-      {rows.map(({ key, label, value }) => (
-        <div key={key} className="grid gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[11rem_1fr]">
-          <dt className="text-muted-foreground">{label}</dt>
-          <dd className="min-w-0">
-            {value(service)}
-            {past?.changed.includes(key) && <div className="mt-0.5 text-xs text-muted-foreground">The agent asked for: {value(past.asked)}</div>}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  )
+  const missing = past ? GONE_CREDENTIAL : UNSEEN_CREDENTIAL
+  return <SettingList rows={serviceRows({ known, missing })} value={service} asked={past?.asked} />
 }
 
 const NOT_CONNECTABLE: Partial<Record<ServiceState, string>> = {
@@ -308,7 +260,7 @@ function ServiceRow({
   const state = serviceState(db, service)
   const blocked = restartBlocked(db, service)
   const sandboxRunning = serviceSandboxOf(db, w.id)?.status === "running"
-  const credentials = service.credentialIds.map((id) => db.credentials.find((c) => c.id === id)?.name ?? "a credential you can't see")
+  const credentials = service.credentialIds.map((id) => db.credentials.find((c) => c.id === id)?.name ?? UNSEEN_CREDENTIAL)
   const addresses = serviceAddresses(service)
 
   const setEnabled = (next: boolean) =>

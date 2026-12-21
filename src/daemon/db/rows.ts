@@ -79,6 +79,7 @@ export type WebSiteRow = {
   last_error: string | null
   created: string
   updated: string
+  revision: number
 }
 
 export type ServiceRow = {

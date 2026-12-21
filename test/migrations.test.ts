@@ -361,3 +361,92 @@ test("the link of an already synced GitHub issue moves to where the document pre
   db.close()
   expect(metadata).toEqual([{ source_url: "https://github.com/o/r/issues/1", state: "closed" }, { state: "open" }, { url: "kept as pushed" }])
 })
+
+test("a request to change a schedule, waiting or decided, becomes a schedule change with the settings it would replace", () => {
+  const path = join(tempDir(), "db.sqlite")
+  const raw = new Database(path)
+  raw.exec(oldestSchema)
+  raw.pragma(`user_version = ${OLDEST_SCHEMA_VERSION}`)
+  raw.close()
+  new Db(
+    path,
+    loadMigrations().filter((m) => m.version <= 25),
+  ).close()
+  const old = new Database(path)
+  const insert = (table: string, row: Record<string, string | number | null>) => {
+    const keys = Object.keys(row)
+    old.prepare(`INSERT INTO ${table} (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`).run(...Object.values(row))
+  }
+  insert("users", { id: "u1", username: "alice", role: "member", created: "" })
+  insert("workspaces", { id: "w1", name: "team", owner_kind: "user", owner_id: "u1", fs_path: "/w1", created: "" })
+  const session = {
+    workspace_id: "w1",
+    initiator_user_id: "u1",
+    current_actor_user_id: "u1",
+    entry_mode: "plan",
+    mode: "plan",
+    title: "",
+    created: "",
+    updated: "",
+  }
+  insert("sessions", { id: "s1", status: "awaiting_approval", ...session })
+  insert("sessions", { id: "s2", status: "waiting", ...session })
+  insert("schedules", {
+    id: "sch",
+    workspace_id: "w1",
+    created_by_user_id: "u1",
+    name: "nightly",
+    mode: "plan",
+    prompt: "New.",
+    rrule: "FREQ=DAILY",
+    dtstart: "2030-01-01T09:00:00",
+    tzid: "UTC",
+    next_fire_at: "",
+    enabled: 0,
+    revision: 4,
+    created: "",
+  })
+  const payload = (schedule: object) => JSON.stringify({ callId: "c1", schedule: { name: "nightly", prompt: "New.", fromMode: "plan", ...schedule } })
+  const record = JSON.stringify({ items: [], edits: {}, previousSchedule: { name: "nightly", prompt: "Old." } })
+  const approval = { kind: "schedule_register", created: "" }
+  const early = JSON.stringify({ ...JSON.parse(payload({ scheduleId: "sch" })), credentialIds: ["key"] })
+  insert("approvals", { id: "waiting", session_id: "s1", status: "pending", payload: early, record, ...approval })
+  insert("approvals", { id: "gone", session_id: "s2", status: "approved", payload: payload({ scheduleId: "deleted" }), record, ...approval })
+  const edited = JSON.stringify({ ...JSON.parse(record), edits: { prompt: "Edited." } })
+  insert("approvals", { id: "edited", session_id: "s2", status: "approved", payload: payload({ scheduleId: "sch" }), record: edited, ...approval })
+  insert("approvals", { id: "new", session_id: "s2", status: "approved", payload: payload({}), record: '{"items":[],"edits":{}}', ...approval })
+  const event = { mode: "plan", created: "" }
+  const call = (args: object) => JSON.stringify({ callId: "c1", name: "request_schedule", args })
+  insert("session_events", { session_id: "s1", seq: 1, kind: "tool_call", payload: call({ schedule_id: "sch", prompt: "New." }), ...event })
+  insert("session_events", { session_id: "s2", seq: 1, kind: "tool_call", payload: call({ name: "nightly" }), ...event })
+  insert("session_events", { session_id: "s2", seq: 2, kind: "tool_result", payload: '{"callId":"c1","name":"request_schedule","output":"ok"}', ...event })
+  old.close()
+
+  const db = new Db(path)
+  const approvals = Object.fromEntries(
+    db
+      .all<{ id: string; kind: string; payload: string; record: string }>("SELECT id, kind, payload, record FROM approvals")
+      .map((row) => [row.id, { kind: row.kind, schedule: JSON.parse(row.payload).schedule, record: JSON.parse(row.record) }]),
+  )
+  const events = db.all<{ payload: string }>("SELECT payload FROM session_events ORDER BY session_id, seq").map((row) => JSON.parse(row.payload))
+  db.close()
+  const { record: approved } = approvals.edited!
+  expect(approved.schedule).toEqual({ name: "nightly", prompt: "Edited.", enabled: false, credentialIds: [], mcpServerIds: [] })
+  expect(approved.edits).toEqual({ schedule: ["prompt"] })
+  delete approvals.edited
+  const asked = { name: "nightly", prompt: "New.", fromMode: "plan" }
+  const target = { id: "sch", revision: 4, before: { name: "nightly", prompt: "Old.", enabled: false } }
+  expect(approvals.waiting).toEqual({
+    kind: "schedule_update",
+    schedule: { ...asked, enabled: false, credentialIds: ["key"], mcpServerIds: [], target },
+    record: { items: [], edits: {} },
+  })
+  expect(approvals.gone).toMatchObject({ kind: "schedule_update", schedule: { enabled: true, target: { id: "deleted", before: { prompt: "Old." } } } })
+  expect(approvals.gone!.record).toMatchObject({ edits: {}, schedule: { name: "nightly", prompt: "New.", enabled: true } })
+  expect(approvals.new).toEqual({ kind: "schedule_register", schedule: asked, record: { items: [], edits: {} } })
+  expect(events).toEqual([
+    { callId: "c1", name: "request_schedule_update", args: { schedule: "nightly", prompt: "New." } },
+    { callId: "c1", name: "request_schedule", args: { name: "nightly" } },
+    { callId: "c1", name: "request_schedule", output: "ok" },
+  ])
+})

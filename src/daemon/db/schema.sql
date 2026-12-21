@@ -182,6 +182,7 @@ CREATE TABLE workspace_web_sites (
   last_error TEXT,
   created TEXT NOT NULL,
   updated TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1), -- bumped on every edit, switch and revocation; a pending request to change the app is cancelled with it
   UNIQUE(workspace_id, name),
   UNIQUE(workspace_id, port)
 );
@@ -658,7 +659,7 @@ CREATE TABLE session_accesses (
 -- Agent-initiated & classifier approvals only (Console waiting Execution actions apply synchronously with zero approvals row)
 CREATE TABLE approvals (
   id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('plan_to_execution', 'add_credential', 'add_mcp_server', 'rollback_to_plan', 'schedule_register', 'web_site_register', 'service_register', 'classifier_override')),
+  kind TEXT NOT NULL CHECK (kind IN ('plan_to_execution', 'add_credential', 'add_mcp_server', 'rollback_to_plan', 'schedule_register', 'schedule_update', 'web_site_register', 'web_site_update', 'service_register', 'service_update', 'classifier_override')),
   session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   requested_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   payload TEXT NOT NULL,            -- JSON

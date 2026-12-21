@@ -1,4 +1,5 @@
 import { MAX_SESSION_TITLE, MAX_TIME_LIMIT_MIN, type Mode } from "../../shared/model.ts"
+import { requestCancelledText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
@@ -128,7 +129,7 @@ export function appendEvent(
   })
 }
 
-export function closeUnanswered(ctx: Ctx, session: { id: string; mode: Mode }, output: SyntheticResult): void {
+export function closeUnanswered(ctx: Ctx, session: { id: string; mode: Mode }, output: SyntheticResult, forModel?: string): void {
   const open = ctx.db.all<{ call_id: string; name: string; blocked: number }>(
     `SELECT json_extract(c.payload, '$.callId') AS call_id, json_extract(c.payload, '$.name') AS name,
        (SELECT json_extract(d.payload, '$.allowed') = 0 AND json_extract(d.payload, '$.override') IS NULL FROM session_events d
@@ -146,6 +147,7 @@ export function closeUnanswered(ctx: Ctx, session: { id: string; mode: Mode }, o
       callId: call.call_id,
       name: call.name,
       output: output === "interrupted" && (index > 0 || call.blocked) ? NOT_STARTED : output,
+      forModel,
       isError: true,
       synthetic: true,
     })
@@ -328,7 +330,14 @@ export function voidApproval(ctx: Ctx, approvalId: string, error: string, itemId
     if (approval.kind === "plan_to_execution" || session.is_scheduled) {
       abortSession(ctx, session.id, error)
     } else {
-      closeUnanswered(ctx, session, "voided")
+      const { record } = ctx.db.get<ApprovalRow>("SELECT * FROM approvals WHERE id = ?", approvalId)!
+      const why = requestCancelledText({ record: json(record!), usernames: {} }, false)
+      closeUnanswered(
+        ctx,
+        session,
+        "voided",
+        `This request was cancelled before anyone decided. ${why} If it is still needed, look at the current state and ask again.`,
+      )
       ctx.db.run("UPDATE sessions SET status = 'waiting', classifier_consecutive_denies = 0, updated = ? WHERE id = ?", nowIso(), session.id)
       upsertWorkspaceLog(ctx, session.id)
     }

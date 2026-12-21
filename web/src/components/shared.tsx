@@ -580,3 +580,28 @@ export function NeedsSetup({ workspace, action, children }: { workspace: Workspa
     </div>
   )
 }
+
+export function Disclosure({
+  title,
+  hint,
+  startOpen = false,
+  forced,
+  children,
+}: {
+  title: string
+  hint?: string
+  startOpen?: boolean
+  forced?: boolean
+  children: React.ReactNode
+}) {
+  const [open, setOpen] = React.useState(startOpen)
+  return (
+    <details className="rounded-lg border" open={open || forced} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer rounded-lg px-3 py-2.5 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        {title}
+        {hint && <span className="block text-xs font-normal text-muted-foreground">{hint}</span>}
+      </summary>
+      <div className="space-y-5 border-t px-3 py-3">{children}</div>
+    </details>
+  )
+}

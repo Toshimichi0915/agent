@@ -10,6 +10,7 @@ import type {
   SessionDetail,
 } from "../../shared/model.ts"
 import { readSources } from "../../shared/sources.ts"
+import { ADMIN_APPROVES } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin, memberWorkspaces, visibility } from "../core/acl.ts"
 import { describeRequest, everyMemberMaySee } from "../core/approval-records.ts"
@@ -20,7 +21,7 @@ import type { ApprovalRow, PendingMessageRow, SessionRow, UserRow, WorkspaceRow 
 import { notFound } from "../errors.ts"
 import { fromChatOnly, safetyReasons } from "./classifier.ts"
 import { currentSnapshot, phaseStart } from "./instructions.ts"
-import { CHECK_DEFAULTS } from "./schedules.ts"
+import { CHECK_DEFAULTS, getSchedule, scheduleSettings } from "./schedules.ts"
 import { runsOf } from "./subagents.ts"
 
 const MAX_EVENTS = 500
@@ -36,17 +37,20 @@ const SOURCE_TABLES: Partial<Record<SessionAccess["kind"], string>> = {
   schedule_logs: "schedules",
 }
 
-function payloadOf(row: ApprovalRow): ApprovalPayload {
+function payloadOf(ctx: Ctx, row: ApprovalRow): ApprovalPayload {
   const payload = json<ApprovalPayload>(row.payload)
-  if (row.kind !== "schedule_register" || !payload.schedule) return payload
+  if (!payload.schedule) return payload
   const { schedule } = payload
+  const { target } = schedule
+  const live = target && !target.before && row.status === "pending" ? getSchedule(ctx, target.id) : undefined
   return {
     ...payload,
     schedule: {
-      ...CHECK_DEFAULTS,
+      ...(live ? scheduleSettings(live) : CHECK_DEFAULTS),
       ...schedule,
       credentialIds: schedule.credentialIds ?? payload.credentialIds ?? [],
       mcpServerIds: schedule.mcpServerIds ?? payload.mcpServerIds ?? [],
+      ...(live && { target: { ...target!, before: scheduleSettings(live) } }),
     },
   }
 }
@@ -115,7 +119,7 @@ function recordViewer(ctx: Ctx, me: UserRow): (row: ApprovalRow) => ApprovalReco
     return seen.get(id)!
   }
   return (row) => {
-    const record = row.record ? json<ApprovalRecord>(row.record) : { ...describeRequest(ctx, json(row.payload)), previousSchedule: undefined, incomplete: true }
+    const record = row.record ? json<ApprovalRecord>(row.record) : { ...describeRequest(ctx, json(row.payload)), incomplete: true }
     return {
       ...record,
       items: record.items.flatMap((item) => {
@@ -150,18 +154,14 @@ export function approvalView(ctx: Ctx, row: ApprovalRow, me: UserRow, record: Ap
     sessionId: row.session_id,
     workspaceId: w.id,
     requestedBy: row.requested_by_user_id,
-    payload: payloadOf(row),
+    payload: payloadOf(ctx, row),
     status: row.status,
     decidedBy: row.decided_by_user_id,
     reason: row.reason,
     created: row.created,
     decidedAt: row.decided_at,
     canDecide: row.status === "pending" && eligibleApprovers(ctx, w, session).includes(me.id),
-    canApprove:
-      row.status === "pending" &&
-      (row.kind === "schedule_register" || row.kind === "web_site_register" || row.kind === "service_register"
-        ? isWorkspaceAdmin(ctx, me.id, w)
-        : eligibleApprovers(ctx, w, session).includes(me.id)),
+    canApprove: row.status === "pending" && (row.kind in ADMIN_APPROVES ? isWorkspaceAdmin(ctx, me.id, w) : eligibleApprovers(ctx, w, session).includes(me.id)),
     usernames: usernames(ctx, [row.requested_by_user_id, row.decided_by_user_id, record?.cancelled?.userId]),
     record,
   }

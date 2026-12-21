@@ -593,6 +593,13 @@ export function serviceProcess(ctx: Ctx, row: Pick<ServiceRow, "id" | "workspace
   return status
 }
 
+export function stateAfterChange(ctx: Ctx, row: ServiceRow): ServiceProcess["state"] | undefined {
+  const state = serviceVmOf(ctx, row.workspace_id)
+  const container = state?.containers.get(row.id)
+  if (state?.status !== "running" || container?.signature === signatures(ctx, row).container) return undefined
+  return container && !row.resolved_digest && !takenAway(ctx, row, container) ? "updating" : "starting"
+}
+
 export const settledService = (process: ServiceProcess | null): boolean => process?.state !== "starting" && process?.state !== "updating"
 
 export async function servicesSettled(ctx: Ctx, workspaceId: string, signal: AbortSignal, withinMs: number): Promise<void> {

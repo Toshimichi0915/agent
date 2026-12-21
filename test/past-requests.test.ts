@@ -155,33 +155,35 @@ test("a request still waiting for a decision is not a past request", async () =>
 test("a schedule change keeps the earlier settings, also after the schedule is changed again or deleted", async () => {
   const w = engineWorld()
   const id = addSchedule(w)
-  w.llm.script.push(use(["request_schedule", { ...SCHEDULE, schedule_id: id }]), say("ok"))
+  w.llm.script.push(use(["request_schedule_update", { ...SCHEDULE, schedule: id, reason: "as asked" }]), say("ok"))
   const session = await w.start({ text: "change it" })
-  await w.decide(session, { decision: "approve", prompt: "Look for new issues and label them." })
+  const { schedule } = JSON.parse(w.pending(session)!.payload)
+  const edited = { ...schedule, enabled: true, prompt: "Look for new issues and label them." }
+  await w.decide(session, { decision: "approve", schedule: edited })
   const a = await only(w, session)
-  expect(a.record).toMatchObject({ previousSchedule: { prompt: "The old prompt." }, edits: { prompt: "Look for new issues and label them." } })
-  expect(a.payload.schedule!.prompt).toBe(SCHEDULE.prompt)
+  expect(a.record).toMatchObject({ schedule: { prompt: "Look for new issues and label them." }, edits: { schedule: ["prompt"] } })
+  expect(a.payload.schedule).toMatchObject({ prompt: SCHEDULE.prompt, target: { before: { prompt: "The old prompt." } } })
 
   deleteSchedule(w.ctx, w.alice, w.teamWs, id, false)
   expect((await only(w, session)).record).toEqual(a.record)
 })
 
-test("deleting the schedule a request would change cancels the request, which still shows the schedule's latest settings", async () => {
+test("deleting the schedule a request would change cancels the request, which still shows the schedule's settings", async () => {
   const w = engineWorld()
   const id = addSchedule(w)
-  w.llm.script.push(use(["request_schedule", { ...SCHEDULE, schedule_id: id }]))
+  w.llm.script.push(use(["request_schedule_update", { ...SCHEDULE, schedule: id, reason: "as asked" }]))
   const session = await w.start({ text: "change it" })
   deleteSchedule(w.ctx, w.alice, w.teamWs, id, false)
   const a = await only(w, session)
-  expect(a).toMatchObject({ status: "voided", record: { previousSchedule: { name: "nightly", prompt: "The old prompt." } } })
+  expect(a).toMatchObject({ status: "voided", payload: { schedule: { target: { before: { name: "nightly", prompt: "The old prompt." } } } } })
   expect(requestCancelledText(a, false)).toBe("The schedule it would have changed was deleted.")
   expect((await search(w, { outcome: "cancelled", q: "nightly" })).matching).toBe(1)
 })
 
-test("a schedule edited while a change request waits is recorded as it was when the request was decided", async () => {
+test("editing a schedule while a change request waits cancels the request", async () => {
   const w = engineWorld()
   const id = addSchedule(w)
-  w.llm.script.push(use(["request_schedule", { ...SCHEDULE, schedule_id: id }]), say("ok"))
+  w.llm.script.push(use(["request_schedule_update", { ...SCHEDULE, schedule: id, reason: "as asked" }]), say("ok"))
   const session = await w.start({ text: "change it" })
   updateSchedule(w.ctx, w.alice, w.teamWs, id, {
     name: "nightly",
@@ -195,8 +197,10 @@ test("a schedule edited while a change request waits is recorded as it was when 
     maxRuntimeMin: 30,
     enabled: true,
   } as Parameters<typeof updateSchedule>[4])
-  await w.decide(session, { decision: "reject" })
-  expect((await only(w, session)).record!.previousSchedule!.prompt).toBe("Edited meanwhile.")
+  expect(w.pending(session)).toBeUndefined()
+  const a = await only(w, session)
+  expect(a.payload.schedule!.target!.before!.prompt).toBe("The old prompt.")
+  expect(requestCancelledText(a, false)).toBe("The schedule was changed while the request was waiting.")
 })
 
 test("an approved web app keeps the settings it was started with and marks the ones the approver changed", async () => {

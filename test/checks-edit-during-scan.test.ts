@@ -3,7 +3,7 @@ import { expect, test } from "vitest"
 import type { Ctx } from "../src/daemon/context.ts"
 import type { ScheduleRow } from "../src/daemon/db/rows.ts"
 import { operatorCheck } from "../src/daemon/engine/checks.ts"
-import { createSchedule, specOf, updateSchedule } from "../src/daemon/engine/schedules.ts"
+import { createSchedule, scheduleSettings, updateSchedule } from "../src/daemon/engine/schedules.ts"
 import { engineWorld, serve } from "./engine-helpers.ts"
 
 const rowOf = (ctx: Ctx, id: string) => ctx.db.get<ScheduleRow>("SELECT * FROM schedules WHERE id = ?", id)!
@@ -42,7 +42,7 @@ test("a full check run by hand that started a run reports it, even when the sche
   const pending = operatorCheck(ctx, id, false)
   pending.catch(() => {})
   await scanStarted
-  updateSchedule(ctx, alice, teamWs, id, { ...specOf(rowOf(ctx, id)), name: "api health", enabled: true })
+  updateSchedule(ctx, alice, teamWs, id, { ...scheduleSettings(rowOf(ctx, id)), name: "api health", enabled: true })
   release()
 
   const sessionId = rowOf(ctx, id).active_session_id

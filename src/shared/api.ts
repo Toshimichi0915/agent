@@ -403,8 +403,9 @@ export const decideApprovalBody = z.object({
     .optional(),
   credentialIds: z.array(z.string().max(64)).max(64).optional(),
   mcpServerIds: z.array(z.string().max(64)).max(64).optional(),
-  site: webSiteSpec.optional(),
-  service: serviceSpec.optional(),
+  schedule: scheduleUpdateBody.optional(),
+  site: webSiteSpec.extend({ enabled: z.boolean().optional() }).optional(),
+  service: serviceSpec.extend({ enabled: z.boolean().optional() }).optional(),
 })
 
 export const requestSearchParams = z.object({

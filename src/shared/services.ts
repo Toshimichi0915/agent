@@ -126,6 +126,7 @@ export type ServiceContext = {
   services: { id: ID; name: string; mounts: ServiceMount[] }[]
   volumes: { id: ID; name: string }[]
   credentials: { id: ID; name: string; keys: string[] }[]
+  switchedOffFrom?: Pick<ServiceSpec, "image" | "memoryMb">
 }
 
 export function mountProblems(mounts: ServiceMount[], i: number, context: ServiceContext): { volume?: string; path?: string } {
@@ -209,6 +210,7 @@ export type ServiceProblems = Partial<
 export function serviceProblems(spec: ServiceSpec, context: ServiceContext): ServiceProblems {
   const name = spec.name.trim()
   const maxMemory = context.rules.maxMemoryMb
+  const kept = context.switchedOffFrom
   const problems: Record<keyof ServiceProblems, string | null | undefined> = {
     name: !name
       ? "Enter a name."
@@ -217,7 +219,7 @@ export function serviceProblems(spec: ServiceSpec, context: ServiceContext): Ser
         : context.services.some((s) => s.id !== context.serviceId && s.name === name)
           ? `This workspace already has a service named ${name}. Choose another name.`
           : null,
-    image: imageProblem(spec.image, context.rules),
+    image: kept?.image === spec.image ? null : imageProblem(spec.image, context.rules),
     ports: portsProblem(spec.ports),
     entrypoint: argsProblem(spec.entrypoint, 32, 1024),
     command: argsProblem(spec.command, 64, 4096),
@@ -230,7 +232,9 @@ export function serviceProblems(spec: ServiceSpec, context: ServiceContext): Ser
         ? "Use at most 1 KB."
         : null,
     memory:
-      spec.memoryMb !== null && !(Number.isInteger(spec.memoryMb) && spec.memoryMb >= MIN_SERVICE_MEMORY_MB && spec.memoryMb <= maxMemory)
+      spec.memoryMb !== null &&
+      kept?.memoryMb !== spec.memoryMb &&
+      !(Number.isInteger(spec.memoryMb) && spec.memoryMb >= MIN_SERVICE_MEMORY_MB && spec.memoryMb <= maxMemory)
         ? `Enter ${MIN_SERVICE_MEMORY_MB} to ${maxMemory} MB, or leave it empty.`
         : null,
     grace:
