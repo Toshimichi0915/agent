@@ -2,6 +2,7 @@ import { filledEnv, SERVICE_FIELD_LABELS, serviceAddresses } from "@shared/servi
 import { workspacePath } from "@shared/skills"
 import { CHECK_KIND_LABEL, checkSummary, triggerText } from "./checks"
 import { plural } from "./format"
+import { CACHE_MODE } from "./relay"
 import { describeRule, nextRuns, NO_RUNS, ruleReadable, runTime, startText, type RuleSpec } from "./rrule"
 import { volumeName } from "./services"
 import type { ID, ScheduleSpec, ServiceMount, ServiceSpec, WebSiteSpec } from "./types"
@@ -31,6 +32,8 @@ const repeatsUnlike = (spec: ScheduleSpec, comparedWith: ScheduleSpec) => {
   return alike ? `${repeats(spec)} (${exact(spec)})` : repeats(spec)
 }
 
+const DEFAULT_CACHE = "static_assets"
+
 type Switchable = { enabled?: boolean }
 export const withSwitch = <S>(rows: SettingRow<S>[]): SettingRow<S & Switchable>[] => [
   ...rows,
@@ -48,6 +51,11 @@ export function siteRows(names: Names, webDomain: string | null | undefined): Se
     { label: "Port", text: (s) => (Number.isFinite(s.port) ? String(s.port) : "Not filled in"), mono: true },
     { label: "Address", text: (s) => (s.subdomain ? [s.subdomain, webDomain].filter(Boolean).join(".") : "An address made from the name") },
     { label: "Who can open it", text: (s) => (s.visibility === "public" ? "Anyone with the link" : "Workspace members") },
+    {
+      label: "Edge caching",
+      text: (s, comparedWith) =>
+        [s, comparedWith].some(({ cacheMode = DEFAULT_CACHE }) => cacheMode !== DEFAULT_CACHE) ? CACHE_MODE[s.cacheMode ?? DEFAULT_CACHE].label : null,
+    },
     { label: "Credentials", text: (s) => credentials(s.credentialIds) },
   ]
 }

@@ -1,6 +1,7 @@
 import type { Ctx } from "../context.ts"
 import { json } from "../db/index.ts"
 import type { ApprovalRow, ScheduleRow, ServiceRow, SessionRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
+import { siteChanged } from "../relay/domains.ts"
 import { credentialRefs } from "../services/credentials.ts"
 import { relaunch as relaunchServices, serviceVmOf, stopServiceVm } from "../services/sandbox.ts"
 import { relaunch, stopWebVm, webVmOf } from "../web/sandbox.ts"
@@ -84,6 +85,7 @@ function revokeSiteCredentials(ctx: Ctx): void {
       new Date().toISOString(),
       site.id,
     )
+    siteChanged(ctx, site)
     cancelChangeRequests(ctx, "site", site.id)
     emit(ctx, "credential_revoked", { workspaceId: w.id })
     affected.add(w.id)

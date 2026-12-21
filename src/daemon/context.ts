@@ -120,6 +120,7 @@ export function createContext(home?: string): Ctx {
       reconcileWeb(ctx)
       reconcileServices(ctx)
       reconcileCheckVms(ctx)
+      ctx.runtime.relay?.routesChanged()
     })
   }
   return ctx

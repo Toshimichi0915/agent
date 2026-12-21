@@ -27,6 +27,9 @@ import { runsOf, stopBackgroundRuns } from "./engine/subagents.ts"
 import { ApiError, conflict, notFound } from "./errors.ts"
 import { setProvider } from "./llm/index.ts"
 import type { Paths } from "./paths.ts"
+import { acceptTerms, finishEnrollment, previewEnrollment, relayStatus, startEnrollment, turnRelay } from "./relay/admin.ts"
+import { caaRecords } from "./relay/caa.ts"
+import { saveLogin } from "./relay/store.ts"
 import { serviceVmOf } from "./services/sandbox.ts"
 import * as services from "./services/services.ts"
 import { hostKeyFingerprint } from "./ssh/keys.ts"
@@ -58,6 +61,24 @@ const importBody = z.object({
   targetDomains: z.array(z.string()).min(1, "List at least one site the sign-in is for."),
   storageState: createCredentialBody.shape.storageState.unwrap(),
 })
+
+const relayBody = z.object({ endpoint: z.string(), ca_bundle: z.string().nullable(), spki_pin: z.string().nullable() })
+const enrollStartBody = z.object({
+  relay: relayBody,
+  tokenId: z.string().optional(),
+  login: z.boolean().optional(),
+  fresh: z.boolean().optional(),
+  finishes: z.boolean().optional(),
+  replace: z.boolean().optional(),
+})
+const loginBody = z.object({
+  publicKey: z.string(),
+  login: z.object({ device_code: z.string(), user_code: z.string(), verification_url: z.string(), interval_s: z.number(), expires: z.string() }),
+})
+const enrollResultBody = z.object({ publicKey: z.string(), relay: relayBody, answer: z.record(z.string(), z.unknown()) })
+const enrollFinishBody = enrollResultBody.extend({ termsAccepted: z.string().nullable() })
+const relayOnBody = z.object({ on: z.boolean() })
+const termsBody = z.object({ directoryUrl: z.string() })
 
 const FIELD_NAMES: Record<string, string> = {
   days: "--days",
@@ -253,6 +274,21 @@ export function createCliApp(ctx: Ctx) {
     const fingerprint = ctx.config.ssh.listen ? hostKeyFingerprint(ctx) : null
     if (!fingerprint) throw conflict("SSH is turned off on this server. Set ssh.listen in hortusd.json and restart hortusd to turn it on.")
     return c.json({ fingerprint })
+  })
+  app.post("/relay/status", (c) => c.json(relayStatus(ctx)))
+  app.post("/relay/on", async (c) => c.json(await turnRelay(ctx, relayOnBody.parse(await c.req.json()).on)))
+  app.post("/relay/terms", async (c) => (acceptTerms(ctx, termsBody.parse(await c.req.json()).directoryUrl), c.json({ ok: true })))
+  app.post("/relay/caa", async (c) => c.json(await caaRecords(ctx)))
+  app.post("/relay/enroll/start", async (c) => c.json(startEnrollment(ctx, enrollStartBody.parse(await c.req.json()))))
+  app.post("/relay/enroll/login", async (c) => {
+    const { publicKey, login } = loginBody.parse(await c.req.json())
+    saveLogin(ctx, publicKey, login)
+    return c.json({ ok: true })
+  })
+  app.post("/relay/enroll/preview", async (c) => c.json(previewEnrollment(ctx, enrollResultBody.parse(await c.req.json()))))
+  app.post("/relay/enroll/finish", async (c) => {
+    const { termsAccepted, ...result } = enrollFinishBody.parse(await c.req.json())
+    return c.json(await finishEnrollment(ctx, result, termsAccepted))
   })
   app.post("/paused", async (c) => {
     setPaused(ctx, "operator", pausedBody.parse(await c.req.json()).paused)

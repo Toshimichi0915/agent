@@ -1,9 +1,13 @@
 import { cn } from "cn"
 import * as React from "react"
 
-function Table({ className, ...props }: React.ComponentProps<"table">) {
+function Table({ className, label, ...props }: React.ComponentProps<"table"> & { label?: string }) {
   return (
-    <div data-slot="table-container" className="relative w-full overflow-x-auto">
+    <div
+      data-slot="table-container"
+      className="relative w-full overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      {...(label && { role: "region", "aria-label": label, tabIndex: 0 })}
+    >
       <table data-slot="table" className={cn("w-full caption-bottom text-sm", className)} {...props} />
     </div>
   )

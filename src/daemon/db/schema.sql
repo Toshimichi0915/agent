@@ -182,6 +182,8 @@ CREATE TABLE workspace_web_sites (
   last_error TEXT,
   created TEXT NOT NULL,
   updated TEXT NOT NULL,
+  cache_mode TEXT NOT NULL DEFAULT 'static_assets' CHECK (cache_mode IN ('static_assets', 'respect_origin', 'bypass')),
+  sign_in_epoch INTEGER NOT NULL DEFAULT 0, -- sealed into sign-in cookies; goes up when a private app becomes public or gives up its subdomain, which ends its sign-ins
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1), -- bumped on every edit, switch and revocation; a pending request to change the app is cancelled with it
   UNIQUE(workspace_id, name),
   UNIQUE(workspace_id, port)
@@ -312,6 +314,103 @@ CREATE TABLE workspace_service_volumes (
 );
 CREATE UNIQUE INDEX workspace_service_volumes_one_rw ON workspace_service_volumes(volume_id) WHERE read_only = 0;
 CREATE INDEX workspace_service_volumes_vol ON workspace_service_volumes(volume_id);
+
+-- Relay. Private keys are PKCS#8 DER under AES-256-GCM
+-- One row in use, plus at most one 'pending' while enrolling again. joined = 1 from the first AUTH_OK until the relay was told that this instance left or the daemon gave up telling it
+CREATE TABLE relay_enrollments (
+  public_key TEXT PRIMARY KEY,      -- raw Ed25519 key, base64url
+  encrypted_private_key BLOB NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'enrolled', 'leaving')),
+  endpoint TEXT NOT NULL,
+  token_id TEXT,                    -- what a retry with the same enrollment token is recognised by
+  encrypted_login BLOB,             -- JSON under AES-256-GCM: the codes of an unfinished `hortus relay login`
+  instance_id TEXT,
+  console_host TEXT,
+  web_base_domain TEXT,
+  policy TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(policy) AND json_type(policy) = 'object'),
+  joined INTEGER NOT NULL DEFAULT 0 CHECK (joined IN (0, 1)),
+  leaving_since TEXT,               -- when an admin turned relay use off
+  CHECK ((status = 'pending') = (instance_id IS NULL)),
+  CHECK ((status = 'pending') = (console_host IS NULL)),
+  CHECK ((status = 'leaving') = (leaving_since IS NOT NULL))
+);
+CREATE UNIQUE INDEX relay_enrollments_one_each ON relay_enrollments((status = 'pending'));
+-- conn_ids of every HELLO of the last 10 minutes, stored before sending, to tell our own connections from another daemon with the same identity
+CREATE TABLE relay_conn_ids (
+  id TEXT PRIMARY KEY,
+  created TEXT NOT NULL
+);
+-- When each alert about the relay was last sent, so that a lasting problem is reported once, or once a day, across restarts
+CREATE TABLE relay_alerts (
+  key TEXT PRIMARY KEY,
+  sent TEXT NOT NULL
+);
+CREATE TABLE relay_acme_accounts (
+  directory_url TEXT PRIMARY KEY,
+  encrypted_private_key BLOB NOT NULL,
+  account_url TEXT,                 -- NULL until the CA has registered the key
+  terms_accepted TEXT               -- when an admin accepted the CA's terms
+);
+-- name is a host name or '*.<web base domain>'
+CREATE TABLE relay_certificates (
+  name TEXT NOT NULL,
+  directory_url TEXT NOT NULL,
+  encrypted_private_key BLOB NOT NULL,
+  chain TEXT NOT NULL,              -- PEM, leaf first
+  not_before TEXT NOT NULL,
+  not_after TEXT NOT NULL,
+  PRIMARY KEY (name, directory_url)
+);
+-- the latest order for each name at each CA, and those of the last hour; written before the CA is asked, so that a crash can't repeat orders
+CREATE TABLE relay_acme_orders (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  directory_url TEXT NOT NULL,
+  started TEXT NOT NULL,
+  failures INTEGER NOT NULL,        -- in a row, counting this order until it succeeds
+  retry_at TEXT NOT NULL,           -- when hortus orders again by itself
+  held_until TEXT,                  -- the CA or the relay asked for no order before, not even one that an admin asks for
+  error TEXT,                       -- code of the last failure
+  order_url TEXT,                   -- set with the key once the CA may issue: the order is then resumed, never repeated
+  encrypted_private_key BLOB,
+  CHECK ((order_url IS NULL) = (encrypted_private_key IS NULL))
+);
+-- DNS-01 records asked for with ACME_DNS01_SET and not confirmed as removed; the relay removes them itself 300 seconds after 'created'
+CREATE TABLE relay_dns01_records (
+  target TEXT NOT NULL CHECK (target IN ('web_base', 'console')),
+  txt_value TEXT NOT NULL,
+  created TEXT NOT NULL,
+  PRIMARY KEY (target, txt_value)
+);
+-- What the relay last reported for an app and its site host name
+CREATE TABLE relay_sites (
+  site_id TEXT PRIMARY KEY REFERENCES workspace_web_sites(id) ON DELETE CASCADE,
+  rejection TEXT,
+  edge_status TEXT CHECK (edge_status IN ('provisioning_tls', 'active')),
+  edge_error TEXT,
+  edge_message TEXT,
+  edge_cert_not_after TEXT,
+  purge_wanted_since TEXT,          -- an automatic cache purge the relay has not confirmed yet
+  purge_alerted INTEGER NOT NULL DEFAULT 0 CHECK (purge_alerted IN (0, 1)),
+  purge_count INTEGER NOT NULL DEFAULT 0      -- how often the app started serving; a purge sent before the last time doesn't count
+);
+-- An app's custom domain. Statuses are the relay's, except 'paused_disabled' and 'paused_private', which only hortus sets
+CREATE TABLE relay_domains (
+  site_id TEXT PRIMARY KEY REFERENCES workspace_web_sites(id) ON DELETE CASCADE,
+  domain TEXT NOT NULL UNIQUE,
+  www_redirect INTEGER NOT NULL DEFAULT 0 CHECK (www_redirect IN (0, 1)),
+  status TEXT NOT NULL DEFAULT 'pending_dns' CHECK (status IN (
+    'pending_dns', 'provisioning_tls', 'active', 'paused_quota', 'blocked', 'error', 'paused_disabled', 'paused_private'
+  )),
+  www_status TEXT NOT NULL DEFAULT 'disabled' CHECK (www_status IN ('disabled', 'pending_dns', 'provisioning_tls', 'active', 'error')),
+  error TEXT,
+  www_error TEXT,
+  message TEXT,
+  cert_not_after TEXT,
+  observed TEXT CHECK (observed IS NULL OR json_valid(observed)),
+  observed_www TEXT CHECK (observed_www IS NULL OR json_valid(observed_www)),
+  checked_at TEXT
+);
 
 -- Data Sources, External-Content FTS5 & Trigger Channels
 -- Pinned workspace_logs data source uses name = 'workspace-logs:' || owner_workspace_id; write-time check ensures synced data_sources.kind matches integrations.platform

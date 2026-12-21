@@ -1,0 +1,715 @@
+import { cn } from "cn"
+import { CheckCircle2Icon, GlobeIcon, LockIcon, PauseIcon, PlayIcon, RefreshCwIcon, ShieldCheckIcon, SparklesIcon, Trash2Icon } from "lucide-react"
+import * as React from "react"
+
+import { asciiDomain, customDomainProblem, wwwAlias } from "@shared/domains"
+import { domainErrorText, RELAY_SETTING_LABELS, wwwErrorText } from "@shared/wording"
+import { FieldBlock } from "@/components/editors"
+import { pauseDomain, UpgradeButton, UpgradeLink } from "@/components/relay"
+import { Callout, CopyButton, Mono, RowButton, StatusPill, toastResult } from "@/components/shared"
+import { Button } from "@/components/ui/button"
+import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
+import { useBusy } from "@/hooks/use-busy"
+import { checkSiteDomain, removeSiteDomain, resumeSiteDomain, setSiteDomain, siteDomainRecords } from "@/lib/actions"
+import type { Result } from "@/lib/api"
+import { fullTime, plural, relTime } from "@/lib/format"
+import { domainLimitReached, domainStatus, isChecking, isDomainOn, planLabel, wwwStatus } from "@/lib/relay"
+import { confirm, useDb, useStore } from "@/lib/store"
+import { toast } from "@/lib/toast"
+import type { CustomDomain, DomainRecords, HostingRelay, ObservedDns, WebSite } from "@/lib/types"
+
+const isLikelyApex = (domain: string) => {
+  const parts = domain.split(".")
+  return parts.length <= 2 || (parts.length === 3 && /^(co|com|org|net|gov|edu|ac|ne|or)\.[a-z]{2}$/.test(parts.slice(-2).join(".")))
+}
+
+type Preview = { domain: string; dns: DomainRecords }
+
+function useNewRecords(siteId: string, domain: string | null, www: boolean): { problem: string | null; preview: Preview | null } {
+  const [answer, setAnswer] = React.useState<{ domain: string; www: boolean; result: Result<Preview> } | null>(null)
+  React.useEffect(() => {
+    if (!domain) return
+    const stop = new AbortController()
+    const timer = setTimeout(async () => {
+      const result = await siteDomainRecords(siteId, domain, www, stop.signal)
+      if (!stop.signal.aborted) setAnswer({ domain, www, result })
+    }, 300)
+    return () => {
+      clearTimeout(timer)
+      stop.abort()
+    }
+  }, [siteId, domain, www])
+  if (!domain || !answer) return { problem: null, preview: null }
+  const { result } = answer
+  const isCurrent = answer.domain === domain && answer.www === www
+  return { problem: isCurrent && !result.ok ? result.error : null, preview: result.ok ? result.value : null }
+}
+
+function RecordRow({ type, name, value, note }: { type: string; name: string; value: string; note?: React.ReactNode }) {
+  return (
+    <li className="grid grid-cols-[3.75rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-3 py-2.5 text-xs sm:grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.25fr)] sm:items-center">
+      <div>
+        <span className="sr-only">Record type: </span>
+        <span className="inline-flex rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold">{type}</span>
+      </div>
+      <div className="flex min-w-0 items-center gap-1">
+        <span className="shrink-0 text-muted-foreground sm:sr-only">Host: </span>
+        <span className="min-w-0 flex-1 font-mono break-all">{name}</span>
+        <CopyButton text={name} label={`Copy ${type} host ${name}`} className="size-6" />
+      </div>
+      <div className="col-span-2 flex min-w-0 items-center gap-1 sm:col-span-1">
+        <span className="shrink-0 text-muted-foreground sm:sr-only">Value: </span>
+        <span className="min-w-0 flex-1 font-mono break-all text-foreground">{value}</span>
+        <CopyButton text={value} label={`Copy ${type} value ${value}`} className="size-6" />
+      </div>
+      {note && <p className="col-span-full text-[0.6875rem] [overflow-wrap:anywhere] text-muted-foreground">{note}</p>}
+    </li>
+  )
+}
+
+function CaaRows({ domain, dns, hasCname }: { domain: string; dns: DomainRecords; hasCname: boolean }) {
+  const parent = domain.slice(domain.indexOf(".") + 1)
+  return dns.caaIdentities.map((identity) => (
+    <RecordRow
+      key={identity}
+      type="CAA"
+      name={domain}
+      value={`0 issue "${identity}${dns.acmeAccountUri ? `; accounturi=${dns.acmeAccountUri}` : ""}"`}
+      note={
+        <>
+          Allows the Relay's certificate authority, which the CAA records of your domain block now.
+          {hasCname &&
+            ` A name with a CNAME record can't have a CAA record, so point ${domain} at the Relay with A or AAAA records instead.${
+              parent.includes(".") ? ` Or add this record to ${parent}, if that domain is yours, and keep the CAA records that are already there.` : ""
+            }`}
+        </>
+      }
+    />
+  ))
+}
+
+function RecordsTable({ domain, dns, www, needsCaa, hasCname }: Preview & { www: boolean; needsCaa: boolean; hasCname: boolean }) {
+  const { cnameTarget, ipv4, ipv6, txt } = dns
+  const useCname = !!cnameTarget && !isLikelyApex(domain)
+  const ips = [...ipv4, ...ipv6]
+  return (
+    <div className="overflow-hidden rounded-xl border bg-card">
+      <div
+        aria-hidden
+        className="hidden grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.25fr)] gap-3 border-b bg-muted/40 px-3 py-1.5 text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase sm:grid"
+      >
+        <span>Type</span>
+        <span>Name / Host</span>
+        <span>Value / Target</span>
+      </div>
+      <ul aria-label="DNS records" className="divide-y">
+        <RecordRow
+          type="TXT"
+          name={txt.name}
+          value={txt.value}
+          note="Required ownership proof. Keep this record in place so HTTPS certificates renew smoothly."
+        />
+        {useCname ? (
+          <RecordRow
+            type="CNAME"
+            name={domain}
+            value={cnameTarget}
+            note={`Recommended for subdomains.${ips.length ? ` If your DNS provider doesn't allow a CNAME record here, point the name to ${ips.join(" and ")} with ${ipv6.length ? "A and AAAA" : "A"} records instead.` : ""}`}
+          />
+        ) : (
+          <>
+            {ipv4.map((ip) => (
+              <RecordRow key={ip} type="A" name={domain} value={ip} />
+            ))}
+            {ipv6.map((ip) => (
+              <RecordRow key={ip} type="AAAA" name={domain} value={ip} />
+            ))}
+            {cnameTarget && (
+              <RecordRow
+                type="ALIAS"
+                name={domain}
+                value={cnameTarget}
+                note={
+                  ips.length
+                    ? "If your DNS provider supports ALIAS/ANAME or CNAME flattening at the root, use this instead of A/AAAA records."
+                    : "This Relay has no fixed addresses, so your DNS provider must support ALIAS/ANAME or CNAME flattening at the root. If it doesn't, use a subdomain instead."
+                }
+              />
+            )}
+          </>
+        )}
+        {www && (
+          <RecordRow type="CNAME" name={wwwAlias(domain)} value={domain} note="Optional redirect from www to your main domain. No second TXT record needed." />
+        )}
+        {needsCaa && <CaaRows domain={domain} dns={dns} hasCname={hasCname} />}
+      </ul>
+      {!cnameTarget && !ips.length && (
+        <p className="border-t bg-amber-500/10 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+          The Relay hasn't said yet where the domain should point. If this doesn't change, ask a System Admin to contact the Relay's operator.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function Observed({ title, dns, txtMatched }: { title: string; dns: ObservedDns; txtMatched?: boolean }) {
+  const ips = [...dns.a, ...dns.aaaa]
+  return (
+    <div className="rounded-lg border bg-muted/25 px-3 py-2.5 text-xs [overflow-wrap:anywhere]">
+      <p className="mb-1.5 font-medium text-foreground">{title}</p>
+      <dl className="grid gap-1 sm:grid-cols-2">
+        {txtMatched !== undefined && (
+          <div className="flex items-center gap-1.5">
+            <dt className="text-muted-foreground">Verification TXT:</dt>
+            <dd className={cn("font-medium", txtMatched ? "text-emerald-700 dark:text-emerald-400" : "text-amber-800 dark:text-amber-300")}>
+              {txtMatched ? "Matched" : "Not found"}
+            </dd>
+          </div>
+        )}
+        {dns.cname && (
+          <div className="flex min-w-0 gap-1.5">
+            <dt className="shrink-0 text-muted-foreground">CNAME:</dt>
+            <dd className="min-w-0 font-mono">{dns.cname}</dd>
+          </div>
+        )}
+        <div className="flex min-w-0 gap-1.5 sm:col-span-2">
+          <dt className="shrink-0 text-muted-foreground">Resolved IPs:</dt>
+          <dd className="min-w-0 font-mono">{ips.length ? ips.join(", ") : <span className="font-sans text-muted-foreground">None found</span>}</dd>
+        </div>
+      </dl>
+      {dns.unexpectedIps.length > 0 && (
+        <p className="mt-1.5 rounded-md border border-amber-600/30 bg-amber-500/10 px-2 py-1 text-amber-900 dark:text-amber-200">
+          <strong>Unexpected IPs detected:</strong> <span className="font-mono">{dns.unexpectedIps.join(", ")}</span>. Remove old DNS records that don't belong
+          to your Relay.
+        </p>
+      )}
+      {dns.caaWarning && (
+        <p className="mt-1.5 rounded-md border border-rose-600/30 bg-rose-500/10 px-2 py-1 text-rose-800 dark:text-rose-200">
+          <strong>Certificate authority restriction (CAA):</strong> {dns.caaWarning}
+        </p>
+      )}
+    </div>
+  )
+}
+
+const STEPS = ["1. Verify DNS", "2. Set up HTTPS", "3. Live"]
+const STEP_OF: Partial<Record<CustomDomain["status"], number>> = { pending_dns: 0, provisioning_tls: 1, active: 3 }
+
+function Stepper({ status }: { status: CustomDomain["status"] }) {
+  const at = STEP_OF[status]
+  if (at === undefined) return null
+  return (
+    <ol className="grid grid-cols-3 gap-2 text-xs" aria-label="Setup progress">
+      {STEPS.map((step, i) => (
+        <li
+          key={step}
+          aria-current={at === i ? "step" : undefined}
+          className={cn(
+            "flex items-center gap-1.5 rounded-lg border px-2.5 py-2 font-medium max-sm:px-2",
+            i < at
+              ? "border-emerald-600/25 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
+              : i === at
+                ? "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:text-sky-300"
+                : "bg-muted/30 text-muted-foreground",
+          )}
+        >
+          {i < at ? (
+            <CheckCircle2Icon className="size-3.5 shrink-0" aria-hidden />
+          ) : i === at ? (
+            <Spinner decorative className="size-3.5 shrink-0" />
+          ) : (
+            <span className="size-2 shrink-0 rounded-full bg-muted-foreground/40" />
+          )}
+          <span>
+            {step}
+            {i < at && <span className="sr-only"> (done)</span>}
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function Progress({ domain, relay }: { domain: CustomDomain; relay: HostingRelay }) {
+  const { status, error, message, certNotAfter, wwwError } = domain
+  const www = wwwStatus(domain, relay)
+  const isStopped = status === "blocked" || status === "error"
+  return (
+    <>
+      {relay.isConnected && <Stepper status={status} />}
+      {error && (
+        <Callout tone={isStopped ? "rose" : "amber"} title="Domain check issue">
+          {domainErrorText(error)}
+          {message && ` The Relay says: ${message}`}
+        </Callout>
+      )}
+      {status === "active" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-600/25 bg-emerald-500/8 px-3.5 py-3 text-xs">
+          <span className="flex items-center gap-1.5 font-medium text-emerald-900 dark:text-emerald-200">
+            <ShieldCheckIcon className="size-4 shrink-0" aria-hidden />
+            HTTPS certificate active (ECDSA P-384)
+          </span>
+          {certNotAfter && (
+            <span className="text-muted-foreground" title={fullTime(certNotAfter)}>
+              Renews automatically · expires {relTime(certNotAfter)}
+            </span>
+          )}
+        </div>
+      )}
+      {www && (
+        <div className="rounded-lg border bg-card px-3.5 py-2.5 text-xs [overflow-wrap:anywhere]">
+          <p className="flex flex-wrap items-center gap-1.5 font-medium">
+            <span className="min-w-0 font-mono">{wwwAlias(domain.unicodeDomain)}</span>
+            <StatusPill {...www} />
+          </p>
+          <p className={cn("mt-0.5", wwwError ? "text-amber-800 dark:text-amber-300" : "text-muted-foreground")}>
+            {wwwError
+              ? wwwErrorText(wwwError)
+              : domain.wwwStatus === "active"
+                ? `Redirects to https://${domain.unicodeDomain}`
+                : status === "active"
+                  ? "Verifying www DNS record and HTTPS certificate independently."
+                  : "Waits until the main domain is verified, then verifies www DNS independently."}
+          </p>
+        </div>
+      )}
+    </>
+  )
+}
+
+function LastCheck({ domain, named }: { domain: CustomDomain; named: boolean }) {
+  const { observed, observedWww, checkedAt, unicodeDomain } = domain
+  return (
+    <>
+      {(observed || observedWww) && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs text-muted-foreground">
+            <h4 className="font-medium text-foreground">Last DNS check{named && ` (${unicodeDomain})`}</h4>
+            {checkedAt && <span title={fullTime(checkedAt)}>Checked {relTime(checkedAt)}</span>}
+          </div>
+          {observed && <Observed title={unicodeDomain} dns={observed} txtMatched={observed.txtMatched} />}
+          {observedWww && <Observed title={wwwAlias(unicodeDomain)} dns={observedWww} />}
+        </div>
+      )}
+      {isChecking(domain) && (
+        <p className="text-xs text-muted-foreground">
+          The Relay checks again by itself every few minutes, for up to 7 days. Changes in DNS can take an hour or longer to show up.
+        </p>
+      )}
+    </>
+  )
+}
+
+function LimitCallout({ heir }: { heir: string }) {
+  const limit = domainLimitReached(useDb())
+  const [, run] = useBusy()
+  if (!limit) return null
+  return (
+    <Callout
+      tone="amber"
+      title={`Custom domain limit reached (${limit.active} of ${limit.limit})`}
+      action={<UpgradeButton url={limit.upgradeUrl} label="Upgrade" />}
+    >
+      <p>
+        {limit.mine.length
+          ? "Pause another custom domain first to free a slot:"
+          : "Ask a Workspace Admin or System Admin to pause another custom domain first."}
+      </p>
+      {limit.mine.length > 0 && (
+        <ul className="mt-2 space-y-1.5">
+          {limit.mine.map((one) => (
+            <li key={one.siteId} className="flex items-center justify-between gap-2 rounded-md border bg-background/70 px-2.5 py-1.5 text-xs">
+              <span className="min-w-0">
+                <span className="font-mono font-medium">{one.domain}</span>{" "}
+                <span className="text-muted-foreground">
+                  ({one.app} · {one.workspace})
+                </span>
+              </span>
+              <RowButton
+                type="button"
+                size="xs"
+                variant="outline"
+                heir={heir}
+                aria-label={`Pause ${one.domain}`}
+                onClick={() => void run(() => pauseDomain(one.siteId, one.domain, one.app))}
+              >
+                <PauseIcon /> Pause
+              </RowButton>
+            </li>
+          ))}
+        </ul>
+      )}
+      {limit.others > 0 && (
+        <p className="mt-1.5 text-xs">
+          +{limit.others} active custom {limit.others === 1 ? "domain" : "domains"} in workspaces you don't administer.
+        </p>
+      )}
+    </Callout>
+  )
+}
+
+function useRemove(site: WebSite) {
+  const [, run] = useBusy()
+  return (domain: CustomDomain, onRemoved?: () => void) =>
+    run(async () => {
+      const ok = await confirm({
+        title: `Remove ${domain.unicodeDomain}?`,
+        description:
+          "Visitors will no longer reach this app through this custom domain, and its edge HTTPS certificate will be removed. The default app address keeps working. You can delete the domain's DNS records afterwards.",
+        confirmText: "Remove domain",
+        destructive: true,
+      })
+      if (ok && toastResult(await removeSiteDomain(site.id), "Custom domain removed")) onRemoved?.()
+    })
+}
+
+function SavedDomain({ site, why, heir }: { site: WebSite; why: string; heir: string }) {
+  const remove = useRemove(site)
+  const domain = site.relay?.customDomain
+  if (!domain) return null
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3.5 py-2.5 text-sm">
+      <div className="min-w-0 [overflow-wrap:anywhere]">
+        <span className="font-mono font-medium">{domain.unicodeDomain}</span> <span className="ml-1 text-xs text-muted-foreground">{why}</span>
+      </div>
+      <RowButton variant="outline" size="sm" heir={heir} aria-label={`Remove ${domain.unicodeDomain}`} onClick={() => void remove(domain)}>
+        <Trash2Icon /> Remove
+      </RowButton>
+    </div>
+  )
+}
+
+function gateOf(site: WebSite, relay: HostingRelay | null, baseDomain: string | null): { callout: React.ReactNode; why: string } | null {
+  if (site.visibility === "private") {
+    return {
+      why: "Saved (paused while Private)",
+      callout: (
+        <Callout icon={<LockIcon />} title="Available on public apps only">
+          Private apps stay end-to-end encrypted directly between visitors and your server
+          {baseDomain && (
+            <>
+              {" "}
+              on{" "}
+              <Mono>
+                {site.subdomain}.{baseDomain}
+              </Mono>
+            </>
+          )}
+          , so custom domains aren't supported while the app is Private.
+        </Callout>
+      ),
+    }
+  }
+  if (!baseDomain) {
+    return {
+      why: "Saved (web hosting is off)",
+      callout: (
+        <Callout tone="amber" title="Web hosting is turned off">
+          Custom domains can't be added or verified while web hosting is turned off on this server.
+        </Callout>
+      ),
+    }
+  }
+  if (!relay?.isOn) {
+    return {
+      why: "Saved (not reachable without a Relay)",
+      callout: (
+        <Callout title="Requires a connected Relay">
+          Custom domains with automatic HTTPS and edge routing are available when this hortus server is connected to a Relay.
+        </Callout>
+      ),
+    }
+  }
+  const why = "Paused — your app stays online at its default address"
+  if (!relay.servesPublicApps) {
+    return {
+      why,
+      callout: (
+        <Callout title="Public edge delivery is off">
+          Public apps reach this server in encrypted passthrough mode only (no public edge routing), so per-app custom domains aren't available. A System Admin
+          can turn on “{RELAY_SETTING_LABELS.publicApps}” in the Relay settings, if the Relay offers it.
+        </Callout>
+      ),
+    }
+  }
+  if (!relay.servesCustomDomains) {
+    return {
+      why,
+      callout: <Callout title="Not supported by connected Relay">Your connected Relay serves public apps, but doesn't offer custom domains.</Callout>,
+    }
+  }
+  if (relay.plan.customDomains) return null
+  const isFree = relay.plan.name === "free"
+  const { upgradeUrl } = relay.plan
+  return {
+    why,
+    callout: (
+      <Callout
+        tone="amber"
+        icon={<SparklesIcon />}
+        title={isFree ? "0 of 0 custom domains — Free plan" : "Custom domains unavailable on this Relay"}
+        action={<UpgradeButton url={upgradeUrl} variant="default" />}
+      >
+        {isFree
+          ? `Your Relay's Free plan includes ${plural(relay.usage.apps.limit, "published app")} at the default address, and 0 custom domains.`
+          : "This Relay does not currently allow custom domains."}
+        {upgradeUrl && " Upgrade your Relay plan to connect your own domains."}
+      </Callout>
+    ),
+  }
+}
+
+async function verify(site: WebSite) {
+  if (!toastResult(await checkSiteDomain(site.id))) return
+  const domain = useStore.getState().snapshot?.webSites.find(({ id }) => id === site.id)?.relay?.customDomain
+  if (!domain) return
+  const { status, error, unicodeDomain } = domain
+  if (error) toast.message("DNS check found an issue — see details below")
+  else if (status === "active") toast.success(`${unicodeDomain} is verified and HTTPS is active`)
+  else toast.message(status === "provisioning_tls" ? `${unicodeDomain} is verified. HTTPS is being set up.` : "DNS isn't ready yet — see details below")
+}
+
+function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
+  const db = useDb()
+  const id = React.useId()
+  const domain = site.relay?.customDomain
+  const [typed, setTyped] = React.useState(domain?.unicodeDomain ?? "")
+  const [wantsWww, setWww] = React.useState(domain?.wwwRedirect ?? false)
+  const [isSaving, save] = useBusy()
+  const [isVerifying, check] = useBusy()
+  const [, act] = useBusy()
+  const remove = useRemove(site)
+  const recordsTitle = React.useRef<HTMLHeadingElement>(null)
+
+  const name = typed.trim()
+  const ascii = asciiDomain(typed)
+  const startsWithWww = !!ascii?.startsWith("www.")
+  const www = wantsWww && !startsWithWww
+  const invalid = name ? customDomainProblem(typed, www, { console: new URL(db.consoleUrl).hostname, web: db.webHosting.baseDomain, relay: null }) : null
+  const isSaved = !!domain && ascii === domain.domain && www === domain.wwwRedirect
+  const isNew = !!name && !invalid && !isSaved
+  const { problem: refusal, preview } = useNewRecords(site.id, isNew ? ascii : null, www)
+  const problem = invalid ?? refusal
+  const shown = isNew ? preview : domain ? { domain: domain.domain, dns: domain.dns } : null
+  const shownName = domain?.domain === shown?.domain ? domain?.unicodeDomain : name
+
+  const isOn = !!domain && isDomainOn(domain.status)
+  const { active, limit } = relay.usage.customDomains
+  const isFull = active >= limit && !isOn
+  const canVerify = isOn && site.enabled && relay.isConnected
+  const label = planLabel(relay.plan)
+  const isWwwRight = !www || !domain?.observedWww?.caaWarning
+  const needsCaa = isSaved && (domain.error === "caa_forbidden" || domain.wwwError === "caa_forbidden" || !!domain.observed?.caaWarning || !isWwwRight)
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault()
+    void save(async () => {
+      const isReplaced = domain && domain.domain !== ascii
+      if (
+        isReplaced &&
+        isOn &&
+        !(await confirm({
+          title: `Replace ${domain.unicodeDomain}?`,
+          description: `${domain.unicodeDomain} stops leading to this app now. The new domain works once its DNS records are in place.`,
+          confirmText: "Replace",
+          destructive: true,
+        }))
+      )
+        return
+      const done = !site.enabled
+        ? "Custom domain saved (paused while app is off)"
+        : domain && !isReplaced && isOn
+          ? www
+            ? "www redirect enabled — waiting for DNS verification"
+            : "www redirect turned off"
+          : "Custom domain saved — waiting for DNS verification"
+      if (toastResult(await setSiteDomain(site.id, { domain: name, wwwRedirect: www }), done)) recordsTitle.current?.focus()
+    })
+  }
+  const pause = () => act(() => pauseDomain(site.id, domain!.unicodeDomain, site.name))
+  const activate = () => act(async () => void toastResult(await resumeSiteDomain(site.id), "Custom domain activated — verifying DNS"))
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3.5 py-2 text-xs">
+        <span className="text-muted-foreground">
+          Custom domains:{" "}
+          <strong className="font-medium text-foreground">
+            {active} of {limit}
+          </strong>
+          {label && ` · ${label}`}
+        </span>
+        {isFull && <UpgradeLink url={relay.plan.upgradeUrl} />}
+      </div>
+
+      <form onSubmit={submit} className="space-y-4">
+        <FieldBlock
+          label="Domain name"
+          htmlFor={`${id}-domain`}
+          hint="Enter a root domain (acme.dev) or subdomain (status.acme.dev). One custom domain per public app."
+          error={problem}
+        >
+          <Input
+            id={`${id}-domain`}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder="status.yourdomain.com"
+            className="font-mono text-[0.8125rem]"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+        </FieldBlock>
+        <div className="flex items-start justify-between gap-4 rounded-lg border px-3 py-2.5">
+          <div className="min-w-0 text-sm [overflow-wrap:anywhere]">
+            <label htmlFor={`${id}-www`} className="font-medium">
+              Redirect {name && !startsWithWww ? wwwAlias(name) : "www.<domain>"} → {name || "<domain>"}
+            </label>
+            <p id={`${id}-www-hint`} className="text-xs text-muted-foreground">
+              {startsWithWww
+                ? "Unavailable when your primary domain already starts with www."
+                : "Permanent redirect handled automatically at the Relay edge with its own HTTPS certificate. Missing www DNS never blocks your main domain."}
+            </p>
+          </div>
+          <Switch id={`${id}-www`} checked={www} disabled={!name || startsWithWww} onCheckedChange={setWww} aria-describedby={`${id}-www-hint`} />
+        </div>
+        {!site.enabled && (
+          <Callout title="App is turned off">
+            {domain && !isOn
+              ? "The custom domain works only while the app is turned on. Turn the app on to activate and verify it."
+              : "You can save your domain name now, then turn this app on to activate and verify its custom domain."}
+          </Callout>
+        )}
+        {site.enabled && !relay.isConnected && (
+          <Callout tone="amber" title="Relay is disconnected">
+            DNS verification is unavailable while the Relay is offline. hortus keeps trying to connect by itself; verify DNS once it is back.
+          </Callout>
+        )}
+        {isFull && <LimitCallout heir={`${id}-domain`} />}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="submit" size="sm" aria-busy={isSaving} disabled={!name || !!problem || isSaved || isFull}>
+            {domain ? "Update domain" : "Save custom domain"}
+          </Button>
+          {domain && (isOn || site.enabled) && (
+            <Button type="button" variant="outline" size="sm" disabled={!isOn && (isFull || !isSaved)} onClick={() => void (isOn ? pause() : activate())}>
+              {isOn ? <PauseIcon /> : <PlayIcon />} {isOn ? "Pause domain" : "Activate domain"}
+            </Button>
+          )}
+          {domain && (
+            <RowButton
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="ml-auto text-muted-foreground hover:text-destructive"
+              heir={`${id}-domain`}
+              onClick={() =>
+                void remove(domain, () => {
+                  setTyped("")
+                  setWww(false)
+                })
+              }
+            >
+              <Trash2Icon /> Remove
+            </RowButton>
+          )}
+        </div>
+      </form>
+
+      {domain && (
+        <div className="space-y-3 border-t pt-4 empty:hidden">
+          <Progress domain={domain} relay={relay} />
+        </div>
+      )}
+
+      {shown && (
+        <section aria-labelledby={`${id}-records`} className="space-y-3 border-t pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 basis-60">
+              <h3 ref={recordsTitle} id={`${id}-records`} tabIndex={-1} className="text-sm font-semibold outline-none">
+                DNS records to add
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Add these records at your DNS provider. Ownership verification is derived from this server's key — ready to configure right away.
+              </p>
+            </div>
+            {canVerify && (
+              <Button type="button" size="sm" variant="outline" aria-busy={isVerifying} disabled={!isSaved} onClick={() => void check(() => verify(site))}>
+                {isVerifying ? <Spinner decorative className="size-3.5" /> : <RefreshCwIcon />} Verify DNS now
+              </Button>
+            )}
+          </div>
+          {canVerify && isNew && !problem && (
+            <p className="text-xs [overflow-wrap:anywhere] text-amber-800 dark:text-amber-300">
+              Click <strong>Update domain</strong> above to save {ascii === domain.domain ? "your changes" : <Mono>{name}</Mono>} before verifying DNS.
+            </p>
+          )}
+          {shownName !== shown.domain && (
+            <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
+              In DNS, {shownName} is written <Mono>{shown.domain}</Mono>.
+            </p>
+          )}
+          <RecordsTable {...shown} www={www} needsCaa={needsCaa} hasCname={!!domain?.observed?.cname} />
+          <Callout tone="sky" title="Using Cloudflare? Turn Proxy OFF (DNS only)">
+            Set the cloud icon to <strong>DNS only (grey cloud)</strong> for these records. Proxying traffic hides your DNS records and blocks automatic HTTPS
+            certificate verification with your Relay.
+          </Callout>
+          {domain && <LastCheck domain={domain} named={!isSaved} />}
+          <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
+            Your default address (
+            <Mono>
+              {site.subdomain}.{db.webHosting.baseDomain}
+            </Mono>
+            ) stays online for previews and webhooks, marked not to be indexed so search engines index only <Mono>{shownName}</Mono>.
+          </p>
+        </section>
+      )}
+    </>
+  )
+}
+
+export function CustomDomainPanel({ site, onClose }: { site: WebSite; onClose: () => void }) {
+  const { relay, baseDomain } = useDb().webHosting
+  const doneId = React.useId()
+  const domain = site.relay?.customDomain
+  const status = domain && domainStatus(domain, relay)
+  const www = domain && wwwStatus(domain, relay)
+  const gate = gateOf(site, relay, baseDomain)
+  return (
+    <>
+      <DialogHeader className="border-b px-5 py-4">
+        <DialogTitle className="flex flex-wrap items-center gap-2 pr-6">
+          <GlobeIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 [overflow-wrap:anywhere]">Custom domain · {site.name}</span>
+          {status && <StatusPill {...status} />}
+        </DialogTitle>
+        <DialogDescription>
+          {site.visibility === "private"
+            ? "Custom domains are available for public apps."
+            : "Serve this public app on your own domain with automatic HTTPS, HTTP/3, and edge caching."}
+        </DialogDescription>
+        <p role="status" className="sr-only">
+          {domain && status && `${domain.unicodeDomain}: ${status.label}.`}
+          {domain && www && ` ${wwwAlias(domain.unicodeDomain)}: ${www.label}.`}
+        </p>
+      </DialogHeader>
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        {gate ? (
+          <div className="space-y-3">
+            {gate.callout}
+            <SavedDomain site={site} why={gate.why} heir={doneId} />
+          </div>
+        ) : (
+          <DomainEditor site={site} relay={relay!} />
+        )}
+      </div>
+      <DialogFooter className="m-0 border-t px-5 py-3">
+        <Button id={doneId} variant="outline" onClick={onClose}>
+          Done
+        </Button>
+      </DialogFooter>
+    </>
+  )
+}

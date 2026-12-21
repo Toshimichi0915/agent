@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { createServer, type Server } from "node:net"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
 
 import { sha256hex } from "../src/daemon/crypto.ts"
+import { writeConfig } from "./helpers.ts"
 
 const MAIN = join(import.meta.dirname, "../src/daemon/main.ts")
 const cleanup: (() => void)[] = []
@@ -17,7 +18,7 @@ test("a process that is not hortusd cannot stop hortusd from starting by squatti
   mkdirSync(base, { recursive: true })
   const home = mkdtempSync(join(base, "squat-"))
   cleanup.push(() => rmSync(home, { recursive: true, force: true }))
-  writeFileSync(join(home, "hortusd.json"), JSON.stringify({ console: { listen: "127.0.0.1:0" }, ssh: { listen: "127.0.0.1:0" } }))
+  writeConfig(home, { console: { listen: "127.0.0.1:0" }, ssh: { listen: "127.0.0.1:0" } })
 
   // Abstract Unix sockets have no file permissions: any local user who can guess the home path can bind this name.
   const squatter: Server = await new Promise((resolve) => {

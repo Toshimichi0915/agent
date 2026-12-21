@@ -1,3 +1,4 @@
+import { hkdfSync } from "node:crypto"
 import { request, type Server } from "node:http"
 import { createRequire } from "node:module"
 import type { AddressInfo } from "node:net"
@@ -5,12 +6,14 @@ import { createAdaptorServer } from "@hono/node-server"
 import { expect, test } from "vitest"
 import { WebSocket } from "ws"
 
+import type { Ctx } from "../src/daemon/context.ts"
 import { createConsoleSession } from "../src/daemon/core/auth.ts"
-import { sha256hex } from "../src/daemon/crypto.ts"
+import { seal, sha256hex } from "../src/daemon/crypto.ts"
+import type { UserRow } from "../src/daemon/db/rows.ts"
 import { createApp } from "../src/daemon/http/app.ts"
 import { routeByHost } from "../src/daemon/web/proxy.ts"
 import { stopWebVm, webVmOf } from "../src/daemon/web/sandbox.ts"
-import { addSite } from "../src/daemon/web/sites.ts"
+import { addSite, getSite, updateSite } from "../src/daemon/web/sites.ts"
 import { world } from "./helpers.ts"
 import { cleanup } from "./vm-helpers.ts"
 import { fakeWebVms, freePort, hostedSite, send, siteInput, until, webContext } from "./web-helpers.ts"
@@ -53,6 +56,69 @@ test("a public app answers through its address with a canonical Host and forward
   expect(seen.headers.forwarded).toBeUndefined()
   expect(seen.headers.cookie).toBe("a=b")
   expect(reply.headers["set-cookie"]).toEqual(["app=1; Path=/"])
+})
+
+test("no spelling of a forwarding header reaches the app, nor what a visitor keeps to its own connection", async () => {
+  const { port } = await setup()
+  const forged = { "X_Forwarded-For": "6.6.6.6", "x-forwarded-user": "admin", X_FORWARDED_PROTO: "https", X_Real_IP: "6.6.6.6", Proxy_Connection: "close" }
+  const own = { connection: "close, X-Hop", x_hop: "1", expect: "100-continue" }
+  const { headers } = JSON.parse((await send(port, { host: SITE, headers: { ...forged, ...own, X_Custom: "kept" } })).body) as { headers: object }
+  expect(headers).toEqual({
+    host: SITE,
+    connection: "close",
+    x_custom: "kept",
+    "x-forwarded-for": "127.0.0.1",
+    "x-forwarded-proto": "http",
+    "x-forwarded-host": SITE,
+    "x-forwarded-port": "8080",
+  })
+})
+
+test("what a trusted proxy in front says about a visitor reaches the app, but not in place of what hortus says itself", async () => {
+  const { ctx, port } = await setup()
+  const heard = async () => {
+    const said = { "X-Forwarded-User": "alice", "X-Forwarded-Email": "alice@corp.test", "X-Forwarded-For": "6.6.6.6, 203.0.113.9" }
+    const others = {
+      X_Forwarded_User: "admin",
+      X_Forwarded_For: "6.6.6.6",
+      "X-Forwarded_Host": "evil.test",
+      "X-Forwarded-Proto": "gopher",
+      "X-Real-IP": "6.6.6.6",
+    }
+    const { body } = await send(port, { host: SITE, headers: { ...said, ...others, Forwarded: "for=6.6.6.6" } })
+    return (JSON.parse(body) as { headers: object }).headers
+  }
+  const own = { host: SITE, connection: "close", "x-forwarded-proto": "http", "x-forwarded-host": SITE, "x-forwarded-port": "8080" }
+  expect(await heard()).toEqual({ ...own, "x-forwarded-for": "127.0.0.1" })
+  ctx.config.console.trust_proxy = true
+  expect(await heard()).toEqual({ ...own, "x-forwarded-for": "203.0.113.9", "x-forwarded-user": "alice", "x-forwarded-email": "alice@corp.test" })
+  ctx.config.console.listen = "0.0.0.0:7443"
+  expect(await heard()).toEqual({ ...own, "x-forwarded-for": "127.0.0.1" })
+})
+
+test("a visitor who calls Content-Length a matter of the connection can't turn a body into a second request", async () => {
+  const { port } = await setup()
+  const body = `GET /smuggled HTTP/1.1\r\nHost: ${SITE}\r\n\r\n`
+  const headers = { connection: "close, content-length", "content-length": String(body.length) }
+  expect(JSON.parse((await send(port, { host: SITE, headers, body })).body)).toMatchObject({ url: "/", body })
+})
+
+test.each([
+  ["gzip", 502],
+  ["gzip, chunked", 502],
+  ["chunked, identity", 502],
+  ["identity", 200],
+])("an answer with Transfer-Encoding %s gets %d, for a page and for a refused WebSocket", async (coding, status) => {
+  const answer = JSON.stringify(`HTTP/1.1 200 OK\r\nTransfer-Encoding: ${coding}\r\n\r\nhello`)
+  const command = `node -e 'require("net").createServer((s) => s.once("data", () => s.end(${answer}))).listen(Number(process.env.PORT), "127.0.0.1")'`
+  const { port } = await setup({ command })
+  const page = await send(port, { host: SITE })
+  expect([page.status, page.body === "hello"]).toEqual([status, status === 200])
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/`, { headers: { host: SITE } })
+  const refused = await new Promise<number>((resolve) =>
+    socket.on("unexpected-response", (request, response) => (request.destroy(), resolve(response.statusCode!))),
+  )
+  expect(refused).toBe(status)
 })
 
 test("requests for unknown hosts get 421 and the Console still answers on its own host", async () => {
@@ -166,6 +232,53 @@ test("signing out of a private app clears its cookie", async () => {
   expect(out.headers["set-cookie"]![0]).toContain("Max-Age=0")
 })
 
+const open = (ctx: Ctx, siteId: string, visibility: "public" | "private", port: number) => {
+  const { name, subdomain, command, cwd } = getSite(ctx, siteId)!
+  return updateSite(ctx, ctx.db.get<UserRow>("SELECT * FROM users WHERE username = 'alice'")!, siteId, {
+    ...{ name, subdomain, command, cwd, port, visibility, credentialIds: [] },
+    enabled: true,
+  })
+}
+
+test("sign-ins end when a private app becomes public, tickets on their way included, and those of other apps stay", async () => {
+  const { ctx, teamWs, alice, bob, siteId, appPort, port } = await setup({ visibility: "private" })
+  const other = await hostedSite(ctx, teamWs, alice.id, siteInput(await freePort(), { name: "other", subdomain: "other", visibility: "private" }))
+  const OTHER = "other.apps.test:8080"
+  const cookie = await signIn(ctx, port, bob.id, siteId)
+  const otherCookie = await signIn(ctx, port, bob.id, other, OTHER)
+  const token = createConsoleSession(ctx, bob.id, { address: "127.0.0.1", device: "test" })
+  const ticket = async () => {
+    const start = await send(port, { host: "hortus.test:8080", path: `/auth/web?site=${siteId}&return_to=%2F`, headers: { cookie: `hortus=${token}` } })
+    const { pathname, search } = new URL(start.headers.location!)
+    return pathname + search
+  }
+  const inside = async (host: string, value: string) => (await send(port, { host, headers: { cookie: value, "sec-fetch-mode": "cors" } })).status
+  expect([await inside(SITE, cookie), await inside(OTHER, otherCookie)]).toEqual([200, 200])
+  const onItsWay = [await ticket(), await ticket()]
+
+  await open(ctx, siteId, "public", appPort)
+  expect((await send(port, { host: SITE, path: onItsWay[0] })).status).toBe(404)
+  await open(ctx, siteId, "private", appPort)
+  expect((await send(port, { host: SITE, path: onItsWay[1] })).status).toBe(403)
+  expect([await inside(SITE, cookie), await inside(OTHER, otherCookie)]).toEqual([401, 200])
+
+  const again = await signIn(ctx, port, bob.id, siteId)
+  await open(ctx, siteId, "private", appPort)
+  expect(await inside(SITE, again)).toBe(200)
+})
+
+test("a cookie from before apps counted their public periods still signs in, unless the app has been public since", async () => {
+  const { ctx, bob, siteId, appPort, port } = await setup({ visibility: "private" })
+  const session = sha256hex(createConsoleSession(ctx, bob.id, { address: "127.0.0.1", device: "test" }))
+  const key = Buffer.from(hkdfSync("sha256", ctx.key, Buffer.alloc(0), "hortus web app sign-in cookie", 32))
+  const cookie = `hortus-web=${seal(key, JSON.stringify({ session, site: siteId })).toString("base64url")}`
+  const status = async () => (await send(port, { host: SITE, headers: { cookie, "sec-fetch-mode": "cors" } })).status
+  expect(await status()).toBe(200)
+  await open(ctx, siteId, "public", appPort)
+  await open(ctx, siteId, "private", appPort)
+  expect(await status()).toBe(401)
+})
+
 test("someone outside the workspace is refused on the Console, and return_to can't leave the app", async () => {
   const { ctx, carol, bob, siteId, port } = await setup({ visibility: "private" })
   const outsider = createConsoleSession(ctx, carol.id, { address: "127.0.0.1", device: "test" })
@@ -205,13 +318,9 @@ test("an app that has not started listening answers 503 with a retry hint, and s
   const w = world()
   webContext(w.ctx)
   fakeWebVms(w.ctx)
-  await addSite(
-    w.ctx,
-    w.ctx.db.get("SELECT * FROM workspaces WHERE id = ?", w.teamWs)!,
-    w.alice.id,
-    siteInput(await freePort(), { command: "sleep 600" }),
-    true,
-  )
+  await addSite(w.ctx, w.ctx.db.get("SELECT * FROM workspaces WHERE id = ?", w.teamWs)!, w.alice, siteInput(await freePort(), { command: "sleep 600" }), {
+    enabled: true,
+  })
   await until(() => webVmOf(w.ctx, w.teamWs)?.status === "running", "the sandbox")
   const port = await listening(w.ctx)
   const starting = await send(port, { host: SITE })
@@ -223,11 +332,11 @@ test("an app that has not started listening answers 503 with a retry hint, and s
   expect(stopped.body).toContain("not running")
 })
 
-async function signIn(ctx: ReturnType<typeof world>["ctx"], port: number, userId: string, siteId: string): Promise<string> {
+async function signIn(ctx: ReturnType<typeof world>["ctx"], port: number, userId: string, siteId: string, host = SITE): Promise<string> {
   const token = createConsoleSession(ctx, userId, { address: "127.0.0.1", device: "test" })
   const start = await send(port, { host: "hortus.test:8080", path: `/auth/web?site=${siteId}`, headers: { cookie: `hortus=${token}` } })
   const callback = new URL(start.headers.location!)
-  const signedIn = await send(port, { host: SITE, path: callback.pathname + callback.search })
+  const signedIn = await send(port, { host, path: callback.pathname + callback.search })
   return signedIn.headers["set-cookie"]![0]!.split(";")[0]!
 }
 

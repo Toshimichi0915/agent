@@ -1313,7 +1313,7 @@ function SessionView({ detail, workspace: w }: { detail: Detail; workspace: Work
           onCloseAutoFocus={(e) => {
             const id = showAfterClose.current
             showAfterClose.current = null
-            if (!id) return returnFocus.onCloseAutoFocus(e)
+            if (!id) return returnFocus(e)
             e.preventDefault()
             revealRequest(id)
           }}

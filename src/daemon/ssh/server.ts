@@ -4,9 +4,11 @@ import ssh2, { type AuthContext, type Connection, type ParsedKey, type ServerCha
 
 import type { SshServer } from "../../shared/model.ts"
 import { SIGNALS, type ExitStatus, type OpenRequest } from "../../shared/ssh-mux.ts"
+import { waitAtMost } from "../abortable.ts"
 import { isLoopback, splitHostPort } from "../config.ts"
 import type { Ctx } from "../context.ts"
 import { ipKey } from "../core/auth.ts"
+import { activeEnrollment } from "../relay/store.ts"
 import { openServiceChannel, serviceByHost, serviceNameOf } from "../services/network.ts"
 import { fingerprintOf, hostKey, hostKeyFingerprint, keyOwner, recordKeyUse } from "./keys.ts"
 import type { MuxChannel } from "./mux.ts"
@@ -36,13 +38,21 @@ export function sshEndpoint(ctx: Ctx): { host: string; port: number } | null {
 }
 
 export function sshServerView(ctx: Ctx): SshServer | null {
-  const endpoint = sshEndpoint(ctx)
-  return endpoint && { ...endpoint, hostKeyFingerprint: hostKeyFingerprint(ctx) }
+  const direct = sshEndpoint(ctx)
+  if (!direct) return null
+  const { relay, ssh, console } = ctx.config
+  const viaRelay = relay.enabled && relay.ssh_enabled && !!activeEnrollment(ctx) && !ctx.runtime.relay?.refusesSsh
+  return {
+    direct: viaRelay && !ssh.public_host ? null : direct,
+    relay: viaRelay ? { host: new URL(console.base_url).hostname, privateAuthority: relay.acme.ca_bundle !== null } : null,
+    hostKeyFingerprint: hostKeyFingerprint(ctx),
+  }
 }
 
 export function reachableOnlyHere(ctx: Ctx): boolean {
   const { listen, public_host, proxy_protocol } = ctx.config.ssh
-  if (!listen || public_host || proxy_protocol) return false
+  const { enabled, ssh_enabled } = ctx.config.relay
+  if (!listen || public_host || proxy_protocol || (enabled && ssh_enabled)) return false
   return isLoopback(splitHostPort(listen, 22)!.host) && !isLoopback(new URL(ctx.config.console.base_url).hostname)
 }
 
@@ -106,7 +116,7 @@ function refuse(stream: ServerChannel, message: string): void {
   stream.end()
 }
 
-export type SshService = { port: number; close(): void }
+export type SshService = { port: number; accept(socket: Socket, address: string): void; close(): Promise<void> }
 
 export async function startSsh(ctx: Ctx, listen = ctx.config.ssh.listen): Promise<SshService | null> {
   if (!listen) return null
@@ -351,9 +361,17 @@ export async function startSsh(ctx: Ctx, listen = ctx.config.ssh.listen): Promis
   const port = (server.address() as { port: number }).port
   return {
     port,
-    close: () => {
+    accept: (socket, address) => void (server.listening ? admit(socket, address) : socket.destroy()),
+    close: async () => {
       stopAllShells(ctx)
       server.close()
+      const ended = [...sockets].map(([socket, { authenticated }]) => {
+        const gone = new Promise((resolve) => socket.once("close", resolve))
+        if (authenticated) socket.destroySoon()
+        else socket.destroy()
+        return gone
+      })
+      await waitAtMost(GOODBYE_MS, Promise.all(ended))
       for (const socket of sockets.keys()) socket.destroy()
     },
   }

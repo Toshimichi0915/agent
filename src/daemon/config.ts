@@ -1,11 +1,15 @@
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs"
+import { isDeepStrictEqual } from "node:util"
 import ipaddr from "ipaddr.js"
 import { z } from "zod"
 
 import { hasControlChar, LLM_EFFORTS, MAX_MODEL_PRICE } from "../shared/llm.ts"
 import { isHostedHere, REGISTRY_RE } from "../shared/services.ts"
+import type { Ctx } from "./context.ts"
+import { conflict, invalid } from "./errors.ts"
 import { normalCidr, parseEndpoint, settingIp, zoneName } from "./net/firewall.ts"
 import type { Paths } from "./paths.ts"
+import { hostName, nameProblem } from "./relay/grammar.ts"
 
 const pricePerMtok = z.number().finite().nonnegative().max(MAX_MODEL_PRICE)
 
@@ -268,12 +272,70 @@ export const withLegacyModels = (raw: unknown) => {
   return { ...rest, model_presets: [{ id: "default", name: "Default", models: legacy }], default_model_preset: "default" }
 }
 
+export const relayTarget = z.object({
+  endpoint: z
+    .string()
+    .toLowerCase()
+    .refine(
+      (value) => {
+        const at = splitHostPort(value, 443)
+        return !!at && at.port > 0 && hostName.safeParse(at.host).success
+      },
+      {
+        error:
+          "relay.endpoint must be the relay's host name with an optional port, such as relay.example.net or relay.example.net:8443, not an IP address or a URL.",
+        abort: true,
+      },
+    )
+    .nullable()
+    .default(null),
+  ca_bundle: z.string().nullable().default(null),
+  spki_pin: z
+    .string()
+    .toLowerCase()
+    .regex(/^[0-9a-f]{64}$/, "relay.spki_pin must be the SHA-256 of the Relay's public key, written as 64 hexadecimal digits.")
+    .nullable()
+    .default(null),
+})
+export type RelayTarget = z.output<typeof relayTarget>
+
+const relay = z
+  .object({
+    enabled: z.boolean().default(false),
+    ...relayTarget.shape,
+    allow_private_endpoint: z.boolean().default(false),
+    ssh_enabled: z.boolean().default(true),
+    l7_public_edge: z.boolean().default(true),
+    acme: z
+      .object({
+        directory_url: z
+          .url({ protocol: /^https$/, error: "relay.acme.directory_url must be the https:// address of a certificate authority's ACME directory." })
+          .default("https://acme-v02.api.letsencrypt.org/directory"),
+        ca_bundle: z.string().nullable().default(null),
+        prefer_dns01_wildcard: z.boolean().default(true),
+      })
+      .prefault({}),
+  })
+  .prefault({})
+
+function relayProblem(config: { relay: z.output<typeof relay>; console: { base_url: string }; web: { base_domain: string | null } }): string | null {
+  if (!config.relay.enabled) return null
+  if (!config.relay.endpoint) return "Set relay.endpoint to the Relay's host name before turning the Relay on."
+  const { protocol, port, hostname } = new URL(config.console.base_url)
+  if (protocol !== "https:" || port || !hostName.safeParse(hostname).success) {
+    return "With a Relay, console.base_url must be an https:// address with a host name and without a port, such as https://hortus.example.net."
+  }
+  const web = config.web.base_domain
+  if (web && !hostName.safeParse(web).success) return "With a Relay, the last part of web.base_domain can't be a number. Use a domain such as apps.example.net."
+  return nameProblem({ relay: splitHostPort(config.relay.endpoint, 443)!.host, console: hostname, web })
+}
+
 export const configSchema = z
   .object({
     console: z
       .object({
         listen: z.string().refine(listenAddress, "console.listen must look like 127.0.0.1:7443 or [::1]:7443.").default("127.0.0.1:7443"),
-        base_url: z.url({ protocol: /^https?$/, error: "console.base_url must start with http:// or https://." }).default("http://localhost:7443"),
+        base_url: z.url({ protocol: /^https?$/, error: "console.base_url must start with http:// or https://.", abort: true }).default("http://localhost:7443"),
         tls: z.object({ cert: z.string(), key: z.string() }).nullable().default(null),
         trust_proxy: z.boolean().default(false),
       })
@@ -509,6 +571,7 @@ export const configSchema = z
       .refine((limits) => limits.max_read_kb >= limits.max_file_kb, { message: "max_read_kb must be at least max_file_kb.", path: ["max_read_kb"] })
       .refine((limits) => limits.max_read_kb >= limits.skill_body_kb, { message: "max_read_kb must be at least skill_body_kb.", path: ["max_read_kb"] })
       .refine((limits) => limits.max_total_kb >= limits.max_file_kb, { message: "max_total_kb must be at least max_file_kb.", path: ["max_total_kb"] }),
+    relay,
   })
   .refine((config) => !config.web.base_domain || !new URL(config.console.base_url).hostname.toLowerCase().endsWith(`.${config.web.base_domain}`), {
     message:
@@ -541,6 +604,10 @@ export const configSchema = z
     message: "default_model_preset must be the id of one of the model_presets.",
     path: ["default_model_preset"],
   })
+  .superRefine((config, issue) => {
+    const message = relayProblem(config)
+    if (message) issue.addIssue({ code: "custom", message, path: ["relay"] })
+  })
 
 export type Config = z.infer<typeof configSchema>
 
@@ -550,15 +617,19 @@ export function loadConfig(paths: Paths): Config {
     saveConfig(paths, config)
     return config
   }
+  return readConfig(paths, (problem, cause) => new Error(`${paths.config} can't be used:\n${problem}`, { cause }))
+}
+
+function readConfig(paths: Paths, refuse: (problem: string, cause: unknown) => Error): Config {
   try {
     return configSchema.parse(withLegacyModels(JSON.parse(readFileSync(paths.config, "utf8"))))
   } catch (error) {
-    throw new Error(`${paths.config} can't be used:\n${error instanceof z.ZodError ? z.prettifyError(error) : (error as Error).message}`, { cause: error })
+    throw refuse(error instanceof z.ZodError ? z.prettifyError(error) : (error as Error).message, error)
   }
 }
 
-export function saveConfig(paths: Paths, config: Config): void {
-  const tmp = `${paths.config}.tmp`
+function saveConfig(paths: Paths, config: Config): void {
+  const tmp = `${paths.config}.${process.pid}.tmp`
   const fd = openSync(tmp, "w", 0o600)
   try {
     writeSync(fd, JSON.stringify(config, null, 2) + "\n")
@@ -567,4 +638,40 @@ export function saveConfig(paths: Paths, config: Config): void {
     closeSync(fd)
   }
   renameSync(tmp, paths.config)
+}
+
+export type ConfigChange = (config: Config) => void
+
+function checkedEdit(config: Config, change: ConfigChange, refuse: (problem: string) => Error): Config {
+  change(config)
+  const result = configSchema.safeParse(config)
+  if (!result.success) throw refuse(result.error.issues.map((issue) => issue.message).join(" "))
+  return result.data
+}
+
+export const savedConfig = (paths: Paths): Config =>
+  readConfig(paths, (problem) => conflict(`${paths.config} has a mistake in it. Correct the file and try again. ${problem}`))
+
+export function editedConfig(paths: Paths, change: ConfigChange): Config {
+  const config = readConfig(paths, (problem) =>
+    conflict(`Nothing was saved, because ${paths.config} has a mistake in it. Correct the file and try again. ${problem}`),
+  )
+  return checkedEdit(config, change, (problem) =>
+    conflict(`Nothing was saved in ${paths.config}, because this change doesn't fit what it says now. Correct the file and try again. ${problem}`),
+  )
+}
+
+export const editConfigFile = (paths: Paths, change: ConfigChange): void => saveConfig(paths, editedConfig(paths, change))
+
+export const checkEdit = ({ config }: Pick<Ctx, "config">, change: ConfigChange): Config => checkedEdit(structuredClone(config), change, invalid)
+
+export function editConfig(ctx: Pick<Ctx, "paths" | "config">, change: ConfigChange): void {
+  checkEdit(ctx, change)
+  if (!existsSync(ctx.paths.config)) saveConfig(ctx.paths, ctx.config)
+  editConfigFile(ctx.paths, change)
+  change(ctx.config)
+}
+
+export function changedSettings<T extends object>(running: T, next: Partial<T>): Partial<T> {
+  return Object.fromEntries(Object.entries(next).filter(([key, value]) => !isDeepStrictEqual(value, running[key as keyof T]))) as Partial<T>
 }

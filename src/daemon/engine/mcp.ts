@@ -6,6 +6,7 @@ import type { FetchLike, Transport } from "@modelcontextprotocol/sdk/shared/tran
 import { CallToolResultSchema, ErrorCode, ListToolsResultSchema, McpError } from "@modelcontextprotocol/sdk/types.js"
 import type { Agent } from "undici"
 
+import { abortable } from "../abortable.ts"
 import { ApiError } from "../errors.ts"
 import { safeFetch } from "../net/http.ts"
 
@@ -29,16 +30,6 @@ type Session = { stop: AbortController; client: Promise<Client>; tools?: McpTool
 
 const mcpError = (message: string) => new ApiError(502, "mcp_error", message)
 const connectionLost = () => mcpError("The connection to the MCP server was lost.")
-
-function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (!signal) return promise
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason)
-    signal.addEventListener("abort", abort, { once: true })
-    void promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort))
-    if (signal.aborted) abort()
-  })
-}
 
 function sizeLimit(perEvent: boolean): (chunk: Uint8Array) => boolean {
   let size = 0

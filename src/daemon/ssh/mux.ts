@@ -328,6 +328,7 @@ export class ChannelSocket extends Duplex {
   private readonly channel: MuxChannel
   private owed = 0
   private writeDone: ((error?: Error | null) => void) | null = null
+  private brokenOff = false
 
   constructor(channel: MuxChannel) {
     super({ allowHalfOpen: true })
@@ -350,9 +351,16 @@ export class ChannelSocket extends Duplex {
       exit: () => {},
       close: () => {
         if (ended && !this.readableEnded) this.once("end", () => this.destroy())
+        else if (this.readableLength) this.brokenOff = true
         else this.destroy()
       },
     })
+  }
+
+  override read(size?: number): unknown {
+    const chunk: unknown = super.read(size)
+    if (this.brokenOff && !this.readableLength) this.destroy()
+    return chunk
   }
 
   override _read(): void {

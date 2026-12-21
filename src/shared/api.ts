@@ -1,7 +1,7 @@
 import { z } from "zod"
 
 import { hasControlChar, LLM_APIS, LLM_EFFORTS, MAX_MODEL_PRICE, parseBaseUrl } from "./llm.ts"
-import { APPROVAL_KINDS, MAX_SESSION_TITLE, MAX_TIME_LIMIT_MIN, REQUEST_OUTCOMES } from "./model.ts"
+import { APPROVAL_KINDS, CACHE_MODES, MAX_SESSION_TITLE, MAX_TIME_LIMIT_MIN, REQUEST_OUTCOMES } from "./model.ts"
 import { DEFAULT_STOP_GRACE_S } from "./services.ts"
 
 const principal = z.object({ kind: z.enum(["user", "group"]), id: z.string().min(1) })
@@ -79,9 +79,11 @@ export const webSiteSpec = z.object({
   cwd: z.string().trim().max(1024).default("."),
   visibility: z.enum(["private", "public"]).default("private"),
   credentialIds: z.array(z.string().max(64)).max(32).default([]),
+  cacheMode: z.enum(CACHE_MODES).optional(),
 })
-export const webSiteBody = webSiteSpec.extend({ enabled: z.boolean().default(true) })
-export const webSiteEnabledBody = z.object({ enabled: z.boolean() })
+const swapSiteId = z.string().max(64).optional()
+export const webSiteBody = webSiteSpec.extend({ enabled: z.boolean().default(true), swapSiteId })
+export const webSiteEnabledBody = z.object({ enabled: z.boolean(), swapSiteId })
 export const serviceSpec = z.object({
   name: z.string().max(200),
   image: z.string().max(1024),
@@ -111,6 +113,14 @@ export const serviceSpec = z.object({
 })
 export const serviceBody = serviceSpec.extend({ enabled: z.boolean().default(true) })
 export const serviceEnabledBody = z.object({ enabled: z.boolean() })
+export const siteDomainBody = z.object({ domain: z.string().max(1000), wwwRedirect: z.boolean().default(false) })
+const pathPrefix = z
+  .string()
+  .refine(
+    (value) => /^\/[\x21-\x7e]{0,255}$/.test(value),
+    "Start each path with /, use at most 256 characters, and write spaces and other special characters as in the address bar, such as %20.",
+  )
+export const purgeCacheBody = z.object({ prefixes: z.array(pathPrefix).min(1).max(32).optional() })
 export const networkBody = z.object({
   dnsResolvers: z.array(z.string()).max(8),
   internalDnsZones: z.array(z.object({ zone: z.string(), resolver: z.string() })).max(64),
@@ -119,6 +129,27 @@ export const networkBody = z.object({
 })
 export const adminLimitsBody = z.object({ globalDailyUsd: z.number() })
 export const pausedBody = z.object({ paused: z.boolean() })
+export const relayEnabledBody = z.object({ enabled: z.boolean() })
+const optionalSetting = z
+  .string()
+  .trim()
+  .max(4096)
+  .nullable()
+  .transform((value) => value || null)
+export const relaySettingsBody = z
+  .object({
+    ssh: z.boolean(),
+    publicApps: z.boolean(),
+    sharedCertificate: z.boolean(),
+    directoryUrl: z.string().trim().max(2000),
+    directoryCaBundle: optionalSetting,
+    spkiPin: optionalSetting,
+    caBundle: optionalSetting,
+    allowPrivateAddresses: z.boolean(),
+  })
+  .partial()
+export const relayTermsBody = z.object({ directoryUrl: z.string().max(2000) })
+export const relayCertificateBody = z.object({ name: z.string().max(253) })
 const optionalBaseUrl = z
   .string()
   .max(2000)
@@ -405,6 +436,8 @@ export const decideApprovalBody = z.object({
   mcpServerIds: z.array(z.string().max(64)).max(64).optional(),
   schedule: scheduleUpdateBody.optional(),
   site: webSiteSpec.extend({ enabled: z.boolean().optional() }).optional(),
+  siteEnabled: z.boolean().default(true),
+  swapSiteId,
   service: serviceSpec.extend({ enabled: z.boolean().optional() }).optional(),
 })
 
@@ -449,6 +482,7 @@ export type EnrollBody = z.input<typeof enrollBody>
 export type WorkspaceBody = z.input<typeof workspaceBody>
 export type WorkspacePatchBody = z.input<typeof workspacePatchBody>
 export type SshKeyBody = z.input<typeof sshKeyBody>
+export type SiteDomainBody = z.input<typeof siteDomainBody>
 export type WebSiteBody = z.input<typeof webSiteBody>
 export type WebSiteInput = z.output<typeof webSiteSpec>
 export type ServiceBody = z.input<typeof serviceBody>

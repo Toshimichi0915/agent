@@ -3,22 +3,25 @@ import * as React from "react"
 import { useNavigate } from "react-router"
 
 import { FRESH_SIGN_IN_MIN, MAX_SSH_KEYS } from "@shared/model"
+import { hortusProxyCommand, opensslProxyCommand } from "@shared/ssh"
 import { DialogForm, FieldBlock, FormDialog } from "@/components/editors"
-import { EmptyState, IconBtn, Pill, RowButton, toastResult } from "@/components/shared"
+import { Disclosure } from "@/components/relay"
+import { Callout, EmptyState, IconBtn, Mono, Pill, RowButton, toastResult } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useBusy } from "@/hooks/use-busy"
 import { useRemote } from "@/hooks/use-remote"
 import { addSshKey, deleteSshKey, logout, resetShellHome, stopShell } from "@/lib/actions"
 import { useRowAction } from "@/lib/focus"
 import { bytes, clockTime, fullTime, plural, relTime } from "@/lib/format"
 import { isWorkspaceAdmin, userName, workspaceMembers } from "@/lib/perms"
-import { KEY_TYPE_LABEL, shellOf } from "@/lib/ssh"
+import { KEY_TYPE_LABEL, shellOf, type SshRoute } from "@/lib/ssh"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
-import type { DiskUsage, ID, ShellSandbox, SshKey, Workspace } from "@/lib/types"
+import type { DiskUsage, ID, ShellSandbox, SshKey, SshServer, Workspace } from "@/lib/types"
 
 function ShellRow({ shell, showWorkspace }: { shell: ShellSandbox; showWorkspace: boolean }) {
   const db = useDb()
@@ -354,5 +357,56 @@ export function SshKeysList({ userId, asAdmin = false }: { userId: ID; asAdmin?:
         </FormDialog>
       )}
     </>
+  )
+}
+
+const MANY_KEYS = ["Uncomment if you have more than 10 keys in ssh-agent:", "IdentityFile ~/.ssh/id_ed25519", "IdentitiesOnly yes"]
+
+export function useSshRoute({ direct, relay }: SshServer) {
+  const [prefersDirect, setPrefersDirect] = React.useState(false)
+  const used = relay && !(direct && prefersDirect) ? relay : null
+  const caFile = used?.privateAuthority ? "<file>" : null
+  const route: SshRoute = used
+    ? { host: used.host, port: 22, proxyCommand: hortusProxyCommand(caFile), hints: MANY_KEYS }
+    : { ...direct!, aliasSuffix: relay ? "-direct" : "" }
+  const openssl: SshRoute | null = used && { host: used.host, port: 22, proxyCommand: opensslProxyCommand(caFile) }
+  const picker =
+    relay &&
+    (direct ? (
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        value={prefersDirect ? "direct" : "relay"}
+        onValueChange={(value) => value && setPrefersDirect(value === "direct")}
+        aria-label="Connection route"
+      >
+        <ToggleGroupItem value="relay">Via Relay (port 443)</ToggleGroupItem>
+        <ToggleGroupItem value="direct">Direct SSH</ToggleGroupItem>
+      </ToggleGroup>
+    ) : (
+      <Pill tone="emerald" focusable title="Connections travel through your Relay over port 443 with double end-to-end encryption.">
+        Via Relay · Port 443
+      </Pill>
+    ))
+  const authorityNote = used?.privateAuthority && (
+    <Callout title="This server's certificate comes from a private certificate authority">
+      Ask a System Admin for the authority's certificate file, save it on your computer, and put its path in place of <Mono>&lt;file&gt;</Mono> below.
+    </Callout>
+  )
+  return { route, openssl, picker, authorityNote }
+}
+
+export function OpensslFallback({ children }: { children: React.ReactNode }) {
+  return (
+    <Disclosure quiet title="Connect without installing the hortus CLI (OpenSSL fallback)">
+      <div className="space-y-2 px-4 py-3">
+        <p className="text-xs text-muted-foreground">
+          Works with OpenSSL 1.1.1 or newer on Linux and Windows. On macOS (which ships LibreSSL by default), install the <Mono>hortus</Mono> CLI or Homebrew
+          OpenSSL instead.
+        </p>
+        {children}
+      </div>
+    </Disclosure>
   )
 }

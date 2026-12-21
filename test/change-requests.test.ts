@@ -8,12 +8,15 @@ import { json } from "../src/daemon/db/index.ts"
 import type { ApprovalRow, ScheduleRow } from "../src/daemon/db/rows.ts"
 import { createSchedule, getSchedule, tickSchedules, updateSchedule, type ScheduleInput } from "../src/daemon/engine/schedules.ts"
 import { approvalViewer } from "../src/daemon/engine/views.ts"
+import { CAPABILITIES } from "../src/daemon/relay/messages.ts"
+import { applyReply, buildRoutes } from "../src/daemon/relay/routes.ts"
+import { beginEnrollment, completeEnrollment } from "../src/daemon/relay/store.ts"
 import { createService, deleteService, getService, setServiceEnabled, updateService, voidServiceApprovals } from "../src/daemon/services/services.ts"
 import { createSite, deleteSite, getSite, setSiteEnabled, siteSettings, updateSite, voidWebApprovals } from "../src/daemon/web/sites.ts"
 import type { ApprovalPayload } from "../src/shared/model.ts"
 import { client, ORIGIN } from "./client.ts"
 import { engineWorld, say, toolNames, use } from "./engine-helpers.ts"
-import { addSession, envCredential } from "./helpers.ts"
+import { addSession, addWebSite, envCredential } from "./helpers.ts"
 import { fakeServiceVms, newVolume, serviceContext, serviceInput, serviceUp } from "./service-helpers.ts"
 import { fakeWebVms, freePort, hostedSite, siteInput, until, webContext } from "./web-helpers.ts"
 
@@ -646,4 +649,75 @@ test("a schedule change that waited since before the previous settings were reco
   w.ctx.db.run("UPDATE approvals SET payload = json_remove(payload, '$.schedule.target.before', '$.schedule.checkKind'), record = NULL")
   const { payload } = approvalViewer(w.ctx, w.alice)(w.ctx.db.get<ApprovalRow>("SELECT * FROM approvals WHERE session_id = ?", session)!)!
   expect(payload.schedule).toMatchObject({ prompt: "New.", checkKind: "http", target: { before: { prompt: DAILY.prompt } } })
+})
+
+function useRelay(w: ReturnType<typeof setup>, policy: Parameters<typeof completeEnrollment>[2]["policy"]) {
+  const names = { instanceId: "demo", consoleHost: "hortus.test", webBaseDomain: "apps.test" }
+  completeEnrollment(w.ctx, beginEnrollment(w.ctx, "relay.example.net", null), { ...names, policy })
+  w.ctx.config.relay.enabled = true
+}
+
+test("approving a change that turns an app on past the relay's limit needs another app to be turned off, which cancels requests to change that one", async () => {
+  const w = setup()
+  const id = await w.site()
+  await setSiteEnabled(w.ctx, w.alice, id, false)
+  const other = addWebSite(w.ctx, w.aliceWs, { subdomain: "other" })
+  useRelay(w, { max_web_sites: 1 })
+  const onOther = addSession(w.ctx, w.aliceWs, { status: "awaiting_approval" })
+  w.ctx.db.run(
+    "INSERT INTO approvals (id, kind, session_id, payload, status, created) VALUES ('ap_other', 'web_site_update', ?, ?, 'pending', '')",
+    onOther,
+    JSON.stringify({ callId: "c", site: { visibility: "public", target: { id: other, revision: 1 } } }),
+  )
+  const { session } = await w.ask("request_web_site_update", { site: "demo", enabled: true })
+  const url = `/api/approvals/${w.pending(session)!.id}/decide`
+  const refused = await w.api("POST", url, { decision: "approve" })
+  expect(refused.status).toBe(409)
+  expect(await refused.json()).toMatchObject({ error: { code: "app_limit" } })
+  expect(w.pending(session)).toBeDefined()
+  expect([getSite(w.ctx, id)!.enabled, getSite(w.ctx, other)!.enabled]).toEqual([0, 1])
+
+  expect(await w.approve(session, { swapSiteId: other })).toMatchObject({ enabled: true, changed_fields: ["enabled"] })
+  expect([getSite(w.ctx, id)!.enabled, getSite(w.ctx, other)!.enabled]).toEqual([1, 0])
+  expect(w.pending(onOther)).toBeUndefined()
+})
+
+test("an approved change that makes an app public ends its private sign-ins, clears its cached copies and keeps its edge caching", async () => {
+  const w = setup()
+  const id = await w.site({ cacheMode: "bypass" })
+  useRelay(w, {})
+  const { sign_in_epoch } = getSite(w.ctx, id)!
+  const { session } = await w.ask("request_web_site_update", { site: "demo", visibility: "public" })
+  await w.approve(session)
+  expect(getSite(w.ctx, id)).toMatchObject({ visibility: "public", cache_mode: "bypass", sign_in_epoch: sign_in_epoch + 1 })
+  expect(w.ctx.db.get<{ purge_count: number }>("SELECT purge_count FROM relay_sites WHERE site_id = ?", id)).toEqual({ purge_count: 1 })
+})
+
+test("an approver can change an app's edge caching together with what the agent asked for", async () => {
+  const w = setup()
+  const id = await w.site()
+  const { session, payload } = await w.ask("request_web_site_update", { site: "demo", visibility: "public" })
+  const { name, subdomain, command, port, cwd, credentialIds } = payload.site!
+  const result = await w.approve(session, { site: { name, subdomain, command, port, cwd, credentialIds, visibility: "public", cacheMode: "respect_origin" } })
+  expect(result).toMatchObject({ admin_edited: true, changed_fields: expect.arrayContaining(["visibility", "cache_mode"]) })
+  expect(getSite(w.ctx, id)!.cache_mode).toBe("respect_origin")
+})
+
+test("a request to change an app is cancelled when the relay or a System Admin turns the app off", async () => {
+  const w = setup()
+  const id = await w.site()
+  useRelay(w, {})
+  const capabilities = new Set(CAPABILITIES)
+  const byRelay = await w.ask("request_web_site_update", { site: "demo", command: "npm run other" })
+  const policy = { plan: "free", max_web_sites: 1, allow_public_sites: true, custom_domains_allowed: false, max_custom_domains: 0 } as const
+  const ack = { revision: 1, console_accepted: true, ssh_accepted: true, accepted: [], custom_domains: [], policy }
+  applyReply(w.ctx, buildRoutes(w.ctx, capabilities), { ...ack, rejected: [{ site_id: id, subdomain: "demo", reason: "quota_exceeded" }] }, capabilities)
+  expect(getSite(w.ctx, id)).toMatchObject({ enabled: 0, last_error: "relay_quota_exceeded" })
+  expect(w.pending(byRelay.session)).toBeUndefined()
+
+  await setSiteEnabled(w.ctx, w.alice, id, true)
+  const byAdmin = await w.ask("request_web_site_update", { site: "demo", command: "npm run other" })
+  await setSiteEnabled(w.ctx, w.root, id, false)
+  expect(getSite(w.ctx, id)).toMatchObject({ enabled: 0, last_error: "turned_off_by_system_admin" })
+  expect(w.pending(byAdmin.session)).toBeUndefined()
 })

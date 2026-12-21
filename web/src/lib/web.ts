@@ -35,7 +35,7 @@ export const canRestartSite = (state: SiteState) => state === "starting" || stat
 
 export const emptySpec = (port = 3000): WebSiteSpec => ({ name: "", subdomain: "", command: "", port, cwd: ".", visibility: "private", credentialIds: [] })
 
-export const specOf = ({ name, subdomain, command, port, cwd, visibility, credentialIds }: WebSiteSpec): WebSiteSpec => ({
+export const specOf = ({ name, subdomain, command, port, cwd, visibility, credentialIds, cacheMode }: WebSiteSpec): WebSiteSpec => ({
   name,
   subdomain,
   command,
@@ -43,6 +43,7 @@ export const specOf = ({ name, subdomain, command, port, cwd, visibility, creden
   cwd,
   visibility,
   credentialIds: [...credentialIds],
+  cacheMode,
 })
 
 export function freePort(db: Snapshot, workspaceId: ID): number {

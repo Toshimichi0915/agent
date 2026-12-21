@@ -37,10 +37,12 @@ export type Decision = {
   mcpServerIds?: string[]
   schedule?: ScheduleInput
   site?: WebSiteInput & { enabled?: boolean }
+  siteEnabled?: boolean
+  swapSiteId?: string
   service?: ServiceInput & { enabled?: boolean }
 }
 
-type Applied = { edits: ApprovalEdits; result: object } & Pick<ApprovalRecord, "schedule" | "site" | "service">
+type Applied = { edits: ApprovalEdits; result: object } & Pick<ApprovalRecord, "schedule" | "site" | "siteOff" | "service">
 
 const NEEDED: Record<ApprovalKind, EventType> = {
   plan_to_execution: "plan_approval_needed",
@@ -55,6 +57,7 @@ const NEEDED: Record<ApprovalKind, EventType> = {
   service_update: "service_approval_needed",
   classifier_override: "classifier_halted",
 }
+const LEFT_OFF = "The approver saved the app turned off, so it isn't running and its address doesn't work. A Workspace Admin can turn it on under Web apps."
 const DENY_CAP_EXTENSION = 5
 const PRIVILEGES: SafetyReason[] = ["credentials", "connectors", "workspace_network", "server_network"]
 const TOOL: Partial<Record<ApprovalKind, string>> = {
@@ -131,7 +134,8 @@ function subset(requested: string[] | undefined, chosen: string[] | undefined): 
 function siteEdits(proposal: WebSiteProposal, site: Settings<WebSiteSpec>, typedAddress: boolean): ApprovalEdits {
   const asked: Settings<WebSiteSpec> = {
     ...proposal,
-    enabled: true,
+    enabled: site.enabled,
+    cacheMode: proposal.cacheMode ?? "static_assets",
     name: proposal.name.trim(),
     cwd: normalizeCwd(proposal.cwd),
     subdomain: proposal.subdomain || typedAddress ? proposal.subdomain : site.subdomain,
@@ -181,6 +185,7 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
   const kind = first.approval.kind
   const approve = input.decision === "approve"
   const reason = input.reason?.trim() ?? ""
+  const siteEnabled = input.siteEnabled ?? true
   const requireApprover = (w: WorkspaceRow) => {
     if (approve && kind in ADMIN_APPROVES && !isWorkspaceAdmin(ctx, actor.id, w))
       throw forbidden(`Only a Workspace Admin can approve ${ADMIN_APPROVES[kind]}. You can still reject it.`)
@@ -307,13 +312,14 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
   if (approve && kind === "web_site_register") {
     const spec: WebSiteInput = input.site ?? site!
     if (spec.credentialIds.some((id) => !site!.credentialIds.includes(id))) throw invalid("Only credentials the agent asked for can be attached here.")
-    await addSite(ctx, first.w, actor.id, spec, true, (id) => {
+    await addSite(ctx, first.w, actor, spec, { enabled: siteEnabled, swapSiteId: input.swapSiteId }, (id) => {
       const row = getSite(ctx, id)!
       const added = siteSettings(row)
       commit({
         site: added,
+        ...(!siteEnabled && { siteOff: true }),
         edits: siteEdits(site!, added, !!input.site?.subdomain),
-        result: { site_id: id, name: row.name, url: siteUrl(ctx, row), status: "starting" },
+        result: { site_id: id, name: row.name, url: siteUrl(ctx, row), ...(siteEnabled ? { status: "starting" } : { status: "off", note: LEFT_OFF }) },
       })
     })
   } else if (approve && kind === "service_register") {
@@ -333,9 +339,10 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
     const asked = proposedSettings(siteSettings(row), site!)
     await changeSite(
       ctx,
+      actor,
       first.w,
       row,
-      { ...asked, ...input.site },
+      { ...asked, ...input.site, swapSiteId: input.swapSiteId },
       {
         requireSameRevision,
         decided: (before, after) => {

@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
+
+import { writeConfig } from "./helpers.ts"
 
 const MAIN = join(import.meta.dirname, "../src/daemon/main.ts")
 const roots: string[] = []
@@ -9,14 +11,14 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-function home(name: string, config: unknown): string {
+function home(name: string, config: object): string {
   const base = join(import.meta.dirname, "../.tmp")
   mkdirSync(base, { recursive: true })
   const root = mkdtempSync(join(base, "startup-"))
   roots.push(root)
   const dir = join(root, name)
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, "hortusd.json"), JSON.stringify(config))
+  writeConfig(dir, config)
   return dir
 }
 

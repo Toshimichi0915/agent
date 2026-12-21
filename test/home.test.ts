@@ -4,7 +4,7 @@ import { expect, test } from "vitest"
 
 import { claimHome } from "../src/daemon/cli-server.ts"
 import { createContext } from "../src/daemon/context.ts"
-import { testContext } from "./helpers.ts"
+import { testContext, writeConfig } from "./helpers.ts"
 
 test("the database's WAL and SHM files are private even when HORTUS_HOME already existed with a lax mode", () => {
   mkdirSync(join(import.meta.dirname, "../.tmp"), { recursive: true })
@@ -12,6 +12,7 @@ test("the database's WAL and SHM files are private even when HORTUS_HOME already
   try {
     rmSync(home, { recursive: true })
     mkdirSync(home, { mode: 0o755 })
+    writeConfig(home, {})
     const ctx = createContext(home)
     try {
       ctx.db.tx(() => ctx.db.run("INSERT INTO groups (id, name, created) VALUES ('g', 'g', 'now')"))

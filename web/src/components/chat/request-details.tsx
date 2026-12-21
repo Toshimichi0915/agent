@@ -440,7 +440,10 @@ export function RequestDetails({ approval: a, isScheduled, fullHeight }: { appro
         <Part title={approved ? "Approved web app" : "Web app"}>
           {edits.site && <p className="text-xs text-muted-foreground">{decider} changed the settings before approving.</p>}
           <SettingList
-            rows={siteRows({ known: [...items, ...db.credentials], missing: GONE_CREDENTIAL }, record.webDomain)}
+            rows={[
+              ...siteRows({ known: [...items, ...db.credentials], missing: GONE_CREDENTIAL }, record.webDomain),
+              { label: "After approval", text: () => (record.siteOff ? "Saved as turned off, so it didn't start" : null) },
+            ]}
             value={record.site ?? p.site}
             asked={askedInstead(record.site ?? p.site, p.site, edits.site)}
           />

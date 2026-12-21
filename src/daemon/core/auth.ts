@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
-import { isIP } from "node:net"
+import { isIP, type Socket } from "node:net"
 import { hash, verify } from "@node-rs/argon2"
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server"
 import ipaddr from "ipaddr.js"
@@ -11,6 +11,7 @@ import { newId, nowIso, randomToken, sha256hex } from "../crypto.ts"
 import type { UserRow } from "../db/rows.ts"
 import { ApiError, conflict, forbidden, invalid, notFound } from "../errors.ts"
 import { getUser, requireSysAdmin } from "./acl.ts"
+import { visitOf } from "./visits.ts"
 
 const USERNAME = /^[a-z0-9_-]{2,32}$/
 export const MIN_PASSWORD_LENGTH = 12
@@ -53,10 +54,12 @@ export function trustsProxy(ctx: Ctx): boolean {
   return trust_proxy && !tls && loopback
 }
 
-export function clientAddress(ctx: Ctx, peer: string | undefined, forwardedFor: string | undefined): string {
+export function clientAddress(ctx: Ctx, socket: Socket | undefined, forwardedFor: string | undefined): string {
+  const visit = visitOf(socket)
+  if (visit) return visit.address
   const forwarded = forwardedFor?.split(",").pop()?.trim()
   if (trustsProxy(ctx) && forwarded && ipaddr.isValid(forwarded)) return forwarded
-  return peer ?? "unknown"
+  return socket?.remoteAddress ?? "unknown"
 }
 
 export function ipKey(address: string): string {

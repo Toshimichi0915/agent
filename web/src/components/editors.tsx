@@ -13,7 +13,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Switch } from "@/components/ui/switch"
 import { useBusy } from "@/hooks/use-busy"
 import type { Result } from "@/lib/api"
-import { ACTIONABLE_EVENTS, ALL_EVENTS, EVENT_LABEL, EVENT_TYPES, eventPreset } from "@/lib/events"
+import { ACTIONABLE_EVENTS, ALL_EVENTS, EVENT_LABEL, EVENT_TYPES, eventPreset, visibleEvents } from "@/lib/events"
 import { principalName } from "@/lib/perms"
 import { useDb } from "@/lib/store"
 import type { CidrRule, Confidentiality, Integrity, Principal } from "@/lib/types"
@@ -467,6 +467,7 @@ export function FieldBlock({
 export function EventsPicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const preset = eventPreset(value)
   const selected = preset === "all" ? EVENT_TYPES : value
+  const visible = visibleEvents(useDb())
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
@@ -493,10 +494,10 @@ export function EventsPicker({ value, onChange }: { value: string[]; onChange: (
           ? "Everything except “Turn completed”, so routine replies don't notify you. Tick “Turn completed” to include it."
           : preset === "all"
             ? "Every event, including each completed turn."
-            : `Your own selection: ${selected.length} of ${EVENT_TYPES.length} events.`}
+            : `Your own selection: ${visible.filter((e) => selected.includes(e)).length} of ${visible.length} events.`}
       </p>
       <div role="group" aria-label="Events" className="grid gap-x-4 gap-y-1.5 rounded-lg border p-3 sm:grid-cols-2">
-        {EVENT_TYPES.map((event) => (
+        {visible.map((event) => (
           <label key={event} className="flex cursor-pointer items-center gap-2 text-sm">
             <Checkbox
               checked={selected.includes(event)}
@@ -548,6 +549,7 @@ export function FormDialog({
 }
 
 export function DialogForm<T>({
+  icon,
   title,
   description,
   submitLabel,
@@ -560,6 +562,7 @@ export function DialogForm<T>({
   onCancel,
   children,
 }: {
+  icon?: React.ReactNode
   title: string
   description: React.ReactNode
   submitLabel: string
@@ -587,7 +590,10 @@ export function DialogForm<T>({
   return (
     <>
       <DialogHeader className="border-b px-5 py-4">
-        <DialogTitle>{title}</DialogTitle>
+        <DialogTitle className={cn(icon && "flex items-start gap-2 pr-6 [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground")}>
+          {icon}
+          {title}
+        </DialogTitle>
         <DialogDescription>{description}</DialogDescription>
       </DialogHeader>
       <form onSubmit={submit} onChange={() => setError(null)} noValidate={noValidate} className="flex min-h-0 flex-1 flex-col">

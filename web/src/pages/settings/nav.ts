@@ -12,6 +12,7 @@ import {
   LockKeyholeIcon,
   PaletteIcon,
   PlugIcon,
+  RadioIcon,
   SettingsIcon,
   ShieldCheckIcon,
   SparklesIcon,
@@ -70,4 +71,5 @@ export const ADMIN: NavItem[] = [
   { id: "credentials", label: "Credentials", icon: KeyRoundIcon },
   { id: "mcp", label: "Connectors", icon: PlugIcon },
   { id: "spending", label: "Spending & pause", icon: CircleDollarSignIcon },
+  { id: "relay", label: "Relay", icon: RadioIcon },
 ]

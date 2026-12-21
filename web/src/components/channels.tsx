@@ -125,6 +125,7 @@ function ChannelForm({ channel, ownerKind, ownerId, onDone }: Owner & { channel:
 }
 
 function ChannelRow({ channel: c, onEdit }: { channel: NotificationChannel; onEdit: () => void }) {
+  const db = useDb()
   const [busy, run] = useBusy()
   const [result, setResult] = React.useState<{ ok: boolean; text: string } | "sending" | null>(null)
 
@@ -166,7 +167,7 @@ function ChannelRow({ channel: c, onEdit }: { channel: NotificationChannel; onEd
             {!c.enabled && <Pill tone="amber">Turned off</Pill>}
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {summarizeEvents(c.events)}
+            {summarizeEvents(c.events, db)}
             {c.urlHost && (
               <>
                 {" · sends to "}

@@ -1,15 +1,16 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach } from "vitest"
 
+import { configSchema } from "../src/daemon/config.ts"
 import { createContext, type Ctx } from "../src/daemon/context.ts"
 import { getUser } from "../src/daemon/core/acl.ts"
 import { createCredential, createMcpServer } from "../src/daemon/core/resources.ts"
 import { createWorkspace } from "../src/daemon/core/workspaces.ts"
 import { newId, nowIso } from "../src/daemon/crypto.ts"
 import type { ApprovalKind, SessionStatus, UserRow } from "../src/daemon/db/rows.ts"
-import type { Mode, Principal, Role, Scope } from "../src/shared/model.ts"
+import type { CacheMode, Mode, Principal, Role, Scope, WebVisibility } from "../src/shared/model.ts"
 
 const homes: string[] = []
 const contexts: Ctx[] = []
@@ -31,9 +32,15 @@ afterEach(() => {
   cleanup()
 })
 
+export const NO_AUTHORITY = "https://localhost:1/directory"
+
+export const writeConfig = (home: string, config: object): void =>
+  writeFileSync(join(home, "hortusd.json"), JSON.stringify({ ...config, relay: { acme: { directory_url: NO_AUTHORITY } } }))
+
 export function testContext(): Ctx {
   const home = mkdtempSync(join(tmpdir(), "hortus-test-"))
   homes.push(home)
+  writeConfig(home, configSchema.parse({}))
   const ctx = createContext(home)
   ctx.modelCatalogUrl = ""
   ctx.config.data_source_search.embedding.auto_download = false
@@ -133,6 +140,30 @@ export function addApproval(ctx: Ctx, sessionId: string, kind: ApprovalKind, pay
     nowIso(),
   )
   ctx.db.run("UPDATE sessions SET status = 'awaiting_approval' WHERE id = ?", sessionId)
+  return id
+}
+
+type WebSiteFields = { id?: string; name?: string; subdomain?: string; visibility?: WebVisibility; cacheMode?: CacheMode; enabled?: boolean; created?: string }
+
+export function addWebSite(ctx: Ctx, workspaceId: string, fields: WebSiteFields = {}): string {
+  const id = fields.id ?? newId("site")
+  const name = fields.name ?? fields.subdomain ?? id
+  const now = nowIso()
+  ctx.db.tx(() =>
+    ctx.db.run(
+      `INSERT INTO workspace_web_sites (id, workspace_id, name, subdomain, command, port, visibility, cache_mode, enabled, created, updated)
+       VALUES (?, ?, ?, ?, 'serve', 5000 + (SELECT COUNT(*) FROM workspace_web_sites), ?, ?, ?, ?, ?)`,
+      id,
+      workspaceId,
+      name,
+      fields.subdomain ?? id.toLowerCase().replaceAll("_", "-"),
+      fields.visibility ?? "private",
+      fields.cacheMode ?? "static_assets",
+      fields.enabled === false ? 0 : 1,
+      fields.created ?? now,
+      now,
+    ),
+  )
   return id
 }
 

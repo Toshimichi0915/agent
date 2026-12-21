@@ -15,6 +15,7 @@ import { json } from "../db/index.ts"
 import type { CredentialRow, UserRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
 import { createScrubber, envSecrets, withEachLine } from "../engine/scrub.ts"
 import { ApiError, conflict } from "../errors.ts"
+import { wantPurge } from "../relay/store.ts"
 import { keyedLock, type Scrubber } from "../runtime.ts"
 import { sandboxEgress } from "../services/network.ts"
 import { servicesSettled } from "../services/sandbox.ts"
@@ -27,7 +28,7 @@ const PUSH_TIMEOUT_MS = 30_000
 const SHUTDOWN_TIMEOUT_MS = 8000
 const WAIT_FOR_SERVICES_MS = 15_000
 
-export type WebTicket = { sessionHash: string; userId: string; siteId: string; returnTo: string; expires: number }
+export type WebTicket = { sessionHash: string; userId: string; siteId: string; epoch: number; returnTo: string; expires: number }
 export type WebStream = {
   workspaceId: string
   siteId: string
@@ -36,6 +37,7 @@ export type WebStream = {
   ip: string
   port: number
   subdomain: string
+  customDomain: string | null
   visibility: string
   close(): void
 }
@@ -221,6 +223,7 @@ function guestEvent(ctx: Ctx, workspaceId: string, handle: Handle, event: ExecEv
   if (event.event !== "site") return
   const before = state.sites.get(event.id)
   state.sites.set(event.id, { state: event.state, exitCode: event.exitCode, signal: event.signal })
+  if (event.state === "running") wantPurge(ctx, workspaceId, event.id)
   if (event.state === "crash_loop" && before?.state !== "crash_loop") emit(ctx, "web_site_crashed", { workspaceId })
   notifyMembers(ctx, workspaceId)
 }

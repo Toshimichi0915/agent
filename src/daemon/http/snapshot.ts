@@ -39,6 +39,7 @@ import { scheduleView } from "../engine/schedules.ts"
 import { approvalView, sessionView } from "../engine/views.ts"
 import { listProviders } from "../llm/index.ts"
 import { presetsView } from "../llm/presets.ts"
+import { relayView } from "../relay/admin.ts"
 import { diskBytes } from "../services/disk.ts"
 import { enabledServices, serviceSandboxViews } from "../services/sandbox.ts"
 import { serviceSettings, serviceViews, volumeViews } from "../services/services.ts"
@@ -244,10 +245,11 @@ function dataSources(ctx: Ctx, me: UserRow, mine: WorkspaceRow[]): DataSource[] 
     }))
 }
 
-export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snapshot {
+export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string, viaRelay = false): Snapshot {
   const allWorkspaces = ctx.db.all<WorkspaceRow>("SELECT * FROM workspaces ORDER BY name")
   const mine = allWorkspaces.filter((w) => isMember(ctx, me.id, w))
   const mineIds = new Set(mine.map((w) => w.id))
+  const administered = new Set(mine.filter((w) => isWorkspaceAdmin(ctx, me.id, w)).map((w) => w.id))
   const userViews = users(ctx, me)
   const credentials = visibleScoped(ctx, me, "credential", ctx.db.all<CredentialRow>("SELECT * FROM credentials ORDER BY name"), mine)
   const mcpServers = visibleScoped(ctx, me, "mcp_server", ctx.db.all<McpServerRow>("SELECT * FROM mcp_servers ORDER BY name"), mine)
@@ -315,7 +317,7 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
       })),
     notificationChannels: ctx.db
       .all<ChannelRow>("SELECT * FROM notification_channels ORDER BY id")
-      .filter((row) => (row.owner_kind === "user" ? row.owner_id === me.id : mine.some((w) => w.id === row.owner_id && isWorkspaceAdmin(ctx, me.id, w))))
+      .filter((row) => (row.owner_kind === "user" ? row.owner_id === me.id : administered.has(row.owner_id)))
       .map((row) => channelView(ctx, row)),
     notifications: ctx.db
       .all<{
@@ -370,8 +372,8 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
       })),
     ssh: sshServerView(ctx),
     shells: shellViews(ctx, me),
-    webHosting: webHosting(ctx),
-    webSites: siteViews(ctx, [...mineIds]),
+    webHosting: webHosting(ctx, mineIds),
+    webSites: siteViews(ctx, [...mineIds], administered),
     webSandboxes: webSandboxViews(ctx, me),
     checkSandboxes: checkSandboxViews(ctx, me),
     serviceSettings: serviceSettings(ctx),
@@ -423,6 +425,7 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string): Snaps
     ...presetsView(ctx),
     admin: isSysAdmin(me)
       ? {
+          relay: relayView(ctx, viaRelay),
           network: {
             dnsResolvers: ctx.config.network.dns_resolvers,
             internalDnsZones: ctx.config.network.internal_dns_zones,

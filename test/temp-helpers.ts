@@ -4,6 +4,7 @@ import { afterEach } from "vitest"
 
 import { createContext, type Ctx } from "../src/daemon/context.ts"
 import { imageProblem } from "../src/daemon/vm/image.ts"
+import { writeConfig } from "./helpers.ts"
 
 export const PROJECT = resolve(import.meta.dirname, "..")
 export const TMP = join(PROJECT, ".tmp", "temp-helpers")
@@ -25,7 +26,9 @@ export function tempDir(prefix = "t-"): string {
 }
 
 export function tempContext(): Ctx {
-  const ctx = createContext(tempDir("home-"))
+  const home = tempDir("home-")
+  writeConfig(home, {})
+  const ctx = createContext(home)
   contexts.push(ctx)
   return ctx
 }

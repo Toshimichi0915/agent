@@ -1,8 +1,12 @@
 import type {
   ApprovalKind,
+  CacheMode,
   CheckKind,
   CheckStatus,
   Confidentiality,
+  CustomDomainStatus,
+  DomainError,
+  EdgeStatus,
   Integrity,
   Mode,
   RetriggerPolicy,
@@ -10,7 +14,9 @@ import type {
   ScheduleMode,
   ServiceError,
   SessionStatus,
+  SiteRejection,
   SubagentStatus,
+  WwwStatus,
 } from "../../shared/model.ts"
 
 export type { ApprovalKind, SessionStatus }
@@ -79,7 +85,82 @@ export type WebSiteRow = {
   last_error: string | null
   created: string
   updated: string
+  cache_mode: CacheMode
+  sign_in_epoch: number
   revision: number
+}
+
+export type RelayEnrollmentRow = {
+  public_key: string
+  encrypted_private_key: Buffer
+  status: "pending" | "enrolled" | "leaving"
+  endpoint: string
+  token_id: string | null
+  encrypted_login: Buffer | null
+  instance_id: string | null
+  console_host: string | null
+  web_base_domain: string | null
+  policy: string
+  joined: number
+  leaving_since: string | null
+}
+
+export type RelayAcmeAccountRow = {
+  directory_url: string
+  encrypted_private_key: Buffer
+  account_url: string | null
+  terms_accepted: string | null
+}
+
+export type RelayCertificateRow = {
+  name: string
+  directory_url: string
+  encrypted_private_key: Buffer
+  chain: string
+  not_before: string
+  not_after: string
+}
+
+export type RelayAcmeOrderRow = {
+  id: number
+  name: string
+  directory_url: string
+  started: string
+  failures: number
+  retry_at: string
+  held_until: string | null
+  error: string | null
+  order_url: string | null
+  encrypted_private_key: Buffer | null
+}
+
+export type RelayDns01RecordRow = { target: "web_base" | "console"; txt_value: string; created: string }
+
+export type RelaySiteRow = {
+  site_id: string
+  rejection: SiteRejection | null
+  edge_status: EdgeStatus | null
+  edge_error: DomainError | null
+  edge_message: string | null
+  edge_cert_not_after: string | null
+  purge_wanted_since: string | null
+  purge_alerted: number
+  purge_count: number
+}
+
+export type RelayDomainRow = {
+  site_id: string
+  domain: string
+  www_redirect: number
+  status: CustomDomainStatus
+  www_status: WwwStatus
+  error: DomainError | null
+  www_error: DomainError | null
+  message: string | null
+  cert_not_after: string | null
+  observed: string | null
+  observed_www: string | null
+  checked_at: string | null
 }
 
 export type ServiceRow = {

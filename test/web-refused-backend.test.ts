@@ -16,7 +16,7 @@ test("an app that refuses connections answers 503 with a retry hint rather than 
   const w = world()
   webContext(w.ctx)
   fakeWebVms(w.ctx)
-  const id = await addSite(w.ctx, getWorkspace(w.ctx, w.teamWs)!, w.alice.id, siteInput(await freePort(), { command: "exit 1" }), true)
+  const id = await addSite(w.ctx, getWorkspace(w.ctx, w.teamWs)!, w.alice, siteInput(await freePort(), { command: "exit 1" }), { enabled: true })
   await until(() => webVmOf(w.ctx, w.teamWs)?.sites.get(id)?.state === "crash_loop", "the app to give up")
   const server = createAdaptorServer({ fetch: createApp(w.ctx).fetch }) as Server
   routeByHost(w.ctx, server)

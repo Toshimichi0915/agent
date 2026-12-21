@@ -85,6 +85,7 @@ import { toast } from "@/lib/toast"
 import type { CidrRule, Group, ID, ImageCacheStatus, Platform, Role, Snapshot, User, Workspace } from "@/lib/types"
 import { confirmDeleteWorkspace } from "./account"
 import { AiModels } from "./providers"
+import { Relay } from "./relay"
 import { ChatTriggers, DataSources, Integrations } from "./sources"
 
 function onlyAdminNote(db: Snapshot, userId: ID, groups: Group[] = db.groups): string {
@@ -1074,6 +1075,8 @@ export function AdminSection({ section }: { section: string }) {
       return <DataSources />
     case "triggers":
       return <ChatTriggers />
+    case "relay":
+      return <Relay />
     case "spending":
       return <Spending />
     case "credentials":

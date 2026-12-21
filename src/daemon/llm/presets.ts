@@ -14,7 +14,7 @@ import {
 } from "../../shared/llm.ts"
 import type { ModelPreset, ModelSettings } from "../../shared/model.ts"
 import { roleInPreset } from "../../shared/wording.ts"
-import { saveConfig, type Config } from "../config.ts"
+import { changedSettings, editConfig, type Config } from "../config.ts"
 import type { Ctx } from "../context.ts"
 import { getWorkspace, isMember, isSysAdmin, isWorkspaceAdmin, requireActive, requireSysAdmin } from "../core/acl.ts"
 import { newId, openJson } from "../crypto.ts"
@@ -80,11 +80,13 @@ function checkName(ctx: Ctx, name: string, exceptId: string | null): void {
   }
 }
 
-function savePresets(ctx: Ctx, next: Partial<Pick<Config, "model_presets" | "default_model_preset">>): void {
-  const merged = { ...ctx.config, ...next }
-  saveConfig(ctx.paths, merged)
-  ctx.config.model_presets = merged.model_presets
-  ctx.config.default_model_preset = merged.default_model_preset
+function editPreset(ctx: Ctx, id: string, change: (preset: StoredPreset) => StoredPreset): void {
+  editConfig(ctx, (config) => {
+    if (!config.model_presets.some((preset) => preset.id === id)) {
+      throw conflict(`Nothing was saved, because this preset is no longer in ${ctx.paths.config}. Restart hortusd to load the settings from the file.`)
+    }
+    config.model_presets = config.model_presets.map((preset) => (preset.id === id ? change(preset) : preset))
+  })
 }
 
 function providerStates(ctx: Ctx): { ready: Set<string>; missingApi: Set<string> } {
@@ -154,7 +156,9 @@ export function createModelPreset(ctx: Ctx, actor: UserRow, input: z.output<type
       system_admins_only: input.systemAdminsOnly ?? false,
       models: structuredClone(source.models),
     }
-    savePresets(ctx, { model_presets: [...ctx.config.model_presets, preset] })
+    editConfig(ctx, (config) => {
+      config.model_presets = [...config.model_presets, preset]
+    })
   })
   return id
 }
@@ -162,15 +166,14 @@ export function createModelPreset(ctx: Ctx, actor: UserRow, input: z.output<type
 export function updateModelPreset(ctx: Ctx, actor: UserRow, id: string, input: z.output<typeof modelPresetBody>): void {
   ctx.db.tx(() => {
     requireSysAdmin(ctx, actor)
-    findPreset(ctx, id)
+    const preset = findPreset(ctx, id)
     checkName(ctx, input.name, id)
-    savePresets(ctx, {
-      model_presets: ctx.config.model_presets.map((p) =>
-        p.id === id
-          ? { ...p, name: input.name, description: input.description ?? p.description, system_admins_only: input.systemAdminsOnly ?? p.system_admins_only }
-          : p,
-      ),
+    const changed = changedSettings(preset, {
+      name: input.name,
+      description: input.description ?? preset.description,
+      system_admins_only: input.systemAdminsOnly ?? preset.system_admins_only,
     })
+    editPreset(ctx, id, (p) => ({ ...p, ...changed }))
   })
 }
 
@@ -178,7 +181,9 @@ export function setDefaultModelPreset(ctx: Ctx, actor: UserRow, id: string): voi
   ctx.db.tx(() => {
     requireSysAdmin(ctx, actor)
     requireReady(ctx, findPreset(ctx, id), actor)
-    savePresets(ctx, { default_model_preset: id })
+    editConfig(ctx, (config) => {
+      config.default_model_preset = id
+    })
   })
 }
 
@@ -189,7 +194,9 @@ export function deleteModelPreset(ctx: Ctx, actor: UserRow, id: string): void {
     if (ctx.config.default_model_preset === id)
       throw conflict(`“${preset.name}” is the default preset, so it can't be deleted. Make another preset the default first.`)
     ctx.db.run("UPDATE workspaces SET model_preset_id = NULL WHERE model_preset_id = ?", id)
-    savePresets(ctx, { model_presets: ctx.config.model_presets.filter((p) => p.id !== id) })
+    editConfig(ctx, (config) => {
+      config.model_presets = config.model_presets.filter((p) => p.id !== id)
+    })
   })
 }
 
@@ -198,9 +205,7 @@ export function clearModelRole(ctx: Ctx, actor: UserRow, presetId: string, rawRo
     requireSysAdmin(ctx, actor)
     findPreset(ctx, presetId)
     if (!(OPTIONAL_LLM_ROLES as readonly string[]).includes(rawRole)) throw invalid("Only optional models can be left empty. Choose another model instead.")
-    savePresets(ctx, {
-      model_presets: ctx.config.model_presets.map((p) => (p.id === presetId ? { ...p, models: { ...p.models, [rawRole]: null } } : p)),
-    })
+    editPreset(ctx, presetId, (p) => ({ ...p, models: { ...p.models, [rawRole]: null } }))
   })
 }
 
@@ -236,8 +241,6 @@ export function updateModelRole(ctx: Ctx, actor: UserRow, presetId: string, rawR
     if (entry.reasoning !== undefined && entry.reasoning !== null) cfg.reasoning = entry.reasoning
     if (entry.maxTokens) cfg.max_tokens = entry.maxTokens
     if (entry.contextTokens) cfg.context_tokens = entry.contextTokens
-    savePresets(ctx, {
-      model_presets: ctx.config.model_presets.map((p) => (p.id === presetId ? { ...p, models: { ...p.models, [role]: cfg } } : p)),
-    })
+    editPreset(ctx, presetId, (p) => ({ ...p, models: { ...p.models, [role]: cfg } }))
   })
 }

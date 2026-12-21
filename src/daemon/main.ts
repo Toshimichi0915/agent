@@ -21,13 +21,16 @@ import { skipMissedRuns } from "./engine/schedules.ts"
 import { createApp } from "./http/app.ts"
 import { serveVnc } from "./http/vnc.ts"
 import { expandHome, resolvePaths } from "./paths.ts"
+import { RelayClient } from "./relay/client.ts"
+import { createEdge } from "./relay/edge.ts"
+import { createPassthrough } from "./relay/passthrough.ts"
 import { dropUnusedDisks, sweepDisks } from "./services/disk.ts"
 import { autoBootServices, shutdownServices } from "./services/sandbox.ts"
 import { voidServiceApprovals } from "./services/services.ts"
 import { reachableOnlyHere, startSsh } from "./ssh/server.ts"
 import { sweepShellHomes } from "./ssh/shells.ts"
 import { hostProblems, reapOrphans } from "./vm/vm.ts"
-import { routeByHost } from "./web/proxy.ts"
+import { createWebProxy, routeByHost } from "./web/proxy.ts"
 import { autoBootWeb, shutdownWeb } from "./web/sandbox.ts"
 import { voidWebApprovals } from "./web/sites.ts"
 
@@ -100,7 +103,8 @@ const server = createAdaptorServer(
 )
 ;(server as Server).headersTimeout = 15_000
 serveVnc(ctx, server as Server)
-if (ctx.config.web.base_domain) routeByHost(ctx, server as Server)
+const webProxy = createWebProxy(ctx)
+if (ctx.config.web.base_domain) routeByHost(ctx, server as Server, webProxy)
 const cli = serveCli(ctx)
 const ssh = await startSsh(ctx)
 if (ssh && reachableOnlyHere(ctx)) {
@@ -121,15 +125,18 @@ server.listen(port, hostname, () => {
     .catch((error: Error) => console.error(`hortusd: starting services failed: ${error.message}`))
     .then(() => autoBootWeb(ctx))
     .catch((error: Error) => console.error(`hortusd: starting web apps failed: ${error.message}`))
+  ctx.runtime.relay = new RelayClient(ctx, createPassthrough(ctx, app.fetch, webProxy, ssh), createEdge(ctx, webProxy))
+  ctx.runtime.relay.settingsChanged()
 })
 
 let stopping = false
 async function shutdown() {
   if (stopping) return
   stopping = true
-  ssh?.close()
+  const sshClosed = ssh?.close()
+  const relayStopped = ctx.runtime.relay?.stop(sshClosed)
   ctx.runtime.closeStreams(() => true)
-  await Promise.all([shutdownWeb(ctx), shutdownServices(ctx), shutdownChecks(ctx), ctx.embeddings.stop()])
+  await Promise.all([sshClosed, relayStopped, shutdownWeb(ctx), shutdownServices(ctx), shutdownChecks(ctx), ctx.embeddings.stop()])
   ctx.runtime.destroyAllVms()
   reapOrphans(ctx.paths)
   server.close()

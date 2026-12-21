@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, expect, test } from "vitest"
 
 import { resolvePaths } from "../src/daemon/paths.ts"
+import { writeConfig } from "./helpers.ts"
 
 const MAIN = join(import.meta.dirname, "../src/daemon/main.ts")
 const MAX_SOCKET_PATH = 107
@@ -19,7 +20,7 @@ test("hortusd refuses a home whose per-VM virtiofsd socket path would be too lon
   roots.push(root)
   const home = join(root, "h".repeat(90 - root.length - 1))
   mkdirSync(home)
-  writeFileSync(join(home, "hortusd.json"), JSON.stringify({ console: { listen: "127.0.0.1:0" }, ssh: { listen: "127.0.0.1:0" } }))
+  writeConfig(home, { console: { listen: "127.0.0.1:0" }, ssh: { listen: "127.0.0.1:0" } })
 
   const paths = resolvePaths(home)
   // vm.ts bootVm: join(paths.vmRun, newId("vm"), "fs.sock"); newId("vm") is "vm_" + 12 characters.

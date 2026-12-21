@@ -81,7 +81,7 @@ export function describeRequest(ctx: Ctx, payload: ApprovalPayload, w?: Workspac
 }
 
 type Closing = { status: "approved" | "rejected" | "voided"; decidedBy?: string; reason?: string } & Partial<
-  Pick<ApprovalRecord, "edits" | "schedule" | "site" | "service" | "cancelled">
+  Pick<ApprovalRecord, "edits" | "schedule" | "site" | "siteOff" | "service" | "cancelled">
 >
 
 export function closeApproval(ctx: Ctx, session: SessionRow, approval: ApprovalRow, { status, decidedBy, reason, ...outcome }: Closing): void {

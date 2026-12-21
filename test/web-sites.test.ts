@@ -61,6 +61,36 @@ test("only a Workspace Admin can host apps, and app settings are checked", async
   await expect(createSite(ctx, alice, teamWs, { ...siteInput(port + 1, { name: "two" }), enabled: false })).rejects.toThrow("address demo is already used")
 })
 
+test("an app's full address can have at most 253 characters, also when hortus picks it", async () => {
+  const { ctx, alice, teamWs } = await setup()
+  const label = "a".repeat(63)
+  ctx.config.web.base_domain = `${label}.${label}.${label}.${"b".repeat(51)}`
+  const create = (subdomain: string, name = "demo") => createSite(ctx, alice, teamWs, { ...siteInput(5001, { name, subdomain }), enabled: false })
+  await expect(create("c".repeat(10))).rejects.toThrow("This app's full address would be 254 characters long")
+  await expect(create("")).rejects.toThrow("at most 253. Choose a shorter address.")
+  const id = await create("c".repeat(9))
+  await expect(updateSite(ctx, alice, id, { ...siteInput(5001, { subdomain: "c".repeat(10) }), enabled: false })).rejects.toThrow("Choose a shorter address.")
+  expect(site(ctx, id).subdomain).toBe("c".repeat(9))
+})
+
+test("an app's cache mode can be chosen, and stays as it is when a request doesn't name one", async () => {
+  const { ctx, alice, teamWs } = await setup()
+  ctx.config.console.base_url = ORIGIN
+  const api = client(ctx, alice)
+  const spec = { ...siteInput(await freePort()), enabled: false }
+  const mode = async (id: string) => (await api.json<Snapshot>("GET", "/api/snapshot")).webSites.find((one) => one.id === id)!.cacheMode
+  const { id } = await api.json<{ id: string }>("POST", `/api/workspaces/${teamWs}/web-sites`, spec)
+  expect(await mode(id)).toBe("static_assets")
+  await api.json("PUT", `/api/web-sites/${id}`, { ...spec, cacheMode: "bypass" })
+  expect(await mode(id)).toBe("bypass")
+  await api.json("PUT", `/api/web-sites/${id}`, { ...spec, command: "other" })
+  expect(await mode(id)).toBe("bypass")
+  expect(site(ctx, id).command).toBe("other")
+  expect((await api("PUT", `/api/web-sites/${id}`, { ...spec, cacheMode: "everything" })).status).toBe(400)
+  const more = { ...spec, name: "two", subdomain: "two", port: spec.port + 1, cacheMode: "respect_origin" }
+  expect(await mode((await api.json<{ id: string }>("POST", `/api/workspaces/${teamWs}/web-sites`, more)).id)).toBe("respect_origin")
+})
+
 test("a workspace can host only a limited number of apps", async () => {
   const { ctx, alice, teamWs } = await setup()
   ctx.config.web.max_sites_per_workspace = 1

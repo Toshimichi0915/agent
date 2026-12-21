@@ -15,9 +15,9 @@ import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { SiteFields } from "@/components/web"
 import { listAnd } from "@/lib/format"
+import { isDomainOn, needsVerification } from "@/lib/relay"
 import { problemsOf, servicesOn } from "@/lib/services"
 import { nextRunsRow, scheduleRows, serviceRows, siteRows, UNSEEN_ACCESS, UNSEEN_CREDENTIAL, withSwitch, type SettingRow } from "@/lib/setting-rows"
-import { useDb } from "@/lib/store"
 import type { Approval, ID, ScheduleSpec, ServiceSpec, Settings, Snapshot, WebSiteSpec, Workspace } from "@/lib/types"
 import { hostingOn, SITE_FIELD_LABELS, specProblems, type SpecProblems } from "@/lib/web"
 
@@ -69,7 +69,8 @@ export function changeProblem(db: Snapshot, w: Workspace, { site, service }: Cha
   if (site) {
     if (!hostingOn(db)) return { blocked: "Web hosting is turned off on this hortus server." }
     const problems = Object.keys(specProblems(db, w, site.after, site.id)) as (keyof SpecProblems)[]
-    return { fields: problems.map((field) => SITE_FIELD_LABELS[field]) }
+    const unverified = site.after.enabled && needsVerification(site.after, db.webHosting.relay)
+    return { fields: [...problems.map((field) => SITE_FIELD_LABELS[field]), ...(unverified ? ["Who can open it"] : [])] }
   }
   if (service) {
     if (!servicesOn(db)) return { blocked: serviceErrorText("services_off") }
@@ -84,7 +85,7 @@ const changesAny = <S extends object>({ before, after }: Comparison<S>, keys: (k
 const turnedOn = <S extends object>({ before, after }: Comparison<S>) => after.enabled && !before.enabled
 const gained = (before: ID[], after: ID[]) => after.filter((id) => !before.includes(id))
 
-function siteWarnings(site: Comparison<WebSiteSpec>, domain: string | null, names: (ids: ID[]) => string): string[] {
+function siteWarnings(site: Comparison<WebSiteSpec>, domain: string | null, customDomain: string | null | undefined, names: (ids: ID[]) => string): string[] {
   const { before, after } = site
   const added = gained(before.credentialIds, after.credentialIds)
   const isPublic = after.visibility === "public"
@@ -98,6 +99,9 @@ function siteWarnings(site: Comparison<WebSiteSpec>, domain: string | null, name
         : []),
     ...(after.subdomain !== before.subdomain ? [`Links to ${[before.subdomain, domain].filter(Boolean).join(".")} stop working.`] : []),
     ...(before.enabled && !after.enabled ? ["The app stops, and its address shows “not found” until it's turned on again."] : []),
+    ...(customDomain && before.enabled && !(after.enabled && isPublic)
+      ? [`Its custom domain ${customDomain} pauses until the app is ${after.enabled ? "public" : isPublic ? "turned on" : "turned on and public"} again.`]
+      : []),
     ...(before.enabled && after.enabled && changesAny(site, ["command", "port", "cwd", "credentialIds"]) ? ["The app restarts if it is running."] : []),
   ]
 }
@@ -143,6 +147,7 @@ function Turn({ id, value, onChange }: { id: string; value: boolean; onChange: (
 }
 
 export function ChangeRequest({
+  db,
   approval: a,
   w,
   asked,
@@ -150,6 +155,7 @@ export function ChangeRequest({
   onEdit,
   fix,
 }: {
+  db: Snapshot
   approval: Approval
   w: Workspace
   asked: Change
@@ -157,7 +163,6 @@ export function ChangeRequest({
   onEdit: (after: object) => void
   fix: boolean
 }) {
-  const db = useDb()
   const id = React.useId()
   const editSchedule = useEdit<Settings<ScheduleSpec>>()
   const { site, service, schedule } = resultingChange(change)
@@ -166,9 +171,11 @@ export function ChangeRequest({
   const names = { known, missing: UNSEEN_CREDENTIAL }
   const namesOf = (ids: ID[]) => listAnd(ids.map((x) => known.find((item) => item.id === x)?.name ?? UNSEEN_ACCESS))
   const base = db.webHosting.baseDomain
+  const customDomain = db.webSites.find((x) => x.id === site?.id)?.relay?.customDomain
+  const activeDomain = customDomain && isDomainOn(customDomain.status) ? customDomain.unicodeDomain : null
   const stopsRun = !!schedule && schedule.after.mode === "script" && !!db.schedules.find((s) => s.id === schedule.id)?.activeSessionId
   const warnings = [
-    ...(site ? siteWarnings(site, base, namesOf) : []),
+    ...(site ? siteWarnings(site, base, activeDomain, namesOf) : []),
     ...(service ? serviceWarnings(service) : []),
     ...(schedule ? scheduleWarnings(schedule, namesOf) : []),
     ...(schedule && proposal?.fromMode === "execution" ? ["The agent asked for this while working in Execution mode, so no plan review came before it."] : []),
@@ -227,7 +234,7 @@ export function ChangeRequest({
       )}
       {a.canApprove && change.site && (
         <Disclosure title={EDIT} hint="All settings of the app as they would be." forced={fix}>
-          <SiteFields w={w} value={change.site.after} onChange={onEdit} siteId={change.site.id} idPrefix={`${id}-site`} showMissing />
+          <SiteFields db={db} w={w} value={change.site.after} onChange={onEdit} siteId={change.site.id} idPrefix={`${id}-site`} showMissing />
           <Turn id={`${id}-on`} value={change.site.after.enabled} onChange={(enabled) => onEdit({ enabled })} />
         </Disclosure>
       )}

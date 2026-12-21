@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test } from "vitest"
 
 import { Runtime } from "../src/daemon/runtime.ts"
 import type { Vm } from "../src/daemon/vm/vm.ts"
+import { writeConfig } from "./helpers.ts"
 import { IMAGE, PROJECT, tempDir, vmsUsable } from "./temp-helpers.ts"
 
 const alive = (pid: number) => existsSync(`/proc/${pid}`) && !readFileSync(`/proc/${pid}/stat`, "utf8").split(") ")[1]!.startsWith("Z")
@@ -32,6 +33,7 @@ test("destroyAllVms (what hortusd's shutdown runs right before process.exit) sto
 describe.skipIf(!vmsUsable())("daemon shutdown with a real Inspect VM", { timeout: 120_000 }, () => {
   test("an Inspect VM that served a git status does not outlive hortusd's SIGTERM shutdown", () => {
     const home = tempDir("h-")
+    writeConfig(home, {})
     const src = join(PROJECT, "src/daemon")
     const script = `
       import { createContext } from ${JSON.stringify(join(src, "context.ts"))}

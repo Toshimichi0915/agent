@@ -22,14 +22,17 @@ export const siteUrl = (ctx: Ctx, site: Pick<WebSiteRow, "subdomain">) => (ctx.c
 
 const cookieKey = (ctx: Ctx) => Buffer.from(hkdfSync("sha256", ctx.key, Buffer.alloc(0), "hortus web app sign-in cookie", 32))
 
-export function sealSiteCookie(ctx: Ctx, sessionHash: string, siteId: string): string {
-  return seal(cookieKey(ctx), JSON.stringify({ session: sessionHash, site: siteId })).toString("base64url")
+type SignIn = { session: string; site: string; epoch?: number }
+
+export function sealSiteCookie(ctx: Ctx, sessionHash: string, { id, sign_in_epoch }: WebSiteRow): string {
+  const signIn: SignIn = { session: sessionHash, site: id, epoch: sign_in_epoch }
+  return seal(cookieKey(ctx), JSON.stringify(signIn)).toString("base64url")
 }
 
-export function openSiteCookie(ctx: Ctx, value: string, siteId: string): string | null {
+export function openSiteCookie(ctx: Ctx, value: string, { id, sign_in_epoch }: WebSiteRow): string | null {
   try {
-    const { session, site } = JSON.parse(open(cookieKey(ctx), Buffer.from(value, "base64url")).toString("utf8")) as { session: string; site: string }
-    return site === siteId && typeof session === "string" ? session : null
+    const { session, site, epoch = 0 } = JSON.parse(open(cookieKey(ctx), Buffer.from(value, "base64url")).toString("utf8")) as SignIn
+    return site === id && epoch === sign_in_epoch && typeof session === "string" ? session : null
   } catch {
     return null
   }
