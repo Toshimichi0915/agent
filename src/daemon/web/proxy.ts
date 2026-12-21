@@ -434,6 +434,8 @@ export function createWebProxy(ctx: Ctx) {
       idle.stop()
       release()
       socket.destroy()
+      req.unpipe()
+      req.resume()
     }
     const idle = idleTimer(() => (res.headersSent ? stream.close() : (refuse(REFUSE.timeout), finish())))
     stream.close = () => {
@@ -461,10 +463,10 @@ export function createWebProxy(ctx: Ctx) {
     upstream.on("response", (reply) => (canPassOn(reply) ? passOn(reply, res, idle, edge) : broken()))
     let received = 0
     req.on("data", (chunk: Buffer) => {
+      if (finished) return
       received += chunk.length
       idle.touch()
       if (received > limit) {
-        req.unpipe(upstream)
         answer(res, 413, SAY.tooLarge(web.max_request_body_mb))
         return finish()
       }

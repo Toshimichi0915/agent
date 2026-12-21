@@ -210,11 +210,15 @@ export function serveShell(port: Port, options: ShellEnv): { stop(): void } {
   }
 
   function bridgeSocket(channel: Channel, socket: Socket) {
+    const stillAccepts = keepReadingWhenWritesFail(socket)
     channel.source = socket
     socket.on("data", (data: Buffer) => out(channel, FRAME.DATA, data))
-    socket.on("end", () => out(channel, FRAME.EOF))
+    socket.on("end", () => stillAccepts() && out(channel, FRAME.EOF))
     socket.on("close", () => out(channel, FRAME.CLOSE))
-    socket.on("error", () => {})
+    socket.on("error", () => {
+      const unread = socket.read() as Buffer | null
+      if (unread) out(channel, FRAME.DATA, unread)
+    })
     channel.input = (data, done) => (socket.writable ? socket.write(data, () => done()) : done())
     channel.end = () => socket.end()
     channel.abort = () => socket.destroy()
@@ -336,6 +340,18 @@ export function serveShell(port: Port, options: ShellEnv): { stop(): void } {
       for (const server of agentServers.values()) server.close()
     },
   }
+}
+
+function keepReadingWhenWritesFail(socket: Socket): () => boolean {
+  const write = socket._write.bind(socket)
+  let accepts = true
+  socket._writev = undefined
+  socket._write = (data, encoding, done) =>
+    write(data, encoding, (error) => {
+      if (error) accepts = false
+      done()
+    })
+  return () => accepts
 }
 
 function killGroup(pid: number, name: string) {
