@@ -406,7 +406,7 @@ describe("telling the System Admins", () => {
     expect(alerts()).toEqual([])
     await noConnectionFor(0.5)
     expect(alerts()).toEqual([
-      { title: expect.stringMatching(/^hortus hasn't been connected to the relay for an hour, .*HTTP 503/), user_id: expect.any(String) },
+      { title: expect.stringMatching(/^hortus hasn't been connected to the Relay for an hour, .*HTTP 503/), user_id: expect.any(String) },
     ])
     await noConnectionFor(61)
     await client.stop()
@@ -459,7 +459,7 @@ describe("telling the System Admins", () => {
       expect(alerts()).toHaveLength(count < 9 ? 0 : 1)
       await nextAttempt()
     }
-    expect(alerts()[0]!.title).toMatch(/HTTP 404.*address of a hortus relay.*WebSocket/)
+    expect(alerts()[0]!.title).toMatch(/HTTP 404.*address of a hortus Relay.*WebSocket/)
     await until(() => relay.upgrades === 11)
   })
 })
@@ -493,6 +493,25 @@ describe("replacing a connection", () => {
     await pass(5 * MINUTE)
     expect(dials.count).toBe(2)
     expect(relay.active).toBe(second)
+  })
+
+  test("a person can have a working connection replaced at once, without cutting visitors off, but only three times in a few minutes", async () => {
+    const { client, first, pass, connected } = await running()
+    client.reconnect()
+    const second = await connected(2)
+    expect(second.hello!.replacing_conn_id).toBe(first.hello!.conn_id)
+    expect(client.current!.connId).toBe(second.hello!.conn_id)
+    expect(first).toMatchObject({ isDraining: true, step: "open" })
+    client.reconnect()
+    await connected(3)
+    client.reconnect()
+    const fourth = await connected(4)
+    expect(() => client.reconnect()).toThrow("Try again in a few minutes.")
+    await pass(5 * MINUTE)
+    expect(await first.closed).toBe(1000)
+    expect(dials.count).toBe(4)
+    client.reconnect()
+    expect((await connected(5)).hello!.replacing_conn_id).toBe(fourth.hello!.conn_id)
   })
 
   test("a DRAIN on a connection that isn't proven is followed after a delay, which further ones don't put off", async () => {
@@ -1448,8 +1467,8 @@ describe("custom domains", () => {
     await w.settle()
     expect(w.domain()).toMatchObject({ status: "paused_disabled", error: null })
     const title = () => w.ctx.db.get<{ title: string }>("SELECT title FROM notifications WHERE event_type = 'web_address_problem'")?.title
-    expect(title()).toContain(`(${BRAND}): The relay doesn't serve custom domains`)
-    expect(() => resumeSiteDomain(w.ctx, w.alice, w.site)).toThrow("Ask a System Admin to check the relay settings.")
+    expect(title()).toContain(`(${BRAND}): The Relay doesn't serve custom domains`)
+    expect(() => resumeSiteDomain(w.ctx, w.alice, w.site)).toThrow("Ask a System Admin to check the Relay settings.")
   })
 
   test("an app that is turned off takes its domain out of the routes with itself", async () => {
@@ -1650,7 +1669,7 @@ describe("turning relay use off", () => {
     await pass(60 * MINUTE)
     expect(dials.count).toBe(4)
     expect(state(ctx)).toEqual(DONE)
-    expect(alerts()).toEqual([expect.objectContaining({ title: expect.stringMatching(/^For 7 days .* may still hold .* Ask the relay's operator/) })])
+    expect(alerts()).toEqual([expect.objectContaining({ title: expect.stringMatching(/^For 7 days .* may still hold .* Ask the Relay's operator/) })])
   })
 
   const ENDINGS: [string, (peer: FakeConnection) => void, number][] = [

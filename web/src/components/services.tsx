@@ -22,7 +22,7 @@ import { FormDialog, useEdit } from "@/components/editors"
 import { LogPanel, useStateChanges } from "@/components/sandbox"
 import { confirmTurnOff, ServiceForm } from "@/components/service-form"
 import { Callout, CopyButton, CopyField, EmptyState, Mono, Pill, RowButton, RowMenu, toastResult, UnavailableMenuItem, type Tone } from "@/components/shared"
-import { useSshRoute } from "@/components/ssh"
+import { OpensslFallback, useSshRoute } from "@/components/ssh"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
@@ -48,7 +48,7 @@ import {
   volumeUsers,
   type ServiceState,
 } from "@/lib/services"
-import { sshSnippets } from "@/lib/ssh"
+import { sshSnippets, type SshRoute } from "@/lib/ssh"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast, withPending } from "@/lib/toast"
 import type { ContainerService, ID, RequestedItem, ServiceSpec, ServiceVolume, Snapshot, SshServer, Workspace } from "@/lib/types"
@@ -213,26 +213,36 @@ function localPorts(ports: number[]): number[] {
 }
 
 function Tunnels({ service, server, w }: { service: ContainerService; server: SshServer; w: Workspace }) {
-  const { route, choice } = useSshRoute(server)
-  const { ssh } = sshSnippets(route, w)
+  const { route, openssl, picker, authorityNote } = useSshRoute(server)
   const local = localPorts(service.ports)
+  const commands = (via: SshRoute) =>
+    service.ports.map((port, i) => (
+      <CopyField
+        key={port}
+        value={sshSnippets(via, w).ssh.replace(/^ssh/, `ssh -N -L ${local[i]}:${serviceHost(service.name)}:${port}`)}
+        label={`Copy SSH tunnel for port ${port}`}
+      />
+    ))
   return (
     <>
-      {choice}
+      {picker && <div>{picker}</div>}
+      {authorityNote}
       <p className="text-xs text-muted-foreground">
         Run this and leave it open, then connect your database tool to <Mono>{`localhost:${local[0]}`}</Mono>. You need an{" "}
         <Link className="underline underline-offset-2" to="/settings/ssh-keys">
           SSH key
         </Link>{" "}
-        in hortus.
+        in hortus
+        {openssl && (
+          <>
+            {" "}
+            and the <Mono>hortus</Mono> command on your computer
+          </>
+        )}
+        .
       </p>
-      {service.ports.map((port, i) => (
-        <CopyField
-          key={port}
-          value={ssh.replace(/^ssh/, `ssh -N -L ${local[i]}:${serviceHost(service.name)}:${port}`)}
-          label={`Copy SSH tunnel for port ${port}`}
-        />
-      ))}
+      {commands(route)}
+      {openssl && <OpensslFallback>{commands(openssl)}</OpensslFallback>}
     </>
   )
 }

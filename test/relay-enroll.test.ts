@@ -110,13 +110,13 @@ describe("with a token", () => {
     relay.onEnroll = () => ({ status, headers, body: { error: "some_code", message: "Ask Ann." } })
     const refusal = await refusalOf(enrollWithToken(at, TOKEN, server))
     expect(refusal).toContain(message)
-    expect(refusal).toMatch(/ The relay says: Ask Ann\.$/)
+    expect(refusal).toMatch(/ The Relay says: Ask Ann\.$/)
     expect(relay.enrollRequests).toHaveLength(1)
   })
 
   test("text of the relay can't smuggle control characters into the terminal", async () => {
     relay.onEnroll = () => ({ status: 401, body: { error: "x", message: "\u001b[2J\u001b]0;gone\u0007" } })
-    expect(await refusalOf(enrollWithToken(at, TOKEN, server))).not.toContain("The relay says")
+    expect(await refusalOf(enrollWithToken(at, TOKEN, server))).not.toContain("The Relay says")
   })
 })
 

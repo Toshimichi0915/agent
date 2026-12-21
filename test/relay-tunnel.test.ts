@@ -618,7 +618,7 @@ test.each(Object.entries(breaches))("%s is a protocol violation, which ends the 
   const { pair, peer, connection } = await world()
   const [visitor, stream] = await pair()
   breach({ visitor, stream, frame: (frame) => peer.frame(frame), raw: (data) => peer.socket.send(data) })
-  expect(await connection.closed).toMatchObject({ kind: "violation", message: expect.stringContaining("hortus didn't understand the relay") })
+  expect(await connection.closed).toMatchObject({ kind: "violation", message: expect.stringContaining("hortus didn't understand the Relay") })
   expect(peer.goaway).toBe("protocol_violation")
   expect(await peer.closed).toBe(1002)
   await until(() => stream.closed)

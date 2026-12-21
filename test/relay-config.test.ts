@@ -43,12 +43,12 @@ test("relay.endpoint is a host name with an optional port, stored in lowercase",
 })
 
 test("the relay can't be turned on without its address", () => {
-  expect(problem({ endpoint: null })).toBe("Set relay.endpoint to the relay's host name before turning the relay on.")
+  expect(problem({ endpoint: null })).toBe("Set relay.endpoint to the Relay's host name before turning the Relay on.")
 })
 
 test("with a relay the Console needs an https address with a host name and no port", () => {
   for (const console of ["http://hortus.example.net", "https://hortus.example.net:8443", "https://192.0.2.1", "https://[2001:db8::1]"]) {
-    expect(problem({ console }), console).toContain("With a relay, console.base_url must be an https:// address")
+    expect(problem({ console }), console).toContain("With a Relay, console.base_url must be an https:// address")
   }
   expect(parse({ console: "https://hortus.example.net:443", web: null }).success).toBe(true)
 })

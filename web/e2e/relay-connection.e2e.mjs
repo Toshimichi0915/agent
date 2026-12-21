@@ -69,12 +69,12 @@ await run(
     const main = A.locator("#main")
     const alert = A.getByRole("alertdialog")
     const toggle = (name) => main.getByRole("switch", { name, exact: true })
-    const connected = () => main.getByRole("status").getByText("Connected", { exact: true }).waitFor()
+    const connected = () => main.getByRole("status").getByText("Connected (WebSocket)", { exact: true }).waitFor()
     await A.goto(`${t.BASE}/settings/admin/relay`)
     await connected()
     for (const [name, confirm] of [
-      ["SSH", "Turn off"],
-      ["Let the relay serve public apps", "Stop"],
+      ["SSH over port 443", "Turn off"],
+      ["Public edge caching & custom domains", "Turn off public edge"],
     ]) {
       await toggle(name).click()
       await alert.getByRole("button", { name: confirm }).click()
@@ -84,10 +84,10 @@ await run(
       assert(!(await toggle(name).isChecked()), `the Console should still work through the relay and show that this is off: ${name}`)
     }
 
-    await toggle("Use the relay").click()
-    await alert.getByText("You are using the Console through the relay right now.", { exact: false }).waitFor()
-    await alert.getByRole("button", { name: "Turn off" }).click()
-    await main.getByRole("alert").getByText("The relay is off, so this page no longer works").waitFor()
+    await toggle("Enable Relay connection").click()
+    await alert.getByText("You are using the Console through the Relay right now.", { exact: false }).waitFor()
+    await alert.getByRole("button", { name: "Turn off Relay" }).click()
+    await main.getByRole("alert").getByText("The Relay is off, so this page no longer works").waitFor()
     await banner.waitFor()
     assert(relay.deletions === 1, "the relay should have been told to delete the addresses")
     const refused = await B.goto(t.BASE).catch((error) => error.message)

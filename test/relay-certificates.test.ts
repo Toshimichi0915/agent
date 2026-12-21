@@ -302,7 +302,11 @@ describe("a visitor who comes while a certificate is being ordered", () => {
     w.ctx.db.run("DELETE FROM relay_certificates WHERE name = ?", name)
     const order = (): (() => void) => {
       let finish = () => {}
-      const running = { cancel: new AbortController(), done: new Promise<void>((resolve) => (finish = resolve)) }
+      const running = {
+        directoryUrl: w.ctx.config.relay.acme.directory_url,
+        cancel: new AbortController(),
+        done: new Promise<void>((resolve) => (finish = resolve)),
+      }
       w.ctx.runtime.acmeOrders.set(name, running)
       return () => {
         if (w.ctx.runtime.acmeOrders.get(name) === running) w.ctx.runtime.acmeOrders.delete(name)

@@ -2,12 +2,14 @@ import { expect, test } from "vitest"
 
 import { revalidate } from "../src/daemon/core/revalidate.ts"
 import { json } from "../src/daemon/db/index.ts"
+import { beginEnrollment, completeEnrollment } from "../src/daemon/relay/store.ts"
 import { readLog, webVmOf } from "../src/daemon/web/sandbox.ts"
 import { getSite, voidWebApprovals } from "../src/daemon/web/sites.ts"
-import type { ApprovalPayload, SessionDetail } from "../src/shared/model.ts"
+import type { ApprovalPayload, PastRequestDetail, SessionDetail } from "../src/shared/model.ts"
+import { requestOutcomeText } from "../src/shared/wording.ts"
 import { client, ORIGIN } from "./client.ts"
 import { engineWorld, say, use } from "./engine-helpers.ts"
-import { envCredential } from "./helpers.ts"
+import { addWebSite, envCredential } from "./helpers.ts"
 import { fakeWebVms, freePort, hostedSite, siteInput, until, webContext } from "./web-helpers.ts"
 
 function webWorld(script: Parameters<typeof engineWorld>[0]) {
@@ -60,6 +62,52 @@ test("the agent asks to host an app and a Workspace Admin approves it, which sta
   expect(result.url).toMatch(/^http:\/\/dash-[a-z0-9]{6}\.apps\.test:7443\/$/)
   expect(getSite(w.ctx, result.site_id)).toMatchObject({ created_by_user_id: w.alice.id, enabled: 1 })
   await until(() => webVmOf(w.ctx, w.teamWs)?.sites.get(result.site_id)?.state === "running", "the app")
+})
+
+test("an approver can save the app turned off and only for members, which the agent is told", async () => {
+  const w = webWorld([use(["request_web_site", { name: "dash", command: "npm start", port: 3000, visibility: "public", reason: "demo" }]), say("Saved.")])
+  const id = await w.start({ text: "host it" })
+  const approvalId = w.pending(id)!.id
+  const site = { ...json<ApprovalPayload>(w.pending(id)!.payload).site!, visibility: "private" }
+  await w.decide(id, { decision: "approve", site, siteEnabled: false })
+  const result = JSON.parse((await resultOf(w, id, "request_web_site")).output) as { site_id: string; status: string; note: string }
+  expect(result).toMatchObject({ status: "off", note: expect.stringContaining("turned off") })
+  expect(getSite(w.ctx, result.site_id)).toMatchObject({ enabled: 0, visibility: "private" })
+  expect(webVmOf(w.ctx, w.teamWs)).toBeUndefined()
+  const { approval } = await client(w.ctx, w.alice).json<PastRequestDetail>("GET", `/api/approvals/${approvalId}`)
+  expect(approval.record).toMatchObject({ siteOff: true, edits: { site: ["visibility"] } })
+  expect(requestOutcomeText(approval)).toBe("Approved as turned off, with changes")
+})
+
+test("a past request shows how the approver changed the app's edge caching", async () => {
+  const w = webWorld([use(["request_web_site", { name: "dash", command: "npm start", port: 3000, visibility: "public", reason: "demo" }]), say("Saved.")])
+  const id = await w.start({ text: "host it" })
+  const approvalId = w.pending(id)!.id
+  const site = { ...json<ApprovalPayload>(w.pending(id)!.payload).site!, cacheMode: "bypass" }
+  await w.decide(id, { decision: "approve", site, siteEnabled: false })
+  const { approval } = await client(w.ctx, w.alice).json<PastRequestDetail>("GET", `/api/approvals/${approvalId}`)
+  expect(approval.record!.site).toMatchObject({ cacheMode: "bypass" })
+  expect(approval.record!.edits).toEqual({ site: ["cacheMode"] })
+})
+
+test("approving an app past the relay's limit is refused until another app is turned off in exchange", async () => {
+  const w = webWorld([
+    use(["request_web_site", { name: "dash", command: siteInput(0).command, port: await freePort(), visibility: "private", reason: "demo" }]),
+    say("Up."),
+  ])
+  const names = { instanceId: "demo", consoleHost: "hortus.test", webBaseDomain: "apps.test" }
+  completeEnrollment(w.ctx, beginEnrollment(w.ctx, "relay.example.net", null), { ...names, policy: { max_web_sites: 1 } })
+  w.ctx.config.relay.enabled = true
+  const other = addWebSite(w.ctx, w.aliceWs, { subdomain: "other" })
+  const id = await w.start({ text: "host it" })
+  const refused = await client(w.ctx, w.alice)("POST", `/api/approvals/${w.pending(id)!.id}/decide`, { decision: "approve" })
+  expect(refused.status).toBe(409)
+  expect(w.pending(id)).toBeDefined()
+  expect(getSite(w.ctx, other)!.enabled).toBe(1)
+  await w.decide(id, { decision: "approve", swapSiteId: other })
+  const result = JSON.parse((await resultOf(w, id, "request_web_site")).output) as { site_id: string; status: string }
+  expect(result.status).toBe("starting")
+  expect([getSite(w.ctx, other)!.enabled, getSite(w.ctx, result.site_id)!.enabled]).toEqual([0, 1])
 })
 
 test("a member may reject a request to host an app", async () => {

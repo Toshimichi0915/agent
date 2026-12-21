@@ -14,20 +14,20 @@ const FIRST_STEP_MS = 5_000
 const LAST_STEP_MS = 15 * MINUTE_MS
 const PATIENCE_MS = 10_000
 const NOT_CLEARED =
-  "The relay hasn't confirmed that it cleared its cached copies. Choose “Clear cached copies” in the app's menu. If that fails too, ask a System Admin."
+  "The Relay hasn't confirmed that it cleared its cached copies. Choose “Purge edge cache” in the app's menu. If that fails too, ask a System Admin."
 
 type Purge = Requests["CACHE_PURGE"]
 type Wanted = RelaySiteRow & Pick<WebSiteRow, "workspace_id" | "name" | "visibility" | "enabled"> & { purge_wanted_since: string }
 type Asked = { purge: Purge; sent: boolean; settle(error: ApiError | null): void }
 
-export const notConnected = () => new ApiError(503, "relay_unavailable", "hortus isn't connected to the relay right now. Try again in a moment.")
-const tryAgain = () => new ApiError(429, "rate_limited", "The relay is still busy with earlier requests to clear cached copies. Try again in a moment.")
-const unconfirmed = () => new ApiError(502, "purge_failed", "The relay didn't confirm that it cleared its cached copies. Try again in a moment.")
+export const notConnected = () => new ApiError(503, "relay_unavailable", "hortus isn't connected to the Relay right now. Try again in a moment.")
+const tryAgain = () => new ApiError(429, "rate_limited", "The Relay is still busy with earlier requests to clear cached copies. Try again in a moment.")
+const unconfirmed = () => new ApiError(502, "purge_failed", "The Relay didn't confirm that it cleared its cached copies. Try again in a moment.")
 
 function problemFor({ code }: RequestError): ApiError {
   if (code === "rate_limited") return tryAgain()
-  if (code === "unknown_site") return conflict("The relay doesn't serve this app to the public at the moment, so it keeps no cached copies of it.")
-  if (code === "invalid_request") return new ApiError(502, "purge_failed", "The relay refused to clear its cached copies. Update hortus, then try again.")
+  if (code === "unknown_site") return conflict("The Relay doesn't serve this app to the public at the moment, so it keeps no cached copies of it.")
+  if (code === "invalid_request") return new ApiError(502, "purge_failed", "The Relay refused to clear its cached copies. Update hortus, then try again.")
   return unconfirmed()
 }
 
@@ -94,7 +94,7 @@ export class CachePurges {
   purge(siteId: string, prefixes: string[] | undefined): Promise<void> {
     const connection = this.#ready()
     if (!connection) throw notConnected()
-    if (!connection.capabilities.has("l7_public_edge")) throw conflict("The relay keeps no cached copies of this server's apps, so there is nothing to clear.")
+    if (!connection.capabilities.has("l7_public_edge")) throw conflict("The Relay keeps no cached copies of this server's apps, so there is nothing to clear.")
     if (this.#asked.has(siteId)) throw tryAgain()
     return new Promise((resolve, reject) => {
       const settle = (error: ApiError | null) => {

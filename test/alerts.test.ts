@@ -31,9 +31,7 @@ test("a problem is reported to every active System Admin, in the inbox and throu
   expect(platform.requests).toHaveLength(1)
   const { body } = platform.calls("POST /hooks/root")[0]!
   expect(body).toMatchObject({ event_type: "relay_problem", workspace_name: "hortus", title: "The relay says: <!channel> closed for lunch. Wait." })
-  expect(body.text).toBe(
-    "Problem with the relay · hortus: The relay says: &lt;!channel&gt; closed for lunch. Wait.\nhttp://localhost:7443/settings/admin/relay",
-  )
+  expect(body.text).toBe("Relay problem · hortus: The relay says: &lt;!channel&gt; closed for lunch. Wait.\nhttp://localhost:7443/settings/admin/relay")
   const inbox = async (user: Parameters<typeof client>[1]) => (await client(ctx, user).json<Snapshot>("GET", "/api/snapshot")).notifications
   for (const admin of [root, second]) {
     expect(await inbox(admin)).toMatchObject([{ workspaceId: null, eventType: "relay_problem", title: "The relay says: <!channel> closed for lunch. Wait." }])
@@ -100,5 +98,5 @@ test("a notice about refused apps names them in a message outside the Console to
   await client(ctx, alice).json("POST", "/api/notification-channels", hook)
   emit(ctx, "web_site_relay_problem", { workspaceId: teamWs, title: "blog, shop" })
   await vi.waitUntil(() => platform.requests.length > 0)
-  expect(platform.calls("POST /hooks/team")[0]!.body.text).toMatch(/^Web app refused by the relay · team-ws: blog, shop\n/)
+  expect(platform.calls("POST /hooks/team")[0]!.body.text).toMatch(/^Web app refused by the Relay · team-ws: blog, shop\n/)
 })

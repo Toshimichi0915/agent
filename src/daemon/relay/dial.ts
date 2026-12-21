@@ -14,6 +14,8 @@ import { expandHome } from "../paths.ts"
 const DNS_FAILURES = ["ENOTFOUND", "EAI_AGAIN", "EAI_NODATA"]
 const NO_TLS_1_3 = ["ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION", "ERR_SSL_UNSUPPORTED_PROTOCOL"]
 
+export const PIN_MISMATCH = "pin_mismatch"
+
 export class DialError extends Error {
   readonly kind: "refused" | "certificate"
   readonly code: string | null
@@ -60,9 +62,10 @@ export async function dialRelay({ host, port, alpn, ca, pin, signal, from }: Tar
       throw new DialError(
         "certificate",
         `${at} has a valid certificate, but not with the pinned key (relay.spki_pin or --spki-pin). Its key was replaced, or something is intercepting the connection.`,
+        PIN_MISMATCH,
       )
     }
-    if (socket.alpnProtocol !== alpn) throw new DialError("refused", `${at} isn't a hortus relay (it doesn't offer ${alpn}). Check the address.`)
+    if (socket.alpnProtocol !== alpn) throw new DialError("refused", `${at} isn't a hortus Relay (it doesn't offer ${alpn}). Check the address.`)
     socket.setNoDelay(true)
     return socket
   } catch (error) {

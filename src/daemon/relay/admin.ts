@@ -1,19 +1,46 @@
 import { isDeepStrictEqual } from "node:util"
 import type { z } from "zod"
 
-import type { LeftSetting, RelayCertificate, RelaySaved, RelaySettings, RelayView, TermsOffer } from "../../shared/model.ts"
-import { editConfig, editConfigFile, editedConfig, relayTarget, savedConfig, type Config, type ConfigChange, type RelayTarget } from "../config.ts"
+import type {
+  LeftSetting,
+  OwnCertificate,
+  RelayAdvancedSettings,
+  RelayApp,
+  RelayFeature,
+  RelayFeatureState,
+  RelaySaved,
+  RelaySettings,
+  RelayView,
+  TermsOffer,
+} from "../../shared/model.ts"
+import {
+  checkEdit,
+  editConfig,
+  editConfigFile,
+  editedConfig,
+  relayTarget,
+  savedConfig,
+  splitHostPort,
+  type Config,
+  type ConfigChange,
+  type RelayTarget,
+} from "../config.ts"
 import type { Ctx } from "../context.ts"
+import { getWorkspace } from "../core/acl.ts"
 import { clearAlerts } from "../core/alerts.ts"
 import { refreshHardBlocked } from "../core/egress.ts"
+import type { WebSiteRow } from "../db/rows.ts"
 import { conflict, invalid } from "../errors.ts"
-import { certificateView } from "./certificates.ts"
+import { certificateView, nameOfCertificate } from "./certificates.ts"
 import { CLEARED_WHEN_PROVEN } from "./client.ts"
 import { version } from "./connection.ts"
-import { domainsOn } from "./domains.ts"
+import { DialError, dialRelay, PIN_MISMATCH, readCaBundle } from "./dial.ts"
+import { dnsTargets, siteRouting } from "./domains.ts"
 import { namesIn } from "./enroll.ts"
 import { hostName } from "./grammar.ts"
 import { parseInitialPolicy, type Capability } from "./messages.ts"
+import { planView, servesPublicApps, usageView } from "./plan.ts"
+import { publishedSites } from "./routes.ts"
 import {
   acceptAcmeTerms,
   acmeAccount,
@@ -30,9 +57,7 @@ import {
 
 const LETS_ENCRYPT = "acme-v02.api.letsencrypt.org"
 
-const SETTING_CAPABILITY = { publicApps: "l7_public_edge", sharedCertificate: "dns01_wildcard" } as const satisfies Partial<
-  Record<keyof RelaySettings, Capability>
->
+const TRUST_CHECK_MS = 10_000
 
 export type Names = { console_host: string; web_base_domain: string | null }
 type SettingChange = { setting: string; from: unknown; to: unknown }
@@ -72,10 +97,57 @@ function notEnrollable(ctx: Ctx, saved: Config): string | null {
   return `${active.endpoint} hasn't confirmed yet that it deleted this server's former enrollment. \`hortus relay status\` shows when it has. To enroll without waiting for that, add --replace; that relay may then keep this server's addresses.`
 }
 
-function ownCertificates(ctx: Ctx, appsShareOne: boolean): RelayCertificate[] {
+function ownCertificates(ctx: Ctx, appsShareOne: boolean, apps: RelayApp[]): OwnCertificate[] {
   const { console, web } = ctx.config
-  const named = [new URL(console.base_url).hostname, ...(web.base_domain && appsShareOne ? [`*.${web.base_domain}`] : [])]
-  return named.map((name) => certificateView(ctx, name))
+  const shared = `*.${web.base_domain}`
+  const passedThrough = appsShareOne ? [] : apps.filter(({ isServedByRelay, rejected }) => !isServedByRelay && !rejected)
+  const names = new Map(passedThrough.map(({ id, address }) => [nameOfCertificate(ctx, address), id]))
+  const isShared = appsShareOne ? web.base_domain !== null : names.has(shared)
+  names.delete(shared)
+  return [
+    { use: "console", siteId: null, ...certificateView(ctx, new URL(console.base_url).hostname) },
+    ...(isShared ? [{ use: "all_apps" as const, siteId: null, ...certificateView(ctx, shared) }] : []),
+    ...[...names].map(([name, siteId]) => ({ use: "app" as const, siteId, ...certificateView(ctx, name) })),
+  ]
+}
+
+function appView(ctx: Ctx, site: WebSiteRow): RelayApp {
+  const { name } = getWorkspace(ctx, site.workspace_id)!
+  return {
+    id: site.id,
+    name: site.name,
+    workspaceId: site.workspace_id,
+    workspaceName: name,
+    created: site.created,
+    visibility: site.visibility,
+    address: `${site.subdomain}.${ctx.config.web.base_domain}`,
+    isServedByRelay: site.visibility === "public" && servesPublicApps(ctx),
+    ...siteRouting(ctx, site.id),
+  }
+}
+
+function sitesOverLimit(ctx: Ctx): WebSiteRow[] {
+  if (!ctx.config.web.base_domain) return []
+  return ctx.db.all<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE enabled = 0 AND last_error = 'relay_quota_exceeded' ORDER BY created, id")
+}
+
+function features(ctx: Ctx): Record<RelayFeature, RelayFeatureState> {
+  const { relay, ssh, web } = ctx.config
+  const client = ctx.runtime.relay
+  const connection = client?.current
+  const stateOf = (capability: Capability): RelayFeatureState => ({
+    isOffered: connection ? connection.relayOffers.has(capability) : null,
+    isUsed: !!connection?.capabilities.has(capability),
+  })
+  const usesSsh = !!connection && relay.ssh_enabled && ssh.listen !== null
+  const sharedCertificate = stateOf("dns01_wildcard")
+  return {
+    ssh: { isOffered: usesSsh ? !client!.refusesSsh : null, isUsed: usesSsh && !client!.refusesSsh },
+    publicApps: stateOf("l7_public_edge"),
+    customDomains: stateOf("custom_domains"),
+    sharedCertificate: { ...sharedCertificate, isUsed: sharedCertificate.isUsed && web.base_domain !== null },
+    appCertificates: { isOffered: stateOf("tls_alpn01").isOffered, isUsed: !!connection && !sharedCertificate.isUsed && web.base_domain !== null },
+  }
 }
 
 const savedIn = ({ relay, console, web }: Config): RelaySaved => ({
@@ -105,8 +177,10 @@ export function relayView(ctx: Ctx, carriesThisVisit: boolean, restart = ctx.run
   if (!active) return null
   const { relay, ssh } = ctx.config
   const client = ctx.runtime.relay
-  const policy = storedPolicy(ctx)
-  const isRefused = (capability: Capability) => !!client?.current?.offered.includes(capability) && !client.current.capabilities.has(capability)
+  const { blocked_sni = [], blocked_domains = [] } = storedPolicy(ctx)
+  const offered = features(ctx)
+  const appsShareOne = relay.acme.prefer_dns01_wildcard && offered.sharedCertificate.isOffered !== false
+  const apps = relay.enabled ? publishedSites(ctx).map((site) => appView(ctx, site)) : []
   return {
     endpoint: active.endpoint,
     instanceId: active.instance_id,
@@ -117,24 +191,27 @@ export function relayView(ctx: Ctx, carriesThisVisit: boolean, restart = ctx.run
     leftWhenOff: leftWhenOff(ctx, active, restart ?? savedIn(ctx.config)),
     leavingSince: active.leaving_since,
     connectedSince: client?.connectedSince ?? null,
+    nodeId: client?.current?.nodeId ?? null,
+    rttMs: client?.current?.rttMs ?? null,
     problem: client?.problem ?? null,
+    tunnelPublicKey: active.public_key,
     settings: { ssh: relay.ssh_enabled, publicApps: relay.l7_public_edge, sharedCertificate: relay.acme.prefer_dns01_wildcard },
-    notOffered: [
-      ...(client?.current && client.refusesSsh ? (["ssh"] as const) : []),
-      ...(["publicApps", "sharedCertificate"] as const).filter((setting) => isRefused(SETTING_CAPABILITY[setting])),
-    ],
-    sshServerOn: ssh.listen !== null,
-    certificates: relay.enabled ? ownCertificates(ctx, relay.acme.prefer_dns01_wildcard && !isRefused("dns01_wildcard")) : [],
-    customDomains: domainsOn(ctx).length,
-    plan: {
-      name: policy.plan ?? null,
-      maxApps: policy.max_web_sites || null,
-      publicApps: policy.allow_public_sites ?? true,
-      customDomains: policy.custom_domains_allowed ?? true,
-      maxCustomDomains: policy.max_custom_domains || null,
-      graceUntil: policy.grace_until ?? null,
-      upgradeUrl: policy.upgrade_url ?? null,
+    advanced: {
+      directoryUrl: relay.acme.directory_url,
+      directoryCaBundle: relay.acme.ca_bundle,
+      spkiPin: relay.spki_pin,
+      caBundle: relay.ca_bundle,
+      allowPrivateAddresses: relay.allow_private_endpoint,
     },
+    features: offered,
+    sshServerOn: ssh.listen !== null,
+    certificates: relay.enabled ? ownCertificates(ctx, appsShareOne, apps) : [],
+    apps,
+    appsOverLimit: relay.enabled ? sitesOverLimit(ctx).map((site) => appView(ctx, site)) : [],
+    plan: planView(ctx),
+    usage: usageView(ctx),
+    blocked: { addresses: blocked_sni, domains: blocked_domains },
+    dnsTargets: dnsTargets(ctx),
     terms: relay.enabled ? termsOf(ctx, relay.acme.directory_url) : null,
     carriesThisVisit,
   }
@@ -180,12 +257,46 @@ export async function turnRelay(ctx: Ctx, on: boolean): Promise<{ restartNeeded:
   return { restartNeeded: !now, leaving }
 }
 
-export async function changeRelaySettings(ctx: Ctx, changed: Partial<RelaySettings>): Promise<void> {
-  editConfig(ctx, ({ relay }) => {
+const refused = (error: Error) => invalid(`Nothing was saved. ${error.message}`)
+
+function assertReadable(ctx: Ctx, bundle: string): void {
+  try {
+    readCaBundle(bundle, ctx.paths.home)
+  } catch (error) {
+    throw refused(error as Error)
+  }
+}
+
+async function assertTrustsRelay(ctx: Ctx, changed: Pick<Partial<RelayAdvancedSettings>, "spkiPin" | "caBundle">): Promise<void> {
+  const { enabled, endpoint, ca_bundle, spki_pin } = ctx.config.relay
+  if (!enabled || !endpoint) return
+  const { spkiPin = spki_pin, caBundle = ca_bundle } = changed
+  try {
+    const target = { ...splitHostPort(endpoint, 443)!, alpn: "http/1.1", ca: readCaBundle(caBundle, ctx.paths.home), pin: spkiPin }
+    const socket = await dialRelay({ ...target, signal: AbortSignal.timeout(TRUST_CHECK_MS), from: "hortusd" })
+    socket.destroy()
+  } catch (error) {
+    if (!(error instanceof DialError) || error.kind !== "certificate") return
+    if (error.code === PIN_MISMATCH ? changed.spkiPin : changed.caBundle !== undefined) throw refused(error)
+  }
+}
+
+export async function changeRelaySettings(ctx: Ctx, changed: Partial<RelaySettings & RelayAdvancedSettings>): Promise<void> {
+  const spkiPin = changed.spkiPin?.toLowerCase() ?? changed.spkiPin
+  const change: ConfigChange = ({ relay }) => {
     relay.ssh_enabled = changed.ssh ?? relay.ssh_enabled
     relay.l7_public_edge = changed.publicApps ?? relay.l7_public_edge
+    relay.allow_private_endpoint = changed.allowPrivateAddresses ?? relay.allow_private_endpoint
     relay.acme.prefer_dns01_wildcard = changed.sharedCertificate ?? relay.acme.prefer_dns01_wildcard
-  })
+    relay.acme.directory_url = changed.directoryUrl ?? relay.acme.directory_url
+    if (changed.directoryCaBundle !== undefined) relay.acme.ca_bundle = changed.directoryCaBundle
+    if (changed.caBundle !== undefined) relay.ca_bundle = changed.caBundle
+    if (spkiPin !== undefined) relay.spki_pin = spkiPin
+  }
+  checkEdit(ctx, change)
+  for (const bundle of [changed.directoryCaBundle, changed.caBundle]) if (bundle) assertReadable(ctx, bundle)
+  if (spkiPin || changed.caBundle !== undefined) await assertTrustsRelay(ctx, { spkiPin, caBundle: changed.caBundle })
+  editConfig(ctx, change)
   await relayChanged(ctx)
 }
 
@@ -193,7 +304,7 @@ function assertReady(ctx: Ctx): void {
   const active = activeEnrollment(ctx)
   if (!active) {
     throw conflict(
-      "This server isn't enrolled with a relay yet. Run `hortus relay login` or `hortus relay enroll --token`, depending on what the relay offers.",
+      "This server isn't enrolled with a Relay yet. Run `hortus relay login` or `hortus relay enroll --token`, depending on what the Relay offers.",
     )
   }
   if (consoleHostIn(savedConfig(ctx.paths))) return

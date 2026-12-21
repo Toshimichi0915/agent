@@ -69,16 +69,17 @@ const full = (changes: Partial<Report> = {}): Report => ({
 describe("what each event does to a custom domain's status", () => {
   const same = "unchanged"
   const reported = "as reported"
-  const EVENTS = ["app_off", "app_private", "app_public", "resumed", "unavailable", "reported", "observed"] as const satisfies DomainEvent[]
+  const EVENTS = ["app_off", "app_private", "app_public", "resumed", "unavailable", "reported", "observed", "paused"] as const satisfies DomainEvent[]
   const TABLE: Record<CustomDomainStatus, (CustomDomainStatus | typeof same | typeof reported)[]> = {
-    pending_dns: ["paused_disabled", "paused_private", same, same, "paused_disabled", reported, same],
-    provisioning_tls: ["paused_disabled", "paused_private", same, same, "paused_disabled", reported, same],
-    active: ["paused_disabled", "paused_private", same, same, "paused_disabled", reported, same],
-    paused_quota: [same, same, same, "pending_dns", same, same, same],
-    blocked: [same, same, same, "pending_dns", same, same, same],
-    error: [same, same, same, "pending_dns", same, same, same],
-    paused_disabled: [same, "paused_private", "pending_dns", "pending_dns", same, same, same],
-    paused_private: ["paused_disabled", same, "pending_dns", "pending_dns", "paused_disabled", same, same],
+    pending_dns: ["paused_disabled", "paused_private", same, same, "paused_disabled", reported, same, "paused_manually"],
+    provisioning_tls: ["paused_disabled", "paused_private", same, same, "paused_disabled", reported, same, "paused_manually"],
+    active: ["paused_disabled", "paused_private", same, same, "paused_disabled", reported, same, "paused_manually"],
+    paused_quota: [same, same, same, "pending_dns", same, same, same, same],
+    blocked: [same, same, same, "pending_dns", same, same, same, same],
+    error: [same, same, same, "pending_dns", same, same, same, same],
+    paused_disabled: [same, "paused_private", "pending_dns", "pending_dns", same, same, same, "paused_manually"],
+    paused_private: ["paused_disabled", same, "pending_dns", "pending_dns", "paused_disabled", same, same, "paused_manually"],
+    paused_manually: [same, same, same, "pending_dns", same, same, same, same],
   }
   const cases = (Object.keys(TABLE) as CustomDomainStatus[]).flatMap((before) => EVENTS.map((event, i) => [before, event, TABLE[before][i]!] as const))
   const served = (one: CustomDomainStatus) => ["pending_dns", "provisioning_tls", "active"].includes(one)
@@ -375,7 +376,7 @@ describe("what the relay reports", () => {
     expect(ids.slice(3).map((id) => w.domain(id)!.status)).toEqual(["error", "paused_private"])
     expect(w.notices()).toHaveLength(3)
     expect(w.notices()[0]).toBe(
-      "App0 (a.net): The relay doesn't serve custom domains for this server at the moment. This one is paused until you turn it back on.",
+      "App0 (a.net): The Relay doesn't serve custom domains for this server at the moment. This one is paused until you activate it again.",
     )
     w.reply()()
     expect(w.domain(ids[0]!)).toMatchObject({ status: "paused_disabled" })
@@ -612,6 +613,24 @@ describe("setting a custom domain", () => {
     expect(w.domain(shop)).toMatchObject({ domain: "brand.dev" })
   })
 
+  test("a Workspace Admin sees the records a domain needs before saving it, and nobody else does", async () => {
+    const w = domainWorld()
+    const shop = w.add("Shop")
+    const records = (domain: string, www = false, user = w.alice) =>
+      w.api(user).json("GET", `/api/web-sites/${shop}/domain-records?domain=${encodeURIComponent(domain)}&www=${www}`)
+    const before = await records("Mybrand.net")
+    expect(before).toMatchObject({ domain: "mybrand.net", dns: { txt: { name: "_hortus-verify.mybrand.net" } } })
+    expect(w.domain(shop)).toBeUndefined()
+    expect(await w.problem("PUT", `${shop}/domain`, { domain: "mybrand.net" })).toBe("ok")
+    const saved = (await w.api().json<Snapshot>("GET", "/api/snapshot")).webSites.find(({ id }) => id === shop)!
+    expect(saved.relay!.customDomain!.dns).toEqual((before as { dns: unknown }).dns)
+    expect(await status(records("relay.hortus.me"))).toBe(400)
+    expect(await status(records("mybrand.net", false, w.bob))).toBe(403)
+    expect(await status(records("mybrand.net", false, w.carol))).toBe(404)
+    w.ctx.db.run("UPDATE workspace_web_sites SET visibility = 'private' WHERE id = ?", shop)
+    expect(await status(records("mybrand.net"))).toBe(409)
+  })
+
   test("one domain belongs to one app, and www addresses clash with custom domains in both directions, paused or not", async () => {
     const w = domainWorld()
     const [shop, blog] = [w.add("Shop"), w.add("Blog")]
@@ -638,12 +657,12 @@ describe("setting a custom domain", () => {
       "open to anyone",
     ],
     ["web hosting is off", (w: ReturnType<typeof domainWorld>) => (w.ctx.config.web.base_domain = null), "."],
-    ["the server uses no relay", (w: ReturnType<typeof domainWorld>) => (w.ctx.config.relay.enabled = false), "Custom domains need a relay"],
-    ["the server never joined a relay", (w: ReturnType<typeof domainWorld>) => w.ctx.db.run("DELETE FROM relay_enrollments"), "Custom domains need a relay"],
+    ["the server uses no relay", (w: ReturnType<typeof domainWorld>) => (w.ctx.config.relay.enabled = false), "Custom domains need a Relay"],
+    ["the server never joined a relay", (w: ReturnType<typeof domainWorld>) => w.ctx.db.run("DELETE FROM relay_enrollments"), "Custom domains need a Relay"],
     [
       "the relay may not serve public apps",
       (w: ReturnType<typeof domainWorld>) => (w.ctx.config.relay.l7_public_edge = false),
-      "only while the relay may serve public apps",
+      "only while the Relay may serve public apps",
     ],
     ["the relay can't", (w: ReturnType<typeof domainWorld>) => w.connect(WITHOUT), "doesn't serve custom domains"],
     ["the plan has none", (w: ReturnType<typeof domainWorld>) => savePolicy(w.ctx, { custom_domains_allowed: false }), "plan doesn't include custom domains"],
@@ -763,7 +782,7 @@ describe("checking a domain now", () => {
     w.reply([], [{ site_id: w.shop, subdomain: "shop", reason: "invalid_host" }])()
     expect(await w.check()).toEqual([409, "conflict", expect.stringContaining("doesn't serve this app")])
     w.put(w.shop, "mybrand.net", { status: "error", error: "domain_reclaimed" })
-    expect(await w.check()).toEqual([409, "conflict", expect.stringContaining("Turn it back on first")])
+    expect(await w.check()).toEqual([409, "conflict", expect.stringContaining("Activate it first")])
     expect(await w.check(w.add("Plain"))).toEqual([409, "conflict", expect.stringContaining("no custom domain")])
     expect(w.asked).toEqual([])
   })
@@ -826,7 +845,7 @@ describe("checking a domain now", () => {
 describe("what the Console gets", () => {
   const view = async (w: ReturnType<typeof domainWorld>, id: string, user = w.alice) =>
     (await w.api(user).json<Snapshot>("GET", "/api/snapshot")).webSites.find((one) => one.id === id)!.relay
-  const noCertificate = (name: string) => ({ name, validUntil: null, isOrdering: false, error: null, retryAt: null })
+  const noCertificate = (name: string) => ({ name, validUntil: null, sha256: null, isOrdering: false, error: null, retryAt: null })
 
   test("the DNS records to set, with the proof that the protocol's test vector gives", async () => {
     const w = domainWorld()

@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router"
 
 import { TopBar } from "@/components/layout/app-shell"
 import { Callout, CopyButton, EmptyState, Mono, PageHeader, Section } from "@/components/shared"
-import { ShellsList, useSshRoute } from "@/components/ssh"
+import { OpensslFallback, ShellsList, useSshRoute } from "@/components/ssh"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { plural } from "@/lib/format"
@@ -43,7 +43,7 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
   const { hostKeyFingerprint } = server
   const db = useDb()
   const me = useMe()
-  const { route, viaRelay, choice } = useSshRoute(server)
+  const { route, openssl, picker, authorityNote } = useSshRoute(server)
   const snippets = sshSnippets(route, w)
   const hasKey = db.sshKeys.some((k) => k.userId === me.id)
   return (
@@ -63,8 +63,8 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
           </Callout>
         </div>
       )}
-      <Section title="Connect">
-        {choice && <div className="mb-3">{choice}</div>}
+      <Section title="Connect" actions={picker}>
+        {authorityNote && <div className="mb-3">{authorityNote}</div>}
         <Tabs defaultValue="terminal">
           <TabsList className="mb-1">
             <TabsTrigger value="terminal">Terminal</TabsTrigger>
@@ -74,7 +74,16 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
           <div className="rounded-xl border bg-card p-4">
             <TabsContent value="terminal" className="space-y-3">
               <Snippet label="Command" copyLabel="Copy ssh command" text={snippets.ssh} />
-              <p className="text-[0.8125rem] text-muted-foreground">The user name is this workspace's ID. hortus knows who you are from your SSH key.</p>
+              <p className="text-[0.8125rem] text-muted-foreground">
+                The user name is this workspace's ID. hortus knows who you are from your SSH key.
+                {openssl && (
+                  <>
+                    {" "}
+                    Requires the <Mono>hortus</Mono> command on your computer (works through corporate proxies via <Mono>HTTPS_PROXY</Mono> with no local daemon
+                    needed).
+                  </>
+                )}
+              </p>
             </TabsContent>
             <TabsContent value="editor" className="space-y-3">
               <Snippet label="Add to ~/.ssh/config" copyLabel="Copy SSH config entry" text={snippets.config} />
@@ -88,19 +97,32 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
                   Needs the config above and the Remote - SSH extension. In Cursor, Zed or JetBrains, connect to the host <Mono>{snippets.alias}</Mono>.
                 </span>
               </div>
+              {openssl && (
+                <p className="text-xs text-muted-foreground">
+                  Password managers and hardware keys (1Password, Secretive, YubiKey, <Mono>ssh-agent</Mono>) work out of the box. Uncomment{" "}
+                  <Mono>IdentitiesOnly yes</Mono> only if your agent holds more than 10 keys.
+                </p>
+              )}
             </TabsContent>
             <TabsContent value="files" className="space-y-3">
               <Snippet label="Browse and transfer files" copyLabel="Copy sftp command" text={snippets.sftp} />
               <Snippet label="Copy a folder (uses the ~/.ssh/config entry from Code editor)" copyLabel="Copy rsync command" text={snippets.rsync} />
               <p className="text-[0.8125rem] text-muted-foreground">
-                {viaRelay
-                  ? "scp works too with that entry. Apps with their own SSH client, such as FileZilla, usually can't connect through the relay."
+                {openssl
+                  ? "scp works too with that entry. Apps with their own SSH client, such as FileZilla, usually can't connect through the Relay."
                   : "scp, rsync and apps such as FileZilla or Cyberduck work too."}{" "}
                 Files you add this way skip the safety scan that uploads get, so only add files you trust.
               </p>
             </TabsContent>
           </div>
         </Tabs>
+        {openssl && (
+          <div className="mt-3">
+            <OpensslFallback>
+              <Snippet label="Alternative ~/.ssh/config entry" copyLabel="Copy OpenSSL SSH config" text={sshSnippets(openssl, w).config} />
+            </OpensslFallback>
+          </div>
+        )}
         {hostKeyFingerprint && (
           <div className="mt-3">
             <Callout icon={<ShieldCheckIcon />} title="First time connecting?">
@@ -108,6 +130,12 @@ function Connect({ server, w }: { server: SshServer; w: Workspace }) {
                 Your SSH client asks whether to trust this server. Continue only if the fingerprint it shows is{" "}
                 <Mono className="break-all">{hostKeyFingerprint}</Mono>.
               </p>
+              {openssl && (
+                <p className="mt-2">
+                  Connections through the Relay are double-encrypted (outer TLS encryption on port 443 plus inner SSH verified by this fingerprint), so the
+                  Relay cannot read or tamper with your terminal or files.
+                </p>
+              )}
               <p className="mt-2">
                 OpenSSH 10.1 and newer also warn that the connection is &ldquo;not using a post-quantum key exchange algorithm&rdquo;. hortus's SSH server
                 doesn't offer one yet; the connection is still encrypted. To hide the warning, add <Mono>WarnWeakCrypto no-pq-kex</Mono> to the config entry

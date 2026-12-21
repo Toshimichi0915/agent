@@ -142,7 +142,7 @@ export class Runtime {
   relayAfterRestart: RelaySaved | null = null
   readonly replacedRelayNames = new Set<string>()
   readonly acmeChallenges = new Map<string, SecureContext>()
-  readonly acmeOrders = new Map<string, { cancel: AbortController; done: Promise<void> }>()
+  readonly acmeOrders = new Map<string, { directoryUrl: string; cancel: AbortController; done: Promise<void> }>()
   readonly tlsContexts = new Map<string, { sealedKey: Buffer; context: SecureContext }>()
 
   cancelScheduleCheck(scheduleId: string): void {

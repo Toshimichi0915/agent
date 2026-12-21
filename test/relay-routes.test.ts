@@ -121,7 +121,17 @@ test("a custom domain that goes or changes and a www redirect that ends remove e
 
 test("a public app's custom domain is listed while it is on, on a connection that has custom domains, whatever the plan says", () => {
   const { ctx, teamWs } = relayed()
-  const statuses = ["pending_dns", "provisioning_tls", "active", "paused_quota", "blocked", "error", "paused_disabled", "paused_private"] as const
+  const statuses = [
+    "pending_dns",
+    "provisioning_tls",
+    "active",
+    "paused_quota",
+    "blocked",
+    "error",
+    "paused_disabled",
+    "paused_private",
+    "paused_manually",
+  ] as const
   const domains = statuses.map((status, i) => {
     const id = addWebSite(ctx, teamWs, { subdomain: `s${i}`, visibility: "public", created: new Date(i).toISOString() })
     saveDomain(ctx, newDomain({ site_id: id, domain: `brand${i}.net`, www_redirect: i % 2 }, status))
@@ -134,10 +144,10 @@ test("a public app's custom domain is listed while it is on, on a connection tha
     ["brand2.net", undefined],
   ]
   const none = [undefined, undefined]
-  expect(listed()).toEqual([...on, ...Array(5).fill(none)])
+  expect(listed()).toEqual([...on, ...Array(6).fill(none)])
   savePolicy(ctx, { custom_domains_allowed: false })
-  expect(listed()).toEqual([...on, ...Array(5).fill(none)])
-  expect(listed(new Set(["tls_alpn01", "l7_public_edge"]))).toEqual(Array(8).fill(none))
+  expect(listed()).toEqual([...on, ...Array(6).fill(none)])
+  expect(listed(new Set(["tls_alpn01", "l7_public_edge"]))).toEqual(Array(9).fill(none))
   ctx.db.run("UPDATE workspace_web_sites SET visibility = 'private' WHERE id = ?", domains[0]!)
   expect(listed()[0]).toEqual(none)
 })
@@ -153,7 +163,7 @@ test("apps the relay rejects for quota, a blocked address or missing verificatio
   applyReply(ctx, sent, reply([fine], Object.fromEntries(ids)), ALL)
   for (const [id, reason] of ids) {
     expect(site(ctx, id)).toMatchObject({ enabled: 0, last_error: `relay_${reason}` })
-    expect(webErrorText(`relay_${reason}`)).toMatch(/^The relay .* turn it back on\.$/)
+    expect(webErrorText(`relay_${reason}`)).toMatch(/^[A-Z].*\bRelay\b.*\.$/)
   }
   expect(site(ctx, fine)).toMatchObject({ enabled: 1, last_error: null })
   const url = `https://demo.hortus.me/w/${teamWs}/apps`

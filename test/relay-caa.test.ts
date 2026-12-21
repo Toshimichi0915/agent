@@ -72,7 +72,7 @@ test.each([{ caa_identities: [] }, { acme_account_uri: null }])(
 )
 
 test("without an enrollment, an account or an answer from the certificate authority it says why there are none", async () => {
-  await expect(caaRecords(testContext())).rejects.toThrow("isn't enrolled with a relay")
+  await expect(caaRecords(testContext())).rejects.toThrow("isn't enrolled with a Relay")
   const { ctx, acme } = await enrolled()
   acme.onRequest = (path) => (path.endsWith("/directory") ? { status: 503 } : null)
   await expect(caaRecords(ctx)).rejects.toThrow(/certificate authority localhost:\d+/)

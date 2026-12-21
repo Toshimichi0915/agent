@@ -2,8 +2,18 @@ import { domainToUnicode } from "node:url"
 import { isDeepStrictEqual } from "node:util"
 
 import { DOMAIN_PROOF_PREFIX, wwwAlias } from "../../shared/domains.ts"
-import type { CustomDomain, CustomDomainStatus, DomainError, ObservedDns, SiteRelay } from "../../shared/model.ts"
-import { addressErrorText, domainErrorText, wwwErrorText } from "../../shared/wording.ts"
+import type {
+  CustomDomain,
+  CustomDomainStatus,
+  DomainError,
+  DomainRecords,
+  EdgeState,
+  ObservedDns,
+  RelayDnsTargets,
+  RoutedDomain,
+  SiteRelay,
+} from "../../shared/model.ts"
+import { addressErrorText, domainErrorText, RELAY_SETTING_LABELS, wwwErrorText } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { atMost, DAY_MS } from "../core/alerts.ts"
 import { emit } from "../core/notify.ts"
@@ -16,14 +26,15 @@ import { activeEnrollment, storedPolicy } from "./store.ts"
 
 const MAX_CUSTOM_DOMAINS = 48
 const CERTIFICATE_ERRORS: DomainError[] = ["caa_forbidden", "acme_failed", "acme_rate_limited", "txt_expiring"]
-const NOT_SERVED = "The relay doesn't serve custom domains for this server at the moment"
+const NOT_SERVED = "The Relay doesn't serve custom domains for this server at the moment"
 
-type LocalEvent = "app_off" | "app_private" | "app_public" | "resumed" | "unavailable"
+type LocalEvent = "app_off" | "app_private" | "app_public" | "paused" | "resumed" | "unavailable"
 type ReportEvent = "reported" | "observed"
 export type DomainEvent = LocalEvent | ReportEvent
 type Next = Partial<Record<LocalEvent, CustomDomainStatus> & { reported: "as reported"; observed: "unchanged" }>
 
 const on: Next = {
+  paused: "paused_manually",
   app_off: "paused_disabled",
   app_private: "paused_private",
   unavailable: "paused_disabled",
@@ -39,8 +50,9 @@ const NEXT_STATUS: Record<CustomDomainStatus, Next> = {
   paused_quota: stopped,
   blocked: stopped,
   error: stopped,
-  paused_disabled: { ...stopped, app_public: "pending_dns", app_private: "paused_private" },
-  paused_private: { ...stopped, app_public: "pending_dns", app_off: "paused_disabled", unavailable: "paused_disabled" },
+  paused_disabled: { ...stopped, paused: "paused_manually", app_public: "pending_dns", app_private: "paused_private" },
+  paused_private: { ...stopped, paused: "paused_manually", app_public: "pending_dns", app_off: "paused_disabled", unavailable: "paused_disabled" },
+  paused_manually: stopped,
 }
 
 export const isOn = (status: CustomDomainStatus) => NEXT_STATUS[status] === on
@@ -101,18 +113,27 @@ const observations = (row: RelayDomainRow, { observed, observed_www }: Report) =
   observed_www: row.www_status === "disabled" ? null : observed_www ? JSON.stringify(observed_www) : row.observed_www,
 })
 
-export const domainOf = (ctx: Ctx, siteId: string) => ctx.db.get<RelayDomainRow>("SELECT * FROM relay_domains WHERE site_id = ?", siteId)
-export const domainNamed = (ctx: Ctx, name: string) => ctx.db.get<RelayDomainRow>("SELECT * FROM relay_domains WHERE domain = ?", name)
-export const domainsOn = (ctx: Ctx) => ctx.db.all<RelayDomainRow>("SELECT * FROM relay_domains").filter(({ status }) => isOn(status))
+type StoredDomain = Omit<RelayDomainRow, "error"> & { error: DomainError | "paused_manually" | null }
+const asStored = (row: RelayDomainRow): StoredDomain =>
+  row.status === "paused_manually" ? { ...row, status: "paused_disabled", error: "paused_manually" } : row
+const asRead = ({ error, ...row }: StoredDomain): RelayDomainRow =>
+  error === "paused_manually" ? { ...row, status: "paused_manually", error: null } : { ...row, error }
+
+const storedDomains = (ctx: Ctx, where: string, ...values: string[]) =>
+  ctx.db.all<StoredDomain>(`SELECT * FROM relay_domains WHERE ${where}`, ...values).map(asRead)
+export const domainOf = (ctx: Ctx, siteId: string) => storedDomains(ctx, "site_id = ?", siteId)[0]
+export const domainNamed = (ctx: Ctx, name: string) => storedDomains(ctx, "domain = ?", name)[0]
+export const domainsOn = (ctx: Ctx) => storedDomains(ctx, "TRUE").filter(({ status }) => isOn(status))
 
 export function leadsTo(ctx: Ctx, name: string, siteId: string): boolean {
   const domain = domainNamed(ctx, name)
   return domain?.site_id === siteId && isOn(domain.status)
 }
 
-const inUnicode = (name: string) => domainToUnicode(name) || name
+export const unicodeName = (name: string) => domainToUnicode(name) || name
 
-export function saveDomain(ctx: Ctx, row: RelayDomainRow): void {
+export function saveDomain(ctx: Ctx, domain: RelayDomainRow): void {
+  const row = asStored(domain)
   const columns = Object.keys(row) as (keyof RelayDomainRow)[]
   ctx.db.tx(() =>
     ctx.db.run(
@@ -123,20 +144,24 @@ export function saveDomain(ctx: Ctx, row: RelayDomainRow): void {
   )
 }
 
+export function customDomainLimit(ctx: Ctx): number {
+  const { custom_domains_allowed, max_custom_domains } = storedPolicy(ctx)
+  return custom_domains_allowed === false ? 0 : Math.min(max_custom_domains || MAX_CUSTOM_DOMAINS, MAX_CUSTOM_DOMAINS)
+}
+
 export function whyUnavailable(ctx: Ctx, siteId: string): string | null {
   const { relay } = ctx.config
   if (!relay.enabled || !activeEnrollment(ctx))
-    return "Custom domains need a relay, and this server doesn't use one. Ask a System Admin to set up a relay first."
+    return "Custom domains need a Relay, and this server doesn't use one. Ask a System Admin to set up a Relay first."
   const connection = ctx.runtime.relay?.current
   if (!relay.l7_public_edge) {
-    return "Custom domains work only while the relay may serve public apps. Ask a System Admin to turn on “Let the relay serve public apps” in the relay settings."
+    return `Custom domains work only while the Relay may serve public apps. Ask a System Admin to turn on “${RELAY_SETTING_LABELS.publicApps}” in the Relay settings.`
   }
-  if (connection && !connection.capabilities.has("custom_domains")) return `${NOT_SERVED}. Ask a System Admin to check the relay settings.`
-  const { custom_domains_allowed, max_custom_domains } = storedPolicy(ctx)
-  if (custom_domains_allowed === false) return "The relay's plan doesn't include custom domains. Ask a System Admin about the plan."
-  const limit = Math.min(max_custom_domains || MAX_CUSTOM_DOMAINS, MAX_CUSTOM_DOMAINS)
+  if (connection && !connection.capabilities.has("custom_domains")) return `${NOT_SERVED}. Ask a System Admin to check the Relay settings.`
+  const limit = customDomainLimit(ctx)
+  if (limit === 0) return "The Relay's plan doesn't include custom domains. Ask a System Admin about the plan."
   if (domainsOn(ctx).filter(({ site_id }) => site_id !== siteId).length < limit) return null
-  return `This server already uses all ${limit} custom domains that it can have on the relay. Remove one that is no longer needed, or ask a System Admin about the plan.`
+  return `This server already uses all ${limit} custom domains that it can have on the Relay. Pause or remove one first, or ask a System Admin about the plan.`
 }
 
 export function domainEvent(ctx: Ctx, row: RelayDomainRow, happened: Happened): void {
@@ -156,7 +181,7 @@ export function domainEvent(ctx: Ctx, row: RelayDomainRow, happened: Happened): 
 function tellOfStop(ctx: Ctx, before: RelayDomainRow, after: RelayDomainRow): void {
   const { site_id, domain, status, error, www_status, www_error } = after
   if (isOn(before.status) && !isOn(status)) {
-    const text = error ? domainErrorText(error) : `${whyUnavailable(ctx, "") ?? `${NOT_SERVED}.`} This one is paused until you turn it back on.`
+    const text = error ? domainErrorText(error) : `${whyUnavailable(ctx, "") ?? `${NOT_SERVED}.`} This one is paused until you activate it again.`
     tellOnceADay(ctx, site_id, domain, error ?? status, text)
   }
   if (before.www_status !== "error" && www_status === "error" && www_error) tellOnceADay(ctx, site_id, wwwAlias(domain), www_error, wwwErrorText(www_error))
@@ -170,7 +195,7 @@ function tellOnceADay(ctx: Ctx, siteId: string, name: string, about: string, tex
   atMost(ctx, "day", `address:${name}:${about}`, () => {
     ctx.db.run("DELETE FROM relay_alerts WHERE key GLOB 'address:*' AND sent < ?", new Date(Date.now() - DAY_MS).toISOString())
     const site = ctx.db.get<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE id = ?", siteId)!
-    emit(ctx, "web_address_problem", { workspaceId: site.workspace_id, title: `${site.name} (${inUnicode(name)}): ${text}` })
+    emit(ctx, "web_address_problem", { workspaceId: site.workspace_id, title: `${site.name} (${unicodeName(name)}): ${text}` })
   })
 }
 
@@ -240,31 +265,50 @@ const observedDns = ({ cname, a, aaaa, unexpected_ips, caa_warning }: ObservedWw
   caaWarning: caa_warning,
 })
 
+const NO_TARGETS: RelayDnsTargets = { cnameTarget: null, ipv4: [], ipv6: [], acmeAccountUri: null, caaIdentities: [] }
+
+export function dnsTargets(ctx: Ctx): RelayDnsTargets | null {
+  const targets = storedPolicy(ctx).edge_dns_targets
+  if (!targets) return null
+  const { cname_target, ipv4, ipv6, acme_account_uri, caa_identities } = targets
+  return { cnameTarget: cname_target, ipv4, ipv6, acmeAccountUri: acme_account_uri, caaIdentities: caa_identities }
+}
+
+const routedDomain = (row: RelayDomainRow): RoutedDomain => ({
+  domain: row.domain,
+  unicodeDomain: unicodeName(row.domain),
+  wwwRedirect: !!row.www_redirect,
+  status: row.status,
+  wwwStatus: row.www_status,
+  error: row.error,
+  wwwError: row.www_error,
+  message: row.message,
+  certNotAfter: row.cert_not_after,
+  checkedAt: row.checked_at,
+})
+
+export const domainRecords = (ctx: Ctx, domain: string, publicKey: string): DomainRecords => ({
+  ...(dnsTargets(ctx) ?? NO_TARGETS),
+  txt: { name: `${DOMAIN_PROOF_PREFIX}${domain}`, value: domainProof(publicKey, domain) },
+})
+
 function domainView(ctx: Ctx, row: RelayDomainRow, publicKey: string): CustomDomain {
   const observed = row.observed && json<Observed>(row.observed)
-  const targets = storedPolicy(ctx).edge_dns_targets
   return {
-    domain: row.domain,
-    unicodeDomain: inUnicode(row.domain),
-    wwwRedirect: !!row.www_redirect,
-    status: row.status,
-    wwwStatus: row.www_status,
-    error: row.error,
-    wwwError: row.www_error,
-    message: row.message,
-    certNotAfter: row.cert_not_after,
+    ...routedDomain(row),
     observed: observed ? { ...observedDns(observed), txtMatched: observed.txt_matched } : null,
     observedWww: row.observed_www ? observedDns(json<ObservedWww>(row.observed_www)) : null,
-    checkedAt: row.checked_at,
-    dns: {
-      txt: { name: `${DOMAIN_PROOF_PREFIX}${row.domain}`, value: domainProof(publicKey, row.domain) },
-      cnameTarget: targets?.cname_target ?? null,
-      ipv4: targets?.ipv4 ?? [],
-      ipv6: targets?.ipv6 ?? [],
-      acmeAccountUri: targets?.acme_account_uri ?? null,
-      caaIdentities: targets?.caa_identities ?? [],
-    },
+    dns: domainRecords(ctx, row.domain, publicKey),
   }
+}
+
+const edgeView = (site: RelaySiteRow | undefined): EdgeState | null =>
+  site?.edge_status ? { status: site.edge_status, error: site.edge_error, message: site.edge_message, certNotAfter: site.edge_cert_not_after } : null
+
+export function siteRouting(ctx: Ctx, siteId: string): { rejected: SiteRelay["rejected"]; edge: EdgeState | null; customDomain: RoutedDomain | null } {
+  const site = siteOnRelay(ctx, siteId)
+  const domain = domainOf(ctx, siteId)
+  return { rejected: site?.rejection ?? null, edge: edgeView(site), customDomain: domain ? routedDomain(domain) : null }
 }
 
 export function siteRelay(ctx: Ctx, { id, subdomain }: Pick<WebSiteRow, "id" | "subdomain">): SiteRelay | null {
@@ -275,14 +319,7 @@ export function siteRelay(ctx: Ctx, { id, subdomain }: Pick<WebSiteRow, "id" | "
   const site = siteOnRelay(ctx, id)
   return {
     rejected: site?.rejection ?? null,
-    edge: site?.edge_status
-      ? {
-          status: site.edge_status,
-          error: site.edge_error,
-          message: site.edge_message,
-          certNotAfter: site.edge_cert_not_after,
-        }
-      : null,
+    edge: edgeView(site),
     certificate: relay.enabled && web.base_domain && !site?.edge_status ? certificateView(ctx, `${subdomain}.${web.base_domain}`) : null,
     customDomain: domain ? domainView(ctx, domain, enrollment.public_key) : null,
   }

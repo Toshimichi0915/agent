@@ -92,6 +92,7 @@ export async function relayWorld() {
       onStream: (stream) => void streams.push(stream),
       onMessage: (message) => void messages.push(message),
       onProven: () => {},
+      onFirstRtt: () => {},
       ...options,
     })
   let revision = 0

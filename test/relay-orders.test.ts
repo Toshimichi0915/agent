@@ -85,7 +85,7 @@ describe("with dns01_wildcard", () => {
     expect(minutesOf(w, WILDCARD)).toEqual([5, 10, 20, 40, 60, 60, 60, 60])
     expect(new Set(w.ordered())).toEqual(new Set([CONSOLE, WILDCARD]))
     expect(w.alerts()).toEqual([
-      expect.stringMatching(/web apps \(\*\.demo\.hortus\.app\).*No TXT record\. hortus keeps trying\..*“One certificate for all web apps”/),
+      expect.stringMatching(/web apps \(\*\.demo\.hortus\.app\).*No TXT record\. hortus keeps trying\..*“Wildcard HTTPS for private apps”/),
     ])
     expect(w.records.published.size).toBe(0)
 
@@ -291,8 +291,8 @@ describe("without dns01_wildcard", () => {
   })
 
   test.each([
-    [true, /^The relay no longer lets hortus .*ask the relay's operator/],
-    [false, /^“One certificate for all web apps” is off.*turn it on again/],
+    [true, /^The Relay no longer lets hortus .*ask the Relay's operator/],
+    [false, /^“Wildcard HTTPS for private apps” is off.*turn it on again/],
   ])("an earlier wildcard certificate is used until a third of its time is left, and admins are told once a day (setting %s)", async (preferred, notice) => {
     const w = await orderWorld()
     const names = appsIn(w, 2)
@@ -371,7 +371,7 @@ describe("what starts an order", () => {
     expect(w.acme.requests).toEqual([])
     expect(w.alerts()).toEqual([
       expect.stringMatching(
-        /terms of service of the certificate authority localhost:\d+ yet\. Accept them in the relay settings, or run "hortus relay enroll"/,
+        /terms of service of the certificate authority localhost:\d+ yet\. Accept them in the Relay settings, or run "hortus relay enroll"/,
       ),
     ])
     acceptAcmeTerms(w.ctx)
@@ -433,6 +433,23 @@ describe("what starts an order", () => {
     expect([w.acme.orders.length, other.orders.length]).toEqual(before)
     expect(idle()).toBe(true)
   })
+})
+
+test("a change of authority during an order cancels it, and the new authority is asked at once", async () => {
+  const w = await orderWorld()
+  w.acme.onRequest = (path) => (path.startsWith("/challenge/") ? "hang" : null)
+  w.join()
+  await w.pass(2 * SECOND)
+  expect(w.acme.hanging).toBeGreaterThan(0)
+  const { acme: other } = await authorityFor(w.ctx, w.acme.internet)
+  acceptAcmeTerms(w.ctx)
+  w.orders.update()
+  await w.pass(MINUTE)
+  expect(w.acme.hanging).toBe(0)
+  expect(other.orders.map(({ name }) => name).sort()).toEqual([WILDCARD, CONSOLE].sort())
+  const accounts = w.ctx.db.all<{ directory_url: string; account_url: string }>("SELECT directory_url, account_url FROM relay_acme_accounts")
+  for (const { directory_url, account_url } of accounts) expect(new URL(account_url).origin).toBe(new URL(directory_url).origin)
+  expect(accounts).toHaveLength(2)
 })
 
 describe("orders that fail or are interrupted", () => {
@@ -784,7 +801,7 @@ describe("what System Admins hear about the Console's certificate", () => {
     expect(w.alerts()).toEqual([
       expect.stringContaining("The current one works until"),
       expect.stringContaining("The current one works until"),
-      expect.stringContaining("the Console can't be opened through the relay"),
+      expect.stringContaining("the Console can't be opened through the Relay"),
     ])
   })
 })

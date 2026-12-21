@@ -21,19 +21,49 @@ function remember(content: EventTarget, from: Element | null) {
   openers.set(content, (closing && openers.get(closing)) ?? (el as HTMLElement | null))
 }
 
-const returnFocus = {
-  ref: (content: HTMLElement | null) => {
-    if (content?.contains(document.activeElement)) remember(content, outside)
-  },
-  onOpenAutoFocus: (e: Event) => remember(e.currentTarget!, document.activeElement),
-  onCloseAutoFocus: (e: Event) => focusOrHeir(openers.get(e.currentTarget!)),
-  onEscapeKeyDown: (e: KeyboardEvent) => {
+const rememberOpener = (content: HTMLElement | null) => {
+  if (content?.contains(document.activeElement)) remember(content, outside)
+}
+const returnFocus = (e: Event) => focusOrHeir(openers.get(e.currentTarget!))
+
+const OpenChange = React.createContext<((open: boolean) => void) | undefined>(undefined)
+
+type ContentHandlers = Pick<React.ComponentProps<typeof DialogPrimitive.Content>, "onEscapeKeyDown" | "onOpenAutoFocus" | "onCloseAutoFocus">
+
+function useContentProps({ onEscapeKeyDown, onOpenAutoFocus, onCloseAutoFocus }: ContentHandlers) {
+  const onOpenChange = React.useContext(OpenChange)
+  const onEscape = (e: KeyboardEvent) => {
     if (e.isComposing || e.keyCode === 229) e.preventDefault()
-  },
+    else onEscapeKeyDown?.(e)
+  }
+  return {
+    ref: rememberOpener,
+    onOpenAutoFocus: (e: Event) => {
+      remember(e.currentTarget!, document.activeElement)
+      onOpenAutoFocus?.(e)
+    },
+    onCloseAutoFocus: (e: Event) => {
+      onCloseAutoFocus?.(e)
+      if (!e.defaultPrevented) returnFocus(e)
+    },
+    onEscapeKeyDown: onEscape,
+    // Radix gives Escape only to the layer that opened last, which can be a toast, so the dialog that has the focus listens as well.
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key !== "Escape" || e.defaultPrevented || !e.currentTarget.contains(e.target as Node)) return
+      onEscape(e.nativeEvent)
+      if (e.nativeEvent.defaultPrevented) return
+      e.preventDefault()
+      onOpenChange?.(false)
+    },
+  }
 }
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+  return (
+    <OpenChange value={props.onOpenChange}>
+      <DialogPrimitive.Root data-slot="dialog" {...props} />
+    </OpenChange>
+  )
 }
 
 function DialogTrigger({ ...props }: React.ComponentProps<typeof DialogPrimitive.Trigger>) {
@@ -72,24 +102,13 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const contentProps = useContentProps({ onEscapeKeyDown, onOpenAutoFocus, onCloseAutoFocus })
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
-        {...returnFocus}
-        onEscapeKeyDown={(e) => {
-          returnFocus.onEscapeKeyDown(e)
-          if (!e.defaultPrevented) onEscapeKeyDown?.(e)
-        }}
-        onOpenAutoFocus={(e) => {
-          returnFocus.onOpenAutoFocus(e)
-          onOpenAutoFocus?.(e)
-        }}
-        onCloseAutoFocus={(e) => {
-          onCloseAutoFocus?.(e)
-          if (!e.defaultPrevented) returnFocus.onCloseAutoFocus(e)
-        }}
+        {...contentProps}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className,
@@ -165,5 +184,7 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  OpenChange,
   returnFocus,
+  useContentProps,
 }

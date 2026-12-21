@@ -31,6 +31,8 @@ export type Decision = {
   credentialIds?: string[]
   mcpServerIds?: string[]
   site?: WebSiteInput
+  siteEnabled?: boolean
+  swapSiteId?: string
   service?: ServiceInput
 }
 
@@ -49,6 +51,7 @@ const ADMIN_APPROVES: Partial<Record<ApprovalKind, string>> = {
   web_site_register: "hosting a web app",
   service_register: "adding a service",
 }
+const LEFT_OFF = "The approver saved the app turned off, so it isn't running and its address doesn't work. A Workspace Admin can turn it on under Web apps."
 const DENY_CAP_EXTENSION = 5
 const PRIVILEGES: SafetyReason[] = ["credentials", "connectors", "workspace_network", "server_network"]
 const TOOL: Partial<Record<ApprovalKind, string>> = {
@@ -120,8 +123,8 @@ function subset(requested: string[] | undefined, chosen: string[] | undefined): 
 }
 
 function hostedSpec(ctx: Ctx, siteId: string): WebSiteSpec {
-  const { name, subdomain, command, port, cwd, visibility, credentialIds } = siteView(ctx, getSite(ctx, siteId)!)
-  return { name, subdomain, command, port, cwd, visibility, credentialIds }
+  const { name, subdomain, command, port, cwd, visibility, credentialIds, cacheMode } = siteView(ctx, getSite(ctx, siteId)!)
+  return { name, subdomain, command, port, cwd, visibility, credentialIds, ...(cacheMode !== "static_assets" && { cacheMode }) }
 }
 
 const differs = (a: unknown, b: unknown) => JSON.stringify(Array.isArray(a) ? a.toSorted() : a) !== JSON.stringify(Array.isArray(b) ? b.toSorted() : b)
@@ -171,6 +174,7 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
   const kind = first.approval.kind
   const approve = input.decision === "approve"
   const reason = input.reason?.trim() ?? ""
+  const siteEnabled = input.siteEnabled ?? true
   const requireApprover = (w: WorkspaceRow) => {
     if (approve && kind in ADMIN_APPROVES && !isWorkspaceAdmin(ctx, actor.id, w))
       throw forbidden(`Only a Workspace Admin can approve ${ADMIN_APPROVES[kind]}. You can still reject it.`)
@@ -218,6 +222,7 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       reason,
       edits: approve ? edits : {},
       site,
+      ...(site && !siteEnabled && { siteOff: true }),
       service,
     })
 
@@ -280,7 +285,8 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
       answer(`Approved. Connector "${name}" is connected; its tools are named mcp__${name}__<tool>.`)
     } else if (kind === "web_site_register") {
       const site = ctx.db.get<{ name: string; subdomain: string }>("SELECT name, subdomain FROM workspace_web_sites WHERE id = ?", createdId!)!
-      answer(JSON.stringify({ site_id: createdId, name: site.name, url: siteUrl(ctx, site), status: "starting" }))
+      const state = siteEnabled ? { status: "starting" } : { status: "off", note: LEFT_OFF }
+      answer(JSON.stringify({ site_id: createdId, name: site.name, url: siteUrl(ctx, site), ...state }))
     } else if (kind === "service_register") {
       const service = getService(ctx, createdId!)!
       const addresses = serviceAddresses({ name: service.name, ports: json(service.ports) })
@@ -322,5 +328,5 @@ export async function decideApproval(ctx: Ctx, actor: UserRow, approvalId: strin
   const proposal = first.payload.site!
   const spec: WebSiteInput = input.site ?? proposal
   if (spec.credentialIds.some((id) => !proposal.credentialIds.includes(id))) throw invalid("Only credentials the agent asked for can be attached here.")
-  await addSite(ctx, first.w, actor.id, spec, true, commit)
+  await addSite(ctx, first.w, actor, spec, { enabled: siteEnabled, swapSiteId: input.swapSiteId }, commit)
 }

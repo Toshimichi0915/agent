@@ -1,12 +1,25 @@
 import { cn } from "cn"
-import { BanIcon, CheckIcon, ChevronRightIcon, CircleCheckIcon, CircleXIcon, InfoIcon, PencilLineIcon, TriangleAlertIcon, XIcon } from "lucide-react"
+import {
+  ArrowLeftRightIcon,
+  BanIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CircleCheckIcon,
+  CircleXIcon,
+  InfoIcon,
+  PencilLineIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react"
 import * as React from "react"
 
 import { filledEnv, SERVICE_FIELD_LABELS, serviceSpecOf, type ServiceProblems } from "@shared/services"
 import { readSources } from "@shared/sources"
 import { actionText, approvalTitle, requestOutcome, requestOutcomeText, requestSummary, triedText } from "@shared/wording"
+import { Announced, CHOICE_GONE, limitText, useSwap } from "@/components/app-limits"
 import { Markdown } from "@/components/chat/markdown"
 import { AgentReason, HEADING, REQUEST_ICON, RequestDetails, Review, ScheduleFacts, SourcesRead } from "@/components/chat/request-details"
+import { UpgradeButton } from "@/components/relay"
 import { ServiceFields } from "@/components/service-form"
 import { ServiceDetails } from "@/components/services"
 import { BlockedNotice, confirmAbort, envClashes, ModeBadge, ResourceChecklist } from "@/components/sessions"
@@ -14,17 +27,20 @@ import { Callout, IntegrityBadge, KindBadge, RowButton, toastResult } from "@/co
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Label } from "@/components/ui/label"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { confirmPublic, SiteFields } from "@/components/web"
 import { useBusy } from "@/hooks/use-busy"
+import { useDbUntilSent } from "@/hooks/use-db-until-sent"
 import { decideApproval } from "@/lib/actions"
 import { whenFound } from "@/lib/checks"
 import { fullTime, listAnd, plural, relTime } from "@/lib/format"
 import { userName, workspaceAdminNames } from "@/lib/perms"
+import { needsVerification } from "@/lib/relay"
 import { newServiceProblem, problemsOf } from "@/lib/services"
 import { startBlocked } from "@/lib/sessions"
-import { setDraft, useDb, useDraft } from "@/lib/store"
+import { setDraft, useDraft } from "@/lib/store"
 import type { Approval, ApprovalKind, DecideApprovalBody, RequestOutcome, ServiceSpec, Session, SessionAccess, SessionContext, WebSiteSpec } from "@/lib/types"
 import { hasProblems, hostingOn, specOf, specProblems } from "@/lib/web"
 
@@ -126,7 +142,7 @@ export function ApprovalCard({
   waitingMessages: number
   reveal: boolean
 }) {
-  const db = useDb()
+  const [db, send] = useDbUntilSent()
   const id = React.useId()
   const root = React.useRef<HTMLElement>(null)
   const reasonInput = React.useRef<HTMLTextAreaElement>(null)
@@ -141,6 +157,7 @@ export function ApprovalCard({
   const [rejecting, setRejecting] = React.useState(false)
   const [reason, setReason] = React.useState("")
   const [busy, run] = useBusy()
+  const swap = useSwap(db, a.kind === "web_site_register")
   const Icon = REQUEST_ICON[a.kind]
   const w = db.workspaces.find((x) => x.id === a.workspaceId)!
 
@@ -184,6 +201,7 @@ export function ApprovalCard({
   const promptProblem = !!schedule && !script && (!prompt.trim() || promptBytes > PLAN_LIMIT)
   const changed = schedule?.scheduleId ? (db.schedules.find((x) => x.id === schedule.scheduleId) ?? null) : undefined
   const siteProblem = a.kind === "web_site_register" && (!site || !hostingOn(db) || hasProblems(specProblems(db, w, site)))
+  const siteBlocked = !!site && needsVerification(site, db.webHosting.relay)
   const serviceBlocked = service && newServiceProblem(db, w)
   const invalid = service ? problemsOf(db, w, service) : {}
   const serviceProblems = (Object.keys(SERVICE_FIELD_LABELS) as (keyof ServiceProblems)[])
@@ -197,18 +215,18 @@ export function ApprovalCard({
 
   const decide = (body: DecideApprovalBody, done: string) =>
     run(async () => {
-      if (!toastResult(await decideApproval(a.id, body), done)) return
+      if (!toastResult(await send(decideApproval(a.id, body)), done)) return
       setRejecting(false)
       root.current?.focus()
     })
-  const approve = async () => {
+  const approve = async (siteMode?: "swap" | "off") => {
     if (site?.visibility === "public" && !(await confirmPublic())) return
     await decide(
       {
         decision: "approve",
         ...(plan ? { planMd, credentialIds, mcpServerIds } : {}),
         ...(schedule ? { prompt: script ? "" : prompt } : {}),
-        ...(site ? { site } : {}),
+        ...(site ? { site, siteEnabled: siteMode !== "off", swapSiteId: siteMode === "swap" ? swap?.chosen : undefined } : {}),
         ...(service ? { service: { ...service, env: filledEnv(service.env) } } : {}),
       },
       override
@@ -216,7 +234,11 @@ export function ApprovalCard({
         : plan
           ? "Plan approved. The agent is starting."
           : site
-            ? "Approved. The app is starting."
+            ? siteMode === "off"
+              ? "Approved and saved as turned off."
+              : siteMode === "swap"
+                ? "Approved and swapped. The app is starting."
+                : "Approved. The app is starting."
             : service
               ? "Approved. The service is starting."
               : "Approved",
@@ -425,12 +447,64 @@ export function ApprovalCard({
             </p>
             <AgentReason text={a.payload.reason} />
             {!hostingOn(db) && <Callout tone="amber">Web hosting is turned off on this hortus server, so this request can't be approved.</Callout>}
+            {swap && (
+              <Callout tone="amber" title={limitText(swap)} action={<UpgradeButton url={swap.upgradeUrl} />}>
+                <p>You can swap out an active app to publish this one immediately, or save it as turned off (draft) and publish it later.</p>
+                <Announced>{a.canApprove && swap.isGone && CHOICE_GONE}</Announced>
+                {a.canApprove && swap.mine.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <Label htmlFor={`${id}-swap`} className="text-xs font-medium">
+                      App to turn off on swap:
+                    </Label>
+                    <NativeSelect
+                      id={`${id}-swap`}
+                      size="sm"
+                      className="w-full sm:w-72 [&>select]:bg-background"
+                      value={swap.chosen ?? ""}
+                      onChange={(e) => swap.choose(e.target.value)}
+                    >
+                      {!swap.chosen && (
+                        <NativeSelectOption value="" disabled>
+                          Choose an app
+                        </NativeSelectOption>
+                      )}
+                      {swap.mine.map((app) => (
+                        <NativeSelectOption key={app.id} value={app.id}>
+                          {app.name} ({app.workspace}
+                          {app.pauses && ` · pauses ${app.pauses}`})
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  </div>
+                )}
+                {a.canApprove && swap.mine.length === 0 && (
+                  <p className="mt-1.5 text-xs">
+                    You don't administer any of the active apps, so you can't swap one out. Save this app as turned off, or ask a Workspace Admin or System
+                    Admin to free a slot.
+                  </p>
+                )}
+                {swap.mine.length > 0 && swap.others > 0 && (
+                  <p className="mt-1.5 text-xs">
+                    {swap.others} more active {swap.others === 1 ? "app is" : "apps are"} in workspaces you don't administer.
+                  </p>
+                )}
+              </Callout>
+            )}
             <p className="text-xs text-muted-foreground">
               Check what the app will run and who can open it.
-              {a.canApprove ? " You can change the settings before approving, and remove credentials the agent asked for." : ""} Approving starts the app right
-              away.
+              {a.canApprove ? " You can change the settings before approving, and remove credentials the agent asked for." : ""}
+              {!swap && " Approving starts the app right away."}
             </p>
-            <SiteFields w={w} value={site} onChange={setSite} idPrefix={`${id}-site`} disabled={!a.canApprove} offered={a.payload.site?.credentialIds ?? []} />
+            <SiteFields
+              db={db}
+              w={w}
+              value={site}
+              onChange={setSite}
+              idPrefix={`${id}-site`}
+              disabled={!a.canApprove}
+
+              offered={a.payload.site?.credentialIds ?? []}
+            />
           </div>
           <div className="border-t px-4 py-3.5">
             <h3 className={HEADING}>What the agent read before asking</h3>
@@ -540,29 +614,48 @@ export function ApprovalCard({
           </form>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant={override ? "outline" : "default"}
-              onClick={() => void approve()}
-              disabled={busy || !a.canApprove || planProblem || promptProblem || siteProblem || serviceProblem || changed === null || !!blocked}
-              aria-describedby={
-                blocked || serviceBlocked ? `${id}-blocked` : changed === null ? `${id}-gone` : serviceProblems.length ? `${id}-problems` : undefined
-              }
-            >
-              <CheckIcon />{" "}
-              {override
-                ? "Allow this once"
-                : plan
-                  ? "Approve and start"
-                  : schedule
-                    ? schedule.scheduleId
-                      ? "Approve change"
-                      : "Approve schedule"
-                    : site
-                      ? "Approve and start app"
-                      : service
-                        ? "Approve and start service"
-                        : "Approve"}
-            </Button>
+            {swap ? (
+              <>
+                {swap.mine.length > 0 && (
+                  <Button onClick={() => void approve("swap")} disabled={busy || !a.canApprove || siteProblem || siteBlocked || !swap.chosen}>
+                    <ArrowLeftRightIcon /> Approve &amp; swap
+                  </Button>
+                )}
+                <Button
+                  variant={swap.mine.length > 0 ? "outline" : "default"}
+                  onClick={() => void approve("off")}
+                  disabled={busy || !a.canApprove || siteProblem}
+                >
+                  <CheckIcon /> Approve as turned off
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant={override ? "outline" : "default"}
+                onClick={() => void approve()}
+                disabled={
+                  busy || !a.canApprove || planProblem || promptProblem || siteProblem || siteBlocked || serviceProblem || changed === null || !!blocked
+                }
+                aria-describedby={
+                  blocked || serviceBlocked ? `${id}-blocked` : changed === null ? `${id}-gone` : serviceProblems.length ? `${id}-problems` : undefined
+                }
+              >
+                <CheckIcon />{" "}
+                {override
+                  ? "Allow this once"
+                  : plan
+                    ? "Approve and start"
+                    : schedule
+                      ? schedule.scheduleId
+                        ? "Approve change"
+                        : "Approve schedule"
+                      : site
+                        ? "Approve and start app"
+                        : service
+                          ? "Approve and start service"
+                          : "Approve"}
+              </Button>
+            )}
             {override ? (
               <Button onClick={() => void decide({ decision: "reject" }, "Kept blocked. The agent continues.")} disabled={busy || !a.canDecide}>
                 <XIcon /> Keep it blocked and continue

@@ -293,7 +293,7 @@ export const relayTarget = z.object({
   spki_pin: z
     .string()
     .toLowerCase()
-    .regex(/^[0-9a-f]{64}$/, "relay.spki_pin must be the SHA-256 of the relay's public key, written as 64 hexadecimal digits.")
+    .regex(/^[0-9a-f]{64}$/, "relay.spki_pin must be the SHA-256 of the Relay's public key, written as 64 hexadecimal digits.")
     .nullable()
     .default(null),
 })
@@ -320,13 +320,13 @@ const relay = z
 
 function relayProblem(config: { relay: z.output<typeof relay>; console: { base_url: string }; web: { base_domain: string | null } }): string | null {
   if (!config.relay.enabled) return null
-  if (!config.relay.endpoint) return "Set relay.endpoint to the relay's host name before turning the relay on."
+  if (!config.relay.endpoint) return "Set relay.endpoint to the Relay's host name before turning the Relay on."
   const { protocol, port, hostname } = new URL(config.console.base_url)
   if (protocol !== "https:" || port || !hostName.safeParse(hostname).success) {
-    return "With a relay, console.base_url must be an https:// address with a host name and without a port, such as https://hortus.example.net."
+    return "With a Relay, console.base_url must be an https:// address with a host name and without a port, such as https://hortus.example.net."
   }
   const web = config.web.base_domain
-  if (web && !hostName.safeParse(web).success) return "With a relay, the last part of web.base_domain can't be a number. Use a domain such as apps.example.net."
+  if (web && !hostName.safeParse(web).success) return "With a Relay, the last part of web.base_domain can't be a number. Use a domain such as apps.example.net."
   return nameProblem({ relay: splitHostPort(config.relay.endpoint, 443)!.host, console: hostname, web })
 }
 
@@ -663,8 +663,10 @@ export function editedConfig(paths: Paths, change: ConfigChange): Config {
 
 export const editConfigFile = (paths: Paths, change: ConfigChange): void => saveConfig(paths, editedConfig(paths, change))
 
+export const checkEdit = ({ config }: Pick<Ctx, "config">, change: ConfigChange): Config => checkedEdit(structuredClone(config), change, invalid)
+
 export function editConfig(ctx: Pick<Ctx, "paths" | "config">, change: ConfigChange): void {
-  checkedEdit(structuredClone(ctx.config), change, invalid)
+  checkEdit(ctx, change)
   if (!existsSync(ctx.paths.config)) saveConfig(ctx.paths, ctx.config)
   editConfigFile(ctx.paths, change)
   change(ctx.config)

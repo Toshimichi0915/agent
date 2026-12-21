@@ -138,6 +138,6 @@ export function acceptAcmeTerms(ctx: Ctx, directoryUrl = ctx.config.relay.acme.d
   )
 }
 
-export function saveAcmeAccountUrl(ctx: Ctx, url: string | null): void {
-  ctx.db.run("UPDATE relay_acme_accounts SET account_url = ? WHERE directory_url = ?", url, ctx.config.relay.acme.directory_url)
+export function saveAcmeAccountUrl(ctx: Ctx, url: string | null, directoryUrl = ctx.config.relay.acme.directory_url): void {
+  ctx.db.run("UPDATE relay_acme_accounts SET account_url = ? WHERE directory_url = ?", url, directoryUrl)
 }

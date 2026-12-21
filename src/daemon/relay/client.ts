@@ -1,9 +1,11 @@
 import { sleep } from "../abortable.ts"
 import type { Ctx } from "../context.ts"
+import { getUser, isSysAdmin } from "../core/acl.ts"
 import { alertAdmins, clearAlerts } from "../core/alerts.ts"
 import { applyHardBlocked } from "../core/egress.ts"
 import { nowIso } from "../crypto.ts"
-import { ConnectError, openConnection, type CloseCause, type RelayConnection, type RelayMessage, type Reports } from "./connection.ts"
+import { conflict } from "../errors.ts"
+import { ConnectError, openConnection, trustSettings, type CloseCause, type RelayConnection, type RelayMessage, type Reports } from "./connection.ts"
 import { DomainChecks } from "./domain-checks.ts"
 import { applyStatus } from "./domains.ts"
 import { CAPABILITIES, type Capability } from "./messages.ts"
@@ -20,6 +22,7 @@ const LONG_S = 15 * 60
 const COLLECT_MS = 50
 const DRAIN_MS = 150_000
 const DRAIN_MARGIN_MS = 15_000
+const MOST_CONNECTIONS = 4
 const LAST_ANSWERS_MS = 500
 const LEAVE_FOR_MS = 7 * 24 * 3_600_000
 const STOP_MS = 4_000
@@ -28,13 +31,13 @@ const OUTAGE_MS = 3_600_000
 
 export const CLEARED_WHEN_PROVEN = "connection:"
 const CONNECTED_TWICE =
-  "Another server connected to the relay as this one, for example a copy or a restored backup, so the relay disconnected this one. Stop hortus on the other server, or enroll one of the two again."
+  "Another server connected to the Relay as this one, for example a copy or a restored backup, so the Relay disconnected this one. Stop hortus on the other server, or enroll one of the two again."
 const DISAGREE =
-  "hortus and the relay don't understand each other: three connections in a row ended with an error. Update hortus, and ask the relay's operator to update the relay."
+  "hortus and the Relay don't understand each other: three connections in a row ended with an error. Update hortus, and ask the Relay's operator to update the Relay."
 const RELAY_FAILS =
-  "The relay has a problem of its own: it failed three connections in a row. hortus keeps trying. If web addresses stay unreachable, ask the relay's operator to look into it."
-const OUTAGE = "hortus hasn't been connected to the relay for an hour, so this server can't be reached through it."
-const MAY_STILL_HOLD = "so the relay may still hold this server's addresses and custom domains. Ask the relay's operator to remove them."
+  "The Relay has a problem of its own: it failed three connections in a row. hortus keeps trying. If web addresses stay unreachable, ask the Relay's operator to look into it."
+const OUTAGE = "hortus hasn't been connected to the Relay for an hour, so this server can't be reached through it."
+const MAY_STILL_HOLD = "so the Relay may still hold this server's addresses and custom domains. Ask the Relay's operator to remove them."
 
 type Reaction = { random: boolean; seconds: number; alert: "once" | "day" | null }
 
@@ -69,7 +72,7 @@ type Link = {
   openedAt: number
   since: string
   drainedUntil: number | null
-  revived: boolean
+  mustBeReplaced: boolean
   replacedAt: number | null
   lastStreamAt: number
 }
@@ -80,6 +83,11 @@ type Repeated = "disagree" | "relay_fails" | "upgrade_refused"
 const at = () => performance.now()
 const log = ({ message, detail }: CloseCause) => console.warn(`hortusd: ${message}${detail ? ` (${detail})` : ""}`)
 const isOpen = ({ connection }: Link) => !connection.closing
+const tellSystemAdmins = (ctx: Ctx) =>
+  ctx.runtime.broadcast("changed", {}, ({ userId }) => {
+    const user = getUser(ctx, userId)
+    return !!user && isSysAdmin(user)
+  })
 const sameCapabilities = (a: RelayConnection, b: RelayConnection) => [...a.capabilities].join() === [...b.capabilities].join()
 
 export class RelayClient {
@@ -131,6 +139,14 @@ export class RelayClient {
     return this.#current?.since ?? null
   }
 
+  reconnect(): void {
+    if (this.#links.filter(isOpen).length >= MOST_CONNECTIONS) {
+      throw conflict("hortus has just reconnected several times, and visitors may still use the older connections. Try again in a few minutes.")
+    }
+    if (this.#current) this.#current.mustBeReplaced = true
+    this.settingsChanged()
+  }
+
   settingsChanged(): void {
     this.#safely(() => {
       this.problem = null
@@ -138,6 +154,7 @@ export class RelayClient {
       this.#cancelRetry()
       applyHardBlocked(this.#ctx)
       this.#update(this.#goal === "connect" ? () => 0 : this.#usual)
+      if (this.#goal === "connect") this.#certificates.update()
     })
   }
 
@@ -257,7 +274,7 @@ export class RelayClient {
     }
     if (this.#attempt || this.#retry) return
     if (this.#goal === "leave" && Date.now() - Date.parse(activeEnrollment(this.#ctx)!.leaving_since!) >= LEAVE_FOR_MS) {
-      return this.#endLeaving(`For 7 days hortus couldn't tell the relay that this server no longer uses it, ${MAY_STILL_HOLD}`)
+      return this.#endLeaving(`For 7 days hortus couldn't tell the Relay that this server no longer uses it, ${MAY_STILL_HOLD}`)
     }
     const ms = delay()
     if (ms > 0) return this.#retryIn(ms)
@@ -267,8 +284,9 @@ export class RelayClient {
 
   #needsConnection(): boolean {
     if (!this.#current) return true
-    const { connection, drainedUntil, revived } = this.#current
-    return drainedUntil !== null || revived || connection.offered.join() !== this.#capabilities().join()
+    const { connection, drainedUntil, mustBeReplaced } = this.#current
+    const isOutdated = connection.offered.join() !== this.#capabilities().join() || connection.trusted !== trustSettings(this.#ctx.config.relay)
+    return drainedUntil !== null || mustBeReplaced || isOutdated
   }
 
   #capabilities(): Capability[] {
@@ -317,7 +335,7 @@ export class RelayClient {
       }
       if (signal.aborted) return null
       console.error("hortusd: connecting to the relay failed", error)
-      return { kind: "lost", message: "hortus couldn't connect to the relay because of an error of its own." }
+      return { kind: "lost", message: "hortus couldn't connect to the Relay because of an error of its own." }
     })
     this.#attempt = null
     this.#safely(() => {
@@ -337,8 +355,9 @@ export class RelayClient {
       onStream: (stream, from) => this.#onStream(stream, from),
       onMessage: (message, from) => this.#onMessage(message, from),
       onProven: (from) => this.#safely(() => this.#onProven(from)),
+      onFirstRtt: () => tellSystemAdmins(this.#ctx),
     })
-    const link = { connection, openedAt: ++this.#clock, since: nowIso(), drainedUntil: null, revived: false, replacedAt: null, lastStreamAt: 0 }
+    const link = { connection, openedAt: ++this.#clock, since: nowIso(), drainedUntil: null, mustBeReplaced: false, replacedAt: null, lastStreamAt: 0 }
     this.#links.unshift(link)
     void connection.closed.then((cause) => {
       this.#links = this.#links.filter((other) => other !== link)
@@ -366,7 +385,7 @@ export class RelayClient {
     const forgotten = (cause.kind === "auth_error" && cause.code === "unknown_instance") || (cause.kind === "goaway" && cause.code === "instance_revoked")
     if (cause.kind === "left" || forgotten) return this.#endLeaving(null)
     if (cause.kind === "wrong_protocol" || (cause.kind === "auth_error" && cause.code !== "rate_limited")) {
-      return this.#endLeaving(`The relay refused this server when hortus wanted to tell it that relay use is off, ${MAY_STILL_HOLD} ${cause.message}`)
+      return this.#endLeaving(`The Relay refused this server when hortus wanted to tell it that Relay use is off, ${MAY_STILL_HOLD} ${cause.message}`)
     }
     this.#update(this.#react(cause))
   }
@@ -400,7 +419,7 @@ export class RelayClient {
     this.#current = link
     this.problem = null
     link.replacedAt = null
-    link.revived = false
+    link.mustBeReplaced = false
     this.#sent = null
   }
 
@@ -408,7 +427,7 @@ export class RelayClient {
     const link = this.#current ? null : this.#newestOpen()
     if (!link || !removesExposure(this.#exposed, exposures(buildRoutes(this.#ctx, new Set(CAPABILITIES))))) return
     this.#makeCurrent(link)
-    link.revived = true
+    link.mustBeReplaced = true
   }
 
   #sync(collected = false): void {

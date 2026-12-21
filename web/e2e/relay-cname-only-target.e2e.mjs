@@ -21,17 +21,18 @@ await run(
     relay.dns.set(DOMAIN, { cname: EDGE_TARGETS.cname_target })
 
     await page.goto(`${t.BASE}/w/${id}/apps`)
-    await page.getByRole("button", { name: `Details of ${DOMAIN}` }).click()
+    await page.getByRole("button", { name: "Domain of shop" }).click()
     const dialog = page.getByRole("dialog")
-    await dialog.getByRole("button", { name: "Check now" }).click()
-    await dialog.getByRole("status").getByText("Working", { exact: true }).waitFor()
-    await dialog.getByText(`Found in DNS: ${DOMAIN} leads to the relay.`).waitFor()
+    await dialog.getByRole("button", { name: "Verify DNS now" }).click()
+    await dialog.getByRole("status").getByText(`${DOMAIN}: HTTPS active.`).waitFor({ state: "attached" })
+    const record = dialog.getByRole("list", { name: "DNS records" }).getByText(EDGE_TARGETS.ipv4[0], { exact: true })
+    await record.waitFor()
 
     relay.changePolicy({ edge_dns_targets: { cname_target: EDGE_TARGETS.cname_target } })
-    await dialog.getByText(EDGE_TARGETS.ipv4[0], { exact: true }).waitFor({ state: "hidden" })
+    await record.waitFor({ state: "hidden" })
     const says = await dialog.innerText()
-    assert(says.includes("Working"), `the domain should still work:\n${says}`)
-    assert(!says.includes("instead of the relay"), `a CNAME record to the relay shouldn't be called wrong when the relay gives no addresses:\n${says}`)
+    assert(says.includes("HTTPS active"), `the domain should still work:\n${says}`)
+    assert(!/Unexpected IPs|Domain check issue/.test(says), `a CNAME record to the relay shouldn't be called wrong when the relay gives no addresses:\n${says}`)
   },
   { relay: true },
 )

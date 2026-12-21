@@ -75,7 +75,7 @@ await run(
       "a member should not be offered to edit or delete apps",
     )
     await B.keyboard.press("Escape")
-    await B.getByText("Only Workspace Admins can add, change or turn off apps.", { exact: false }).waitFor()
+    await B.getByText("Only Workspace Admins can add, change, or turn off apps.", { exact: false }).waitFor()
   },
   { model: false, vm: false, config: { web: { base_domain: "apps.test" } } },
 )

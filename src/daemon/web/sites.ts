@@ -2,19 +2,34 @@ import { randomInt } from "node:crypto"
 
 import type { WebSiteInput } from "../../shared/api.ts"
 import { asciiDomain, customDomainProblem, MAX_HOST_NAME, wwwAlias } from "../../shared/domains.ts"
-import type { HostingRelay, SiteProcess, WebHosting, WebSite } from "../../shared/model.ts"
+import type { DomainRecords, SiteProcess, WebHosting, WebSite } from "../../shared/model.ts"
 import { commandProblem, cwdProblem, generatedSubdomain, portProblem, siteNameProblem, subdomainProblem } from "../../shared/web.ts"
 import { webErrorText } from "../../shared/wording.ts"
 import { splitHostPort } from "../config.ts"
 import type { Ctx } from "../context.ts"
 import { accessibleWorkspace, administeredWorkspace, getLabeled, getWorkspace, isWorkspaceAdmin, sandboxWorkspace, usable } from "../core/acl.ts"
+import { emit } from "../core/notify.ts"
 import { envCollision } from "../core/resources.ts"
 import { voidApproval } from "../core/sessions.ts"
 import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, UserRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, conflict, invalid, notFound } from "../errors.ts"
-import { domainEvent, domainNamed, domainOf, isOn, newDomain, saveDomain, siteChanged, siteRelay, whyUnavailable } from "../relay/domains.ts"
+import {
+  domainEvent,
+  domainNamed,
+  domainOf,
+  domainRecords,
+  isOn,
+  newDomain,
+  saveDomain,
+  siteChanged,
+  siteRelay,
+  unicodeName,
+  whyUnavailable,
+} from "../relay/domains.ts"
+import { hostingRelay } from "../relay/plan.ts"
+import { requireSiteSlot } from "../relay/routes.ts"
 import { activeEnrollment, wantPurge } from "../relay/store.ts"
 import { siteUrl } from "./auth.ts"
 import { closeWebStreams, enabledSites, forgetLogs, readLog, restartSiteProcess, startOrPush, stopWebVm, webLock, webVmOf } from "./sandbox.ts"
@@ -124,12 +139,20 @@ function insertSite(ctx: Ctx, w: WorkspaceRow, createdBy: string, fields: SiteFi
   return id
 }
 
+export type Switch = { enabled: boolean; swapSiteId?: string }
+
+function takeSlot(ctx: Ctx, actor: UserRow, siteId: string, swapSiteId: string | undefined): void {
+  if (swapSiteId === siteId) throw invalid("Choose another app to turn off in exchange for this one.")
+  if (swapSiteId) turnOff(ctx, administeredSite(ctx, actor, swapSiteId).site)
+  requireSiteSlot(ctx, siteId)
+}
+
 export async function addSite(
   ctx: Ctx,
   w: WorkspaceRow,
-  createdBy: string,
+  actor: UserRow,
   input: WebSiteInput,
-  enabled: boolean,
+  { enabled, swapSiteId }: Switch,
   after: (siteId: string) => void = () => {},
 ): Promise<string> {
   let id = ""
@@ -137,7 +160,8 @@ export async function addSite(
     ctx.db.tx(() => {
       const live = getWorkspace(ctx, w.id)
       if (!live) throw notFound("Workspace")
-      id = insertSite(ctx, live, createdBy, checkSite(ctx, live, input), enabled)
+      id = insertSite(ctx, live, actor.id, checkSite(ctx, live, input), enabled)
+      if (enabled) takeSlot(ctx, actor, id, swapSiteId)
       after(id)
     })
   if (enabled) await startOrPush(ctx, w, commit)
@@ -145,11 +169,11 @@ export async function addSite(
   return id
 }
 
-export async function createSite(ctx: Ctx, actor: UserRow, workspaceId: string, input: WebSiteInput & { enabled: boolean }): Promise<string> {
+export async function createSite(ctx: Ctx, actor: UserRow, workspaceId: string, input: WebSiteInput & Switch): Promise<string> {
   requireHosting(ctx)
   const w = administeredWorkspace(ctx, actor, workspaceId)
   checkSite(ctx, w, input)
-  return addSite(ctx, w, actor.id, input, input.enabled)
+  return addSite(ctx, w, actor, input, input)
 }
 
 function administeredSite(ctx: Ctx, actor: UserRow, siteId: string): { site: WebSiteRow; w: WorkspaceRow } {
@@ -158,13 +182,20 @@ function administeredSite(ctx: Ctx, actor: UserRow, siteId: string): { site: Web
   return { site, w: administeredWorkspace(ctx, actor, site.workspace_id) }
 }
 
+function oversightOf(ctx: Ctx, actor: UserRow, siteId: string): { site: WebSiteRow; byWorkspaceAdmin: boolean } {
+  const site = getSite(ctx, siteId)
+  if (!site) throw notFound("App")
+  const w = sandboxWorkspace(ctx, actor, site.workspace_id)
+  return { site, byWorkspaceAdmin: isWorkspaceAdmin(ctx, actor.id, w) }
+}
+
 function memberSite(ctx: Ctx, actor: UserRow, siteId: string): { site: WebSiteRow; w: WorkspaceRow } {
   const site = getSite(ctx, siteId)
   if (!site) throw notFound("App")
   return { site, w: accessibleWorkspace(ctx, actor, site.workspace_id) }
 }
 
-export async function updateSite(ctx: Ctx, actor: UserRow, siteId: string, input: WebSiteInput & { enabled: boolean }): Promise<void> {
+export async function updateSite(ctx: Ctx, actor: UserRow, siteId: string, input: WebSiteInput & Switch): Promise<void> {
   const { site, w } = administeredSite(ctx, actor, siteId)
   if (input.enabled) requireHosting(ctx)
   checkSite(ctx, w, input, site)
@@ -174,6 +205,7 @@ export async function updateSite(ctx: Ctx, actor: UserRow, siteId: string, input
       const lw = getWorkspace(ctx, w.id)
       if (!live || !lw) throw notFound("App")
       const fields = checkSite(ctx, lw, input, live)
+      if (input.enabled && !live.enabled) takeSlot(ctx, actor, siteId, input.swapSiteId)
       if (live.visibility === "private" && fields.visibility === "public") wantPurge(ctx, lw.id, siteId)
       ctx.db.run(
         `UPDATE workspace_web_sites SET sign_in_epoch = sign_in_epoch + (visibility = 'private' AND (? = 'public' OR ? != subdomain)), name = ?, subdomain = ?,
@@ -199,15 +231,27 @@ export async function updateSite(ctx: Ctx, actor: UserRow, siteId: string, input
   else await webLock(ctx, w.id, commit)
 }
 
-export async function setSiteEnabled(ctx: Ctx, actor: UserRow, siteId: string, enabled: boolean): Promise<void> {
+function turnOff(ctx: Ctx, site: WebSiteRow, error: string | null = null): void {
+  if (!site.enabled) return
+  ctx.db.tx(() => {
+    ctx.db.run("UPDATE workspace_web_sites SET enabled = 0, last_error = ?, updated = ? WHERE id = ?", error, nowIso(), site.id)
+    siteChanged(ctx, site)
+  })
+}
+
+function turnOffAsAdmin(ctx: Ctx, actor: UserRow, siteId: string): void {
+  const { site, byWorkspaceAdmin } = oversightOf(ctx, actor, siteId)
+  if (byWorkspaceAdmin) return turnOff(ctx, site)
+  if (!site.enabled) return
+  ctx.db.tx(() => {
+    turnOff(ctx, site, "turned_off_by_system_admin")
+    emit(ctx, "web_vm_stopped", { workspaceId: site.workspace_id, title: `${site.name}: ${webErrorText("turned_off_by_system_admin")}` })
+  })
+}
+
+export async function setSiteEnabled(ctx: Ctx, actor: UserRow, siteId: string, enabled: boolean, swapSiteId?: string): Promise<void> {
+  if (!enabled) return turnOffAsAdmin(ctx, actor, siteId)
   const { site, w } = administeredSite(ctx, actor, siteId)
-  if (!enabled) {
-    ctx.db.tx(() => {
-      ctx.db.run("UPDATE workspace_web_sites SET enabled = 0, updated = ? WHERE id = ?", nowIso(), site.id)
-      siteChanged(ctx, site)
-    })
-    return
-  }
   requireHosting(ctx)
   checkCredentials(ctx, w, json(site.credential_ids))
   await startOrPush(ctx, w, () =>
@@ -216,6 +260,7 @@ export async function setSiteEnabled(ctx: Ctx, actor: UserRow, siteId: string, e
       const lw = getWorkspace(ctx, w.id)
       if (!live || !lw) throw notFound("App")
       checkCredentials(ctx, lw, json(live.credential_ids))
+      if (!live.enabled) takeSlot(ctx, actor, siteId, swapSiteId)
       ctx.db.run("UPDATE workspace_web_sites SET enabled = 1, last_error = NULL, updated = ? WHERE id = ?", nowIso(), siteId)
       siteChanged(ctx, live)
     }),
@@ -238,9 +283,9 @@ export async function restartSite(ctx: Ctx, actor: UserRow, siteId: string): Pro
 
 export async function purgeSiteCache(ctx: Ctx, actor: UserRow, siteId: string, prefixes: string[] | undefined): Promise<void> {
   const { site } = administeredSite(ctx, actor, siteId)
-  if (!ctx.config.relay.enabled) throw conflict("This server isn't using a relay, so there are no cached copies of this app to clear.")
+  if (!ctx.config.relay.enabled) throw conflict("This server isn't using a Relay, so there are no cached copies of this app to clear.")
   if (!site.enabled || site.visibility !== "public") {
-    throw conflict("The relay keeps cached copies only of apps that are turned on and open to anyone, so there is nothing to clear for this one.")
+    throw conflict("The Relay keeps cached copies only of apps that are turned on and open to anyone, so there is nothing to clear for this one.")
   }
   await ctx.runtime.relay!.purgeCache(site.id, prefixes)
 }
@@ -291,11 +336,24 @@ export function setSiteDomain(ctx: Ctx, actor: UserRow, siteId: string, input: {
   saveDomain(ctx, { ...before, www_redirect, www_status: isOn(before.status) ? www_status : "disabled", www_error, observed_www })
 }
 
+export function recordsFor(ctx: Ctx, actor: UserRow, siteId: string, typed: string, wwwRedirect: boolean): { domain: string; dns: DomainRecords } {
+  const { site } = administeredSite(ctx, actor, siteId)
+  openToAnyone(site)
+  const domain = allowedDomain(ctx, site.id, typed, wwwRedirect)
+  const enrollment = activeEnrollment(ctx)
+  if (!enrollment) throw conflict("Custom domains need a Relay, and this server doesn't use one.")
+  return { domain, dns: domainRecords(ctx, domain, enrollment.public_key) }
+}
+
 function siteWithDomain(ctx: Ctx, actor: UserRow, siteId: string) {
   const { site } = administeredSite(ctx, actor, siteId)
+  return { site, domain: requireDomain(ctx, site) }
+}
+
+function requireDomain(ctx: Ctx, site: WebSiteRow) {
   const domain = domainOf(ctx, site.id)
   if (!domain) throw conflict("This app has no custom domain. Add one first.")
-  return { site, domain }
+  return domain
 }
 
 export function removeSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): void {
@@ -303,10 +361,24 @@ export function removeSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): void
   ctx.db.tx(() => ctx.db.run("DELETE FROM relay_domains WHERE site_id = ?", site.id))
 }
 
+export function pauseSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): void {
+  const { site, byWorkspaceAdmin } = oversightOf(ctx, actor, siteId)
+  const domain = requireDomain(ctx, site)
+  ctx.db.tx(() => {
+    domainEvent(ctx, domain, { event: "paused" })
+    if (byWorkspaceAdmin || domainOf(ctx, site.id)!.status === domain.status) return
+    const title = `${site.name} (${unicodeName(domain.domain)}): A System Admin paused this custom domain. A Workspace Admin can activate it again.`
+    emit(ctx, "web_address_problem", { workspaceId: site.workspace_id, title })
+  })
+}
+
 export function resumeSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): void {
   const { site, domain } = siteWithDomain(ctx, actor, siteId)
   openToAnyone(site)
-  if (!site.enabled) throw conflict("This app is turned off. Turn it on first; its custom domain comes back with it.")
+  if (!site.enabled) {
+    const next = domain.status === "paused_disabled" ? "Turn it on first; its custom domain comes back with it." : "Turn it on first, then its custom domain."
+    throw conflict(`This app is turned off. ${next}`)
+  }
   requireCustomDomains(ctx, site.id)
   allowedDomain(ctx, site.id, domain.domain, !!domain.www_redirect)
   domainEvent(ctx, domain, { event: "resumed" })
@@ -314,7 +386,7 @@ export function resumeSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): void
 
 export async function checkSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): Promise<void> {
   const { site, domain } = siteWithDomain(ctx, actor, siteId)
-  if (!isOn(domain.status)) throw conflict("This app's custom domain is paused. Turn it back on first, then check it.")
+  if (!isOn(domain.status)) throw conflict("This app's custom domain is paused. Activate it first, then check it.")
   requireCustomDomains(ctx, site.id)
   await ctx.runtime.relay!.checkDomain(site.id, domain.domain)
 }
@@ -357,19 +429,7 @@ export function voidWebApprovals(ctx: Ctx): void {
   for (const { id } of pending) voidApproval(ctx, id, "hosting_off")
 }
 
-function hostingRelay(ctx: Ctx): HostingRelay | null {
-  if (!activeEnrollment(ctx)) return null
-  const { enabled, l7_public_edge } = ctx.config.relay
-  const connection = ctx.runtime.relay?.current
-  return {
-    isOn: enabled,
-    isConnected: !!connection,
-    servesPublicApps: enabled && l7_public_edge && (connection?.capabilities.has("l7_public_edge") ?? true),
-    noCustomDomains: whyUnavailable(ctx, ""),
-  }
-}
-
-export function webHosting(ctx: Ctx, forAdmin: boolean): WebHosting {
+export function webHosting(ctx: Ctx, visibleWorkspaces: ReadonlySet<string>): WebHosting {
   const { web, vm } = ctx.config
   return {
     baseDomain: web.base_domain,
@@ -377,7 +437,7 @@ export function webHosting(ctx: Ctx, forAdmin: boolean): WebHosting {
     maxSandboxes: vm.max_web,
     cpus: vm.web_cpus,
     memMb: vm.web_mem_mb,
-    relay: forAdmin ? hostingRelay(ctx) : null,
+    relay: visibleWorkspaces.size ? hostingRelay(ctx, visibleWorkspaces) : null,
   }
 }
 

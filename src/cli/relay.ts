@@ -3,12 +3,11 @@ import type { Command } from "commander"
 
 import { resolvePaths } from "../daemon/paths.ts"
 import type { Preview, RelayStatus, Result, Start, Started } from "../daemon/relay/admin.ts"
-import type { CaaRecords } from "../daemon/relay/caa.ts"
 import { readCaBundle } from "../daemon/relay/dial.ts"
 import { awaitApproval, checkLogin, enrollWithToken, Refusal, startLogin, type Enrollment, type Relay, type Server } from "../daemon/relay/enroll.ts"
 import { label } from "../daemon/relay/grammar.ts"
 import { keyFingerprint, tokenId } from "../daemon/relay/identity.ts"
-import type { RelayCertificate, RelayView, TermsOffer } from "../shared/model.ts"
+import type { CaaRecords, RelayCertificate, RelayView, TermsOffer } from "../shared/model.ts"
 import { hortusProxyCommand } from "../shared/ssh.ts"
 import { certificateErrorText, leftSettingText, planLimits } from "../shared/wording.ts"
 import { ask, call } from "./io.ts"
@@ -264,7 +263,7 @@ async function showStatus(): Promise<void> {
       ? `off since ${when(leavingSince)}, but ${notConfirmed(relay)}`
       : ["off", problem].filter(Boolean).join(". ")
   const withCertificate = (url: string, name: string) => [url, ...certificateText(certificates.find((one) => one.name === name))].join(", ")
-  const viaSsh = enabled && relay.sshServerOn && relay.settings.ssh && !relay.notOffered.includes("ssh")
+  const viaSsh = enabled && relay.sshServerOn && relay.settings.ssh && relay.features.ssh.isOffered !== false
   const limits = [...planLimits(plan), ...(plan.upgradeUrl ? [`change it at ${plan.upgradeUrl}`] : [])]
   const planName = plan.name === "oss" ? null : plan.name
   printTable([

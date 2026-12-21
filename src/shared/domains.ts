@@ -26,7 +26,7 @@ function reservedProblem(domain: string, { console, web, relay }: ServerNames): 
   if (isAtOrUnder(domain, console)) return `${domain} belongs to the Console at ${console}. Choose a domain that isn't under ${console}.`
   if (web && isAtOrUnder(domain, web))
     return `hortus gives out the addresses under ${web} itself. Change the app's subdomain instead, or enter a domain of your own.`
-  if (relay && isAtOrUnder(domain, relay)) return `${domain} belongs to the relay at ${relay}. Enter a domain of your own.`
+  if (relay && isAtOrUnder(domain, relay)) return `${domain} belongs to the Relay at ${relay}. Enter a domain of your own.`
   return null
 }
 
@@ -49,5 +49,5 @@ export function customDomainProblem(typed: string, wwwRedirect: boolean, names: 
   if (!wwwRedirect) return null
   if (domain.startsWith("www.")) return `To redirect from www, enter the domain without it: ${domain.slice(4)}. Otherwise turn the redirect from www off.`
   const taken = reservedProblem(wwwAlias(domain), names)
-  return taken && `${wwwAlias(domain)} can't redirect to ${domain}, because hortus or the relay uses that name. Turn the redirect from www off.`
+  return taken && `${wwwAlias(domain)} can't redirect to ${domain}, because hortus or the Relay uses that name. Turn the redirect from www off.`
 }

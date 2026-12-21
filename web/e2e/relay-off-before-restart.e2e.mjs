@@ -15,13 +15,10 @@ await run("relay-off-before-restart", async (t) => {
   await hortus(t.HOME, ["relay", "enroll", "--endpoint", relay.endpoint, "--ca", `${t.HOME}/relay-ca.pem`, "--token"], `${RELAY_TOKEN}\ny\ny\n`)
 
   await page.goto(`${t.BASE}/settings/admin/relay`)
-  await page.getByText("Restart hortusd to start using the relay").waitFor()
-  await page.getByRole("switch", { name: "Use the relay" }).click()
-  const turnOff = page.getByRole("alertdialog").getByRole("button", { name: "Turn off" })
-  const isOff = page.locator("#relay-on[aria-checked=false]")
-  await turnOff.or(isOff).waitFor()
-  if (await turnOff.count()) await turnOff.click()
-  await isOff.waitFor()
+  await page.getByText("Restart hortusd to start using the Relay").waitFor()
+  await page.getByRole("switch", { name: "Enable Relay connection" }).click()
+  await page.getByRole("alertdialog").getByRole("button", { name: "Turn off Relay" }).click()
+  await page.getByRole("button", { name: "Enable Relay", exact: true }).waitFor()
 
   const main = page.locator("#main")
   const says = await main.innerText()

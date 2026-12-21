@@ -81,8 +81,9 @@ export const webSiteSpec = z.object({
   credentialIds: z.array(z.string().max(64)).max(32).default([]),
   cacheMode: z.enum(CACHE_MODES).optional(),
 })
-export const webSiteBody = webSiteSpec.extend({ enabled: z.boolean().default(true) })
-export const webSiteEnabledBody = z.object({ enabled: z.boolean() })
+const swapSiteId = z.string().max(64).optional()
+export const webSiteBody = webSiteSpec.extend({ enabled: z.boolean().default(true), swapSiteId })
+export const webSiteEnabledBody = z.object({ enabled: z.boolean(), swapSiteId })
 export const serviceSpec = z.object({
   name: z.string().max(200),
   image: z.string().max(1024),
@@ -129,7 +130,24 @@ export const networkBody = z.object({
 export const adminLimitsBody = z.object({ globalDailyUsd: z.number() })
 export const pausedBody = z.object({ paused: z.boolean() })
 export const relayEnabledBody = z.object({ enabled: z.boolean() })
-export const relaySettingsBody = z.object({ ssh: z.boolean(), publicApps: z.boolean(), sharedCertificate: z.boolean() }).partial()
+const optionalSetting = z
+  .string()
+  .trim()
+  .max(4096)
+  .nullable()
+  .transform((value) => value || null)
+export const relaySettingsBody = z
+  .object({
+    ssh: z.boolean(),
+    publicApps: z.boolean(),
+    sharedCertificate: z.boolean(),
+    directoryUrl: z.string().trim().max(2000),
+    directoryCaBundle: optionalSetting,
+    spkiPin: optionalSetting,
+    caBundle: optionalSetting,
+    allowPrivateAddresses: z.boolean(),
+  })
+  .partial()
 export const relayTermsBody = z.object({ directoryUrl: z.string().max(2000) })
 export const relayCertificateBody = z.object({ name: z.string().max(253) })
 const optionalBaseUrl = z
@@ -417,6 +435,8 @@ export const decideApprovalBody = z.object({
   credentialIds: z.array(z.string().max(64)).max(64).optional(),
   mcpServerIds: z.array(z.string().max(64)).max(64).optional(),
   site: webSiteSpec.optional(),
+  siteEnabled: z.boolean().default(true),
+  swapSiteId,
   service: serviceSpec.optional(),
 })
 

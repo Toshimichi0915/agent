@@ -22,6 +22,7 @@ import type {
   DataSourceReindexBody,
   DataSourceSearchStatus,
   DecideApprovalBody,
+  DomainRecords,
   EnrollBody,
   EnterExecutionBody,
   ID,
@@ -41,6 +42,7 @@ import type {
   Platform,
   ProviderBody,
   ProviderModelOption,
+  RelayAdvancedSettings,
   RelaySettings,
   RequestSearchInput,
   ResourceKind,
@@ -165,7 +167,7 @@ export const searchAttachmentUrl = (params: SearchAttachmentInput) => withQuery(
 export const getDataSourceSearchStatus = () => api<DataSourceSearchStatus>("GET", "/api/admin/data-source-search/status")
 export const reindexDataSourceSearch = (body: DataSourceReindexBody) => call("POST", "/api/admin/data-source-search/reindex", body)
 export const turnRelay = (enabled: boolean) => call("PUT", "/api/admin/relay/enabled", { enabled })
-export const changeRelaySettings = (settings: Partial<RelaySettings>) => call("PATCH", "/api/admin/relay/settings", settings)
+export const changeRelaySettings = (settings: Partial<RelaySettings & RelayAdvancedSettings>) => call("PATCH", "/api/admin/relay/settings", settings)
 export const acceptRelayTerms = (directoryUrl: string) => call("POST", "/api/admin/relay/terms", { directoryUrl })
 export const reconnectRelay = () => call("POST", "/api/admin/relay/reconnect")
 export const retryRelayCertificate = (name: string) => call("POST", "/api/admin/relay/certificates/retry", { name })
@@ -295,7 +297,7 @@ export const resetShellHome = (workspaceId: ID, userId: ID, disconnect: boolean)
 
 export const saveSite = (workspaceId: ID, id: ID | null, body: WebSiteBody) =>
   id ? call("PUT", `/api/web-sites/${id}`, body) : call("POST", `/api/workspaces/${workspaceId}/web-sites`, body)
-export const setSiteEnabled = (id: ID, enabled: boolean) => call("POST", `/api/web-sites/${id}/enabled`, { enabled })
+export const setSiteEnabled = (id: ID, enabled: boolean, swapSiteId?: ID) => call("POST", `/api/web-sites/${id}/enabled`, { enabled, swapSiteId })
 export const deleteSite = (id: ID) => call("DELETE", `/api/web-sites/${id}`)
 export const restartSite = (id: ID) => call<{ state: SiteProcess["state"] }>("POST", `/api/web-sites/${id}/restart`)
 const services = (workspaceId: ID) => `/api/workspaces/${workspaceId}/services`
@@ -313,6 +315,14 @@ export const purgeImageCache = () => call<{ freedBytes: number }>("POST", "/api/
 export const purgeSiteCache = (id: ID, prefixes?: string[]) => call("POST", `/api/web-sites/${id}/purge-cache`, { prefixes })
 export const setSiteDomain = (id: ID, body: SiteDomainBody) => call("PUT", `/api/web-sites/${id}/domain`, body)
 export const removeSiteDomain = (id: ID) => call("DELETE", `/api/web-sites/${id}/domain`)
+export const siteDomainRecords = (id: ID, domain: string, www: boolean, signal: AbortSignal) =>
+  api<{ domain: string; dns: DomainRecords }>(
+    "GET",
+    `/api/web-sites/${id}/domain-records?${new URLSearchParams({ domain, www: String(www) })}`,
+    undefined,
+    signal,
+  )
+export const pauseSiteDomain = (id: ID) => call("POST", `/api/web-sites/${id}/domain/pause`)
 export const resumeSiteDomain = (id: ID) => call("POST", `/api/web-sites/${id}/domain/resume`)
 export const checkSiteDomain = (id: ID) => call("POST", `/api/web-sites/${id}/domain/check`)
 export const webSandbox = (workspaceId: ID, action: "start" | "stop" | "reboot") => call("POST", `/api/workspaces/${workspaceId}/web-sandbox/${action}`)

@@ -84,25 +84,25 @@ const NEEDS: Partial<Record<ControlType, Capability>> = {
   CUSTOM_DOMAIN_VERIFY_ACK: "custom_domains",
 }
 
-const UPDATE_BOTH = "Update hortus, and ask the relay's operator to update the relay."
+const UPDATE_BOTH = "Update hortus, and ask the Relay's operator to update the Relay."
 
 const AUTH_ERRORS = {
   invalid_signature:
-    "The relay doesn't accept that this server is the one that was enrolled. Either the relay has another key for it, or something between this server and the relay intercepts the connection.",
+    "The Relay doesn't accept that this server is the one that was enrolled. Either the Relay has another key for it, or something between this server and the Relay intercepts the connection.",
   unknown_instance:
-    "The relay doesn't know this server. If you added it to the relay's configuration yourself, its key is missing there, or its instance ID isn't the one you gave with --instance-id. Once both match, run hortus relay on to try again at once. Otherwise, enroll this server with the relay again.",
-  instance_suspended: "The relay suspended this server. Ask the relay's operator why.",
-  protocol_unsupported: `hortus and the relay are too many versions apart to work together. ${UPDATE_BOTH}`,
-  rate_limited: "The relay is limiting how often this server may connect.",
+    "The Relay doesn't know this server. If you added it to the Relay's configuration yourself, its key is missing there, or its instance ID isn't the one you gave with --instance-id. Once both match, run hortus relay on to try again at once. Otherwise, enroll this server with the Relay again.",
+  instance_suspended: "The Relay suspended this server. Ask the Relay's operator why.",
+  protocol_unsupported: `hortus and the Relay are too many versions apart to work together. ${UPDATE_BOTH}`,
+  rate_limited: "The Relay is limiting how often this server may connect.",
 }
 
 type AuthErrorCode = keyof typeof AUTH_ERRORS
 
 const GOAWAYS: Partial<Record<Goaway["code"], string>> = {
   instance_suspended: AUTH_ERRORS.instance_suspended,
-  instance_revoked: "The relay ended this server's enrollment. Enroll it with the relay again.",
-  protocol_violation: `The relay didn't understand hortus. ${UPDATE_BOTH}`,
-  internal_error: "The relay closed the connection because of a problem of its own.",
+  instance_revoked: "The Relay ended this server's enrollment. Enroll it with the Relay again.",
+  protocol_violation: `The Relay didn't understand hortus. ${UPDATE_BOTH}`,
+  internal_error: "The Relay closed the connection because of a problem of its own.",
 }
 
 type PlainKind =
@@ -147,6 +147,7 @@ export type ConnectionOptions = {
   onStream(stream: RelayStream, connection: RelayConnection): void
   onMessage(message: RelayMessage, connection: RelayConnection): void
   onProven(connection: RelayConnection): void
+  onFirstRtt(): void
 }
 
 type Transport = { tls: TLSSocket; socket: WebSocket }
@@ -160,7 +161,8 @@ type Request = {
 
 export async function openConnection(ctx: Ctx, options: ConnectionOptions): Promise<RelayConnection> {
   const { signal } = options
-  const connection = new RelayConnection(ctx, await connectSocket(ctx, signal), options)
+  const trusted = trustSettings(ctx.config.relay)
+  const connection = new RelayConnection(ctx, await connectSocket(ctx, signal), options, trusted)
   const stopListening = onAbort(signal, () => connection.abort())
   const cause = await Promise.race([connection.authenticated, connection.closed])
   stopListening()
@@ -177,6 +179,9 @@ function onAbort(signal: AbortSignal, abort: () => void): () => void {
   signal.addEventListener("abort", abort)
   return () => signal.removeEventListener("abort", abort)
 }
+
+export const trustSettings = ({ ca_bundle, spki_pin, allow_private_endpoint }: Ctx["config"]["relay"]) =>
+  JSON.stringify([ca_bundle, spki_pin, allow_private_endpoint])
 
 async function connectSocket(ctx: Ctx, signal: AbortSignal): Promise<Transport> {
   const { endpoint, ca_bundle, spki_pin } = ctx.config.relay
@@ -218,13 +223,13 @@ function upgrade(tls: TLSSocket, at: string, signal: AbortSignal): Promise<WebSo
   return new Promise((resolve, reject) => {
     socket.on("open", () => resolve(socket))
     socket.on("error", (error) =>
-      reject(new DialError("refused", `${at} didn't accept the connection (${error.message}). Check that it is the address of a hortus relay.`)),
+      reject(new DialError("refused", `${at} didn't accept the connection (${error.message}). Check that it is the address of a hortus Relay.`)),
     )
     socket.on("unexpected-response", (request, response) => {
       const status = response.statusCode!
       const advice =
         status >= 400 && status < 500 && status !== 429
-          ? "Check that it is the address of a hortus relay, and that a proxy in between, if there is one, lets WebSocket connections through."
+          ? "Check that it is the address of a hortus Relay, and that a proxy in between, if there is one, lets WebSocket connections through."
           : "It may be busy or restarting."
       reject(
         new ConnectError({
@@ -247,7 +252,11 @@ export class RelayConnection {
   readonly authenticated: Promise<void>
   readonly closed: Promise<CloseCause>
   readonly offered: Capability[]
+  readonly trusted: string
   connId = ""
+  nodeId = ""
+  rttMs: number | null = null
+  relayOffers: ReadonlySet<Capability> = new Set()
   capabilities: ReadonlySet<Capability> = new Set()
   limits!: RelayLimits
   heartbeatMs = 0
@@ -264,6 +273,7 @@ export class RelayConnection {
   #tunnel: Tunnel | null = null
   #openedAt = 0
   #unansweredHeartbeat: number | null = null
+  #heartbeatSentAt = 0
   #heartbeatsReceived: number[] = []
   #lastRevision = 0
   #routesUnanswered: { sentAt: number; heartbeat: number | null } | null = null
@@ -278,12 +288,13 @@ export class RelayConnection {
   #silenceTimer: NodeJS.Timeout | undefined
   #closeTimer: NodeJS.Timeout | undefined
 
-  constructor(ctx: Ctx, transport: Transport, options: ConnectionOptions) {
+  constructor(ctx: Ctx, transport: Transport, options: ConnectionOptions, trusted: string) {
     this.#ctx = ctx
     this.#transport = transport
     this.#options = options
     this.#enrollment = activeEnrollment(ctx)!
     this.offered = options.capabilities
+    this.trusted = trusted
     this.authenticated = new Promise((resolve) => (this.#resolveAuthenticated = resolve))
     this.closed = new Promise((resolve) => (this.#resolveClosed = resolve))
     this.#waitForRelay()
@@ -318,19 +329,19 @@ export class RelayConnection {
   request<T extends RequestType>(type: T, body: Requests[T]): Promise<Reply<T>> {
     if (!this.capabilities.has(NEEDS[type]!)) throw new Error(`${type} needs ${NEEDS[type]}, which this connection didn't negotiate`)
     return new Promise((resolve, reject) => {
-      if (this.#cause) return reject(new RequestError("closed", "The connection to the relay is closing."))
+      if (this.#cause) return reject(new RequestError("closed", "The connection to the Relay is closing."))
       this.#waiting.push({ type, body, resolve: resolve as Request["resolve"], reject })
       this.#sendRequests()
     })
   }
 
   close(code: "daemon_shutdown" | "instance_leaving" | "drained"): Promise<CloseCause> {
-    this.#end({ kind: "closed", code, message: "hortus closed the connection to the relay.", detail: code }, { code })
+    this.#end({ kind: "closed", code, message: "hortus closed the connection to the Relay.", detail: code }, { code })
     return this.closed
   }
 
   abort(): void {
-    this.#breakOff({ kind: "lost", message: "The connection to the relay was given up." })
+    this.#breakOff({ kind: "lost", message: "The connection to the Relay was given up." })
   }
 
   #send<T extends keyof Sent | RequestType>(type: T, body: T extends keyof Sent ? Sent[T] : object): void {
@@ -338,7 +349,7 @@ export class RelayConnection {
   }
 
   #violation(broken: string): CloseCause {
-    return { kind: "violation", message: `hortus didn't understand the relay. ${UPDATE_BOTH}`, detail: broken }
+    return { kind: "violation", message: `hortus didn't understand the Relay. ${UPDATE_BOTH}`, detail: broken }
   }
 
   #end(cause: CloseCause, goaway?: Sent["GOAWAY"]): void {
@@ -355,7 +366,7 @@ export class RelayConnection {
     this.#unanswered.clear()
     for (const request of given) {
       clearTimeout(request?.timer)
-      request?.reject(new RequestError("closed", "The connection to the relay closed before it answered."))
+      request?.reject(new RequestError("closed", "The connection to the Relay closed before it answered."))
     }
     const code = [goaway?.code, cause.kind === "goaway" && cause.code].includes("protocol_violation") ? VIOLATION_CLOSE : NORMAL_CLOSE
     const { socket } = this.#transport
@@ -371,21 +382,21 @@ export class RelayConnection {
 
   #onClose(code: number): void {
     if (code === VIOLATION_CLOSE) this.#endByRelay({ code: "protocol_violation", message: null, by_conn_id: null })
-    this.#end({ kind: "lost", message: "The connection to the relay was lost.", detail: `close code ${code}` })
+    this.#end({ kind: "lost", message: "The connection to the Relay was lost.", detail: `close code ${code}` })
     clearTimeout(this.#closeTimer)
     const cause = this.#cause!
     const left = cause.kind === "closed" && cause.code === "instance_leaving" && code === LEFT_CLOSE
-    this.#resolveClosed(left ? { kind: "left", message: "The relay deleted what it had of this server." } : cause)
+    this.#resolveClosed(left ? { kind: "left", message: "The Relay deleted what it had of this server." } : cause)
   }
 
   #endByRelay({ code, message, by_conn_id }: Goaway): void {
-    const reason = GOAWAYS[code] ?? "The relay closed the connection."
+    const reason = GOAWAYS[code] ?? "The Relay closed the connection."
     this.#end({ kind: "goaway", code, byConnId: by_conn_id, message: `${reason}${says(message)}`, detail: code })
   }
 
   #waitForRelay(): void {
     clearTimeout(this.#stepTimer)
-    const refused: CloseCause = { kind: "refused", message: "The relay accepted the connection but didn't answer within 10 seconds." }
+    const refused: CloseCause = { kind: "refused", message: "The Relay accepted the connection but didn't answer within 10 seconds." }
     this.#stepTimer = setTimeout(() => this.#end(refused), STEP_MS)
   }
 
@@ -399,7 +410,7 @@ export class RelayConnection {
       else if (this.#tunnel && this.#lastRevision > 0) this.#tunnel.receive(frame)
       else throw new ProtocolViolation(`it sent ${frame.type} before it had any routes`)
       if (this.#transport.socket.bufferedAmount > MAX_UNREAD) {
-        this.#breakOff({ kind: "lost", message: "The connection to the relay was lost: the relay stopped reading what hortus sent." })
+        this.#breakOff({ kind: "lost", message: "The connection to the Relay was lost: the Relay stopped reading what hortus sent." })
       }
     })
   }
@@ -412,7 +423,7 @@ export class RelayConnection {
         return this.#end(this.#violation(error.message), { code: "protocol_violation", message: cleanText(error.message) })
       }
       console.error("hortusd: a message from the relay could not be handled", error)
-      this.#end({ kind: "lost", message: "hortus closed the connection to the relay after an error of its own.", detail: (error as Error).message })
+      this.#end({ kind: "lost", message: "hortus closed the connection to the Relay after an error of its own.", detail: (error as Error).message })
     }
   }
 
@@ -498,11 +509,12 @@ export class RelayConnection {
     if (difference > MAX_CLOCK_DIFFERENCE_S) {
       return this.#end({
         kind: "clock",
-        message: `This server's clock and the relay's differ by ${difference} seconds. Set this server's clock, for example with NTP.`,
+        message: `This server's clock and the Relay's differ by ${difference} seconds. Set this server's clock, for example with NTP.`,
       })
     }
     const { instance_id, public_key } = this.#enrollment
     this.connId = newConnId(this.#ctx)
+    this.nodeId = challenge.relay_id
     this.#send("HELLO", {
       protocol: PROTOCOL,
       instance_id,
@@ -535,13 +547,14 @@ export class RelayConnection {
     const mismatch = this.#mismatch(ok)
     if (mismatch) return this.#end({ kind: "config_mismatch", message: mismatch }, { code: "config_mismatch" })
     if (!ok.capabilities.includes("tls_alpn01")) {
-      const message = "The relay is too old to help hortus get certificates. Ask the relay's operator to update it."
+      const message = "The Relay is too old to help hortus get certificates. Ask the Relay's operator to update it."
       return this.#end({ kind: "missing_capability", message }, { code: "protocol_violation", message: "tls_alpn01 is missing from capabilities" })
     }
     this.#ctx.db.tx(() => {
       savePolicy(this.#ctx, policy)
       markJoined(this.#ctx)
     })
+    this.relayOffers = new Set(ok.capabilities)
     const negotiated = ok.capabilities.filter((capability) => this.offered.includes(capability))
     this.capabilities = new Set(negotiated.filter((capability) => capability !== "custom_domains" || negotiated.includes("l7_public_edge")))
     this.limits = ok.limits
@@ -559,20 +572,21 @@ export class RelayConnection {
     const consoleHost = new URL(this.#ctx.config.console.base_url).hostname
     const web = this.#ctx.config.web.base_domain
     if (ok.instance_id !== this.#enrollment.instance_id) {
-      return `The relay takes this server for "${ok.instance_id}", but it is enrolled as "${this.#enrollment.instance_id}". Enroll it again.`
+      return `The Relay takes this server for "${ok.instance_id}", but it is enrolled as "${this.#enrollment.instance_id}". Enroll it again.`
     }
     if (ok.console_host !== consoleHost) {
-      return `The relay has the Console at ${ok.console_host}, but console.base_url says ${consoleHost}. Make them the same, then restart hortusd.`
+      return `The Relay has the Console at ${ok.console_host}, but console.base_url says ${consoleHost}. Make them the same, then restart hortusd.`
     }
     if (ok.web_base_domain !== web) {
-      return `The relay has web apps under ${ok.web_base_domain ?? "no domain"}, but web.base_domain says ${web ?? "null"}. Make them the same, then restart hortusd.`
+      return `The Relay has web apps under ${ok.web_base_domain ?? "no domain"}, but web.base_domain says ${web ?? "null"}. Make them the same, then restart hortusd.`
     }
     return null
   }
 
   #scheduleHeartbeat(): void {
     this.#heartbeatTimer = setTimeout(() => {
-      this.#unansweredHeartbeat = Math.floor(performance.now())
+      this.#heartbeatSentAt = performance.now()
+      this.#unansweredHeartbeat = Math.floor(this.#heartbeatSentAt)
       this.#send("HEARTBEAT", { ts: this.#unansweredHeartbeat })
       if (this.#routesUnanswered) this.#routesUnanswered.heartbeat ??= this.#unansweredHeartbeat
     }, this.heartbeatMs)
@@ -590,6 +604,9 @@ export class RelayConnection {
   #onHeartbeatAck({ ts }: { ts: number }): void {
     if (ts !== this.#unansweredHeartbeat) return
     this.#unansweredHeartbeat = null
+    const isFirst = this.rttMs === null
+    this.rttMs = Math.round(performance.now() - this.#heartbeatSentAt)
+    if (isFirst) this.#options.onFirstRtt()
     this.#scheduleHeartbeat()
     const routes = this.#routesUnanswered
     if (routes?.heartbeat === ts) this.#expectRoutesReply(Math.min(ROUTES_REPLY_MS, routes.sentAt + MAX_ROUTES_REPLY_MS - performance.now()))
@@ -600,13 +617,13 @@ export class RelayConnection {
 
   #expectRoutesReply(ms: number): void {
     clearTimeout(this.#routesTimer)
-    const unanswered: CloseCause = { kind: "unanswered", message: "The relay didn't confirm the list of addresses it serves for hortus in time." }
+    const unanswered: CloseCause = { kind: "unanswered", message: "The Relay didn't confirm the list of addresses it serves for hortus in time." }
     this.#routesTimer = setTimeout(() => this.#end(unanswered, { code: "drained" }), ms)
   }
 
   #onSilence(): void {
     const seconds = (SILENT_HEARTBEATS * this.heartbeatMs) / 1000
-    this.#breakOff({ kind: "silent", message: `The connection to the relay was lost: nothing arrived for ${seconds} seconds.` })
+    this.#breakOff({ kind: "silent", message: `The connection to the Relay was lost: nothing arrived for ${seconds} seconds.` })
   }
 
   #sendRequests(): void {
@@ -621,9 +638,9 @@ export class RelayConnection {
 
   #giveUp(id: string, request: Request): void {
     this.#unanswered.set(id, null)
-    request.reject(new RequestError("timeout", `The relay didn't answer in time when hortus asked it to ${ASKS[request.type]}.`))
+    request.reject(new RequestError("timeout", `The Relay didn't answer in time when hortus asked it to ${ASKS[request.type]}.`))
     if ([...this.#unanswered.values()].filter((waiting) => waiting === null).length < MAX_UNANSWERED) return
-    this.#end({ kind: "unanswered", message: `The relay left ${MAX_UNANSWERED} requests unanswered.` }, { code: "drained" })
+    this.#end({ kind: "unanswered", message: `The Relay left ${MAX_UNANSWERED} requests unanswered.` }, { code: "drained" })
   }
 
   #onReply(type: ControlType, body: object): void {
@@ -643,12 +660,12 @@ export class RelayConnection {
     if (type !== expected.type || !reply.success || aboutAnother) {
       console.warn(`hortusd: the relay sent a malformed answer to ${request.type}${reply.error ? `: ${mistakesIn(reply.error)}` : ""}`)
       return request.reject(
-        new RequestError("malformed", `hortus didn't understand the relay's answer when it asked the relay to ${ASKS[request.type]}. ${UPDATE_BOTH}`),
+        new RequestError("malformed", `hortus didn't understand the Relay's answer when it asked the Relay to ${ASKS[request.type]}. ${UPDATE_BOTH}`),
       )
     }
     if (reply.data.ok) return request.resolve(reply.data)
     const { error, message } = reply.data
     console.warn(`hortusd: the relay refused ${request.type} (${error})`)
-    request.reject(new RequestError("refused", `The relay refused to ${ASKS[request.type]}.${says(message)}`, error))
+    request.reject(new RequestError("refused", `The Relay refused to ${ASKS[request.type]}.${says(message)}`, error))
   }
 }

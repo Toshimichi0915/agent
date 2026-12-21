@@ -128,7 +128,7 @@ describe("hortus relay ssh refuses", () => {
 
   test("a server without TLS 1.3", () => refused({ maxVersion: "TLSv1.2" }, /^hortus: localhost:\d+ doesn't support TLS 1\.3/))
   test("a server that doesn't pick the SSH protocol", () =>
-    refused({ ALPNProtocols: undefined }, /^hortus: localhost:\d+ isn't a hortus relay \(it doesn't offer hortus-ssh\/1\)/))
+    refused({ ALPNProtocols: undefined }, /^hortus: localhost:\d+ isn't a hortus Relay \(it doesn't offer hortus-ssh\/1\)/))
   test("a server that refuses the SSH protocol, saying how to turn it on", () =>
     refused({ ALPNProtocols: ["http/1.1"] }, /^hortus: localhost doesn't accept SSH through the relay\. .*relay settings/))
   test("a certificate it can't check, naming the option of this command and not a setting of the server", () =>

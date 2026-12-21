@@ -319,7 +319,7 @@ describe("setting up the connection", () => {
     await tlsRelay(world, { maxVersion: "TLSv1.2" })
     expect(await causeOf(world.attempt())).toMatchObject({ kind: "refused", message: expect.stringContaining("doesn't support TLS 1.3") })
     await tlsRelay(world, { ALPNProtocols: undefined })
-    expect(await causeOf(world.attempt())).toMatchObject({ kind: "refused", message: expect.stringContaining("isn't a hortus relay") })
+    expect(await causeOf(world.attempt())).toMatchObject({ kind: "refused", message: expect.stringContaining("isn't a hortus Relay") })
     point(world, (await listen(createServer((socket) => socket.end("220 mail.example.net ESMTP\r\n")))).port)
     expect(await causeOf(world.attempt())).toMatchObject({ kind: "refused", message: expect.stringContaining("No secure connection") })
   })
@@ -357,7 +357,7 @@ describe("setting up the connection", () => {
     expect(dated.status).toBe(429)
     expect(Math.abs(dated.retryAfterS - 3600)).toBeLessThan(10)
     relay.onUpgrade = () => answer("404 Not Found")
-    expect(await causeOf(attempt())).toMatchObject({ kind: "http_status", status: 404, message: expect.stringContaining("address of a hortus relay") })
+    expect(await causeOf(attempt())).toMatchObject({ kind: "http_status", status: 404, message: expect.stringContaining("address of a hortus Relay") })
     relay.onUpgrade = () => answer("302 Found", "Location: https://localhost:1/")
     expect(await causeOf(attempt())).toMatchObject({ kind: "http_status", status: 302 })
   })
@@ -654,7 +654,7 @@ describe("messages", () => {
     peer.control(type, body)
     expect(await connection.closed).toEqual({
       kind: "violation",
-      message: "hortus didn't understand the relay. Update hortus, and ask the relay's operator to update the relay.",
+      message: "hortus didn't understand the Relay. Update hortus, and ask the Relay's operator to update the Relay.",
       detail: expect.stringMatching(/.{10}/),
     })
     expect(peer.goaway).toBe("protocol_violation")
@@ -751,6 +751,30 @@ describe("heartbeats", () => {
     expect(beats()).toHaveLength(2)
     await pass(10)
     expect(beats()).toHaveLength(3)
+  })
+
+  test("the round trip is unknown until the first answer, and only that one is announced", async () => {
+    const { relay, connect } = await relayWorld()
+    useFakeTime()
+    relay.sendsHeartbeats = false
+    const onFirstRtt = vi.fn()
+    const { connection, peer } = await connect({ onFirstRtt })
+    relay.answersHeartbeats = false
+    const sent = () => peer.received.filter(({ type }) => type === "HEARTBEAT")
+    const answerAfter = async (ms: number) => {
+      const before = sent().length
+      await advance(15_000)
+      await until(() => sent().length > before)
+      await advance(ms)
+      peer.answerHeartbeat(Number(sent().at(-1)!.body.ts))
+      await peer.sync()
+    }
+    expect([connection.nodeId, connection.rttMs]).toEqual(["relay-tyo-01", null])
+    await answerAfter(40)
+    await until(() => connection.rttMs === 40)
+    await answerAfter(70)
+    await until(() => connection.rttMs === 70)
+    expect(onFirstRtt).toHaveBeenCalledTimes(1)
   })
 
   test("the connection is lost after three intervals without a single frame, and any frame counts", async () => {
@@ -900,9 +924,9 @@ describe("requests", () => {
     expect(await refused).toMatchObject({
       kind: "refused",
       code: "rate_limited",
-      message: "The relay refused to clear its cached copies. The relay says: slow down",
+      message: "The Relay refused to clear its cached copies. The Relay says: slow down",
     })
-    expect(await verify).toMatchObject({ kind: "refused", code: "brand_new_code", message: "The relay refused to check a custom domain." })
+    expect(await verify).toMatchObject({ kind: "refused", code: "brand_new_code", message: "The Relay refused to check a custom domain." })
   })
 
   test("a malformed reply, one of the wrong type and one about another domain fail only that request, and are logged", async () => {
@@ -919,7 +943,7 @@ describe("requests", () => {
       expect(await request).toMatchObject({
         kind: "malformed",
         code: null,
-        message: expect.stringMatching(/^hortus didn't understand the relay's answer [^_]+$/),
+        message: expect.stringMatching(/^hortus didn't understand the Relay's answer [^_]+$/),
       })
     }
     expect(warned).toHaveBeenCalledTimes(3)
@@ -954,7 +978,7 @@ describe("requests", () => {
     await advance(9_999)
     expect(settled).toEqual(["verify"])
     await advance(1)
-    expect(await slow).toMatchObject({ kind: "timeout", message: "The relay didn't answer in time when hortus asked it to clear its cached copies." })
+    expect(await slow).toMatchObject({ kind: "timeout", message: "The Relay didn't answer in time when hortus asked it to clear its cached copies." })
     expect(await verify).toMatchObject({ kind: "timeout" })
     peer.reply(held[0]!, { ok: true, purged_generation: 1 })
     await peer.sync()
@@ -1096,7 +1120,7 @@ describe("closing", () => {
       kind: "goaway",
       code,
       byConnId: code === "superseded" ? "the-other-one" : null,
-      message: expect.stringMatching(/^[^_()]+ The relay says: because$/),
+      message: expect.stringMatching(/^[^_()]+ The Relay says: because$/),
       detail: code,
     })
     expect(await peer.closed).toBe(closeCode)
@@ -1120,7 +1144,7 @@ describe("closing", () => {
       finish(peer)
       return connection.closed
     }
-    const message = "The connection to the relay was lost."
+    const message = "The connection to the Relay was lost."
     expect(await end((peer) => peer.socket.terminate())).toEqual({ kind: "lost", message, detail: "close code 1006" })
     expect(await end((peer) => peer.socket.close(1000))).toEqual({ kind: "lost", message, detail: "close code 1000" })
     expect(await end((peer) => peer.socket.close(1002))).toMatchObject({ kind: "goaway", code: "protocol_violation" })

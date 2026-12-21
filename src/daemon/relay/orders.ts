@@ -1,3 +1,4 @@
+import { RELAY_SETTING_LABELS } from "../../shared/wording.ts"
 import type { Ctx } from "../context.ts"
 import { alertAdmins, clearAlerts } from "../core/alerts.ts"
 import { nowIso } from "../crypto.ts"
@@ -28,7 +29,7 @@ const EXPIRES_SOON_MS = 7 * DAY_MS
 const RESUMABLE_MS = 7 * DAY_MS
 const KEEP_EXPIRED_MS = 30 * DAY_MS
 const CHECK_MS = HOUR_MS
-const RECORDS_PAUSED = "The relay's limit on DNS records was reached."
+const RECORDS_PAUSED = "The Relay's limit on DNS records was reached."
 
 type Validity = Pick<RelayCertificateRow, "name" | "directory_url" | "not_before" | "not_after">
 type Latest = Pick<RelayAcmeOrderRow, "name" | "retry_at" | "error">
@@ -107,13 +108,13 @@ export class CertificateOrders {
     if (!order?.error || !this.#wanted().includes(order.name)) {
       throw conflict("There is no failed certificate to try again here. Reload the page to see how it is now.")
     }
-    if (!acmeAccount(this.#ctx)?.terms_accepted) throw conflict("Accept the terms of the certificate authority in the relay settings first.")
+    if (!acmeAccount(this.#ctx)?.terms_accepted) throw conflict("Accept the terms of the certificate authority in the Relay settings first.")
     const from = this.#retryableFrom(order)
     if (from > Date.now()) {
       throw new ApiError(
         429,
         "rate_limited",
-        `hortus can't ask for this certificate again yet, because the certificate authority or the relay would then refuse it for longer. Try again ${inTime(from - Date.now())}.`,
+        `hortus can't ask for this certificate again yet, because the certificate authority or the Relay would then refuse it for longer. Try again ${inTime(from - Date.now())}.`,
       )
     }
     this.#ctx.db.tx(() => this.#ctx.db.run("UPDATE relay_acme_orders SET retry_at = ? WHERE id = ?", nowIso(), order.id))
@@ -168,11 +169,11 @@ export class CertificateOrders {
 
   #startDue(): number | null {
     const wanted = this.#wanted()
-    for (const [name, { cancel }] of this.#running) if (!wanted.includes(name)) cancel.abort()
-    if (!this.#accepted || this.#accepted.connection !== this.#current()) return null
-
     const { db, config } = this.#ctx
     const { directory_url } = config.relay.acme
+    for (const [name, { cancel, directoryUrl }] of this.#running) if (!wanted.includes(name) || directoryUrl !== directory_url) cancel.abort()
+    if (!this.#accepted || this.#accepted.connection !== this.#current()) return null
+
     const account = acmeAccount(this.#ctx)
     const byName = <T extends { name: string }>(rows: T[]) => new Map(rows.map((row) => [row.name, row]))
     const certificates = byName(db.all<Validity>("SELECT * FROM relay_certificates WHERE directory_url = ?", directory_url))
@@ -243,7 +244,7 @@ export class CertificateOrders {
         this.#running.delete(name)
         this.update()
       })
-    this.#running.set(name, { cancel, done })
+    this.#running.set(name, { directoryUrl: order.directory_url, cancel, done })
   }
 
   #record(name: string): RelayAcmeOrderRow {
@@ -305,7 +306,7 @@ export class CertificateOrders {
             return () => this.#records.withdraw(answer)
           }
           const context = await validationContext(authorization, answer)
-          if (!this.#current()) throw new RequestError("closed", "The connection to the relay was lost.")
+          if (!this.#current()) throw new RequestError("closed", "The connection to the Relay was lost.")
           ctx.runtime.acmeChallenges.set(name, context)
           return () => ctx.runtime.acmeChallenges.delete(name)
         },
@@ -325,7 +326,7 @@ export class CertificateOrders {
     const authority = configuredAuthority(this.#ctx)
     if (authority.accountUrl) return authority
     const accountUrl = await register(authority, signal)
-    saveAcmeAccountUrl(this.#ctx, accountUrl)
+    saveAcmeAccountUrl(this.#ctx, accountUrl, authority.directoryUrl)
     this.update()
     return { ...authority, accountUrl }
   }
@@ -367,7 +368,7 @@ export class CertificateOrders {
       )
       return
     }
-    if (code === "accountDoesNotExist") saveAcmeAccountUrl(this.#ctx, null)
+    if (code === "accountDoesNotExist") saveAcmeAccountUrl(this.#ctx, null, order.directory_url)
     const asked = error instanceof OrderError && error.retryAfterS ? error.retryAfterS * 1000 : (HOLD_MS[code] ?? 0)
     const hold = Math.min(asked, LONGEST_HOLD_MS)
     const fallsBack = code === "tls-alpn-01_failed" && this.#challengeFor(name, code) === "dns-01"
@@ -382,10 +383,9 @@ export class CertificateOrders {
     const { wanted, effect } = {
       wildcard: {
         wanted: `for the web apps (${name})`,
-        effect:
-          "Until it succeeds, private web apps can't be opened. If this lasts, turn “One certificate for all web apps” off in the relay settings. Each app then gets its own, but the names of all apps appear in public certificate logs.",
+        effect: `Until it succeeds, private web apps can't be opened. If this lasts, turn “${RELAY_SETTING_LABELS.sharedCertificate}” off in the Relay settings. Each app then gets its own, but the names of all apps appear in public certificate logs.`,
       },
-      console: { wanted: `for the Console (${name})`, effect: "Until it succeeds, the Console can't be opened through the relay." },
+      console: { wanted: `for the Console (${name})`, effect: "Until it succeeds, the Console can't be opened through the Relay." },
       site: { wanted: `for the web app at ${name}`, effect: "Until it succeeds, the app can't be opened." },
     }[kind]
     const valid = this.#ctx.db.get<Validity>(
@@ -402,14 +402,14 @@ export class CertificateOrders {
   }
 
   #askForTerms(directoryUrl: string): void {
-    const title = `hortus can't get or renew the certificates it needs behind the relay, because nobody has accepted the terms of service of the certificate authority ${new URL(directoryUrl).host} yet. Accept them in the relay settings, or run "hortus relay enroll".`
+    const title = `hortus can't get or renew the certificates it needs behind the Relay, because nobody has accepted the terms of service of the certificate authority ${new URL(directoryUrl).host} yet. Accept them in the Relay settings, or run "hortus relay enroll".`
     alertAdmins(this.#ctx, `terms:${directoryUrl}`, title, "once")
   }
 
   #announceNames(from: number): void {
     const [cause, remedy] = this.#ctx.config.relay.acme.prefer_dns01_wildcard
-      ? ["The relay no longer lets hortus get one certificate for all web apps", "ask the relay's operator to turn that on again"]
-      : ["“One certificate for all web apps” is off in the relay settings", "turn it on again"]
+      ? ["The Relay no longer lets hortus get one certificate for all web apps", "ask the Relay's operator to turn that on again"]
+      : [`“${RELAY_SETTING_LABELS.sharedCertificate}” is off in the Relay settings`, "turn it on again"]
     const title = `${cause}, so from ${dateOf(from)} on hortus gets a certificate for each app. The names of all apps, private ones too, then appear in public certificate logs. To prevent that, ${remedy} before then.`
     alertAdmins(this.#ctx, "certificate-names", title, "day")
   }

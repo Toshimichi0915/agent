@@ -4,10 +4,11 @@ import { getWorkspace, ownerProblem } from "../core/acl.ts"
 import { emit } from "../core/notify.ts"
 import { nowIso } from "../crypto.ts"
 import type { RelayDomainRow, RelaySiteRow, WebSiteRow } from "../db/rows.ts"
+import { ApiError } from "../errors.ts"
 import { domainEvent, domainsOn, edgeAccepted, reportOnDomain, siteChanged } from "./domains.ts"
 import { ProtocolViolation } from "./frames.ts"
 import type { Capability, SiteRoute, SyncRoutes, SyncRoutesAck } from "./messages.ts"
-import { savePolicy } from "./store.ts"
+import { activeEnrollment, savePolicy, storedPolicy } from "./store.ts"
 
 const MAX_SITES = 256
 const TURNS_OFF: SiteRejection[] = ["quota_exceeded", "blocked_sni", "public_requires_verification"]
@@ -19,11 +20,30 @@ function mayPublish(ctx: Ctx, workspaceId: string): boolean {
   return !!w && !ownerProblem(ctx, w)
 }
 
-function publishedSites(ctx: Ctx): WebSiteRow[] {
+export function publishedSites(ctx: Ctx): WebSiteRow[] {
   if (!ctx.config.web.base_domain) return []
   const sites = ctx.db.all<WebSiteRow>("SELECT * FROM workspace_web_sites WHERE enabled = 1 ORDER BY created, id")
   const publishing = new Set([...new Set(sites.map((site) => site.workspace_id))].filter((id) => mayPublish(ctx, id)))
   return sites.filter((site) => publishing.has(site.workspace_id))
+}
+
+export const siteLimit = (ctx: Ctx) => Math.min(storedPolicy(ctx).max_web_sites || MAX_SITES, MAX_SITES)
+
+export function countedSites(ctx: Ctx): WebSiteRow[] {
+  const rejected = new Set(ctx.db.all<{ site_id: string }>("SELECT site_id FROM relay_sites WHERE rejection IS NOT NULL").map(({ site_id }) => site_id))
+  return publishedSites(ctx).filter(({ id }) => !rejected.has(id))
+}
+
+export function requireSiteSlot(ctx: Ctx, siteId: string): void {
+  if (!ctx.config.relay.enabled || !activeEnrollment(ctx)) return
+  const limit = siteLimit(ctx)
+  if (countedSites(ctx).filter(({ id }) => id !== siteId).length < limit) return
+  const all = limit === 1 ? "the only web app" : `all ${limit} web apps`
+  throw new ApiError(
+    409,
+    "app_limit",
+    `This server already runs ${all} that it can publish through the Relay. Turn off or swap another app first, or ask a System Admin about the plan.`,
+  )
 }
 
 const listedSites = (ctx: Ctx) => publishedSites(ctx).slice(0, MAX_SITES)

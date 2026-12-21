@@ -372,7 +372,7 @@ export function buildSnapshot(ctx: Ctx, me: UserRow, sessionHash: string, viaRel
       })),
     ssh: sshServerView(ctx),
     shells: shellViews(ctx, me),
-    webHosting: webHosting(ctx, administered.size > 0),
+    webHosting: webHosting(ctx, mineIds),
     webSites: siteViews(ctx, [...mineIds], administered),
     webSandboxes: webSandboxViews(ctx, me),
     checkSandboxes: checkSandboxViews(ctx, me),

@@ -8,15 +8,15 @@ import type { Routes } from "./routes.ts"
 
 const APART_MS = 5_000
 
-const tryAgain = () => new ApiError(429, "rate_limited", "This server just asked the relay to check custom domains. Try again in a few seconds.")
-const notYet = () => new ApiError(503, "relay_unavailable", "The relay hasn't confirmed the latest changes to this server's apps yet. Try again in a moment.")
+const tryAgain = () => new ApiError(429, "rate_limited", "This server just asked the Relay to check custom domains. Try again in a few seconds.")
+const notYet = () => new ApiError(503, "relay_unavailable", "The Relay hasn't confirmed the latest changes to this server's apps yet. Try again in a moment.")
 
-const notServed = () => conflict("The relay doesn't serve this app at the moment, so it can't check its custom domain. The app's page says why.")
+const notServed = () => conflict("The Relay doesn't serve this app at the moment, so it can't check its custom domain. The app's page says why.")
 
 function problemFor({ code }: RequestError): ApiError {
   if (code === "rate_limited") return tryAgain()
   if (code === "unknown_site") return notServed()
-  return new ApiError(502, "check_failed", "The relay didn't finish checking the domain. Try again in a moment.")
+  return new ApiError(502, "check_failed", "The Relay didn't finish checking the domain. Try again in a moment.")
 }
 
 export class DomainChecks {

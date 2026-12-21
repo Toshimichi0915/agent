@@ -318,13 +318,9 @@ test("an app that has not started listening answers 503 with a retry hint, and s
   const w = world()
   webContext(w.ctx)
   fakeWebVms(w.ctx)
-  await addSite(
-    w.ctx,
-    w.ctx.db.get("SELECT * FROM workspaces WHERE id = ?", w.teamWs)!,
-    w.alice.id,
-    siteInput(await freePort(), { command: "sleep 600" }),
-    true,
-  )
+  await addSite(w.ctx, w.ctx.db.get("SELECT * FROM workspaces WHERE id = ?", w.teamWs)!, w.alice, siteInput(await freePort(), { command: "sleep 600" }), {
+    enabled: true,
+  })
   await until(() => webVmOf(w.ctx, w.teamWs)?.status === "running", "the sandbox")
   const port = await listening(w.ctx)
   const starting = await send(port, { host: SITE })

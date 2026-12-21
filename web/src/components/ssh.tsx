@@ -4,20 +4,21 @@ import { useNavigate } from "react-router"
 
 import { FRESH_SIGN_IN_MIN, MAX_SSH_KEYS } from "@shared/model"
 import { hortusProxyCommand, opensslProxyCommand } from "@shared/ssh"
-import { DialogForm, FieldBlock, FormDialog, RadioCards } from "@/components/editors"
-import { EmptyState, IconBtn, Mono, Pill, RowButton, toastResult } from "@/components/shared"
+import { DialogForm, FieldBlock, FormDialog } from "@/components/editors"
+import { Disclosure } from "@/components/relay"
+import { Callout, EmptyState, IconBtn, Mono, Pill, RowButton, toastResult } from "@/components/shared"
 import { Button } from "@/components/ui/button"
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useBusy } from "@/hooks/use-busy"
 import { useRemote } from "@/hooks/use-remote"
 import { addSshKey, deleteSshKey, logout, resetShellHome, stopShell } from "@/lib/actions"
 import { useRowAction } from "@/lib/focus"
 import { bytes, clockTime, fullTime, plural, relTime } from "@/lib/format"
 import { isWorkspaceAdmin, userName, workspaceMembers } from "@/lib/perms"
-import { KEY_TYPE_LABEL, shellOf } from "@/lib/ssh"
+import { KEY_TYPE_LABEL, shellOf, type SshRoute } from "@/lib/ssh"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { DiskUsage, ID, ShellSandbox, SshKey, SshServer, Workspace } from "@/lib/types"
@@ -359,63 +360,53 @@ export function SshKeysList({ userId, asAdmin = false }: { userId: ID; asAdmin?:
   )
 }
 
-type Helper = "hortus" | "openssl"
-const HELPERS = [
-  ["hortus", "The hortus command", "If hortus is installed on your computer."],
-  ["openssl", "OpenSSL", "Version 1.1.1 or newer. macOS comes with LibreSSL instead, which may not work."],
-] as const
-const PROXY_COMMAND = { hortus: hortusProxyCommand, openssl: opensslProxyCommand }
+const MANY_KEYS = ["Uncomment if you have more than 10 keys in ssh-agent:", "IdentityFile ~/.ssh/id_ed25519", "IdentitiesOnly yes"]
 
 export function useSshRoute({ direct, relay }: SshServer) {
-  const id = React.useId()
-  const [prefersRelay, setPrefersRelay] = React.useState(false)
-  const [helper, setHelper] = React.useState<Helper>("hortus")
-  const viaRelay = !!relay && (prefersRelay || !direct)
-  const route = viaRelay
-    ? { host: relay.host, port: 22, proxyCommand: PROXY_COMMAND[helper](relay.privateAuthority ? "<file>" : null) }
-    : { ...direct!, proxyCommand: null }
-  const choice = relay && (
-    <div className="space-y-3 rounded-xl border bg-card p-4 text-sm">
-      {direct ? (
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <label htmlFor={`${id}-relay`} className="font-medium">
-              Connect through the relay
-            </label>
-            <p id={`${id}-relay-hint`} className="text-[0.8125rem] text-muted-foreground">
-              Use this where {direct.host} can't be reached, for example on a network that only allows web pages.
-            </p>
-          </div>
-          <Switch id={`${id}-relay`} checked={prefersRelay} onCheckedChange={setPrefersRelay} aria-describedby={`${id}-relay-hint`} />
-        </div>
-      ) : (
-        <p className="text-[0.8125rem] text-muted-foreground">
-          SSH reaches this server through its relay, over the same port as web pages. For that, your SSH client starts a helper command on your computer. The
-          relay's operator can't read the connection.
-        </p>
-      )}
-      {viaRelay && (
-        <div className="space-y-1.5">
-          <p id={`${id}-helper`} className="font-medium">
-            Helper command
-          </p>
-          <RadioCards
-            idPrefix={`${id}-helper`}
-            aria-labelledby={`${id}-helper`}
-            value={helper}
-            onChange={setHelper}
-            options={HELPERS}
-            className="grid gap-2 sm:grid-cols-2"
-          />
-          {relay.privateAuthority && (
-            <p className="text-[0.8125rem] text-muted-foreground">
-              This server's certificate comes from a private certificate authority. Ask a System Admin for the authority's certificate file, save it on your
-              computer, and put its path in place of <Mono>&lt;file&gt;</Mono> below.
-            </p>
-          )}
-        </div>
-      )}
-    </div>
+  const [prefersDirect, setPrefersDirect] = React.useState(false)
+  const used = relay && !(direct && prefersDirect) ? relay : null
+  const caFile = used?.privateAuthority ? "<file>" : null
+  const route: SshRoute = used
+    ? { host: used.host, port: 22, proxyCommand: hortusProxyCommand(caFile), hints: MANY_KEYS }
+    : { ...direct!, aliasSuffix: relay ? "-direct" : "" }
+  const openssl: SshRoute | null = used && { host: used.host, port: 22, proxyCommand: opensslProxyCommand(caFile) }
+  const picker =
+    relay &&
+    (direct ? (
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        value={prefersDirect ? "direct" : "relay"}
+        onValueChange={(value) => value && setPrefersDirect(value === "direct")}
+        aria-label="Connection route"
+      >
+        <ToggleGroupItem value="relay">Via Relay (port 443)</ToggleGroupItem>
+        <ToggleGroupItem value="direct">Direct SSH</ToggleGroupItem>
+      </ToggleGroup>
+    ) : (
+      <Pill tone="emerald" focusable title="Connections travel through your Relay over port 443 with double end-to-end encryption.">
+        Via Relay · Port 443
+      </Pill>
+    ))
+  const authorityNote = used?.privateAuthority && (
+    <Callout title="This server's certificate comes from a private certificate authority">
+      Ask a System Admin for the authority's certificate file, save it on your computer, and put its path in place of <Mono>&lt;file&gt;</Mono> below.
+    </Callout>
   )
-  return { route, viaRelay, choice }
+  return { route, openssl, picker, authorityNote }
+}
+
+export function OpensslFallback({ children }: { children: React.ReactNode }) {
+  return (
+    <Disclosure quiet title="Connect without installing the hortus CLI (OpenSSL fallback)">
+      <div className="space-y-2 px-4 py-3">
+        <p className="text-xs text-muted-foreground">
+          Works with OpenSSL 1.1.1 or newer on Linux and Windows. On macOS (which ships LibreSSL by default), install the <Mono>hortus</Mono> CLI or Homebrew
+          OpenSSL instead.
+        </p>
+        {children}
+      </div>
+    </Disclosure>
+  )
 }

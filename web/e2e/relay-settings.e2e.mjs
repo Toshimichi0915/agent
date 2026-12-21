@@ -1,502 +1,388 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
+import { connect } from "node:net"
 
-import { createFakeCa } from "../../test/fake-ca.ts"
-import { startFakeRelay } from "../../test/fake-relay.ts"
-import { APPS_DOMAIN, CONSOLE_HOST, EDGE_TARGETS, RELAY_TOKEN } from "./fake-internet.mjs"
-import { ADMIN_PW, assert, hortus, launch, NO_AUTHORITY, ROOT, run, USER_PW } from "./lib.mjs"
+import { startFakeAcme } from "../../test/fake-acme.ts"
+import { startFakeVisitorPort } from "../../test/fake-visitor-port.ts"
+import { APPS_DOMAIN, CONSOLE_HOST, EDGE_TARGETS } from "./fake-internet.mjs"
+import { ADMIN_PW, assert, NO_AUTHORITY, run, USER_PW } from "./lib.mjs"
+import { CONSOLE, day, giveCertificates, openDirectly, screenshots, startRelay } from "./relay-lib.mjs"
 
-const SHOTS = `${ROOT}/.tmp/e2e-shots-relay`
-const CONSOLE = `https://${CONSOLE_HOST}`
+const shot = screenshots("e2e-shots-relay")
 
-const day = (days) => new Date(Date.now() + days * 86_400_000).toISOString()
-
-function pretending() {
-  const ask = window.fetch
-  window.fetch = async (...args) => {
-    const response = await ask(...args)
-    const what = sessionStorage.getItem("pretend")
-    if (args[0] !== "/api/snapshot" || !what) return response
-    const snapshot = await response.json()
-    if (what === "only-relay") Object.assign(snapshot.ssh, { direct: null, relay: { ...snapshot.ssh.relay, privateAuthority: true } })
-    if (what === "visit") snapshot.admin.relay.carriesThisVisit = true
-    if (what === "running") {
-      for (const box of snapshot.webSandboxes) Object.assign(box, { status: "running", stoppedReason: null })
-      for (const site of snapshot.webSites) if (site.enabled) site.process = { state: "running", exitCode: null, since: new Date().toISOString() }
-    }
-    return Response.json(snapshot)
-  }
-}
-
-let shots = 0
-async function shot(page, name) {
-  const size = page.viewportSize()
-  const isDialog = (await page.getByRole("dialog").or(page.getByRole("alertdialog")).count()) > 0
-  const tooWide = () => {
-    const boxes = [document.documentElement, ...document.querySelectorAll("#main, [role=dialog], [role=dialog] .overflow-y-auto, [role=alertdialog]")]
-    return Math.max(...boxes.map((box) => box.scrollWidth - box.clientWidth))
-  }
-  await page.setViewportSize({ width: 380, height: 900 })
-  const overflow = await page.evaluate(tooWide)
-  assert(overflow <= 0, `${name} is ${overflow} px too wide for a 380 px screen`)
-  if (process.env.E2E_SHOTS) {
-    mkdirSync(SHOTS, { recursive: true })
-    const number = String(++shots).padStart(2, "0")
-    for (const width of [1280, 380]) {
-      await page.setViewportSize({ width, height: 900 })
-      await page.waitForTimeout(150)
-      const height = isDialog ? 900 : await page.locator("#main").evaluate((main) => Math.max(900, main.scrollHeight + 160))
-      await page.setViewportSize({ width, height })
-      for (const colorScheme of ["light", "dark"]) {
-        await page.emulateMedia({ colorScheme })
-        await page.waitForTimeout(150)
-        await page.screenshot({ path: `${SHOTS}/${number}-${name}-${colorScheme}-${width}.png` })
-      }
-    }
-    await page.emulateMedia({ colorScheme: "light" })
-  }
-  await page.setViewportSize(size)
-}
+const EDGE = "Public edge caching & custom domains"
+const SSH = "SSH over port 443"
+const WILDCARD = "Wildcard HTTPS for private apps"
+const RELAY = "Enable Relay connection"
 
 await run("relay-settings", async (t) => {
-  const config = `${t.HOME}/hortusd.json`
-  const ca = await createFakeCa()
-  const relay = await startFakeRelay(ca)
-  relay.tokens = [RELAY_TOKEN]
-  relay.enrollment = { instance_id: "demo", console_host: CONSOLE_HOST, web_base_domain: APPS_DOMAIN }
-  Object.assign(relay.policy, {
-    plan: "Starter",
-    max_web_sites: 5,
-    max_custom_domains: 2,
-    upgrade_url: "https://relay.test/plans",
-    edge_dns_targets: EDGE_TARGETS,
-  })
-  writeFileSync(`${t.HOME}/relay-ca.pem`, relay.ca)
+  const { ca, relay, enroll } = await startRelay(t, { plan: "Starter", max_web_sites: 5, max_custom_domains: 2 })
 
   const before = await t.page()
   await t.login(before, "admin", ADMIN_PW)
   await before.goto(`${t.BASE}/settings/admin/relay`)
   await before.getByRole("heading", { name: "Relay", level: 1 }).waitFor()
+  await before.getByText("Relay is turned off", { exact: true }).waitFor()
   await before.getByText("hortus relay login", { exact: true }).waitFor()
+  assert((await before.getByRole("button", { name: "Enable Relay", exact: true }).count()) === 0, "there is nothing to enable before the server is enrolled")
   await shot(before, "never-enrolled")
   const bob = await t.addUser(before, "bob")
 
-  const enroll = ["relay", "enroll", "--endpoint", relay.endpoint, "--ca", `${t.HOME}/relay-ca.pem`, "--token"]
-  const output = await hortus(t.HOME, enroll, `${RELAY_TOKEN}\ny\ny\n`)
-  assert(output.includes("Restart hortusd to start using the relay."), `enrolling failed:\n${output}`)
+  await enroll()
 
-  await before.getByText("Restart hortusd to start using the relay").waitFor()
-  await before.getByText("Restart needed", { exact: true }).waitFor()
-  assert(await before.getByRole("switch", { name: "Use the relay" }).isChecked(), "the relay should be shown as turned on before the restart")
-  await shot(before, "restart-needed")
+  await before.getByText("Restart hortusd to start using the Relay").waitFor()
+  await before.getByText("Restart required", { exact: true }).waitFor()
+  const relaySwitch = before.getByRole("switch", { name: RELAY })
+  assert(await relaySwitch.isChecked(), "the relay should be shown as turned on before the restart")
+  assert((await before.getByRole("button", { name: "Reconnect" }).count()) === 0, "there is nothing to reconnect before the restart")
+  await shot(before, "restart-required")
 
-  const relaySwitch = before.getByRole("switch", { name: "Use the relay" })
   const question = before.getByRole("alertdialog")
   await relaySwitch.click()
   await question.getByText(`Before you restart hortusd, set console.base_url in hortusd.json back to ${t.BASE}.`, { exact: false }).waitFor()
   await question.getByText("Before you restart hortusd, set web.base_domain in hortusd.json back to", { exact: false }).waitFor()
   await shot(before, "confirm-off-before-restart")
-  await question.getByRole("button", { name: "Turn off" }).click()
-  await before.getByText("Without the relay, this server needs other addresses").waitFor()
+  await question.getByRole("button", { name: "Turn off Relay" }).click()
+  await before.getByText("Without the Relay, this server needs other addresses").waitFor()
   assert((await before.getByText("Restart hortusd to", { exact: false }).count()) === 0, "nothing should ask for a restart that locks everyone out")
   await shot(before, "off-before-restart")
-  await relaySwitch.click()
-  await before.getByText("Restart hortusd to start using the relay").waitFor()
+  await before.getByRole("button", { name: "Enable Relay", exact: true }).click()
+  await before.getByText("Restart hortusd to start using the Relay").waitFor()
 
-  await t.stopDaemon()
-  const { key, cert } = await ca.issue(CONSOLE_HOST)
-  writeFileSync(`${t.HOME}/console.key`, key)
-  writeFileSync(`${t.HOME}/console.pem`, cert)
-  const saved = JSON.parse(readFileSync(config, "utf8"))
-  saved.ssh.public_host = "ssh.hortus.test:2222"
-  saved.console.tls = { cert: `${t.HOME}/console.pem`, key: `${t.HOME}/console.key` }
-  writeFileSync(config, JSON.stringify(saved))
-  await t.startDaemon()
-
-  const browser = await launch([`--host-resolver-rules=MAP ${CONSOLE_HOST}:443 ${saved.console.listen}`])
-  const open = async (username, password) => {
-    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 900 } })
-    await context.addInitScript(pretending)
-    const page = await context.newPage()
-    page.on("pageerror", (e) => t.errors.push(`pageerror: ${e.message}`))
-    await page.goto(`${CONSOLE}/login`)
-    await page.getByLabel("Username").fill(username)
-    await page.getByLabel("Password").fill(password)
-    await page.getByRole("button", { name: "Sign in", exact: true }).click()
-    await page.waitForURL((u) => !u.pathname.startsWith("/login"))
-    return page
-  }
+  const { cert, browser, open, describe } = await openDirectly(t, ca)
+  const visitors = await startFakeVisitorPort(relay, ca)
+  const acme = await startFakeAcme({ txt: (name) => relay.txt(name), open: () => connect(visitors.port, "127.0.0.1") })
+  writeFileSync(`${t.HOME}/acme-ca.pem`, acme.root.cert)
   try {
     const A = await open("admin", ADMIN_PW)
     const pretend = (what) => A.evaluate((what) => sessionStorage.setItem("pretend", what), what)
     const main = A.locator("#main")
     const alert = A.getByRole("alertdialog")
-    const dialog = A.getByRole("dialog")
-    const status = main.getByRole("status")
     const focused = (locator) => locator.evaluate((element) => element === document.activeElement)
-    const settings = () => JSON.parse(readFileSync(config, "utf8")).relay
+    const settings = () => JSON.parse(readFileSync(`${t.HOME}/hortusd.json`, "utf8")).relay
     const toggle = (name) => main.getByRole("switch", { name, exact: true })
-    const shows = (label) => status.getByText(label, { exact: true }).waitFor()
+    const isOn = (name, on) =>
+      A.waitForFunction(
+        ([label, on]) => {
+          const { htmlFor } = [...document.querySelectorAll("label")].find(({ textContent }) => textContent === label)
+          return document.getElementById(htmlFor).getAttribute("aria-checked") === String(on)
+        },
+        [name, on],
+      )
+    const shows = (label) => main.getByRole("status").getByText(label, { exact: true }).waitFor()
+    const saved = () => A.getByText("Saved", { exact: true }).last().waitFor()
+    const certificate = (name) => main.getByRole("region", { name: "HTTPS certificates" }).getByRole("row").filter({ hasText: name })
 
     await A.goto(`${CONSOLE}/settings/admin/relay`)
     await shows("Connected, but not ready")
-    await main.getByText("No certificate", { exact: true }).waitFor()
-    await main.getByText("This server can't reach the certificate authority.", { exact: false }).first().waitFor()
-    await main.getByText("Paid plan").waitFor()
-    const changePlan = main.getByRole("link", { name: "Change plan" })
-    assert((await changePlan.getAttribute("href")) === "https://relay.test/plans", "the relay's link should lead to its plans")
-    await shot(A, "connected-no-certificate")
+    await certificate(CONSOLE_HOST).getByText("Needs attention", { exact: true }).waitFor()
+    await certificate(CONSOLE_HOST).getByText("This server can't reach the certificate authority.", { exact: false }).waitFor()
+    await main.getByText("Paid plan", { exact: true }).waitFor()
+    await A.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "Relay" }).getByLabel("Needs attention").waitFor()
+    const plans = main.getByRole("link", { name: "Manage billing" })
+    assert((await plans.getAttribute("href")) === "https://relay.test/plans", "the relay's link should lead to its plans")
+    await shot(A, "certificate-error")
     const orders = () => t.db((db) => db.prepare("SELECT count(*) AS count FROM relay_acme_orders WHERE name = ?").get(CONSOLE_HOST).count)
     const ordersBefore = orders()
-    await main.getByRole("button", { name: `Try to get the certificate for ${CONSOLE_HOST} again now` }).click()
+    const retry = main.getByRole("button", { name: `Retry HTTPS for ${CONSOLE_HOST}` })
+    await retry.click()
     await A.getByText("hortus is trying again.", { exact: true }).waitFor()
-    await main.getByRole("button", { name: `Try to get the certificate for ${CONSOLE_HOST} again now` }).waitFor()
+    await retry.waitFor()
     assert(orders() === ordersBefore + 1, "the button should have led to another attempt")
     assert(await A.evaluate(() => document.activeElement !== document.body), "the focus shouldn't be lost while hortus tries again")
     t.db((db) => db.prepare("UPDATE relay_acme_orders SET error = NULL").run())
     await A.reload()
-    await main.getByText("No certificate yet", { exact: true }).first().waitFor()
-    await main
+    await certificate(CONSOLE_HOST).getByText("Not set up yet", { exact: true }).waitFor()
+    await certificate(CONSOLE_HOST)
       .getByText(/^hortus was interrupted while it was getting one\. hortus tries again in \d+ min\.$/)
-      .first()
       .waitFor()
-    await shot(A, "certificate-interrupted")
 
+    const quota = (text) => main.getByText(text, { exact: true }).waitFor()
+    await main.getByRole("heading", { name: "Plan & usage" }).waitFor()
     relay.changePolicy({ upgrade_url: null })
-    await changePlan.waitFor({ state: "hidden" })
-    relay.changePolicy({ plan: "oss", allow_public_sites: false })
-    await main.getByRole("heading", { name: "Limits" }).waitFor()
-    await main.getByText("Up to 5 web apps, no public apps, up to 2 custom domains.", { exact: true }).waitFor()
-    await shot(A, "limits-without-plan")
-    relay.changePolicy({ plan: "Starter", allow_public_sites: true })
+    await plans.waitFor({ state: "hidden" })
+    relay.changePolicy({ plan: "oss", max_web_sites: 0, allow_public_sites: false })
+    await main.getByRole("heading", { name: "Usage & limits" }).waitFor()
+    await main.getByText("Self-hosted", { exact: true }).waitFor()
+    await quota("0 active · up to 256")
+    await main.getByText("Public web apps require Relay account verification").waitFor()
+    assert((await main.getByRole("link", { name: "Verify account" }).count()) === 0, "without a link of the relay, there is nothing to open")
+    await shot(A, "self-hosted")
+    relay.changePolicy({ plan: "free", max_web_sites: 1, custom_domains_allowed: false, allow_public_sites: true, upgrade_url: "https://relay.test/plans" })
+    await main.getByRole("link", { name: "Upgrade plan" }).waitFor()
+    await quota("0 of 0")
+    await main.getByText("Custom domains aren't included on the Free plan.").waitFor()
+    await shot(A, "free")
+    relay.changePolicy({ plan: "Starter", max_web_sites: 5, custom_domains_allowed: true })
 
-    t.db((db) => {
-      db.prepare("UPDATE relay_acme_accounts SET terms_accepted = NULL").run()
-      const insert = db.prepare(
-        "INSERT INTO relay_certificates (name, directory_url, encrypted_private_key, chain, not_before, not_after) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      for (const name of [CONSOLE_HOST, "*.demo.apps.test"]) insert.run(name, NO_AUTHORITY, Buffer.from("sealed"), cert, day(-1), day(80))
-    })
+    t.db((db) => db.prepare("UPDATE relay_acme_accounts SET terms_accepted = NULL").run())
+    giveCertificates(t, cert)
     await A.reload()
-    await main.getByText("Accept the terms of localhost:1").waitFor()
+    await main.getByText("Accept the terms of localhost:1", { exact: true }).waitFor()
     await shot(A, "terms")
     await main.getByRole("button", { name: "Accept" }).click()
-    await main.getByText("Accept the terms of localhost:1").waitFor({ state: "hidden" })
+    await main.getByText("Accept the terms of localhost:1", { exact: true }).waitFor({ state: "hidden" })
     t.db((db) => db.prepare("UPDATE relay_acme_orders SET error = NULL").run())
     await A.reload()
-    await shows("Connected")
-    assert((await main.getByText("Ready", { exact: true }).count()) === 2, "both addresses should have a certificate")
+    await shows("Connected (WebSocket)")
+    assert((await main.getByText("Active", { exact: true }).count()) === 2, "both addresses should have a certificate")
+    await main.getByText("No published apps", { exact: true }).waitFor()
+
+    await main.getByRole("button", { name: "Advanced Relay & certificate settings" }).click()
+    const field = (name) => main.getByRole("textbox", { name, exact: true })
+    const pin = field("Relay certificate pin")
+    await pin.fill("ab".repeat(32))
+    await pin.press("Enter")
+    await main.getByRole("alert").getByText("Nothing was saved.", { exact: false }).waitFor()
+    assert((await pin.getAttribute("aria-invalid")) === "true" && settings().spki_pin === null, "a pin that doesn't match the relay should be refused")
+    await shot(A, "advanced-error")
+    await pin.fill(relay.pin)
+    await pin.press("Enter")
+    await saved()
+    assert(settings().spki_pin === relay.pin, "the pin should be saved")
+    const bundle = field("Custom certificate authority bundle path")
+    await bundle.fill(`${t.HOME}/acme-ca.pem`)
+    await bundle.press("Enter")
+    await A.waitForFunction(() => ![...document.querySelectorAll("#main input")].some((input) => input.getAttribute("aria-invalid") === "true"))
+    const directory = field("Certificate authority directory URL")
+    await directory.fill(acme.directoryUrl)
+    await directory.press("Enter")
+    const { host } = new URL(acme.directoryUrl)
+    await main.getByText(`Accept the terms of ${host} at the top of this page.`).waitFor()
+    assert(settings().acme.directory_url === acme.directoryUrl && settings().acme.ca_bundle === `${t.HOME}/acme-ca.pem`, "both settings should be saved")
+    await main.getByRole("button", { name: "Accept" }).click()
+    await main.getByText(`Accept the terms of ${host}`, { exact: true }).waitFor({ state: "hidden" })
+    await A.waitForFunction(async () => {
+      const { admin } = await (await fetch("/api/snapshot")).json()
+      return admin.relay.certificates.every(({ validUntil, error, isOrdering }) => validUntil && !error && !isOrdering)
+    })
+
+    const B = await open("bob", USER_PW)
+    const post = async (path, body, method = "POST") => {
+      const answer = await t.api(B, method, path, body)
+      assert(answer.status === 200, `${path} failed: ${JSON.stringify(answer)}`)
+      return answer.body
+    }
+    const lab = (await post("/api/workspaces", { name: "Bob's lab", ownerKind: "user", ownerId: bob })).id
+    const publish = async (name, subdomain, port, visibility, age, domain) => {
+      const app = { name, subdomain, port, visibility, command: "npm start", cwd: ".", credentialIds: [], enabled: true }
+      const { id } = await post(`/api/workspaces/${lab}/web-sites`, app)
+      t.db((db) => db.prepare("UPDATE workspace_web_sites SET created = ? WHERE id = ?").run(day(-age), id))
+      if (!domain) return id
+      const { txt } = (await post(`/api/web-sites/${id}/domain-records?domain=${domain}&www=true`, undefined, "GET")).dns
+      if (domain === "status.acme.dev") {
+        for (const at of [domain, `www.${domain}`]) relay.dns.set(at, { cname: EDGE_TARGETS.cname_target })
+        relay.dns.set(txt.name, { txt: [txt.value] })
+      }
+      await post(`/api/web-sites/${id}/domain`, { domain, wwwRedirect: true }, "PUT")
+      return id
+    }
+    await publish("status-page", "status", 3000, "public", 40, "status.acme.dev")
+    await publish("team-wiki", "wiki", 3001, "private", 21)
+    await publish("launch-site", "launch", 3002, "public", 3, "launch.acme.dev")
+    const paused = await publish("old-demo", "old-demo", 3003, "private", 1)
+    t.db((db) => db.prepare("UPDATE workspace_web_sites SET enabled = 0, last_error = 'relay_quota_exceeded' WHERE id = ?").run(paused))
+    await A.reload()
+    const apps = main.getByRole("region", { name: "Active apps across workspaces" })
+    const row = (name) => apps.getByRole("row").filter({ hasText: name })
+    await row("status-page").getByText("Bob's lab · created", { exact: false }).waitFor()
+    await quota("3 of 5")
+    await quota("2 of 2")
+    const bar = main.getByRole("progressbar", { name: "Published web apps quota used" })
+    assert((await bar.getAttribute("aria-valuetext")) === "3 of 5", "the bar should say how many apps count")
+    await row("status-page").getByText("HTTPS active", { exact: true }).waitFor()
+    assert((await row("status-page").getByRole("link").getAttribute("href")) === "https://status.acme.dev", "an active custom domain is the app's address")
+    await row("status-page").getByText("Public · Edge", { exact: true }).waitFor()
+    await row("team-wiki").getByText("Private · Encrypted", { exact: true }).waitFor()
+    await row("launch-site").getByText("Waiting for DNS", { exact: true }).waitFor()
+    await main.getByText("Paused by plan limits", { exact: true }).waitFor()
+    await main.getByText("1 paused app (old-demo)", { exact: false }).waitFor()
+    await certificate(`*.${APPS_DOMAIN}`).getByText("Local key · Encrypted", { exact: true }).waitFor()
+    await certificate(`*.${APPS_DOMAIN}`).getByText("Renews automatically", { exact: true }).waitFor()
+    await certificate(`*.${APPS_DOMAIN}`)
+      .getByRole("button", { name: `Copy SHA-256 for *.${APPS_DOMAIN}` })
+      .waitFor()
+    await certificate(`status.${APPS_DOMAIN}`).getByText("Managed by Relay", { exact: true }).waitFor()
+    await certificate("Custom domain (status-page)").getByText("Relay edge", { exact: true }).waitFor()
+    await certificate("www.status.acme.dev").getByText("Redirecting", { exact: true }).waitFor()
+    await main.getByRole("button", { name: "Optional DNS CAA records" }).click()
+    const account = t.db((db) => db.prepare("SELECT account_url FROM relay_acme_accounts WHERE directory_url = ?").get(acme.directoryUrl).account_url)
+    await main.getByText(`${CONSOLE_HOST}. IN CAA 0 issue "ca.test; accounturi=${account}"`, { exact: true }).waitFor()
+    await main.getByText(`${APPS_DOMAIN}. IN CAA 0 issuewild "ca.test; accounturi=${account}"`, { exact: true }).waitFor()
+    await main.getByText('status.acme.dev. IN CAA 0 issue "ca.test; accounturi=https://ca.test/account/1"', { exact: true }).waitFor()
+    await main.getByRole("button", { name: "Advanced Relay & certificate settings" }).click()
     await shot(A, "connected")
 
-    await toggle("Let the relay serve public apps").click()
-    await alert.getByRole("heading", { name: "Stop letting the relay serve public apps?" }).waitFor()
-    await alert.getByRole("button", { name: "Stop" }).click()
-    await main.getByText("Can't read: the Console, private web apps, public web apps and SSH").waitFor()
+    const connections = relay.connections.length
+    await main.getByRole("button", { name: "Reconnect" }).click()
+    await A.getByText("hortus is reconnecting to the Relay. SSH sessions and other connections that stay open close in a few minutes.", {
+      exact: true,
+    }).waitFor()
+    for (const start = Date.now(); relay.connections.length === connections || relay.active !== relay.connections.at(-1); await A.waitForTimeout(50)) {
+      assert(Date.now() - start < 10_000, "the button should lead to a new connection")
+    }
+    await shows("Connected (WebSocket)")
+
+    await row("status-page").getByRole("button", { name: "Pause domain status.acme.dev" }).click()
+    await alert.getByText("“status-page” stays online at its default address.", { exact: false }).waitFor()
+    await shot(A, "confirm-pause")
+    await alert.getByRole("button", { name: "Pause domain" }).click()
+    await row("status-page").getByText("Paused", { exact: true }).waitFor()
+    await quota("1 of 2")
+    assert(await focused(row("status-page").getByRole("button", { name: "Disable status-page" })), "the focus should move to the button that is left")
+    assert((await row("status-page").getByRole("link").getAttribute("href")) === `https://status.${APPS_DOMAIN}`, "the default address should be used again")
+    await row("launch-site").getByRole("button", { name: "Disable launch-site" }).click()
+    await alert.getByText("This turns off “launch-site” in Bob's lab", { exact: false }).waitFor()
+    await shot(A, "confirm-disable")
+    await alert.getByRole("button", { name: "Disable app" }).click()
+    await row("launch-site").waitFor({ state: "hidden" })
+    await quota("2 of 5")
+    assert(await A.evaluate(() => document.activeElement !== document.body), "the focus shouldn't be lost with the row")
+    const { webSites } = (await t.api(B, "GET", "/api/snapshot")).body
+    assert(webSites.find(({ name }) => name === "launch-site").enabled === false, "the app should be off for its workspace too")
+
+    relay.changePolicy({ grace_until: day(2) })
+    await main.getByText("Relay billing grace period ends in 2 d", { exact: true }).waitFor()
+    relay.changePolicy({ blocked_sni: [{ subdomain: "phishing", reason: "abuse_report" }] })
+    await main.getByText("Blocked addresses on this Relay", { exact: true }).waitFor()
+    await shot(A, "callouts")
+    relay.changePolicy({ grace_until: day(-2) })
+    await main.getByText("Relay billing grace period ended 2 d ago", { exact: true }).waitFor()
+    await main.getByText("The Relay can lower this server's limits at any time now", { exact: false }).waitFor()
+    relay.changePolicy({ grace_until: null, blocked_sni: [] })
+    await main.getByText("Blocked addresses on this Relay", { exact: true }).waitFor({ state: "hidden" })
+
+    await toggle(EDGE).click()
+    await alert.getByRole("heading", { name: "Switch to encrypted-only mode?" }).waitFor()
+    await shot(A, "confirm-edge-off")
+    await alert.getByRole("button", { name: "Turn off public edge" }).click()
+    await main.getByText("Encrypted only", { exact: true }).waitFor()
+    await row("status-page").getByText("Public · Encrypted", { exact: true }).waitFor()
     assert(settings().l7_public_edge === false, "the setting should be saved")
-    assert(await focused(toggle("Let the relay serve public apps")), "the focus should return to the switch")
-    await toggle("Let the relay serve public apps").click()
-    await alert.getByText("Its operator can then read and change everything", { exact: false }).waitFor()
-    await shot(A, "confirm-public-apps")
-    await alert.getByRole("button", { name: "Let it serve them" }).click()
-    await main.getByText("Can read: web apps that are open to anyone").waitFor()
-    await toggle("One certificate for all web apps").click()
+    assert(await focused(toggle(EDGE)), "the focus should return to the switch")
+    await shot(A, "encrypted-only")
+    await toggle(EDGE).click()
+    await alert.getByText("its operator can read and change everything", { exact: false }).waitFor()
+    await shot(A, "confirm-edge-on")
+    await alert.getByRole("button", { name: "Turn on public edge" }).click()
+    await main.getByText("Public edge active", { exact: true }).waitFor()
+    await toggle(WILDCARD).click()
     await alert.getByRole("heading", { name: "Get a certificate for each app?" }).waitFor()
     await alert.getByRole("button", { name: "Cancel" }).click()
-    assert(await toggle("One certificate for all web apps").isChecked(), "cancelling should leave the setting as it is")
-    await toggle("SSH").click()
-    await alert.getByText("Everyone who is connected over SSH through the relay is disconnected now.", { exact: false }).waitFor()
-    await shot(A, "confirm-ssh")
+    assert(await toggle(WILDCARD).isChecked(), "cancelling should leave the setting as it is")
+    await toggle(SSH).click()
+    await alert.getByText("Everyone who is connected over SSH through the Relay is disconnected now.", { exact: false }).waitFor()
     await alert.getByRole("button", { name: "Turn off" }).click()
-    await alert.waitFor({ state: "hidden" })
-    await A.waitForFunction(() => document.querySelector("#relay-ssh").getAttribute("aria-checked") === "false")
-    await toggle("SSH").click()
-    await A.waitForFunction(() => document.querySelector("#relay-ssh").getAttribute("aria-checked") === "true")
+    await isOn(SSH, false)
+    await toggle(SSH).click()
+    await isOn(SSH, true)
 
     relay.onUpgrade = () => "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n"
     for (const { socket } of relay.connections) socket.terminate()
-    await shows("Not connected")
-    const failed = (error) => t.db((db) => db.prepare("UPDATE relay_acme_orders SET error = ? WHERE name = ?").run(error, CONSOLE_HOST))
-    failed("dns-01_failed")
-    await A.reload()
-    await main.getByText("hortus tries again once it is connected to the relay.", { exact: false }).waitFor()
-    await shot(A, "not-connected")
-    failed(null)
+    await shows("Disconnected")
+    await main.getByText("refused the connection (HTTP 503)", { exact: false }).waitFor()
+    await shot(A, "disconnected")
 
     await pretend("visit")
     await A.reload()
-    await toggle("Use the relay").click()
-    await alert.getByText("You are using the Console through the relay right now.", { exact: false }).waitFor()
+    await toggle(RELAY).click()
+    await alert.getByText("You are using the Console through the Relay right now.", { exact: false }).waitFor()
     await shot(A, "confirm-off")
     await alert.getByRole("button", { name: "Cancel" }).click()
-    assert(await focused(toggle("Use the relay")), "cancelling should return the focus to the switch")
+    assert(await focused(toggle(RELAY)), "cancelling should return the focus to the switch")
     await pretend("")
     await A.reload()
-    await toggle("Use the relay").click()
-    await alert.getByRole("button", { name: "Turn off" }).click()
-    await shows("Telling the relay")
+    await toggle(RELAY).click()
+    await alert.getByRole("button", { name: "Turn off Relay" }).click()
+    await main.getByText("Relay is turned off", { exact: true }).waitFor()
+    await main.getByText("Telling the Relay that this server no longer uses it", { exact: true }).waitFor()
     await main.getByText("The last attempt failed", { exact: false }).waitFor()
+    assert(await A.evaluate(() => document.activeElement !== document.body), "the focus shouldn't be lost with the switch")
     await shot(A, "leaving")
     relay.onUpgrade = null
-    await toggle("Use the relay").click()
-    await shows("Connected")
-    await toggle("Use the relay").click()
-    await alert.getByRole("button", { name: "Turn off" }).click()
-    await shows("Off")
-    await main.getByText("Without the relay, this server needs other addresses").waitFor()
-    await main.getByText(`Nobody can open web apps under ${APPS_DOMAIN} while the relay is off.`, { exact: false }).waitFor()
+    const enable = main.getByRole("button", { name: "Enable Relay", exact: true })
+    await enable.click()
+    await shows("Connected (WebSocket)")
+    await toggle(RELAY).click()
+    await alert.getByRole("button", { name: "Turn off Relay" }).click()
+    await enable.waitFor()
+    await main.getByText("Telling the Relay that this server no longer uses it", { exact: true }).waitFor({ state: "hidden" })
+    await main.getByText("Without the Relay, this server needs other addresses").waitFor()
+    await main.getByText(`Nobody can open web apps under ${APPS_DOMAIN} while the Relay is off.`, { exact: false }).waitFor()
+    await main.getByText("hortus relay on", { exact: true }).waitFor()
     await shot(A, "off")
     assert(relay.deletions === 1, "the relay should have been told to delete the addresses")
     relay.onUpgrade = () => null
-    await toggle("Use the relay").click()
-    await shows("Connecting")
+    await enable.click()
+    await shows("Connecting…")
     await shot(A, "connecting")
     relay.onUpgrade = null
     await t.stopDaemon()
+    const { capabilities } = relay
+    relay.capabilities = ["tls_alpn01"]
     await t.startDaemon()
-    await shows("Connected")
+    await shows("Connected (WebSocket)")
+    await main.getByText("Your current Relay server supports encrypted passthrough only.", { exact: true }).waitFor()
+    await quota("Not supported")
+    await main.getByText("Encrypted only", { exact: true }).waitFor()
+    await main.getByText("Mode: Per-app HTTPS", { exact: true }).waitFor()
+    await main.getByRole("heading", { name: "DNS CAA records", exact: true }).waitFor()
+    assert(await toggle(EDGE).isChecked(), "the saved setting should stay visible, because it counts again once the relay offers the feature")
+    await shot(A, "passthrough-only")
+    relay.capabilities = capabilities
+    await main.getByRole("button", { name: "Reconnect" }).click()
+    await main.getByText("Public edge active", { exact: true }).waitFor()
 
-    const me = (await t.api(A, "GET", "/api/snapshot")).body.me
-    const group = (await t.api(A, "POST", "/api/groups", { name: "team" })).body.id
-    await t.api(A, "PUT", `/api/groups/${group}/members/${me.id}`, { isAdmin: true })
-    await t.api(A, "PUT", `/api/groups/${group}/members/${bob}`, { isAdmin: false })
-    const workspace = (await t.api(A, "POST", "/api/workspaces", { name: "shop", ownerKind: "group", ownerId: group })).body.id
-    const row = (name) => main.locator("li", { has: A.getByRole("button", { name: `Actions for ${name}` }) })
-    const menu = async (name, item) => {
-      await A.getByRole("button", { name: `Actions for ${name}` }).click()
-      await A.getByRole("menuitem", { name: item }).click()
-    }
-    await A.goto(`${CONSOLE}/w/${workspace}/apps`)
-    await main.getByRole("button", { name: "New web app" }).click()
-    await dialog.getByLabel("Name").fill("shop")
-    await dialog.getByLabel("Start command").fill("npm start")
-    await dialog.getByLabel("Address").fill("shop")
-    assert((await dialog.getByText("What the relay keeps copies of").count()) === 0, "a private app has no cached copies")
-    await dialog.getByLabel("Anyone with the link").check()
-    await dialog.getByText("its operator can read what visitors and the app send each other", { exact: false }).waitFor()
-    await dialog.getByLabel("Only what the app allows").check()
-    await shot(A, "app-form")
-    await dialog.getByRole("button", { name: "Add app" }).click()
-    await alert.getByRole("button", { name: "Make public" }).click()
-    await dialog.waitFor({ state: "hidden" })
-    const shop = async () => (await t.api(A, "GET", "/api/snapshot")).body.webSites.find(({ name }) => name === "shop")
-    assert((await shop()).cacheMode === "respect_origin", "the choice should be saved")
-    await pretend("running")
-    await A.reload()
-    await row("shop").getByText("Certificate valid until", { exact: false }).waitFor()
-    await shot(A, "app-row")
-
-    relay.update("subdomain", "shop.demo.apps.test", { status: "provisioning_tls" })
-    await row("shop").getByText("Getting a certificate.", { exact: true }).waitFor()
-    await shot(A, "app-row-getting-certificate")
-    relay.update("subdomain", "shop.demo.apps.test", { status: "provisioning_tls", error: "acme_failed", message: "The order timed out." })
-    await row("shop").getByText("If this lasts for more than a day, ask a System Admin. The relay says: The order timed out.", { exact: false }).waitFor()
-    await shot(A, "app-row-failed")
-    relay.update("subdomain", "shop.demo.apps.test", { status: "active" })
-
-    await menu("shop", "Custom domain")
-    await dialog.getByRole("heading", { name: "Use your own domain for shop" }).waitFor()
-    await dialog.getByLabel("Domain", { exact: true }).fill("shop.demo.apps.test")
-    assert((await dialog.getByLabel("Domain", { exact: true }).getAttribute("aria-invalid")) === "true", "a domain that nobody can own should be refused")
-    await shot(A, "domain-form-problem")
-    await dialog.getByLabel("Domain", { exact: true }).fill("bücher.dev")
-    await dialog.getByRole("switch", { name: "Redirect from www" }).click()
-    await shot(A, "domain-form")
-    await dialog.getByRole("button", { name: "Continue" }).click()
-    await dialog.getByRole("heading", { name: "bücher.dev" }).waitFor()
-    assert(await focused(dialog.getByRole("heading", { name: "bücher.dev" })), "the focus should move to the next step")
-    const domain = "xn--bcher-kva.dev"
-    const { txt } = (await shop()).relay.customDomain.dns
-    await dialog.getByText(txt.value).waitFor()
-    await dialog.getByRole("status").getByText("Waiting for DNS", { exact: true }).first().waitFor()
-    await shot(A, "domain-waiting")
-
-    relay.dns.set(domain, { a: ["198.51.100.7"] })
-    relay.dns.set(txt.name, { txt: [txt.value] })
-    const check = dialog.getByRole("button", { name: "Check now" })
-    await check.click()
-    await dialog.getByText("leads to 198.51.100.7 instead of the relay.", { exact: false }).waitFor()
-    await dialog.getByText("Found in DNS. Keep this record", { exact: false }).waitFor()
-    await shot(A, "domain-wrong-target")
-    relay.dns.set(domain, { cname: EDGE_TARGETS.cname_target })
-    await A.waitForTimeout(5000)
-    await check.click()
-    await dialog.getByRole("status").getByText("Working", { exact: true }).waitFor()
-    await shot(A, "domain-working")
-    await A.keyboard.press("Escape")
-    await dialog.waitFor({ state: "hidden" })
-    await row("shop").getByRole("link", { name: "bücher.dev" }).waitFor()
-    await shot(A, "app-row-domain")
-
-    relay.update("custom_domain", domain, { status: "active", error: "acme_failed", message: "The order timed out." })
-    await main.getByRole("status").getByText("bücher.dev: Needs attention.").waitFor({ state: "attached" })
-
-    const states = {
-      "getting-certificate": [{ status: "provisioning_tls" }, "Getting a certificate"],
-      caa: [{ status: "provisioning_tls", error: "caa_forbidden", message: "ca.test isn't allowed by the CAA records." }, "No certificate"],
-      attention: [{ status: "active", error: "txt_expiring" }, "Needs attention"],
-      quota: [{ status: "paused_quota", error: "quota_exceeded" }, "Paused"],
-      blocked: [{ status: "blocked", error: "blocked_domain" }, "Blocked"],
-      error: [{ status: "error", error: "domain_reclaimed" }, "Stopped"],
-    }
-    for (const [name, [update, label]] of Object.entries(states)) {
-      const { status, error = null, message = null } = update
-      t.db((db) => db.prepare("UPDATE relay_domains SET status = ?, error = ?, message = ?").run(status, error, message))
-      await A.reload()
-      await row("shop").getByText(label, { exact: true }).waitFor()
-      await shot(A, `app-row-${name}`)
-      await row("shop").getByRole("button", { name: "Details of bücher.dev" }).click()
-      await dialog.getByRole("status").getByText(label, { exact: true }).waitFor()
-      const isStopped = !["provisioning_tls", "active"].includes(status)
-      assert((await dialog.getByRole("button", { name: "Turn back on" }).count()) === (isStopped ? 1 : 0), `${name} has the wrong actions`)
-      await shot(A, `domain-${name}`)
-      await A.keyboard.press("Escape")
-      await dialog.waitFor({ state: "hidden" })
-      assert(await focused(row("shop").getByRole("button", { name: "Details of bücher.dev" })), "the focus should return to the row")
-    }
-
-    const caaAdvice = dialog.locator("li", { hasText: "Allow the relay's certificate authority" })
-    const asDomain = (name) =>
-      t.db((db) => db.prepare("UPDATE relay_domains SET domain = ?, status = 'provisioning_tls', error = 'caa_forbidden', message = NULL").run(name))
-    asDomain("app.mybrand.dev")
-    await A.reload()
-    await row("shop").getByRole("button", { name: "Details of app.mybrand.dev" }).click()
-    await caaAdvice
-      .getByText("Point it at the relay with A or AAAA records instead, then add this one. Or add it to mybrand.dev, if that domain is yours", { exact: false })
-      .waitFor()
-    assert(await caaAdvice.getByText("app.mybrand.dev", { exact: true }).count(), "the record should be for the domain itself")
-    await caaAdvice.scrollIntoViewIfNeeded()
-    await shot(A, "domain-caa-cname")
-    await A.keyboard.press("Escape")
-    await dialog.waitFor({ state: "hidden" })
-    asDomain(domain)
-
-    const serving = "status = 'active', error = NULL, message = NULL, www_status = 'active', www_error = NULL"
-    t.db((db) => db.prepare(`UPDATE relay_domains SET ${serving}`).run())
-    await A.goto(`${CONSOLE}/settings/admin/relay`)
-    await toggle("Let the relay serve public apps").click()
-    await alert.getByText("a Workspace Admin has to turn each domain back on by hand", { exact: false }).waitFor()
-    await shot(A, "confirm-public-apps-off")
-    await alert.getByRole("button", { name: "Stop" }).click()
-    await main.getByText("Can't read: the Console, private web apps, public web apps and SSH").waitFor()
-    t.db((db) => {
-      db.prepare("DELETE FROM relay_certificates WHERE name LIKE '*.%'").run()
-      db.prepare("DELETE FROM relay_acme_orders").run()
-      const insert = db.prepare("INSERT INTO relay_acme_orders (name, directory_url, started, failures, retry_at, error) VALUES (?, ?, ?, 1, ?, 'unreachable')")
-      insert.run("*.demo.apps.test", NO_AUTHORITY, day(0), day(1))
-    })
-    await A.goto(`${CONSOLE}/w/${workspace}/apps`)
-    await row("shop").getByText("No certificate. This server can't reach the certificate authority. Check its internet connection", { exact: false }).waitFor()
-    await row("shop").getByRole("button", { name: "Try to get the certificate for shop.demo.apps.test again now" }).waitFor()
-    await shot(A, "app-row-no-certificate")
-    await row("shop").getByRole("button", { name: "Details of bücher.dev" }).click()
-    await dialog.getByText("Then turn the domain back on here.", { exact: false }).waitFor()
-    assert(await dialog.getByRole("button", { name: "Turn back on" }).isDisabled(), "turning it back on can't work yet")
-    await shot(A, "domain-paused-by-setting")
-    await A.keyboard.press("Escape")
-    await t.api(A, "PUT", `/api/groups/${group}/members/${bob}`, { isAdmin: true })
-    const admin = await open("bob", USER_PW)
-    await admin.goto(`${CONSOLE}/w/${workspace}/apps`)
-    await admin
-      .getByText(/No certificate\. This server can't reach the certificate authority\. hortus tries again .* If this lasts, ask a System Admin\./)
-      .waitFor()
-    assert((await admin.getByRole("button", { name: "Try to get", exact: false }).count()) === 0, "only System Admins can ask for another attempt")
-    await shot(admin, "app-row-no-certificate-workspace-admin")
-    await admin.context().close()
-    await t.api(A, "PUT", `/api/groups/${group}/members/${bob}`, { isAdmin: false })
-    await t.api(A, "PATCH", "/api/admin/relay/settings", { publicApps: true })
-    t.db((db) => db.prepare(`UPDATE relay_domains SET ${serving}`).run())
-    await A.reload()
     t.db((db) =>
       db
         .prepare(
           "INSERT INTO workspace_services (id, workspace_id, name, image, ports, created, updated) VALUES ('svc_cache', ?, 'cache', 'redis:8', '[6379]', ?, ?)",
         )
-        .run(workspace, day(0), day(0)),
+        .run(lab, day(0), day(0)),
     )
-    const B = await open("bob", USER_PW)
-    await B.evaluate(() => sessionStorage.setItem("pretend", "running"))
-    await B.goto(`${CONSOLE}/w/${workspace}/apps`)
-    await B.locator("#main").getByRole("link", { name: "bücher.dev" }).waitFor()
-    assert((await B.locator("#main").getByRole("button", { name: "Details of bücher.dev" }).count()) === 0, "members shouldn't see the state of the domain")
-    const seen = (await t.api(B, "GET", "/api/snapshot")).body
-    assert(seen.admin === null && seen.webHosting.relay === null, "members shouldn't get details about the relay")
-    await shot(B, "member")
     await B.goto(`${CONSOLE}/settings/admin/relay`)
     await B.getByRole("heading", { level: 1 }).waitFor()
-    assert((await B.getByRole("switch", { name: "Use the relay" }).count()) === 0, "only System Admins may open the relay settings")
-    await B.goto(`${CONSOLE}/w/${workspace}/ssh`)
-    await B.getByRole("switch", { name: "Connect through the relay" }).click()
-    await B.getByText("ProxyCommand=", { exact: false }).first().waitFor()
+    assert((await B.getByRole("switch", { name: RELAY }).count()) === 0, "only System Admins may open the relay settings")
+    const editor = B.getByRole("tab", { name: "Code editor" })
+    const openssl = B.getByRole("button", { name: "Connect without installing the hortus CLI (OpenSSL fallback)" })
+    await t.api(A, "PATCH", "/api/admin/relay/settings", { directoryUrl: NO_AUTHORITY, directoryCaBundle: null })
+    await B.goto(`${CONSOLE}/w/${lab}/ssh`)
+    assert(await B.getByRole("radio", { name: "Via Relay (port 443)" }).isChecked(), "the relay should be the first choice")
+    await B.getByText(/^ssh -o ProxyCommand="hortus relay ssh %h" w_\w+@demo\.hortus\.test$/).waitFor()
     await shot(B, "ssh-both")
+    await editor.click()
+    await B.getByText("# IdentitiesOnly yes", { exact: false }).waitFor()
+    await shot(B, "ssh-editor")
+    await B.getByRole("radio", { name: "Direct SSH" }).click()
+    await B.getByText(/^Host hortus-bob-s-lab-\w+-direct\n {2}HostName ssh\.hortus\.test\n {2}Port 2222\n/).waitFor()
+    assert((await openssl.count()) === 0, "a direct connection needs no helper")
+    await shot(B, "ssh-direct")
     await B.evaluate(() => sessionStorage.setItem("pretend", "only-relay"))
     await B.reload()
-    await B.getByText("SSH reaches this server through its relay", { exact: false }).waitFor()
-    await B.getByRole("radio", { name: "OpenSSL" }).check()
-    await B.getByText("-CAfile <file>", { exact: false }).first().waitFor()
+    await B.getByText("Via Relay · Port 443", { exact: true }).waitFor()
+    await B.getByText('hortus relay ssh --ca <file> %h"', { exact: false }).waitFor()
+    await openssl.click()
+    await B.getByText(/^Host [^]*ProxyCommand openssl s_client [^]*-CAfile <file>$/).waitFor()
     await shot(B, "ssh-only-relay")
-    await B.goto(`${CONSOLE}/w/${workspace}/services`)
+    await B.goto(`${CONSOLE}/w/${lab}/services`)
     await B.getByRole("button", { name: "Connect to cache" }).click()
-    await B.getByRole("radio", { name: "OpenSSL" }).check()
+    await openssl.click()
     await B.getByText(/^ssh -N -L 6379:cache\.service\.hortus:6379 -o ProxyCommand="openssl .* w_\w+@demo\.hortus\.test$/).waitFor()
     await shot(B, "service-only-relay")
     await B.evaluate(() => sessionStorage.removeItem("pretend"))
     await B.reload()
     await B.getByRole("button", { name: "Connect to cache" }).click()
+    await B.getByText(/^ssh -N -L 6379:cache\.service\.hortus:6379 -o ProxyCommand="hortus relay ssh %h" w_\w+@demo\.hortus\.test$/).waitFor()
+    await shot(B, "service-both")
+    await B.getByRole("radio", { name: "Direct SSH" }).click()
     await B.getByText(/^ssh -N -L 6379:cache\.service\.hortus:6379 -p 2222 w_\w+@ssh\.hortus\.test$/).waitFor()
-    await B.getByRole("switch", { name: "Connect through the relay" }).click()
-    await B.getByText(/^ssh -N -L 6379:cache\.service\.hortus:6379 -o ProxyCommand="hortus relay ssh %h.*" w_\w+@demo\.hortus\.test$/).waitFor()
     await B.context().close()
-
-    await menu("shop", "Clear cached copies")
-    await dialog.getByLabel("Only those under certain paths").check()
-    await dialog.getByRole("button", { name: "Clear copies" }).click()
-    await dialog.getByText("Add at least one path.").waitFor()
-    await dialog.getByLabel("Path to clear").fill("/assets/")
-    await dialog.getByText("It can miss copies that were stored under another spelling", { exact: false }).waitFor()
-    await shot(A, "clear-copies")
-    await dialog.getByRole("button", { name: "Clear copies" }).click()
-    await dialog.waitFor({ state: "hidden" })
-    await A.getByText("Cached copies cleared", { exact: true }).waitFor()
-    const purge = relay.active.received.findLast(({ type }) => type === "CACHE_PURGE")
-    assert(JSON.stringify(purge.body).includes('"/assets/"'), `the path should reach the relay: ${JSON.stringify(purge)}`)
-    assert(await focused(A.getByRole("button", { name: "Actions for shop" })), "the focus should return to the menu")
-
-    t.db((db) => db.prepare("UPDATE relay_sites SET rejection = 'invalid_host'").run())
-    await A.reload()
-    await row("shop").getByText("Nobody can reach this app through the relay.", { exact: false }).waitFor()
-    await shot(A, "app-row-rejected")
-    t.db((db) => db.prepare("UPDATE relay_sites SET rejection = NULL").run())
-
-    relay.onUpgrade = () => "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n"
-    for (const { socket } of relay.connections) socket.terminate()
-    await main.getByText("This server isn't connected to its relay", { exact: true }).waitFor()
-    await row("shop").getByText("Not reachable", { exact: true }).waitFor()
-    await shot(A, "apps-not-connected")
-    relay.onUpgrade = null
-    await t.api(A, "POST", "/api/admin/relay/reconnect")
-    await main.getByText("This server isn't connected to its relay", { exact: true }).waitFor({ state: "hidden" })
-
-    await menu("shop", "Turn off")
-    await alert.getByRole("button", { name: "Turn off" }).click()
-    await row("shop").getByText("The app is turned off.", { exact: false }).waitFor()
-    await row("shop").getByRole("button", { name: "Details of bücher.dev" }).click()
-    await dialog.getByRole("button", { name: "Change" }).click()
-    await dialog.getByLabel("Domain", { exact: true }).fill("shop.bücher.dev")
-    await dialog.getByRole("button", { name: "Save" }).click()
-    await alert.getByRole("heading", { name: "Replace bücher.dev?" }).waitFor()
-    await alert.getByRole("button", { name: "Cancel" }).click()
-    await dialog.getByRole("button", { name: "Cancel" }).click()
-    await dialog.getByRole("button", { name: "Remove" }).click()
-    await alert.getByRole("button", { name: "Remove domain" }).click()
-    await dialog.waitFor({ state: "hidden" })
-    await A.getByText("Domain removed", { exact: true }).waitFor()
-    assert((await shop()).relay.customDomain === null, "the domain should be removed")
-    assert(await A.evaluate(() => document.activeElement !== document.body), "the focus shouldn't be lost after removing the domain")
   } catch (e) {
-    for (const page of browser.contexts().flatMap((context) => context.pages())) console.log(page.url(), await page.locator("body").ariaSnapshot())
+    await describe()
     throw e
   } finally {
     await browser.close()
   }
   await t.stopDaemon()
-  await relay.stop()
+  visitors.stop()
+  await Promise.all([relay.stop(), acme.stop()])
 })

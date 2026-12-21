@@ -12,6 +12,7 @@ import {
   LockKeyholeIcon,
   PaletteIcon,
   PlugIcon,
+  RadioIcon,
   SettingsIcon,
   ShieldCheckIcon,
   SparklesIcon,
@@ -21,7 +22,6 @@ import {
   TriangleAlertIcon,
   UserIcon,
   UsersIcon,
-  WaypointsIcon,
   type LucideIcon,
 } from "lucide-react"
 
@@ -70,6 +70,6 @@ export const ADMIN: NavItem[] = [
   { id: "triggers", label: "Chat triggers", icon: HashIcon },
   { id: "credentials", label: "Credentials", icon: KeyRoundIcon },
   { id: "mcp", label: "Connectors", icon: PlugIcon },
-  { id: "relay", label: "Relay", icon: WaypointsIcon },
   { id: "spending", label: "Spending & pause", icon: CircleDollarSignIcon },
+  { id: "relay", label: "Relay", icon: RadioIcon },
 ]

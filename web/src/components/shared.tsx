@@ -229,10 +229,10 @@ export function CopyButton({ text, label = "Copy", className }: { text: string; 
   )
 }
 
-export function CopyField({ value, label }: { value: string; label?: string }) {
+export function CopyField({ value, label, small }: { value: string; label?: string; small?: boolean }) {
   return (
     <div className="flex items-center gap-2 rounded-lg border bg-muted/50 py-1.5 pr-1.5 pl-3">
-      <code className="min-w-0 flex-1 font-mono text-sm break-all">{value}</code>
+      <code className={cn("min-w-0 flex-1 font-mono [overflow-wrap:anywhere]", small ? "text-xs" : "text-sm")}>{value}</code>
       <CopyButton text={value} label={label} />
     </div>
   )
@@ -387,13 +387,13 @@ export function Callout({
   action?: React.ReactNode
 }) {
   return (
-    <div className={cn("flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm", tone[t])}>
+    <div className={cn("flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm", action && "max-sm:flex-wrap", tone[t])}>
       <span className="mt-0.5 shrink-0 [&_svg]:size-4">{icon ?? (t === "amber" || t === "rose" ? <CircleAlertIcon /> : <InfoIcon />)}</span>
-      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+      <div className={cn("min-w-0 flex-1 [overflow-wrap:anywhere]", action && "max-sm:basis-[calc(100%-2rem)]")}>
         {title && <p className="font-medium">{title}</p>}
         {children && <div className={cn("text-[0.8125rem] leading-relaxed opacity-90", title && "mt-0.5")}>{children}</div>}
       </div>
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <div className="shrink-0 empty:hidden max-sm:pl-6.5">{action}</div>}
     </div>
   )
 }

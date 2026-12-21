@@ -16,17 +16,18 @@ function sshAlias(w: Workspace): string {
   return slug ? `hortus-${slug}-${w.id.slice(-6).toLowerCase()}` : `hortus-${w.id}`
 }
 
-type SshRoute = { host: string; port: number; proxyCommand: string | null }
+export type SshRoute = { host: string; port: number; proxyCommand?: string; aliasSuffix?: string; hints?: string[] }
 
-export function sshSnippets({ host, port, proxyCommand }: SshRoute, w: Workspace) {
+export function sshSnippets({ host, port, proxyCommand, aliasSuffix = "", hints = [] }: SshRoute, w: Workspace) {
   const flags = (portFlag: string) => `${proxyCommand ? ` -o ProxyCommand="${proxyCommand}"` : ""}${port === 22 ? "" : ` ${portFlag} ${port}`}`
-  const alias = sshAlias(w)
+  const alias = sshAlias(w) + aliasSuffix
   const config = [
     `Host ${alias}`,
     `  HostName ${host}`,
     ...(port === 22 ? [] : [`  Port ${port}`]),
     `  User ${w.id}`,
     ...(proxyCommand ? [`  ProxyCommand ${proxyCommand}`] : []),
+    ...hints.map((hint) => `  # ${hint}`),
   ]
   return {
     alias,

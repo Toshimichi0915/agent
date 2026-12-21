@@ -10,7 +10,7 @@ test("a secret in a long line of app output stays hidden when the line arrives i
   const w = world()
   webContext(w.ctx)
   fakeWebVms(w.ctx)
-  const id = await addSite(w.ctx, getWorkspace(w.ctx, w.teamWs)!, w.alice.id, siteInput(await freePort(), { command: "sleep 600" }), true)
+  const id = await addSite(w.ctx, getWorkspace(w.ctx, w.teamWs)!, w.alice, siteInput(await freePort(), { command: "sleep 600" }), { enabled: true })
   await until(() => webVmOf(w.ctx, w.teamWs)?.status === "running", "the sandbox")
   const secret = "s3cr3t-value-0123456789"
   webVmOf(w.ctx, w.teamWs)!.scrubber.add("api", [secret])

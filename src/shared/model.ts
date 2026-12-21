@@ -198,7 +198,24 @@ export type ModelPreset = {
 }
 export type ProviderModelOption = { id: string; contextTokens?: number; usdPerMtok?: ModelPrice; priceSource?: "provider" | "catalog" }
 export type RelaySettings = { ssh: boolean; publicApps: boolean; sharedCertificate: boolean }
-export type RelayCertificate = { name: string; validUntil: string | null; isOrdering: boolean; error: string | null; retryAt: string | null }
+export type RelayAdvancedSettings = {
+  directoryUrl: string
+  directoryCaBundle: string | null
+  spkiPin: string | null
+  caBundle: string | null
+  allowPrivateAddresses: boolean
+}
+export type RelayCertificate = {
+  name: string
+  validUntil: string | null
+  sha256: string | null
+  isOrdering: boolean
+  error: string | null
+  retryAt: string | null
+}
+export type OwnCertificate = RelayCertificate & { use: "console" | "all_apps" | "app"; siteId: ID | null }
+export type RelayFeature = keyof RelaySettings | "appCertificates" | "customDomains"
+export type RelayFeatureState = { isOffered: boolean | null; isUsed: boolean }
 export type RelayPlan = {
   name: string | null
   maxApps: number | null
@@ -207,6 +224,23 @@ export type RelayPlan = {
   maxCustomDomains: number | null
   graceUntil: string | null
   upgradeUrl: string | null
+}
+export type RelayUsage = { apps: { active: number; limit: number }; customDomains: { active: number; limit: number } }
+export type RelayDnsTargets = { cnameTarget: string | null; ipv4: string[]; ipv6: string[]; acmeAccountUri: string | null; caaIdentities: string[] }
+export type CaaRecord = { name: string; tag: "issue" | "issuewild"; value: string; authority: "server" | "relay" }
+export type CaaRecords = { records: CaaRecord[]; unknownRelayAuthority: boolean }
+export type RelayApp = {
+  id: ID
+  name: string
+  workspaceId: ID
+  workspaceName: string
+  created: string
+  visibility: WebVisibility
+  address: string
+  isServedByRelay: boolean
+  rejected: SiteRejection | null
+  edge: EdgeState | null
+  customDomain: RoutedDomain | null
 }
 export type TermsOffer = { directoryUrl: string; name: string; termsUrl: string | null }
 export type RelaySaved = { enabled: boolean; consoleUrl: string; webBaseDomain: string | null }
@@ -221,13 +255,21 @@ export type RelayView = {
   leftWhenOff: LeftSetting[]
   leavingSince: string | null
   connectedSince: string | null
+  nodeId: string | null
+  rttMs: number | null
   problem: string | null
+  tunnelPublicKey: string
   settings: RelaySettings
-  notOffered: (keyof RelaySettings)[]
+  advanced: RelayAdvancedSettings
+  features: Record<RelayFeature, RelayFeatureState>
   sshServerOn: boolean
-  certificates: RelayCertificate[]
-  customDomains: number
+  certificates: OwnCertificate[]
+  apps: RelayApp[]
+  appsOverLimit: RelayApp[]
   plan: RelayPlan
+  usage: RelayUsage
+  blocked: { addresses: { subdomain: string; reason: string }[]; domains: { domain: string; reason: string }[] }
+  dnsTargets: RelayDnsTargets | null
   terms: TermsOffer | null
   carriesThisVisit: boolean
 }
@@ -680,6 +722,7 @@ export type ApprovalRecord = {
   read?: ReadSources
   previousSchedule?: ScheduleSpec
   site?: WebSiteSpec
+  siteOff?: boolean
   webDomain?: string
   service?: ServiceSpec
   cancelled?: { error: string | null; sessionEnded: boolean; userId?: ID; itemId?: ID }
@@ -884,7 +927,7 @@ export type SiteRejection = (typeof SITE_REJECTIONS)[number]
 export const EDGE_STATUSES = ["provisioning_tls", "active"] as const
 export type EdgeStatus = (typeof EDGE_STATUSES)[number]
 export const RELAY_DOMAIN_STATUSES = ["pending_dns", "provisioning_tls", "active", "paused_quota", "blocked", "error"] as const
-export type CustomDomainStatus = (typeof RELAY_DOMAIN_STATUSES)[number] | "paused_disabled" | "paused_private"
+export type CustomDomainStatus = (typeof RELAY_DOMAIN_STATUSES)[number] | "paused_disabled" | "paused_private" | "paused_manually"
 export const WWW_STATUSES = ["disabled", "pending_dns", "provisioning_tls", "active", "error"] as const
 export type WwwStatus = (typeof WWW_STATUSES)[number]
 export const DOMAIN_ERRORS = [
@@ -913,7 +956,7 @@ export type EdgeState = {
   certNotAfter: string | null
 }
 export type ObservedDns = { cname: string | null; a: string[]; aaaa: string[]; unexpectedIps: string[]; caaWarning: string | null }
-export type CustomDomain = {
+export type RoutedDomain = {
   domain: string
   unicodeDomain: string
   wwwRedirect: boolean
@@ -923,17 +966,13 @@ export type CustomDomain = {
   wwwError: DomainError | null
   message: string | null
   certNotAfter: string | null
+  checkedAt: string | null
+}
+export type DomainRecords = RelayDnsTargets & { txt: { name: string; value: string } }
+export type CustomDomain = RoutedDomain & {
   observed: (ObservedDns & { txtMatched: boolean }) | null
   observedWww: ObservedDns | null
-  checkedAt: string | null
-  dns: {
-    txt: { name: string; value: string }
-    cnameTarget: string | null
-    ipv4: string[]
-    ipv6: string[]
-    acmeAccountUri: string | null
-    caaIdentities: string[]
-  }
+  dns: DomainRecords
 }
 export type SiteRelay = {
   rejected: SiteRejection | null
@@ -942,7 +981,16 @@ export type SiteRelay = {
   customDomain: CustomDomain | null
 }
 
-export type WebSiteSpec = { name: string; subdomain: string; command: string; port: number; cwd: string; visibility: WebVisibility; credentialIds: ID[] }
+export type WebSiteSpec = {
+  name: string
+  subdomain: string
+  command: string
+  port: number
+  cwd: string
+  visibility: WebVisibility
+  credentialIds: ID[]
+  cacheMode?: CacheMode
+}
 export type WebSiteProposal = WebSiteSpec & { fromMode: Mode }
 export type SiteProcess = { state: "starting" | "running" | "restarting" | "crash_loop"; exitCode: number | null; signal: string | null }
 export type WebSite = WebSiteSpec & {
@@ -966,7 +1014,15 @@ export type WebSandbox = {
   since: string
   apps: { name: string; visibility: WebVisibility }[]
 }
-export type HostingRelay = { isOn: boolean; isConnected: boolean; servesPublicApps: boolean; noCustomDomains: string | null }
+export type HostingRelay = {
+  isOn: boolean
+  isConnected: boolean
+  servesPublicApps: boolean
+  servesCustomDomains: boolean
+  plan: RelayPlan
+  usage: RelayUsage
+  elsewhere: { apps: number; customDomains: number }
+}
 export type WebHosting = {
   baseDomain: string | null
   maxSitesPerWorkspace: number

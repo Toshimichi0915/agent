@@ -6,7 +6,7 @@ import { duplexPair } from "node:stream"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import type { Ctx } from "../src/daemon/context.ts"
-import { getWorkspace } from "../src/daemon/core/acl.ts"
+import { getUser, getWorkspace } from "../src/daemon/core/acl.ts"
 import { ApiError } from "../src/daemon/errors.ts"
 import { ExecChannel } from "../src/daemon/vm/channel.ts"
 import type { Vm, VmSpec } from "../src/daemon/vm/vm.ts"
@@ -109,7 +109,7 @@ export function siteInput(port: number, overrides: Partial<WebSiteInput> = {}): 
 }
 
 export async function hostedSite(ctx: Ctx, workspaceId: string, userId: string, input: WebSiteInput): Promise<string> {
-  const id = await addSite(ctx, getWorkspace(ctx, workspaceId)!, userId, input, true)
+  const id = await addSite(ctx, getWorkspace(ctx, workspaceId)!, getUser(ctx, userId)!, input, { enabled: true })
   await until(() => webVmOf(ctx, workspaceId)?.sites.get(id)?.state === "running", `app ${input.name} to start`)
   return id
 }

@@ -75,8 +75,8 @@ test.each([
   ["shop.hortus.mybrand.com", "Console"],
   ["apps.mybrand.net", "the addresses under apps.mybrand.net"],
   ["blog.apps.mybrand.net", "the addresses under apps.mybrand.net"],
-  ["relay.hortus.me", "belongs to the relay"],
-  ["edge.relay.hortus.me", "belongs to the relay"],
+  ["relay.hortus.me", "belongs to the Relay"],
+  ["edge.relay.hortus.me", "belongs to the Relay"],
 ])("%s is refused with what to do instead", (typed, why) => {
   expect(problem(typed)).toContain(why)
   expect(problem(typed)).toMatch(/\.$/)

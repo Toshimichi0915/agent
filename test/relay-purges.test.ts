@@ -220,7 +220,7 @@ describe("what the relay answers", () => {
     await w.restarted(shop)
     expect([w.notices(w.alice.id), w.notices(w.bob.id), w.notices(w.root.id)]).toEqual([1, 0, 0])
     expect(w.ctx.db.get("SELECT title, console_url FROM notifications WHERE event_type = 'web_site_purge_failed'")).toEqual({
-      title: expect.stringMatching(/^shop: The relay hasn't confirmed .* Choose “Clear cached copies” in the app's menu\./),
+      title: expect.stringMatching(/^shop: The Relay hasn't confirmed .* Choose “Purge edge cache” in the app's menu\./),
       console_url: `https://demo.hortus.me/w/${w.teamWs}/apps`,
     })
     await advance(2 * HOUR)
@@ -452,7 +452,7 @@ describe("clearing cached copies by hand", () => {
     expect(await status(purge(w, "site_nope"))).toBe(404)
     for (const site of [diary, off]) expect(await problem(purge(w, site))).toEqual([409, "conflict", expect.stringMatching(/only of apps that are turned on/)])
     w.ctx.config.relay.enabled = false
-    expect(await problem(purge(w, blog))).toEqual([409, "conflict", expect.stringMatching(/isn't using a relay/)])
+    expect(await problem(purge(w, blog))).toEqual([409, "conflict", expect.stringMatching(/isn't using a Relay/)])
     expect(w.asked).toEqual([])
   })
 

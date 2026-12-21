@@ -23,6 +23,7 @@ import { Callout, ConfBadge, CopyButton, IntegrityBadge, KindBadge, PiBadge, Pil
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { CHECK_KIND_LABEL, checkSummary, triggerText, whenFound } from "@/lib/checks"
 import { ACCESS_NOUN, CREDENTIAL_NOUN, fullTime, namesYouSee, plural } from "@/lib/format"
+import { CACHE_MODE } from "@/lib/relay"
 import { describeRule, nextRuns, NO_RUNS, ruleReadable, runTime, startText, type RuleSpec } from "@/lib/rrule"
 import { SOURCE_LABEL } from "@/lib/sessions"
 import { useDb } from "@/lib/store"
@@ -388,6 +389,9 @@ function SiteFacts({ record, asked, editor }: { record: ApprovalRecord; asked: W
       mono: !!site.subdomain,
     },
     { key: "visibility", label: "Who can open it", text: (s) => (s.visibility === "public" ? "Anyone with the link" : "Workspace members") },
+    ...(site.cacheMode
+      ? [{ key: "cacheMode" as const, label: "Edge caching", text: (s: WebSiteSpec) => CACHE_MODE[s.cacheMode ?? "static_assets"].label }]
+      : []),
     { key: "credentialIds", label: "Credentials", text: credentials },
   ]
   return (
@@ -403,6 +407,12 @@ function SiteFacts({ record, asked, editor }: { record: ApprovalRecord; asked: W
             </dd>
           </React.Fragment>
         ))}
+        {record.siteOff && (
+          <>
+            <dt className="text-muted-foreground">After approval</dt>
+            <dd>Saved as turned off, so it didn't start</dd>
+          </>
+        )}
       </dl>
     </>
   )

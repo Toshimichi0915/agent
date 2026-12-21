@@ -5,6 +5,7 @@ import { waitAtMost } from "../abortable.ts"
 import type { Ctx } from "../context.ts"
 import { nowIso } from "../crypto.ts"
 import type { RelayAcmeOrderRow, RelayCertificateRow } from "../db/rows.ts"
+import { certificatesIn } from "./dial.ts"
 import { openKey } from "./store.ts"
 
 const CIPHERS = "ECDHE+AESGCM:ECDHE+CHACHA20"
@@ -41,11 +42,18 @@ export const latestOrder = (ctx: Ctx, name: string) =>
     nowIso(),
   )
 
+export function nameOfCertificate(ctx: Ctx, host: string): string {
+  const stored = storedCertificate(ctx, host)
+  return stored && stored.not_after > nowIso() ? stored.name : host
+}
+
 export function certificateView(ctx: Ctx, name: string): RelayCertificate {
   const order = latestOrder(ctx, name)
+  const stored = storedCertificate(ctx, name)
   return {
     name,
-    validUntil: storedCertificate(ctx, name)?.not_after ?? null,
+    validUntil: stored?.not_after ?? null,
+    sha256: stored ? (certificatesIn(stored.chain)[0]?.fingerprint256 ?? null) : null,
     isOrdering: namesCovering(name).some((covering) => ctx.runtime.acmeOrders.has(covering)),
     error: order?.error ?? null,
     retryAt: order?.retry_at ?? null,

@@ -53,6 +53,7 @@ import { ApiError, forbidden, invalid, notFound, unauthorized } from "../errors.
 import * as llm from "../llm/index.ts"
 import * as presets from "../llm/presets.ts"
 import { acceptTerms, changeRelaySettings, turnRelay } from "../relay/admin.ts"
+import { caaRecords } from "../relay/caa.ts"
 import type { Stream } from "../runtime.ts"
 import * as services from "../services/services.ts"
 import { addSshKey, removeSshKey } from "../ssh/keys.ts"
@@ -573,7 +574,8 @@ export function createApp(ctx: Ctx, webDist?: string) {
     async (c) => (await sites.updateSite(ctx, c.var.user, c.req.param("id"), c.req.valid("json")), c.json({ ok: true })),
   )
   app.post("/api/web-sites/:id/enabled", body(schema.webSiteEnabledBody), async (c) => {
-    await sites.setSiteEnabled(ctx, c.var.user, c.req.param("id"), c.req.valid("json").enabled)
+    const { enabled, swapSiteId } = c.req.valid("json")
+    await sites.setSiteEnabled(ctx, c.var.user, c.req.param("id"), enabled, swapSiteId)
     return c.json({ ok: true })
   })
   app.delete("/api/web-sites/:id", (c) => (sites.deleteSite(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
@@ -582,11 +584,15 @@ export function createApp(ctx: Ctx, webDist?: string) {
     await sites.purgeSiteCache(ctx, c.var.user, c.req.param("id"), c.req.valid("json").prefixes)
     return c.json({ ok: true })
   })
+  app.get("/api/web-sites/:id/domain-records", (c) =>
+    c.json(sites.recordsFor(ctx, c.var.user, c.req.param("id"), c.req.query("domain") ?? "", c.req.query("www") === "true")),
+  )
   app.put("/api/web-sites/:id/domain", body(schema.siteDomainBody), (c) => {
     sites.setSiteDomain(ctx, c.var.user, c.req.param("id"), c.req.valid("json"))
     return c.json({ ok: true })
   })
   app.delete("/api/web-sites/:id/domain", (c) => (sites.removeSiteDomain(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/web-sites/:id/domain/pause", (c) => (sites.pauseSiteDomain(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/web-sites/:id/domain/resume", (c) => (sites.resumeSiteDomain(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/web-sites/:id/domain/check", async (c) => (await sites.checkSiteDomain(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.get("/api/web-sites/:id/logs", (c) => c.json(sites.siteLogs(ctx, c.var.user, c.req.param("id"), Number(c.req.query("after") ?? 0) || 0)))
@@ -754,12 +760,13 @@ export function createApp(ctx: Ctx, webDist?: string) {
     await changeRelaySettings(ctx, c.req.valid("json"))
     return c.json({ ok: true })
   })
+  app.get("/api/admin/relay/caa", async (c) => c.json(await caaRecords(ctx)))
   app.post("/api/admin/relay/terms", body(schema.relayTermsBody), (c) => (acceptTerms(ctx, c.req.valid("json").directoryUrl), c.json({ ok: true })))
   app.post("/api/admin/relay/certificates/retry", body(schema.relayCertificateBody), (c) => {
     ctx.runtime.relay!.retryCertificate(c.req.valid("json").name)
     return c.json({ ok: true })
   })
-  app.post("/api/admin/relay/reconnect", (c) => (ctx.runtime.relay?.settingsChanged(), c.json({ ok: true })))
+  app.post("/api/admin/relay/reconnect", (c) => (ctx.runtime.relay?.reconnect(), c.json({ ok: true })))
   app.post("/api/admin/providers", body(schema.createProviderBody), (c) => {
     const { name, ...rest } = c.req.valid("json")
     llm.setProvider(ctx, name, rest, { actor: c.var.user, createOnly: true })

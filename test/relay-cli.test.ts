@@ -417,13 +417,13 @@ describe("what `hortus relay status` says", () => {
     ctx.config.console.base_url = "https://demo.hortus.me"
     ctx.config.web.base_domain = "demo.hortus.app"
     const after = (await run(["status"])).stdout
-    expect(after).toContain("Nobody can open the Console at https://demo.hortus.me while the relay is off. To use it without the relay, set console.base_url")
-    expect(after).toContain("Nobody can open web apps under demo.hortus.app while the relay is off. To use them without the relay, set web.base_domain")
+    expect(after).toContain("Nobody can open the Console at https://demo.hortus.me while the Relay is off. To use it without the Relay, set console.base_url")
+    expect(after).toContain("Nobody can open web apps under demo.hortus.app while the Relay is off. To use them without the Relay, set web.base_domain")
     editConfig(ctx, (config) => {
       config.console.base_url = "https://hortus.example.net"
       config.web.base_domain = "apps.example.net"
     })
-    expect((await run(["status"])).stdout).not.toMatch(/Before you restart|while the relay is off/)
+    expect((await run(["status"])).stdout).not.toMatch(/Before you restart|while the Relay is off/)
   })
 
   test("the SSH command has room for the file of a private certificate authority", async () => {
@@ -457,8 +457,8 @@ describe("on and off", () => {
     const off = await run(["off"])
     expect(off).toMatchObject({ code: 0, stderr: "" })
     expect(off.stdout).toContain(`Relay use is off. ${relay.endpoint} deleted this server's addresses and custom domains.`)
-    expect(off.stdout).toContain("Nobody can open the Console at https://demo.hortus.me while the relay is off.")
-    expect(off.stdout).toContain("Nobody can open web apps under demo.hortus.app while the relay is off.")
+    expect(off.stdout).toContain("Nobody can open the Console at https://demo.hortus.me while the Relay is off.")
+    expect(off.stdout).toContain("Nobody can open web apps under demo.hortus.app while the Relay is off.")
     expect(relay.deletions).toBe(1)
     expect(client.current).toBeNull()
     expect([saved().relay.enabled, ctx.config.relay.enabled]).toEqual([false, false])
@@ -481,7 +481,7 @@ describe("on and off", () => {
 
   test("on needs an enrollment, and a Console address that fits a relay", async () => {
     const { ctx, run, withToken } = await server(BEHIND_RELAY)
-    expect(await run(["on"])).toMatchObject({ code: 1, stderr: expect.stringContaining("isn't enrolled with a relay yet") })
+    expect(await run(["on"])).toMatchObject({ code: 1, stderr: expect.stringContaining("isn't enrolled with a Relay yet") })
     await withToken()
     await run(["off"])
     editConfig(ctx, ({ console }) => void (console.base_url = "http://localhost:7443"))

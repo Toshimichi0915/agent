@@ -21,17 +21,17 @@ await run(
     relay.dns.set(DOMAIN, { cname: EDGE_TARGETS.cname_target })
 
     await page.goto(`${t.BASE}/w/${id}/apps`)
-    await page.getByRole("button", { name: `Details of ${DOMAIN}` }).click()
+    await page.getByRole("button", { name: "Domain of shop" }).click()
     const dialog = page.getByRole("dialog")
-    await dialog.getByRole("button", { name: "Check now" }).click()
-    await dialog.getByRole("status").getByText("Working", { exact: true }).waitFor()
+    await dialog.getByRole("button", { name: "Verify DNS now" }).click()
+    await dialog.getByRole("status").getByText(`${DOMAIN}: HTTPS active.`).waitFor({ state: "attached" })
 
     await t.api(page, "PATCH", "/api/admin/relay/settings", { publicApps: false })
-    await dialog.getByRole("status").getByText("Paused", { exact: true }).waitFor()
+    await dialog.getByText("Paused — your app stays online at its default address").waitFor()
+    assert((await dialog.getByRole("button", { name: "Activate domain" }).count()) === 0, "activating the domain would be refused while the setting is off")
     const says = await dialog.innerText()
     const wrong = [
       [/for a while/, "the pause lasts until a System Admin changes the setting"],
-      [/Turn the domain back on to try again/, "turning the domain back on is refused while the setting is off"],
       [/checks again by itself every few minutes/, "the relay doesn't check a paused domain"],
     ].filter(([text]) => text.test(says))
     assert(wrong.length === 0, `${wrong.map(([text, why]) => `${text} is wrong, because ${why}`).join("\n  ")}\n\n${says}`)

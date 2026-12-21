@@ -1,15 +1,29 @@
-import { wwwAlias } from "@shared/domains"
-import { addressErrorText, certificateErrorReason, certificateErrorText, domainErrorText, wwwErrorText } from "@shared/wording"
+import { addressErrorText, certificateErrorReason, certificateErrorText } from "@shared/wording"
 import type { Tone } from "@/components/shared"
-import { calendarDate, fullTime, isPast, relTime } from "./format"
-import type { CustomDomain, CustomDomainStatus, HostingRelay, RelayCertificate, RelayView, WebSite, WwwStatus } from "./types"
+import { calendarDate, isPast, relTime } from "./format"
+import { isWorkspaceAdmin } from "./perms"
+import type {
+  CacheMode,
+  CustomDomainStatus,
+  HostingRelay,
+  ID,
+  RelayCertificate,
+  RelayPlan,
+  RelayUsage,
+  RelayView,
+  RoutedDomain,
+  Snapshot,
+  WebSite,
+  WwwStatus,
+} from "./types"
+import { shortUrl } from "./web"
 
 export type Status = { tone: Tone; label: string; detail: string; busy?: boolean }
 
 export const isValid = ({ validUntil }: RelayCertificate) => !!validUntil && !isPast(validUntil)
 
 const nextTry = (iso: string | null) => (iso && !isPast(iso) ? `hortus tries again ${relTime(iso)}.` : "hortus is about to try again.")
-const ONCE_CONNECTED = "hortus tries again once it is connected to the relay."
+const ONCE_CONNECTED = "hortus tries again once it is connected to the Relay."
 
 export function certificateStatus(certificate: RelayCertificate, isConnected: boolean, forSystemAdmin: boolean): Status {
   const { validUntil, isOrdering, error, retryAt } = certificate
@@ -29,148 +43,210 @@ export function certificateStatus(certificate: RelayCertificate, isConnected: bo
     label: "No certificate yet",
     detail: isWaiting
       ? `hortus was interrupted while it was getting one. ${nextTry(retryAt)}`
-      : "hortus gets one by itself while it is connected to the relay.",
+      : "hortus gets one by itself while it is connected to the Relay.",
   }
 }
 
-export function connectionStatus(relay: RelayView): Status {
-  const { endpoint, enabled, connectedSince, problem, leavingSince, restart } = relay
-  if (!enabled && restart?.enabled) return { tone: "amber", label: "Restart needed", detail: `This server uses ${endpoint} as soon as hortusd is restarted.` }
-  if (enabled && connectedSince) {
-    const [consoleCertificate] = relay.certificates
-    const address = `https://${relay.consoleHost}`
+export function connectionStatus({ endpoint, consoleHost, enabled, connectedSince, problem, certificates: [consoleCertificate] }: RelayView): Status {
+  const address = `https://${consoleHost}`
+  if (!enabled) return { tone: "amber", label: "Restart required", detail: `This server uses ${endpoint} as soon as hortusd is restarted.` }
+  if (connectedSince) {
     return consoleCertificate && isValid(consoleCertificate)
       ? {
           tone: "emerald",
-          label: "Connected",
-          detail: `Connected to ${endpoint} since ${fullTime(connectedSince)}. People can open the Console from anywhere at ${address}.`,
+          label: "Connected (WebSocket)",
+          detail: `Connected over an encrypted WebSocket. People can open the Console from anywhere at ${address}.`,
         }
       : {
           tone: "amber",
           label: "Connected, but not ready",
-          detail: `Connected to ${endpoint}, but nobody can open the Console through the relay at ${address} yet, because it has no certificate.`,
+          detail: `Nobody can open the Console through the Relay at ${address} yet, because it has no certificate.`,
         }
   }
-  if (enabled && problem) {
-    return {
-      tone: "rose",
-      label: "Not connected",
-      detail: `${problem} Until this is solved, nobody can reach this server through the relay. hortus keeps trying by itself.`,
-    }
-  }
-  if (enabled) return { tone: "sky", label: "Connecting", detail: `hortus is connecting to ${endpoint}.`, busy: true }
-  if (leavingSince) {
-    return {
-      tone: "sky",
-      label: "Telling the relay",
-      detail: `${endpoint} hasn't confirmed yet that it deleted this server's addresses and custom domains. hortus keeps trying for 7 days.${problem ? ` The last attempt failed: ${problem}` : ""}`,
-      busy: true,
-    }
-  }
-  return { tone: "neutral", label: "Off", detail: problem ?? "Nobody can reach this server through the relay." }
+  return problem
+    ? {
+        tone: "rose",
+        label: "Disconnected",
+        detail: "Offline from the Relay. Nobody can reach this server through it until hortus is connected again. It keeps trying by itself.",
+      }
+    : { tone: "sky", label: "Connecting…", detail: "Establishing an encrypted tunnel to the Relay and syncing routes.", busy: true }
 }
 
-const GETTING_ONE: Status = {
-  tone: "sky",
-  label: "Getting a certificate",
-  detail: "The relay is getting one. This usually takes less than a minute.",
-  busy: true,
-}
+export const needsAttention = ({ enabled, connectedSince, problem, restart, terms, plan, blocked, certificates }: RelayView) =>
+  !!restart ||
+  (enabled &&
+    ((!connectedSince && !!problem) ||
+      !!terms ||
+      !!plan.graceUntil ||
+      !plan.publicApps ||
+      blocked.addresses.length + blocked.domains.length > 0 ||
+      certificates.some(({ error }) => error)))
+
+export type PillStatus = Omit<Status, "detail">
+
+const SETTING_UP: PillStatus = { tone: "sky", label: "Setting up HTTPS…", busy: true }
 
 export function addressStatus(site: WebSite, relay: HostingRelay | null, forSystemAdmin: boolean): Status | null {
   if (!relay?.isOn || !site.enabled || !site.relay || site.relay.rejected) return null
   const { edge, certificate } = site.relay
-  if (!edge) return certificate && certificateStatus(certificate, relay.isConnected, forSystemAdmin)
+  if (!edge) return certificate && localStatus(certificate, relay.isConnected, forSystemAdmin)
   const isActive = edge.status === "active"
   if (edge.error) {
     return {
       tone: isActive ? "amber" : "rose",
-      label: isActive ? "Renewal failed" : "No certificate",
-      detail: `${addressErrorText(edge.error)}${edge.message ? ` The relay says: ${edge.message}` : ""}`,
+      label: isActive ? "HTTPS renewal failed" : "HTTPS error",
+      detail: `${addressErrorText(edge.error)}${edge.message ? ` The Relay says: ${edge.message}` : ""}`,
     }
   }
-  if (!isActive) return GETTING_ONE
-  return edge.certNotAfter ? { tone: "emerald", label: "Ready", detail: `Certificate valid until ${calendarDate(edge.certNotAfter)}.` } : null
+  if (!isActive) return { ...SETTING_UP, detail: "The Relay is requesting an HTTPS certificate for this public address." }
+  const until = edge.certNotAfter ? ` It is valid until ${calendarDate(edge.certNotAfter)}.` : ""
+  return { tone: "emerald", label: "HTTPS ready", detail: `Protected by an automatic ECDSA P-384 HTTPS certificate on the Relay edge.${until}` }
 }
 
-const STOPPED: Partial<Record<CustomDomainStatus, [Tone, string]>> = {
-  paused_quota: ["amber", "Paused"],
-  blocked: ["rose", "Blocked"],
-  error: ["rose", "Stopped"],
-  paused_disabled: ["amber", "Paused"],
-  paused_private: ["neutral", "Paused"],
+function localStatus(certificate: RelayCertificate, isConnected: boolean, forSystemAdmin: boolean): Status {
+  const { tone, detail } = certificateStatus(certificate, isConnected, forSystemAdmin)
+  if (tone === "rose") return { tone, label: "HTTPS error", detail }
+  if (tone === "amber") return { tone, label: "HTTPS renewal failed", detail }
+  if (tone === "emerald") {
+    const until = calendarDate(certificate.validUntil!)
+    return { tone, label: "HTTPS ready", detail: `End-to-end encrypted with a certificate that is stored on your server. It is valid until ${until}.` }
+  }
+  return isConnected ? { ...SETTING_UP, detail } : { tone: "neutral", label: "HTTPS not ready", detail }
 }
 
-export function domainStatus(site: WebSite, { status, error, certNotAfter, checkedAt }: CustomDomain, relay: HostingRelay | null): Status {
-  const problem = error && domainErrorText(error)
-  if (!relay?.isOn) {
-    return {
-      tone: "neutral",
-      label: "Relay is off",
-      detail: "This server isn't using its relay, so the domain doesn't work. It comes back when a System Admin turns the relay on again.",
-    }
-  }
-  const [tone, label] = STOPPED[status] ?? ["neutral", ""]
-  if (status === "paused_disabled" && !site.enabled) {
-    return { tone: "neutral", label, detail: "The app is turned off. Its domain comes back when you turn the app on." }
-  }
-  if (status === "paused_private")
-    return { tone, label, detail: "Only workspace members can open the app. The domain comes back when you open the app to anyone." }
-  if (status === "paused_disabled") {
-    return {
-      tone,
-      label,
-      detail: relay.noCustomDomains
-        ? `${relay.noCustomDomains} Then turn the domain back on here.`
-        : "The relay had stopped serving custom domains for this server. It offers them again, so you can turn the domain back on.",
-    }
-  }
-  if (label) return { tone, label, detail: problem ?? "The relay stopped serving this domain. Turn it back on to try again." }
-  if (status === "active") {
-    if (!relay.isConnected) {
-      return { tone: "amber", label: "Not reachable", detail: "This server isn't connected to its relay. The domain works again as soon as it is." }
-    }
-    if (problem) return { tone: "amber", label: "Needs attention", detail: `The domain still works. ${problem}` }
-    const until = certNotAfter ? ` Certificate valid until ${calendarDate(certNotAfter)}.` : ""
-    return {
-      tone: "emerald",
-      label: "Working",
-      detail: `The domain leads to this app.${until} Keep its DNS records, so that the relay can renew the certificate.`,
-    }
-  }
-  if (status === "provisioning_tls") {
-    return problem
-      ? { tone: "rose", label: "No certificate", detail: problem }
-      : { ...GETTING_ONE, detail: "The DNS records are right. The relay is getting a certificate, which usually takes less than a minute." }
-  }
-  return {
-    tone: "amber",
-    label: "Waiting for DNS",
-    detail: checkedAt && problem ? problem : "Add its DNS records. The relay then finds them by itself.",
-  }
+const DOMAIN_STATUS: Record<CustomDomainStatus, PillStatus> = {
+  pending_dns: { tone: "amber", label: "Waiting for DNS" },
+  provisioning_tls: SETTING_UP,
+  active: { tone: "emerald", label: "HTTPS active" },
+  paused_quota: { tone: "amber", label: "Paused (limit reached)" },
+  paused_private: { tone: "neutral", label: "Paused (private app)" },
+  paused_disabled: { tone: "neutral", label: "Paused" },
+  paused_manually: { tone: "neutral", label: "Paused" },
+  blocked: { tone: "rose", label: "Blocked" },
+  error: { tone: "rose", label: "Needs attention" },
 }
 
-export function wwwStatus(domain: CustomDomain, relay: HostingRelay | null): Status | null {
-  const { unicodeDomain: name, wwwRedirect, wwwStatus: status, wwwError, status: main } = domain
-  if (!relay?.isOn || !wwwRedirect || status === "disabled" || STOPPED[main]) return null
-  const problem = wwwError && wwwErrorText(wwwError)
-  if (status === "error") return { tone: "rose", label: "Stopped", detail: problem ?? "The relay stopped redirecting this address." }
-  if (status === "active") {
-    return problem
-      ? { tone: "amber", label: "Needs attention", detail: `The redirect still works. ${problem}` }
-      : { tone: "emerald", label: "Working", detail: `${wwwAlias(name)} leads to ${name}.` }
-  }
-  if (status === "provisioning_tls") return problem ? { tone: "rose", label: "No certificate", detail: problem } : GETTING_ONE
-  return {
-    tone: "amber",
-    label: "Waiting for DNS",
-    detail: main === "pending_dns" ? `The relay checks it once ${name} works.` : (problem ?? "Add its DNS record as well."),
-  }
+export function domainStatus({ status, error }: RoutedDomain, relay: Pick<HostingRelay, "isOn" | "isConnected"> | null): PillStatus {
+  if (!relay?.isOn) return { tone: "neutral", label: "Relay is off" }
+  if (status === "active" && !relay.isConnected) return { tone: "amber", label: "Not reachable" }
+  if (status === "active" && error) return { tone: "amber", label: "Needs attention" }
+  if (status === "provisioning_tls" && error) return { tone: "rose", label: "HTTPS error" }
+  return DOMAIN_STATUS[status]
 }
 
-export const isAccepted = (status: CustomDomainStatus | WwwStatus) => status === "active" || status === "provisioning_tls"
+const WWW_STATUS: Record<Exclude<WwwStatus, "disabled">, PillStatus> = {
+  pending_dns: { tone: "amber", label: "Waiting for DNS" },
+  provisioning_tls: SETTING_UP,
+  active: { tone: "emerald", label: "Redirecting" },
+  error: { tone: "rose", label: "Needs attention" },
+}
 
-export const isChecking = ({ status, wwwStatus }: CustomDomain) => status === "pending_dns" || (isAccepted(status) && wwwStatus === "pending_dns")
+export function wwwStatus(
+  { wwwRedirect, wwwStatus: status, wwwError, status: main }: RoutedDomain,
+  relay: Pick<HostingRelay, "isOn"> | null,
+): PillStatus | null {
+  if (!relay?.isOn || !wwwRedirect || status === "disabled" || !isDomainOn(main)) return null
+  if (status === "active" && wwwError) return { tone: "amber", label: "Needs attention" }
+  if (status === "provisioning_tls" && wwwError) return { tone: "rose", label: "HTTPS error" }
+  return WWW_STATUS[status]
+}
 
-export const canTurnBackOn = ({ enabled, visibility }: WebSite, { status }: CustomDomain) =>
-  enabled && visibility === "public" && (status === "paused_disabled" || status === "paused_quota" || status === "blocked" || status === "error")
+const isAccepted = (status: CustomDomainStatus | WwwStatus) => status === "active" || status === "provisioning_tls"
+
+export const isDomainOn = (status: CustomDomainStatus) => status === "pending_dns" || isAccepted(status)
+
+export const isChecking = ({ status, wwwStatus }: RoutedDomain) => status === "pending_dns" || (isAccepted(status) && wwwStatus === "pending_dns")
+
+const canActivate = ({ enabled, visibility }: WebSite, { status }: RoutedDomain) => enabled && visibility === "public" && !isDomainOn(status)
+
+export const planLabel = ({ name }: RelayPlan) => (name === "free" ? "Free plan" : name === "oss" ? "Self-hosted" : name ? "Paid plan" : null)
+
+export const hasPlan = ({ name }: RelayPlan) => !!name && name !== "oss"
+
+export const isFull = ({ active, limit }: { active: number; limit: number }) => active >= limit
+
+export type Swap = { id: ID; name: string; workspace: string; host: string; pauses: string | null }
+export type LimitReached<T> = { active: number; limit: number; plan: string | null; upgradeUrl: string | null; mine: T[]; others: number }
+
+function limitReached<T>(relay: HostingRelay, kind: keyof RelayUsage, mine: T[]): LimitReached<T> {
+  const { active, limit } = relay.usage[kind]
+  return { active, limit, plan: planLabel(relay.plan), upgradeUrl: relay.plan.upgradeUrl, mine, others: Math.max(0, active - mine.length) }
+}
+
+function administeredSites(db: Snapshot): { site: WebSite; workspace: string }[] {
+  const administered = new Map(db.workspaces.filter((w) => isWorkspaceAdmin(db, db.me, w)).map((w) => [w.id, w.name]))
+  return db.webSites.flatMap((site) => (administered.has(site.workspaceId) ? [{ site, workspace: administered.get(site.workspaceId)! }] : []))
+}
+
+export function appLimitReached(db: Snapshot): LimitReached<Swap> | null {
+  const { relay } = db.webHosting
+  if (!relay?.isOn || !isFull(relay.usage.apps)) return null
+  const mine = administeredSites(db)
+    .filter(({ site }) => site.enabled && !site.relay?.rejected)
+    .map(({ site, workspace }) => {
+      const domain = site.relay?.customDomain
+      return {
+        id: site.id,
+        name: site.name,
+        workspace,
+        host: site.customAddress?.unicodeDomain ?? shortUrl(site.url ?? site.subdomain),
+        pauses: domain && isDomainOn(domain.status) ? domain.unicodeDomain : null,
+      }
+    })
+  return limitReached(relay, "apps", mine)
+}
+
+type PausableDomain = { siteId: ID; app: string; workspace: string; domain: string }
+
+export function domainLimitReached(db: Snapshot): LimitReached<PausableDomain> | null {
+  const { relay } = db.webHosting
+  if (!relay?.isOn || !isFull(relay.usage.customDomains)) return null
+  const mine = administeredSites(db).flatMap(({ site, workspace }) => {
+    const domain = site.relay?.customDomain
+    return domain && isDomainOn(domain.status) ? [{ siteId: site.id, app: site.name, workspace, domain: domain.unicodeDomain }] : []
+  })
+  return limitReached(relay, "customDomains", mine)
+}
+
+export function pausedApps(sites: WebSite[], relay: HostingRelay): WebSite[] {
+  const { active, limit } = relay.usage.apps
+  return sites
+    .filter((site) => !site.enabled && site.lastError === "relay_quota_exceeded" && !needsVerification(site, relay))
+    .slice(0, Math.max(0, limit - active))
+}
+
+export function pausedDomains(sites: WebSite[], relay: HostingRelay): WebSite[] {
+  const { active, limit } = relay.usage.customDomains
+  if (!relay.servesPublicApps || !relay.servesCustomDomains || !relay.plan.customDomains) return []
+  return sites
+    .filter((site) => {
+      const domain = site.relay?.customDomain
+      return !!domain && canActivate(site, domain) && (domain.status === "paused_quota" || domain.status === "paused_disabled")
+    })
+    .slice(0, Math.max(0, limit - active))
+}
+
+export const isAtEdge = ({ visibility }: Pick<WebSite, "visibility">, relay: HostingRelay | null) =>
+  visibility === "public" && !!relay?.isOn && relay.servesPublicApps
+
+export const needsVerification = ({ visibility }: Pick<WebSite, "visibility">, relay: HostingRelay | null) =>
+  visibility === "public" && !!relay?.isOn && !relay.plan.publicApps
+
+export const CACHE_MODE: Record<CacheMode, { label: string; short: string; description: string }> = {
+  static_assets: {
+    label: "Static assets (Recommended)",
+    short: "Caches static assets",
+    description:
+      "Automatically caches JS, CSS, images, and fonts while honoring your app's Cache-Control headers. Never caches responses with cookies or private headers.",
+  },
+  respect_origin: {
+    label: "Follow app headers only",
+    short: "Follows app headers",
+    description: "Only caches responses when your app sends explicit Cache-Control or Expires headers. No automatic asset caching.",
+  },
+  bypass: {
+    label: "No edge cache",
+    short: "Cache off",
+    description: "Sends every request straight to your app. Still includes HTTP/3, Brotli/gzip compression, and traffic limits.",
+  },
+}

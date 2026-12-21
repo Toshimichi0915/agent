@@ -196,13 +196,13 @@ A relay is a server on the internet that passes visitors on to `hortusd`. `hortu
 
 **A relay you run** gives out no names. First set `console.base_url` to `https://` and a name of yours, such as `https://hortus.example.net`, and `web.base_domain` to a second one that isn't under it, such as `apps.example.net`. Point `hortus.example.net` and `*.apps.example.net` at the relay in DNS. Then run `hortus relay enroll`. It prints the server's public key and names for the relay's configuration, and the command that finishes the enrollment once they are there.
 
-Settings → Admin → Relay shows the same state as `hortus relay status` and has the switches for SSH and public web apps. If the relay can't be reached or a certificate is missing, it says why, and a System Admin who has fixed the cause can have hortus try again at once. System Admins get a notification about problems that don't pass by themselves, and when there has been no connection for an hour.
+Settings → Admin → Relay shows the same state as `hortus relay status`, how much of the relay's limits is used, every app that is reachable through it, and the certificates and DNS records. It also has the switches for SSH and public web apps. If the relay can't be reached or a certificate is missing, it says why, and a System Admin who has fixed the cause can have hortus try again at once. System Admins get a notification about problems that don't pass by themselves, and when there has been no connection for an hour.
 
 To stop, run `hortus relay off`. The relay then deletes this server's addresses. `console.base_url` and `web.base_domain` in `hortusd.json` still have the names from the relay, where nobody can open the Console and web apps any more. Set both back before you restart `hortusd`, `web.base_domain` to `null` if you had no web apps before. The command says what they were. After a restart hortus no longer knows that: then set them to addresses of your own and restart again.
 
 ### Web apps and custom domains
 
-Web apps are at `https://<name>.<web.base_domain>`, and private ones ask people to sign in as before. A public app can also have a domain of your own. Choose "Custom domain" in the app's menu and add the DNS records it shows: a TXT record that proves the domain is yours, and a record that points it at the relay. The Console shows what is still missing. The relay gets the certificate, and can redirect `www` to the domain.
+Web apps are at `https://<name>.<web.base_domain>`, and private ones ask people to sign in as before. A public app can also have a domain of your own. Choose "Custom domain" next to the app and add the DNS records it shows: a TXT record that proves the domain is yours, and a record that points it at the relay. The Console shows what is still missing. The relay gets the certificate, and can redirect `www` to the domain.
 
 ### SSH
 
@@ -215,14 +215,14 @@ Host storefront
   ProxyCommand hortus relay ssh %h
 ```
 
-For this, people need the `hortus` command on their own computer: a checkout of this repository with `pnpm install` and `pnpm link --global`, but no `hortusd`. The page also shows an alternative that needs only OpenSSL. Set `ssh.public_host` if the SSH port can be reached directly too; the page then shows that way first.
+For this, people need the `hortus` command on their own computer: a checkout of this repository with `pnpm install` and `pnpm link --global`, but no `hortusd`. The page also shows an alternative that needs only OpenSSL. Set `ssh.public_host` if the SSH port can be reached directly too; the page then lets people choose between both ways.
 
 ### What the relay's operator can read
 
 - **Not the Console, private web apps and SSH.** They are encrypted all the way between the visitor and your server, which alone has the keys. The operator sees which name someone opens, from where, when, and how much data flows.
-- **Everything that visitors and public web apps send each other,** custom domains included, because the relay serves these itself to cache pages and offer HTTP/2. To prevent that, turn off "Let the relay serve public apps". Public apps are then encrypted up to your server too, and custom domains stop working.
+- **Everything that visitors and public web apps send each other,** custom domains included, because the relay serves these itself to cache pages and offer HTTP/2. To prevent that, turn off "Public edge caching & custom domains". Public apps are then encrypted up to your server too, and custom domains stop working.
 
-A dishonest operator could still try to get certificates for your names from a certificate authority and intercept visitors. For names whose DNS you manage, `hortus relay caa` prints records that forbid it. Public certificate logs show every certificate that was issued, and so the names of the Console, public apps and custom domains. The names of private apps are in there too if you turn off "One certificate for all web apps" or if the relay doesn't offer it.
+A dishonest operator could still try to get certificates for your names from a certificate authority and intercept visitors. For names whose DNS you manage, `hortus relay caa` prints records that forbid it. Public certificate logs show every certificate that was issued, and so the names of the Console, public apps and custom domains. The names of private apps are in there too if you turn off "Wildcard HTTPS for private apps" or if the relay doesn't offer it.
 
 ## Development
 

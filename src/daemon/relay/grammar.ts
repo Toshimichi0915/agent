@@ -65,7 +65,7 @@ export function secondsUntil(retryAfter: string | undefined | null): number | nu
   return seconds > 0 ? seconds : null
 }
 
-export const says = (message: string | null) => (message ? ` The relay says: ${message}` : "")
+export const says = (message: string | null) => (message ? ` The Relay says: ${message}` : "")
 
 export function canonicalHost(host: string): string | null {
   const name = host
@@ -85,9 +85,9 @@ export function nameProblem(names: { relay: string; console: string; web: string
     for (const b of all) {
       if (a === b || (a.name !== b.name && !isUnder(a.name, b.name))) continue
       const clash = a.name === b.name ? `${a.from} and ${b.from} are both ${a.name}` : `${a.name} (${a.from}) is under ${b.name} (${b.from})`
-      return `The relay, the Console and web apps need separate names, none of them under another, but ${clash}. Use names such as relay.example.net, hortus.example.net and apps.example.net.`
+      return `The Relay, the Console and web apps need separate names, none of them under another, but ${clash}. Use names such as relay.example.net, hortus.example.net and apps.example.net.`
     }
   }
   const long = all.slice(1).find(({ name }) => name.length > MAX_INSTANCE_NAME)
-  return long ? `The host name in ${long.from} can be at most ${MAX_INSTANCE_NAME} characters long with a relay. Choose a shorter one.` : null
+  return long ? `The host name in ${long.from} can be at most ${MAX_INSTANCE_NAME} characters long with a Relay. Choose a shorter one.` : null
 }
