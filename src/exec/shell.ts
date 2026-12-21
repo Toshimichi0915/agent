@@ -311,12 +311,11 @@ export function serveShell(port: Port, options: ShellEnv): { stop(): void } {
     if (type === FRAME.SIGNAL) return SIGNALS.includes(payload.toString("utf8")) && channel.signal?.(payload.toString("utf8"))
     if (type === FRAME.EOF) return channel.end?.()
     if (type === FRAME.CLOSE) {
+      const answered = channel.sentClose && !channel.queue.length
       channel.queue = []
-      if (!channel.sentClose) {
-        channel.abort?.()
-        channel.sentClose = true
-        send(FRAME.CLOSE, id)
-      }
+      if (!channel.sentClose) channel.abort?.()
+      channel.sentClose = true
+      if (!answered) send(FRAME.CLOSE, id)
       channels.delete(id)
     }
   }
