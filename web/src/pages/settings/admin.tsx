@@ -83,6 +83,7 @@ import { startBlocked } from "@/lib/sessions"
 import { confirm, useDb, useMe } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { CidrRule, Group, ID, ImageCacheStatus, Platform, Role, Snapshot, User, Workspace } from "@/lib/types"
+import { isLikelyApex } from "@/lib/web"
 import { confirmDeleteWorkspace } from "./account"
 import { AiModels } from "./providers"
 import { Relay } from "./relay"
@@ -864,6 +865,20 @@ function ImageCache() {
   )
 }
 
+function WholeDomainNote() {
+  const { webHosting, admin } = useDb()
+  const base = webHosting.baseDomain
+  if (!base || !isLikelyApex(base)) return null
+  return (
+    <Callout title={`Web apps use all of ${base}`}>
+      Sandboxes, the agent's web tools, webhooks, scheduled web address checks and remote connectors can't reach {base} or any address under it, even sites you
+      host elsewhere. If you need those, set web.base_domain in hortusd.json to a subdomain such as apps.{base}. The addresses of all apps change then, and
+      links to the current ones stop working.
+      {admin?.relay?.enabled && " Change the domain for web apps in the Relay's configuration too: if the two differ, hortus can't connect to the Relay."}
+    </Callout>
+  )
+}
+
 function AdminWorkspaces() {
   const db = useDb()
   const [open, setOpen] = React.useState(false)
@@ -976,7 +991,10 @@ function AdminWorkspaces() {
             : "Web hosting is turned off. To turn it on, set web.base_domain in hortusd.json and restart hortusd."
         }
       >
-        <WebSandboxesList />
+        <div className="space-y-3">
+          <WholeDomainNote />
+          <WebSandboxesList />
+        </div>
       </Section>
       <Section
         title="Service sandboxes"

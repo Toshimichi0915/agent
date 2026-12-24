@@ -1261,6 +1261,74 @@ describe("custom domains", () => {
     expect(w.domains().at(-1)).toEqual([null])
   })
 
+  test("the web base domain gets its certificate like any other, while a redirect from its www address fails alone", async () => {
+    const w = await attached({ wwwRedirect: true })
+    w.point()
+    w.ctx.config.web.base_domain = BRAND
+    w.relay.instances[0]!.webBaseDomain = BRAND
+    w.peer.socket.terminate()
+    await w.settle()
+    await w.nextAttempt()
+    await w.connected(2)
+    await w.check()
+    await w.pass(REPORTS_APART)
+    expect(w.domain()).toMatchObject({ www_redirect: 1, status: "active", error: null, www_status: "error", www_error: "invalid_domain" })
+    w.setDomain(BRAND, false)
+    await w.pass(REPORTS_APART)
+    expect(w.domain()).toMatchObject({ status: "active", www_status: "disabled", www_error: null })
+    expect(w.relay.violations).toEqual([])
+  })
+
+  test("a redirect from a www address that has become the web base domain fails alone", async () => {
+    const w = await attached({ wwwRedirect: true })
+    w.point()
+    w.ctx.config.web.base_domain = `www.${BRAND}`
+    w.relay.instances[0]!.webBaseDomain = `www.${BRAND}`
+    w.peer.socket.terminate()
+    await w.settle()
+    await w.nextAttempt()
+    await w.connected(2)
+    await w.check()
+    await w.pass(REPORTS_APART)
+    expect(w.domain()).toMatchObject({ status: "active", www_status: "error", www_error: "invalid_domain" })
+  })
+
+  test("a blocked domain also blocks the app addresses under it, but not the custom domain of another app", async () => {
+    const w = await attached()
+    w.point()
+    await w.check()
+    await w.pass(REPORTS_APART)
+    for (const subdomain of ["blog", "blogs"]) addWebSite(w.ctx, w.teamWs, { subdomain, visibility: "public" })
+    await w.pass(50)
+    await w.pass(REPORTS_APART)
+    const block = async (domain: string) => {
+      w.relay.blockedDomains = [domain]
+      w.relay.changePolicy({ blocked_domains: [{ domain, reason: "abuse" }] })
+      await w.pass(2 * REPORTS_APART)
+      return w.ctx.db.all("SELECT subdomain, enabled, last_error FROM workspace_web_sites ORDER BY subdomain")
+    }
+    const on = { enabled: 1, last_error: null }
+    const blocked = { enabled: 0, last_error: "relay_blocked_sni" }
+    expect(await block("blog.demo.hortus.app")).toEqual([
+      { subdomain: "blog", ...blocked },
+      { subdomain: "blogs", ...on },
+      { subdomain: "shop", ...on },
+    ])
+    expect(w.domain()).toMatchObject({ status: "active", error: null })
+    expect((await block("demo.hortus.app")).map((site) => (site as typeof on).last_error)).toEqual(Array(3).fill("relay_blocked_sni"))
+    expect(w.relay.violations).toEqual([])
+  })
+
+  test("a domain above another server's names isn't allowed", async () => {
+    const w = await attached()
+    w.relay.instances.push({ id: "other", publicKey: "", consoleHost: "hortus.other.net", webBaseDomain: "apps.another.net" })
+    for (const domain of ["other.net", "another.net"]) {
+      w.setDomain(domain)
+      await w.pass(REPORTS_APART)
+      expect(w.domain(), domain).toMatchObject({ status: "error", error: "invalid_domain" })
+    }
+  })
+
   test("a new domain waits for a reply that is due, while the end of one doesn't", async () => {
     const w = await attached()
     const held: (() => void)[] = []

@@ -87,7 +87,8 @@ export function checkSite(ctx: Ctx, w: WorkspaceRow, input: WebSiteInput, existi
   if (port) throw conflict(`The app ${port.name} already uses port ${input.port}. Choose another port.`)
   let subdomain = input.subdomain || existing?.subdomain || generatedSubdomain(name, shortId())
   const taken = (candidate: string) => !!ctx.db.get("SELECT 1 FROM workspace_web_sites WHERE subdomain = ? AND id != ?", candidate, existing?.id ?? "")
-  if (input.subdomain && taken(subdomain)) throw conflict(`The address ${subdomain} is already used by another app. Choose another.`)
+  if (input.subdomain && taken(subdomain))
+    throw conflict(`The address ${subdomain} is already used by another app on this server. Choose another, or ask a System Admin which app has it.`)
   while (taken(subdomain)) subdomain = generatedSubdomain(name, shortId())
   const base = ctx.config.web.base_domain
   const length = base ? `${subdomain}.${base}`.length : 0
@@ -405,7 +406,7 @@ export function resumeSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): void
     throw conflict(`This app is turned off. ${next}`)
   }
   requireCustomDomains(ctx, site.id)
-  allowedDomain(ctx, site.id, domain.domain, !!domain.www_redirect)
+  allowedDomain(ctx, site.id, domain.domain, false)
   domainEvent(ctx, domain, { event: "resumed" })
 }
 

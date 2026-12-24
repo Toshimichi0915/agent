@@ -49,7 +49,7 @@ const REFUSALS: Record<Refusal, string> = {
   not_public: "it is a private or internal address, and a System Admin has not added it to the egress allow list",
   invalid: "that is not a valid IP address",
   no_address: "that name does not resolve to an address",
-  hosted: "it is a web app or a service that runs on this hortus server",
+  hosted: "this hortus server uses that name's domain for its own web apps or services",
 }
 
 export class EgressBlocked extends ApiError {

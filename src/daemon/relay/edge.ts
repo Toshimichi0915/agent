@@ -56,7 +56,7 @@ export function createEdge(ctx: Ctx, proxy: WebProxy): (stream: RelayStream, fro
     if (!base_domain) return "ERR_ROUTE_REMOVED"
     const { name } = stream.prelude
     if (name === new URL(ctx.config.console.base_url).hostname) return "ERR_SNI_MISMATCH"
-    if (name !== base_domain && !isUnder(name, base_domain)) return siteOnDomain(name, arrivedOn.get(stream)!)
+    if (!isUnder(name, base_domain)) return siteOnDomain(name, arrivedOn.get(stream)!)
     const route = routeVisit(ctx, stream.prelude)
     const site = route.kind === "site" ? siteAt(ctx, route.subdomain) : null
     if (!site) return "ERR_SNI_MISMATCH"

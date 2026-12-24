@@ -24,9 +24,9 @@ test.each([
   ["oci-archive:/etc/passwd", "without https:// or docker://"],
   ["Postgres", "Use lowercase"],
   ["postgres@sha256:abc", "isn't a valid image"],
-  ["db.service.hortus:5432/x", "run on this hortus server"],
-  ["198.18.0.4:5000/x", "run on this hortus server"],
-  ["wiki.apps.example/x", "run on this hortus server"],
+  ["db.service.hortus:5432/x", "for its own services or web apps"],
+  ["198.18.0.4:5000/x", "for its own services or web apps"],
+  ["wiki.apps.example/x", "for its own services or web apps"],
 ])("the image %j is checked", (image, problem) => {
   if (problem) expect(imageProblem(image, rules)).toContain(problem)
   else expect(imageProblem(image, rules)).toBeNull()

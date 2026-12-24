@@ -18,6 +18,7 @@ test.each([
   "example.dev",
   "testing.example.io",
   "localhost.me",
+  "apps.mybrand.net",
 ])("%s is allowed", (domain) => {
   expect(problem(domain)).toBeNull()
   expect(asciiDomain(domain)).toBe(domain)
@@ -73,7 +74,6 @@ test.each([
   [[label(63), label(63), label(63), label(43), "net"].join("."), "at most 238 characters"],
   ["hortus.mybrand.com", "Console"],
   ["shop.hortus.mybrand.com", "Console"],
-  ["apps.mybrand.net", "the addresses under apps.mybrand.net"],
   ["blog.apps.mybrand.net", "the addresses under apps.mybrand.net"],
   ["relay.hortus.me", "belongs to the Relay"],
   ["edge.relay.hortus.me", "belongs to the Relay"],
@@ -103,6 +103,12 @@ test("a redirect from www needs a domain without www whose www address hortus an
     expect(customDomainProblem("brand.net", false, taken)).toBeNull()
     expect(customDomainProblem("brand.net", true, taken)).toContain("www.brand.net can't redirect to brand.net")
   }
+})
+
+test("the web base domain itself can't redirect from www, because that is an app's address", () => {
+  expect(problem(names.web, true)).toBe(
+    "www.apps.mybrand.net is an app address on this server, so it can't redirect. Turn the redirect from www off. To use both names for one app, change its address to www.",
+  )
 })
 
 test("a server without web apps or a relay reserves no names for them", () => {

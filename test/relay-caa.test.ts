@@ -46,6 +46,11 @@ test("a custom domain is limited to the relay's account", async () => {
   expect((await printed(ctx)).at(-1)).toBe(`www.example.org issue ${RELAYS}`)
 })
 
+test.each(["demo.hortus.app", "shop.demo.hortus.app"])("the custom domain %s, at or under the web apps' domain, adds no record", async (domain) => {
+  const { ctx } = await enrolled((ctx) => addDomain(ctx, domain))
+  expect(await printed(ctx)).toEqual([CONSOLE, ...APPS, `demo.hortus.app issue ${RELAYS}`])
+})
+
 test("the relay gets no records when public web apps don't go through its edge", async () => {
   const { ctx } = await enrolled((ctx) => void (ctx.config.relay.l7_public_edge = false))
   expect(await caaRecords(ctx)).toMatchObject({ unknownRelayAuthority: false })

@@ -15,6 +15,11 @@ export const SITE_STATE_LABEL: Record<SiteState, string> = {
   crash_loop: "Keeps crashing",
 }
 
+export function isLikelyApex(domain: string): boolean {
+  const parts = domain.split(".")
+  return parts.length === 2 || (parts.length === 3 && /^(co|com|org|net|gov|edu|ac|ne|or)\.[a-z]{2}$/.test(parts.slice(-2).join(".")))
+}
+
 export const hostingOn = (db: Snapshot) => !!db.webHosting.baseDomain
 export const sitesOf = (db: Snapshot, workspaceId: ID) => db.webSites.filter((s) => s.workspaceId === workspaceId)
 export const credentialSites = (db: Snapshot, workspaceId: ID, credentialId: ID) =>

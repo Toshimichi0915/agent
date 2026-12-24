@@ -1,3 +1,4 @@
+import { isAtOrUnder } from "../../shared/domains.ts"
 import type { CaaRecord, CaaRecords } from "../../shared/model.ts"
 import type { Ctx } from "../context.ts"
 import { ApiError, conflict } from "../errors.ts"
@@ -32,7 +33,9 @@ export async function caaRecords(ctx: Ctx): Promise<CaaRecords> {
   const isKnown = !!targets?.acme_account_uri && targets.caa_identities.length > 0
   const relays = (name: string) => (usesEdge && isKnown ? records("relay", name, "issue", targets.caa_identities, targets.acme_account_uri!) : [])
   const base = web.base_domain
-  const customDomains = ctx.db.all<{ domain: string }>("SELECT domain FROM relay_domains ORDER BY domain")
+  const customDomains = ctx.db
+    .all<{ domain: string }>("SELECT domain FROM relay_domains ORDER BY domain")
+    .filter(({ domain }) => !base || !isAtOrUnder(domain, base))
   return {
     records: [
       ...own(new URL(ctx.config.console.base_url).hostname, "issue"),

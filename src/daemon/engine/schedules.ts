@@ -191,7 +191,9 @@ export function checkUrlProblem(ctx: Ctx, raw: string): string | null {
     return "Don't put a user name or password in the address. For checks that need to sign in, use a command check with a credential."
   const base = ctx.config.web.base_domain
   const host = url.hostname.toLowerCase().replace(/\.$/, "")
-  if (base && (host === base || host.endsWith(`.${base}`))) return "This address is a web app hosted by hortus. Check it with a web app health check instead."
+  if (base && (host === base || host.endsWith(`.${base}`))) {
+    return `Web address checks can't reach ${base} or names under it, because this server uses them for web apps. For one of those, use a web app health check instead.`
+  }
   return null
 }
 

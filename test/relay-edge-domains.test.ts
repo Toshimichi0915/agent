@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest"
 import { newDomain, reportOnDomain, saveDomain, siteChanged } from "../src/daemon/relay/domains.ts"
 import type { Capability } from "../src/daemon/relay/messages.ts"
 import { savePolicy } from "../src/daemon/relay/store.ts"
+import { routeHost } from "../src/daemon/web/proxy.ts"
 import { deleteSite, getSite, removeSiteDomain, setSiteDomain, setSiteEnabled } from "../src/daemon/web/sites.ts"
 import type { CustomDomainStatus } from "../src/shared/model.ts"
 import { addWebSite } from "./helpers.ts"
@@ -89,7 +90,7 @@ describe("which app a custom domain reaches", () => {
     ["its owner can't publish any more", "ERR_ROUTE_REMOVED", (w) => w.ctx.db.run("UPDATE users SET disabled = 1 WHERE id = ?", w.alice.id)],
     ["web hosting is off", "ERR_ROUTE_REMOVED", (w) => (w.ctx.config.web.base_domain = null)],
     ["it has become the Console's name", "ERR_SNI_MISMATCH", (w) => (w.ctx.config.console.base_url = `https://${BRAND}`)],
-    ["it has become the web base domain", "ERR_SNI_MISMATCH", (w) => (w.ctx.config.web.base_domain = BRAND)],
+    ["the web base domain has come to cover it", "ERR_SNI_MISMATCH", (w) => (w.ctx.config.web.base_domain = "net")],
     [
       "its record says that it is on although the app is private",
       "ERR_ROUTE_REMOVED",
@@ -101,6 +102,21 @@ describe("which app a custom domain reaches", () => {
     happens(w)
     expect(await w.get(BRAND)).toEqual(refused(code))
     expect(w.app.heard).toBe("")
+  })
+
+  test("the web base domain itself, only at the edge, while each name under it still leads to the app with that address", async () => {
+    const w = await domainWorld()
+    w.ctx.config.web.base_domain = BRAND
+    expect(statusOf(await w.get(BRAND))).toBe(200)
+    expect(w.app.heard.toLowerCase()).toContain(`host: ${BRAND}`)
+    w.app.heard = ""
+    expect(await w.get(WWW)).toEqual(refused("ERR_SNI_MISMATCH"))
+    for (const purpose of ["WEB_HTTP", "CONSOLE_HTTP"] as const) expect(await w.visit({ purpose, name: BRAND }).outcome).not.toBe("secure")
+    expect(routeHost(w.ctx, BRAND)).toEqual({ kind: "unknown" })
+    expect(w.app.heard).toBe("")
+    w.change("UPDATE workspace_web_sites SET subdomain = 'www' WHERE id = ?", w.siteId)
+    for (const name of [BRAND, WWW]) expect(statusOf(await w.get(name)), name).toBe(200)
+    expect(statusOf(await w.get(BRAND, WWW))).toBe(421)
   })
 
   test("not through its www address, a name under it or one that only looks like it", async () => {

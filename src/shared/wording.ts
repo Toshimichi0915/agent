@@ -397,10 +397,14 @@ const DOMAIN_ERROR_TEXT: Record<DomainError, string> = {
 
 export const domainErrorText = (error: DomainError) => DOMAIN_ERROR_TEXT[error]
 
-export const wwwErrorText = (error: DomainError) =>
-  error === "domain_reclaimed"
-    ? "Another hortus server verified that it owns this name and took it over. To get it back, add your verification TXT record again, then turn the redirect from www off and on again."
-    : domainErrorText(error)
+const WWW_ERROR_TEXT: Partial<Record<DomainError, string>> = {
+  domain_reclaimed:
+    "Another hortus server verified that it owns this name and took it over. To get it back, add your verification TXT record again, then turn the redirect from www off and on again.",
+  invalid_domain:
+    "This name can't redirect, because this server or the Relay uses it for something else, such as a web app's address. Turn the redirect from www off. The domain without www isn't affected.",
+}
+
+export const wwwErrorText = (error: DomainError) => WWW_ERROR_TEXT[error] ?? domainErrorText(error)
 
 const ADDRESS_ERROR_TEXT: Partial<Record<DomainError, string>> = {
   acme_failed: "The Relay couldn't get an HTTPS certificate for this address and keeps trying. If this lasts for more than a day, ask a System Admin.",

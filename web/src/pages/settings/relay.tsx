@@ -17,7 +17,7 @@ import {
 import * as React from "react"
 import { Link } from "react-router"
 
-import { wwwAlias } from "@shared/domains"
+import { customDomainProblem, wwwAlias } from "@shared/domains"
 import { addressErrorText, domainErrorText, leftSettingText, RELAY_SETTING_LABELS, siteRejectionText, wwwErrorText } from "@shared/wording"
 import { DeliveryPill, Disclosure, GraceCallout, NewTab, pauseDomain, RetryCertificate, UpgradeButton, UpgradeLink, UsageBar } from "@/components/relay"
 import {
@@ -632,6 +632,13 @@ const FEATURES: { feature: RelayFeature; tone: Tone; label: string; hint: string
 
 function Identity({ relay }: { relay: RelayView }) {
   const used = FEATURES.filter(({ feature }) => relay.features[feature].isUsed)
+  const suggestsBase =
+    !!relay.webBaseDomain &&
+    !hasPlan(relay.plan) &&
+    relay.plan.customDomains &&
+    relay.settings.publicApps &&
+    relay.features.customDomains.isOffered !== false &&
+    !customDomainProblem(relay.webBaseDomain, false, { console: relay.consoleHost, web: relay.webBaseDomain, relay: null })
   return (
     <Section title="Instance identity & features">
       <Rows>
@@ -645,7 +652,7 @@ function Identity({ relay }: { relay: RelayView }) {
           label="Default web apps domain"
           description={
             relay.webBaseDomain
-              ? "Used for each app's built-in address."
+              ? `Used for each app's built-in address.${suggestsBase ? ` One public app can also use ${relay.webBaseDomain} itself, as its custom domain.` : ""}`
               : "The Relay gave this server no domain for web apps. Ask the Relay's operator, then enroll this server again."
           }
         >
@@ -930,7 +937,8 @@ function CaaList() {
       })}
       <p className="text-xs text-muted-foreground">
         Add them where you manage the DNS of a name. They count for the name and all names under it. A name with a CNAME record can't have CAA records too.
-        Replace its CNAME with A and AAAA records, or add the CAA records to the domain above it, and then also allow the authorities that its other names use.
+        Replace its CNAME with A and AAAA records, or add the CAA records to the domain above it. If you host other names under one of these domains elsewhere,
+        also allow the authorities that those names use, unless they have CAA records of their own.
       </p>
     </>
   )

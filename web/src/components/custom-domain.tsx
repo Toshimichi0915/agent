@@ -13,18 +13,14 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { useBusy } from "@/hooks/use-busy"
-import { checkSiteDomain, removeSiteDomain, resumeSiteDomain, setSiteDomain, siteDomainRecords } from "@/lib/actions"
+import { checkSiteDomain, removeSiteDomain, resumeSiteDomain, saveSite, setSiteDomain, siteDomainRecords } from "@/lib/actions"
 import type { Result } from "@/lib/api"
 import { fullTime, plural, relTime } from "@/lib/format"
-import { domainLimitReached, domainStatus, isChecking, isDomainOn, planLabel, wwwStatus } from "@/lib/relay"
+import { domainLimitReached, domainStatus, hasPlan, isChecking, isDomainOn, planLabel, wwwStatus } from "@/lib/relay"
 import { confirm, useDb, useStore } from "@/lib/store"
 import { toast } from "@/lib/toast"
 import type { CustomDomain, DomainRecords, HostingRelay, ObservedDns, WebSite } from "@/lib/types"
-
-const isLikelyApex = (domain: string) => {
-  const parts = domain.split(".")
-  return parts.length <= 2 || (parts.length === 3 && /^(co|com|org|net|gov|edu|ac|ne|or)\.[a-z]{2}$/.test(parts.slice(-2).join(".")))
-}
+import { isLikelyApex, specOf } from "@/lib/web"
 
 type Preview = { domain: string; dns: DomainRecords }
 
@@ -93,10 +89,24 @@ function CaaRows({ domain, dns, hasCname }: { domain: string; dns: DomainRecords
 
 function RecordsTable({ domain, dns, www, needsCaa, hasCname }: Preview & { www: boolean; needsCaa: boolean; hasCname: boolean }) {
   const { cnameTarget, ipv4, ipv6, txt } = dns
-  const useCname = !!cnameTarget && !isLikelyApex(domain)
   const ips = [...ipv4, ...ipv6]
+  const isAppsDomain = domain === useDb().webHosting.baseDomain
+  const useCname = !!cnameTarget && !isLikelyApex(domain) && !isAppsDomain
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
+      {isAppsDomain && (
+        <ul className="list-disc space-y-1 border-b py-2.5 pr-3 pl-7 text-xs [overflow-wrap:anywhere] text-muted-foreground">
+          <li>
+            <Mono>{domain}</Mono> needs records of its own, because the wildcard record <Mono>*.{domain}</Mono> doesn't cover it.
+          </li>
+          <li>Don't use a CNAME record for it: that can stop the other apps from getting HTTPS certificates.</li>
+          <li>
+            If the other apps have no <Mono>*.{domain}</Mono> record yet and rely on the wildcard of a domain above it, such as <Mono>*.example.net</Mono> for{" "}
+            <Mono>apps.example.net</Mono>, add one first. The records below stop that wildcard from working for them.
+          </li>
+          <li>Records for email (MX, SPF and DKIM) can stay as they are.</li>
+        </ul>
+      )}
       <div
         aria-hidden
         className="hidden grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.25fr)] gap-3 border-b bg-muted/40 px-3 py-1.5 text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase sm:grid"
@@ -135,7 +145,7 @@ function RecordsTable({ domain, dns, www, needsCaa, hasCname }: Preview & { www:
                 note={
                   ips.length
                     ? "If your DNS provider supports ALIAS/ANAME or CNAME flattening at the root, use this instead of A/AAAA records."
-                    : "This Relay has no fixed addresses, so your DNS provider must support ALIAS/ANAME or CNAME flattening at the root. If it doesn't, use a subdomain instead."
+                    : `This Relay has no fixed addresses, so your DNS provider must support ALIAS/ANAME or CNAME flattening for ${domain}. If it doesn't, ${isAppsDomain ? "move the domain to one that does" : "use a subdomain instead"}.`
                 }
               />
             )}
@@ -472,6 +482,63 @@ async function verify(site: WebSite) {
   else toast.message(status === "provisioning_tls" ? `${unicodeDomain} is verified. HTTPS is being set up.` : "DNS isn't ready yet — see details below")
 }
 
+function WwwAddress({ site, base, heir }: { site: WebSite; base: string; heir: string }) {
+  const db = useDb()
+  const [isChanging, run] = useBusy()
+  const www = wwwAlias(base)
+  const holder = db.webSites.find(({ subdomain }) => subdomain === "www")
+  const saved = site.relay?.customDomain
+  const isSaved = saved?.domain === base
+  const isLive = isSaved && site.enabled && saved.status === "active"
+  if (holder?.id === site.id) {
+    return (
+      <Callout title={`This app already has the address ${www}`}>
+        {isLive ? "The app answers at both names" : `Once ${base} works, the app will answer at both names`}. Search engines are asked to index only {base}.
+      </Callout>
+    )
+  }
+  if (holder) {
+    const workspace = holder.workspaceId === site.workspaceId ? null : db.workspaces.find(({ id }) => id === holder.workspaceId)
+    const app = `“${holder.name}”${workspace ? ` in ${workspace.name}` : ""}`
+    return (
+      <Callout title={`${www} belongs to ${app}`}>
+        Visitors to {www} don't reach this app. To use that name here, the address of {app} has to change first.
+      </Callout>
+    )
+  }
+  const current = `${site.subdomain}.${base}`
+  const change = () =>
+    run(async () => {
+      const ok = await confirm({
+        title: `Change this app's address to ${www}?`,
+        description: `${isLive ? "The" : `Once ${base} works, the`} app will answer at both names. Links to its current address, ${current}, stop working.`,
+        confirmText: "Change address",
+      })
+      const latest = useStore.getState().snapshot?.webSites.find(({ id }) => id === site.id)
+      if (ok && latest)
+        toastResult(
+          await saveSite(latest.workspaceId, latest.id, { ...specOf(latest), enabled: latest.enabled, subdomain: "www" }),
+          `Address changed to ${www}`,
+        )
+    })
+  return (
+    <Callout
+      title={`Want ${www} to work too?`}
+      action={
+        isSaved && (
+          <RowButton type="button" size="sm" variant="outline" heir={heir} aria-busy={isChanging} onClick={() => void change()}>
+            Use www as address
+          </RowButton>
+        )
+      }
+    >
+      {isSaved
+        ? `Change this app's address from ${current} to ${www}, so that it answers at both names.`
+        : `Save ${base} first. Then you can change this app's address to ${www}, so that it answers at both names.`}
+    </Callout>
+  )
+}
+
 function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
   const db = useDb()
   const id = React.useId()
@@ -487,13 +554,24 @@ function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
   const name = typed.trim()
   const ascii = asciiDomain(typed)
   const startsWithWww = !!ascii?.startsWith("www.")
-  const www = wantsWww && !startsWithWww
-  const invalid = name ? customDomainProblem(typed, www, { console: new URL(db.consoleUrl).hostname, web: db.webHosting.baseDomain, relay: null }) : null
+  const base = db.webHosting.baseDomain
+  const isAppsDomain = !!ascii && ascii === base
+  const names = { console: new URL(db.consoleUrl).hostname, web: base, relay: null }
+  const savedProblem = domain && customDomainProblem(domain.domain, false, names)
+  const isLeftoverWww = !!domain?.wwwRedirect && ascii === domain.domain && !savedProblem && !!customDomainProblem(ascii, true, names)
+  const www = wantsWww && !startsWithWww && (!isAppsDomain || isLeftoverWww)
+  const invalid = name ? customDomainProblem(typed, www && !isLeftoverWww, names) : null
+  const suggestsBase =
+    !!base &&
+    !isAppsDomain &&
+    !hasPlan(relay.plan) &&
+    !customDomainProblem(base, false, names) &&
+    !db.webSites.some((other) => other.id !== site.id && other.relay?.customDomain?.domain === base)
   const isSaved = !!domain && ascii === domain.domain && www === domain.wwwRedirect
   const isNew = !!name && !invalid && !isSaved
   const { problem: refusal, preview } = useNewRecords(site.id, isNew ? ascii : null, www)
   const problem = invalid ?? refusal
-  const shown = isNew ? preview : domain ? { domain: domain.domain, dns: domain.dns } : null
+  const shown = isNew ? preview : domain && !savedProblem ? { domain: domain.domain, dns: domain.dns } : null
   const shownName = domain?.domain === shown?.domain ? domain?.unicodeDomain : name
 
   const isOn = !!domain && isDomainOn(domain.status)
@@ -549,7 +627,7 @@ function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
         <FieldBlock
           label="Domain name"
           htmlFor={`${id}-domain`}
-          hint="Enter a root domain (acme.dev) or subdomain (status.acme.dev). One custom domain per public app."
+          hint={`Enter a root domain (acme.dev) or subdomain (status.acme.dev).${suggestsBase ? ` One app can also use ${base} itself.` : ""} One custom domain per public app.`}
           error={problem}
         >
           <Input
@@ -571,11 +649,22 @@ function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
             <p id={`${id}-www-hint`} className="text-xs text-muted-foreground">
               {startsWithWww
                 ? "Unavailable when your primary domain already starts with www."
-                : "Permanent redirect handled automatically at the Relay edge with its own HTTPS certificate. Missing www DNS never blocks your main domain."}
+                : isLeftoverWww
+                  ? `This server now uses ${wwwAlias(ascii)} itself, so the redirect no longer works. ${wantsWww ? "Turn it off, then select “Update domain”." : "Select “Update domain” to save this change."}`
+                  : isAppsDomain
+                    ? `Unavailable because ${wwwAlias(base!)} is an app address on this server.`
+                    : "Permanent redirect handled automatically at the Relay edge with its own HTTPS certificate. Missing www DNS never blocks your main domain."}
             </p>
           </div>
-          <Switch id={`${id}-www`} checked={www} disabled={!name || startsWithWww} onCheckedChange={setWww} aria-describedby={`${id}-www-hint`} />
+          <Switch
+            id={`${id}-www`}
+            checked={www}
+            disabled={!name || startsWithWww || (isAppsDomain && !isLeftoverWww)}
+            onCheckedChange={setWww}
+            aria-describedby={`${id}-www-hint`}
+          />
         </div>
+        {isAppsDomain && !startsWithWww && !problem && <WwwAddress site={site} base={base!} heir={`${id}-domain`} />}
         {!site.enabled && (
           <Callout title="App is turned off">
             {domain && !isOn
@@ -594,7 +683,13 @@ function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
             {domain ? "Update domain" : "Save custom domain"}
           </Button>
           {domain && (isOn || site.enabled) && (
-            <Button type="button" variant="outline" size="sm" disabled={!isOn && (isFull || !isSaved)} onClick={() => void (isOn ? pause() : activate())}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!isOn && (isFull || !isSaved || !!savedProblem)}
+              onClick={() => void (isOn ? pause() : activate())}
+            >
               {isOn ? <PauseIcon /> : <PlayIcon />} {isOn ? "Pause domain" : "Activate domain"}
             </Button>
           )}
@@ -651,7 +746,7 @@ function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
               In DNS, {shownName} is written <Mono>{shown.domain}</Mono>.
             </p>
           )}
-          <RecordsTable {...shown} www={www} needsCaa={needsCaa} hasCname={!!domain?.observed?.cname} />
+          <RecordsTable {...shown} www={www && !customDomainProblem(shown.domain, true, names)} needsCaa={needsCaa} hasCname={!!domain?.observed?.cname} />
           <Callout tone="sky" title="Using Cloudflare? Turn Proxy OFF (DNS only)">
             Set the cloud icon to <strong>DNS only (grey cloud)</strong> for these records. Proxying traffic hides your DNS records and blocks automatic HTTPS
             certificate verification with your Relay.

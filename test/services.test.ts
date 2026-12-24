@@ -108,7 +108,7 @@ test("settings that can't work are refused with the field that is wrong", async 
   const create = (overrides: object) => services.createService(ctx, alice, teamWs, { ...serviceInput({ name: "two" }), ...overrides, enabled: false })
   await expect(create({ name: "db" })).rejects.toThrow("Name: This workspace already has a service named db")
   await expect(create({ image: "https://x" })).rejects.toThrow("Container image: Enter just the image")
-  await expect(create({ image: "evil.service.hortus/x" })).rejects.toThrow("Container image: Images can't come from services")
+  await expect(create({ image: "evil.service.hortus/x" })).rejects.toThrow("Container image: Images can't come from evil.service.hortus")
   await expect(create({ ports: [0] })).rejects.toThrow("Ports: ")
   await expect(create({ mounts: [newVolume("x", "/proc/x")] })).rejects.toThrow("Volumes: Volume 1: /proc is used by the system")
   await expect(create({ credentialIds: ["cred_missing"] })).rejects.toThrow("Credentials: ")

@@ -529,6 +529,14 @@ describe("who hears of a problem", () => {
     expect(w.domain(shop)).toMatchObject({ status: "active", www_status: "error", www_error: "blocked_domain" })
   })
 
+  test("a www address that has become an app's address is reported with what to do about it", () => {
+    const w = domainWorld()
+    const shop = w.add("Shop")
+    w.put(shop, "mybrand.net", { www_redirect: 1, www_status: "active" })
+    w.says("mybrand.net", shop, { www_status: "error", www_error: "invalid_domain" })
+    expect(w.notices()).toEqual([expect.stringMatching(/^Shop \(www\.mybrand\.net\): This name can't redirect.*Turn the redirect from www off\./)])
+  })
+
   test("every error code has a sentence in plain words", () => {
     for (const error of DOMAIN_ERRORS) expect(domainErrorText(error), error).toMatch(/^[A-Z].*\.$/)
     expect(wwwErrorText("domain_reclaimed")).toMatch(/turn the redirect from www off and on again\.$/)
@@ -604,8 +612,8 @@ describe("setting a custom domain", () => {
     const w = domainWorld()
     const shop = w.add("Shop")
     w.ctx.config.console.base_url = "https://hortus.brand.dev"
-    const own = ["hortus.brand.dev", "demo.hortus.app", "relay.hortus.me"]
-    for (const domain of [...own, ...own.map((name) => `x.${name}`), "shop.test", "https://mybrand.net", "mybrand"]) {
+    const own = ["hortus.brand.dev", "relay.hortus.me"]
+    for (const domain of [...own, ...own.map((name) => `x.${name}`), "x.demo.hortus.app", "shop.test", "https://mybrand.net", "mybrand"]) {
       expect(() => setSiteDomain(w.ctx, w.alice, shop, { domain, wwwRedirect: false }), domain).toThrow(expect.objectContaining({ status: 400 }))
     }
     expect(w.domain(shop)).toBeUndefined()
@@ -721,6 +729,42 @@ describe("setting a custom domain", () => {
     w.ctx.config.web.base_domain = "mybrand.net"
     expect(await w.problem("POST", `${shop}/domain/resume`)).toEqual([400, "invalid", expect.stringContaining("the addresses under mybrand.net")])
     expect(w.domain(shop)).toMatchObject({ status: "paused_disabled" })
+  })
+})
+
+describe("the web base domain as a custom domain", () => {
+  const BASE = "demo.hortus.app"
+
+  test("one app can have it like any other custom domain, but without the redirect from www", async () => {
+    const w = domainWorld()
+    const [shop, blog] = [w.add("Shop"), w.add("Blog")]
+    const set = (siteId: string, wwwRedirect: boolean) => w.problem("PUT", `${siteId}/domain`, { domain: BASE, wwwRedirect })
+    expect(await set(shop, true)).toEqual([400, "invalid", expect.stringContaining("change its address to www")])
+    expect(await status(w.api().json("GET", `/api/web-sites/${shop}/domain-records?domain=${BASE}&www=true`))).toBe(400)
+    expect(await w.api().json("GET", `/api/web-sites/${shop}/domain-records?domain=${BASE}&www=false`)).toMatchObject({
+      dns: { txt: { name: `_hortus-verify.${BASE}` } },
+    })
+    expect(await set(shop, false)).toBe("ok")
+    expect(w.domain(shop)).toMatchObject({ domain: BASE, status: "pending_dns", www_status: "disabled" })
+    expect(await set(shop, true)).toEqual([400, "invalid", expect.any(String)])
+    expect(await set(blog, false)).toEqual([409, "conflict", expect.stringContaining("already uses")])
+  })
+
+  test("a redirect from before the web base domain changed stays, doesn't stop other changes, and can be turned off", async () => {
+    const w = domainWorld()
+    const shop = w.add("Shop")
+    w.put(shop, "mybrand.net", { www_redirect: 1, status: "active", www_status: "error", www_error: "invalid_domain" })
+    w.ctx.config.web.base_domain = "mybrand.net"
+    const edit = (changes: object) =>
+      w.api().json("PUT", `/api/web-sites/${shop}`, { ...siteInput(w.site(shop).port, { name: "Shop", subdomain: "shop" }), enabled: true, ...changes })
+    await edit({ name: "Store" })
+    await edit({ name: "Store", subdomain: "www" })
+    expect(w.domain(shop)).toMatchObject({ status: "active", www_redirect: 1, www_status: "error" })
+    expect(await w.problem("POST", `${shop}/domain/pause`)).toBe("ok")
+    expect(await w.problem("POST", `${shop}/domain/resume`)).toBe("ok")
+    expect(w.domain(shop)).toMatchObject({ status: "pending_dns", www_redirect: 1 })
+    expect(await w.problem("PUT", `${shop}/domain`, { domain: "mybrand.net", wwwRedirect: false })).toBe("ok")
+    expect(w.domain(shop)).toMatchObject({ status: "pending_dns", www_redirect: 0, www_status: "disabled" })
   })
 })
 

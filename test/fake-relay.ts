@@ -880,7 +880,7 @@ export class FakeConnection {
         invalid_host: relay.reservedSubdomains.includes(subdomain) || `${subdomain}.${instance.webBaseDomain}`.length > 253,
         duplicate_host: seen.has(subdomain),
         web_hosting_disabled: !instance.webBaseDomain,
-        blocked_sni: relay.blockedSubdomains.includes(subdomain),
+        blocked_sni: relay.blockedSubdomains.includes(subdomain) || this.#blocked(`${subdomain}.${instance.webBaseDomain}`),
         public_requires_verification: visibility === "public" && !relay.policy.allow_public_sites,
         quota_exceeded: accepted.length >= limit,
       }
@@ -916,7 +916,11 @@ export class FakeConnection {
       const alias = `www.${custom_domain}`
       const decided = decide(custom_domain, www_redirect ? [custom_domain, alias] : [custom_domain])
       const hasAlias = www_redirect && SERVED.includes(decided.status)
-      const wwwError = this.#blocked(alias) ? "blocked_domain" : custom_domain.startsWith("www.") || !this.#allowed(alias, 253) ? "invalid_domain" : undefined
+      const wwwError = this.#blocked(alias)
+        ? "blocked_domain"
+        : custom_domain.startsWith("www.") || alias === this.instance.webBaseDomain || !this.#allowed(alias, 253)
+          ? "invalid_domain"
+          : undefined
       const noAlias = { www_status: undefined, www_error: undefined, observed_www: undefined, www_cert_not_after: undefined }
       const state = {
         ...domains.get(custom_domain),
@@ -938,14 +942,17 @@ export class FakeConnection {
   }
 
   #allowed(domain: string, longest: number): boolean {
-    const own = this.relay.instances.flatMap(({ consoleHost, webBaseDomain }) => [consoleHost, webBaseDomain ?? consoleHost])
+    const { id, consoleHost, webBaseDomain } = this.instance
+    const foreign = this.relay.instances.filter((other) => other.id !== id).flatMap((other) => [other.consoleHost, other.webBaseDomain ?? other.consoleHost])
     const labels = domain.split(".")
     return (
       domain.length >= 4 &&
       domain.length <= longest &&
       labels.length >= 2 &&
       labels.at(-1)!.length >= 2 &&
-      ![...NOT_PUBLIC, ...own].some((name) => isOrIsUnder(domain, name))
+      ![...NOT_PUBLIC, consoleHost].some((name) => isOrIsUnder(domain, name)) &&
+      !domain.endsWith(`.${webBaseDomain}`) &&
+      !foreign.some((name) => isOrIsUnder(domain, name) || isOrIsUnder(name, domain))
     )
   }
 

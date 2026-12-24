@@ -96,7 +96,8 @@ export function imageProblem(raw: string, rules: ImageRules): string | null {
   if (image.includes("://") || TRANSPORT_RE.test(image)) return "Enter just the image, such as ghcr.io/acme/db:1, without https:// or docker://."
   const { registry, path } = imageParts(image)
   if (!REGISTRY_RE.test(registry) || !REPOSITORY_RE.test(path)) return "That isn't a valid image. Use lowercase, with an optional :tag, such as postgres:17."
-  if (isHostedHere(registry, rules.baseDomain)) return "Images can't come from services or web apps that run on this hortus server."
+  if (isHostedHere(registry, rules.baseDomain))
+    return `Images can't come from ${registry}, because this hortus server uses that name or address for its own services or web apps.`
   const allowed = rules.allowedRegistries
   if (allowed && !allowed.includes(registry)) return `Images from ${registry} aren't allowed on this server. Allowed: ${allowed.join(", ")}.`
   return null

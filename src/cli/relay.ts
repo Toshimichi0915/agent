@@ -291,7 +291,9 @@ async function showCaa(): Promise<void> {
   console.log("; With these DNS records, only the accounts named here can get certificates for these names and all names under them.")
   console.log("; Add them where you manage the DNS of a name. CAA records that are already there keep allowing what they allow.")
   console.log("; A name with a CNAME record can't have these too. Replace its CNAME with A and AAAA records, or add them to the domain above it instead.")
-  console.log("; There they count for all names under that domain, so also allow the authorities that its other names use.")
+  console.log(
+    "; If you host other names under one of these domains elsewhere, also allow the authorities that those names use, unless they have CAA records of their own.",
+  )
   for (const { name, tag, value } of records) console.log(`${name}. IN CAA 0 ${tag} "${value}"`)
   if (unknownRelayAuthority) {
     console.log("; Incomplete: the relay gets certificates for public web apps itself, but doesn't say from which certificate authority.")

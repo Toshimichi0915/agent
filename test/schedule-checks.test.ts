@@ -81,7 +81,7 @@ test("an address check refuses addresses with a password, hosted web apps and te
     () =>
       createSchedule(ctx, alice, teamWs, { ...HEALTH, checkConfig: { url, ...extra } })
   expect(withUrl("https://user:pw@api.example.com/")).toThrow(/user name or password/)
-  expect(withUrl("https://docs.apps.example.com/health")).toThrow(/web app health check/)
+  for (const host of ["docs.apps.example.com", "apps.example.com"]) expect(withUrl(`https://${host}/health`)).toThrow(/web app health check/)
   expect(withUrl("ftp://api.example.com/")).toThrow(/http:\/\/ or https:\/\//)
   expect(withUrl("https://api.example.com/", { method: "HEAD", expectSubstring: "ok" })).toThrow(/HEAD request has no body/)
   expect(() =>
