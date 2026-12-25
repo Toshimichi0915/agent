@@ -1,8 +1,20 @@
 import { randomInt } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
 
 import type { WebSiteInput } from "../../shared/api.ts"
 import { asciiDomain, customDomainProblem, MAX_HOST_NAME, wwwAlias } from "../../shared/domains.ts"
-import type { ApprovalPayload, CacheMode, DomainRecords, Settings, SiteProcess, WebHosting, WebSite, WebSiteSpec } from "../../shared/model.ts"
+import type {
+  ApprovalPayload,
+  CacheMode,
+  CloudflareApplied,
+  CloudflarePlan,
+  DomainRecords,
+  Settings,
+  SiteProcess,
+  WebHosting,
+  WebSite,
+  WebSiteSpec,
+} from "../../shared/model.ts"
 import { commandProblem, cwdProblem, generatedSubdomain, portProblem, siteNameProblem, subdomainProblem } from "../../shared/web.ts"
 import { webErrorText } from "../../shared/wording.ts"
 import { splitHostPort } from "../config.ts"
@@ -16,6 +28,7 @@ import { newId, nowIso } from "../crypto.ts"
 import { json } from "../db/index.ts"
 import type { CredentialRow, UserRow, WebSiteRow, WorkspaceRow } from "../db/rows.ts"
 import { ApiError, conflict, invalid, notFound } from "../errors.ts"
+import { checkedToken, readPlan, writePlan, type Wanted } from "../relay/cloudflare.ts"
 import {
   domainEvent,
   domainNamed,
@@ -30,6 +43,7 @@ import {
   whyUnavailable,
 } from "../relay/domains.ts"
 import { hostingRelay } from "../relay/plan.ts"
+import { notConnected } from "../relay/purges.ts"
 import { requireSiteSlot } from "../relay/routes.ts"
 import { activeEnrollment, wantPurge } from "../relay/store.ts"
 import { siteUrl } from "./auth.ts"
@@ -316,10 +330,12 @@ export async function purgeSiteCache(ctx: Ctx, actor: UserRow, siteId: string, p
   await ctx.runtime.relay!.purgeCache(site.id, prefixes)
 }
 
+function serverNames({ config: { console, web, relay } }: Ctx) {
+  return { console: new URL(console.base_url).hostname, web: web.base_domain, relay: relay.endpoint && splitHostPort(relay.endpoint, 443)!.host }
+}
+
 function allowedDomain(ctx: Ctx, siteId: string, typed: string, wwwRedirect: boolean): string {
-  const { console, web, relay } = ctx.config
-  const names = { console: new URL(console.base_url).hostname, web: web.base_domain, relay: relay.endpoint && splitHostPort(relay.endpoint, 443)!.host }
-  const problem = customDomainProblem(typed, wwwRedirect, names)
+  const problem = customDomainProblem(typed, wwwRedirect, serverNames(ctx))
   if (problem) throw invalid(problem)
   const domain = asciiDomain(typed)!
   const usedElsewhere = (name: string) => {
@@ -410,11 +426,52 @@ export function resumeSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): void
   domainEvent(ctx, domain, { event: "resumed" })
 }
 
-export async function checkSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): Promise<void> {
+function siteWithActiveDomain(ctx: Ctx, actor: UserRow, siteId: string, next: string) {
   const { site, domain } = siteWithDomain(ctx, actor, siteId)
-  if (!isOn(domain.status)) throw conflict("This app's custom domain is paused. Activate it first, then check it.")
+  if (!isOn(domain.status)) throw conflict(`This app's custom domain is paused. Activate it first, then ${next}.`)
   requireCustomDomains(ctx, site.id)
+  return { site, domain }
+}
+
+export async function checkSiteDomain(ctx: Ctx, actor: UserRow, siteId: string): Promise<void> {
+  const { site, domain } = siteWithActiveDomain(ctx, actor, siteId, "check it")
   await ctx.runtime.relay!.checkDomain(site.id, domain.domain)
+}
+
+function wantedRecords(ctx: Ctx, actor: UserRow, siteId: string): Wanted {
+  const { site, domain: row } = siteWithActiveDomain(ctx, actor, siteId, "set up its DNS")
+  if (!ctx.runtime.relay?.current) throw notConnected()
+  const domain = allowedDomain(ctx, site.id, row.domain, false)
+  return {
+    domain,
+    www: !!row.www_redirect && !customDomainProblem(domain, true, serverNames(ctx)),
+    dns: domainRecords(ctx, domain, activeEnrollment(ctx)!.public_key),
+    isAppsDomain: domain === ctx.config.web.base_domain,
+  }
+}
+
+export async function previewCloudflare(ctx: Ctx, actor: UserRow, siteId: string, typed: string): Promise<CloudflarePlan> {
+  const wanted = wantedRecords(ctx, actor, siteId)
+  return (await readPlan(ctx, checkedToken(typed), wanted)).plan
+}
+
+export async function applyCloudflare(ctx: Ctx, actor: UserRow, siteId: string, input: { token: string; planHash: string }): Promise<CloudflareApplied> {
+  const wanted = wantedRecords(ctx, actor, siteId)
+  const token = checkedToken(input.token)
+  const latest = await readPlan(ctx, token, wanted)
+  if (!isDeepStrictEqual(wantedRecords(ctx, actor, siteId), wanted)) {
+    throw conflict("The custom domain or the Relay's addresses changed in the meantime. Go back and review the changes again.")
+  }
+  const { plan } = latest
+  if (plan.hash !== input.planHash) {
+    throw new ApiError(409, "cloudflare_plan_changed", "The DNS records changed after you reviewed them. Review the updated list, then try again.", { plan })
+  }
+  if (plan.remove.length + plan.create.length) await writePlan(ctx, token, latest)
+  const checkProblem = await checkSiteDomain(ctx, actor, siteId).then(
+    () => null,
+    (error: unknown) => (error instanceof ApiError ? error.message : "The DNS check didn't finish. Try it again in a moment."),
+  )
+  return { plan, checkProblem }
 }
 
 export function siteLogs(ctx: Ctx, actor: UserRow, siteId: string, after: number) {

@@ -114,6 +114,8 @@ export const serviceSpec = z.object({
 export const serviceBody = serviceSpec.extend({ enabled: z.boolean().default(true) })
 export const serviceEnabledBody = z.object({ enabled: z.boolean() })
 export const siteDomainBody = z.object({ domain: z.string().max(1000), wwwRedirect: z.boolean().default(false) })
+export const cloudflarePreviewBody = z.object({ token: z.string().max(1000) })
+export const cloudflareApplyBody = cloudflarePreviewBody.extend({ planHash: z.string().max(64) })
 const pathPrefix = z
   .string()
   .refine(

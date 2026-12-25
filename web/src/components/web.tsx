@@ -686,7 +686,7 @@ function SiteRow({ site, w, onEdit, onLogs, onDomain, onPurge, onSwap }: { site:
     run(async () => {
       const ok = await confirm({
         title: `Delete ${site.name}?`,
-        description: "The app stops, its address stops working and its logs are deleted. Files in the workspace are not touched.",
+        description: `The app stops, its address stops working and its logs are deleted. Files in the workspace are not touched.${domain ? ` DNS records aren't deleted automatically: at your DNS provider, delete the TXT record ${domain.dns.txt.name} and the records that point ${domain.domain}${domain.wwwRedirect ? ` and ${wwwAlias(domain.domain)}` : ""} to the Relay.` : ""}`,
         confirmText: "Delete app",
         destructive: true,
       })

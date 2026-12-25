@@ -1,9 +1,11 @@
 import { cn } from "cn"
-import { CheckCircle2Icon, GlobeIcon, LockIcon, PauseIcon, PlayIcon, RefreshCwIcon, ShieldCheckIcon, SparklesIcon, Trash2Icon } from "lucide-react"
+import { CheckCircle2Icon, CloudIcon, GlobeIcon, LockIcon, PauseIcon, PlayIcon, RefreshCwIcon, ShieldCheckIcon, SparklesIcon, Trash2Icon } from "lucide-react"
 import * as React from "react"
 
-import { asciiDomain, customDomainProblem, wwwAlias } from "@shared/domains"
+import { asciiDomain, customDomainProblem, isUnder, wwwAlias } from "@shared/domains"
 import { domainErrorText, RELAY_SETTING_LABELS, wwwErrorText } from "@shared/wording"
+import { CloudflareSetup } from "@/components/cloudflare-setup"
+import { DnsRecordHeader, DnsRecordRow } from "@/components/dns-records"
 import { FieldBlock } from "@/components/editors"
 import { pauseDomain, UpgradeButton, UpgradeLink } from "@/components/relay"
 import { Callout, CopyButton, Mono, RowButton, StatusPill, toastResult } from "@/components/shared"
@@ -44,32 +46,10 @@ function useNewRecords(siteId: string, domain: string | null, www: boolean): { p
   return { problem: isCurrent && !result.ok ? result.error : null, preview: result.ok ? result.value : null }
 }
 
-function RecordRow({ type, name, value, note }: { type: string; name: string; value: string; note?: React.ReactNode }) {
-  return (
-    <li className="grid grid-cols-[3.75rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-3 py-2.5 text-xs sm:grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.25fr)] sm:items-center">
-      <div>
-        <span className="sr-only">Record type: </span>
-        <span className="inline-flex rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold">{type}</span>
-      </div>
-      <div className="flex min-w-0 items-center gap-1">
-        <span className="shrink-0 text-muted-foreground sm:sr-only">Host: </span>
-        <span className="min-w-0 flex-1 font-mono break-all">{name}</span>
-        <CopyButton text={name} label={`Copy ${type} host ${name}`} className="size-6" />
-      </div>
-      <div className="col-span-2 flex min-w-0 items-center gap-1 sm:col-span-1">
-        <span className="shrink-0 text-muted-foreground sm:sr-only">Value: </span>
-        <span className="min-w-0 flex-1 font-mono break-all text-foreground">{value}</span>
-        <CopyButton text={value} label={`Copy ${type} value ${value}`} className="size-6" />
-      </div>
-      {note && <p className="col-span-full text-[0.6875rem] [overflow-wrap:anywhere] text-muted-foreground">{note}</p>}
-    </li>
-  )
-}
-
 function CaaRows({ domain, dns, hasCname }: { domain: string; dns: DomainRecords; hasCname: boolean }) {
   const parent = domain.slice(domain.indexOf(".") + 1)
   return dns.caaIdentities.map((identity) => (
-    <RecordRow
+    <DnsRecordRow
       key={identity}
       type="CAA"
       name={domain}
@@ -107,23 +87,16 @@ function RecordsTable({ domain, dns, www, needsCaa, hasCname }: Preview & { www:
           <li>Records for email (MX, SPF and DKIM) can stay as they are.</li>
         </ul>
       )}
-      <div
-        aria-hidden
-        className="hidden grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.25fr)] gap-3 border-b bg-muted/40 px-3 py-1.5 text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase sm:grid"
-      >
-        <span>Type</span>
-        <span>Name / Host</span>
-        <span>Value / Target</span>
-      </div>
+      <DnsRecordHeader />
       <ul aria-label="DNS records" className="divide-y">
-        <RecordRow
+        <DnsRecordRow
           type="TXT"
           name={txt.name}
           value={txt.value}
           note="Required ownership proof. Keep this record in place so HTTPS certificates renew smoothly."
         />
         {useCname ? (
-          <RecordRow
+          <DnsRecordRow
             type="CNAME"
             name={domain}
             value={cnameTarget}
@@ -132,13 +105,13 @@ function RecordsTable({ domain, dns, www, needsCaa, hasCname }: Preview & { www:
         ) : (
           <>
             {ipv4.map((ip) => (
-              <RecordRow key={ip} type="A" name={domain} value={ip} />
+              <DnsRecordRow key={ip} type="A" name={domain} value={ip} />
             ))}
             {ipv6.map((ip) => (
-              <RecordRow key={ip} type="AAAA" name={domain} value={ip} />
+              <DnsRecordRow key={ip} type="AAAA" name={domain} value={ip} />
             ))}
             {cnameTarget && (
-              <RecordRow
+              <DnsRecordRow
                 type="ALIAS"
                 name={domain}
                 value={cnameTarget}
@@ -152,7 +125,12 @@ function RecordsTable({ domain, dns, www, needsCaa, hasCname }: Preview & { www:
           </>
         )}
         {www && (
-          <RecordRow type="CNAME" name={wwwAlias(domain)} value={domain} note="Optional redirect from www to your main domain. No second TXT record needed." />
+          <DnsRecordRow
+            type="CNAME"
+            name={wwwAlias(domain)}
+            value={domain}
+            note="Optional redirect from www to your main domain. No second TXT record needed."
+          />
         )}
         {needsCaa && <CaaRows domain={domain} dns={dns} hasCname={hasCname} />}
       </ul>
@@ -368,7 +346,7 @@ function useRemove(site: WebSite) {
       const ok = await confirm({
         title: `Remove ${domain.unicodeDomain}?`,
         description:
-          "Visitors will no longer reach this app through this custom domain, and its edge HTTPS certificate will be removed. The default app address keeps working. You can delete the domain's DNS records afterwards.",
+          "Visitors will no longer reach this app through this custom domain, and its edge HTTPS certificate will be removed. The default app address keeps working. DNS records aren't deleted automatically; you'll see which ones to delete next.",
         confirmText: "Remove domain",
         destructive: true,
       })
@@ -376,7 +354,49 @@ function useRemove(site: WebSite) {
     })
 }
 
-function SavedDomain({ site, why, heir }: { site: WebSite; why: string; heir: string }) {
+function OldRecords({ domain, onDismiss }: { domain: CustomDomain; onDismiss: () => void }) {
+  const { webSites, webHosting } = useDb()
+  const { domain: name, dns, wwwRedirect } = domain
+  const used = webSites.flatMap(({ relay }) => relay?.customDomain ?? [])
+  const isUsed = (host: string) =>
+    (!!webHosting.baseDomain && isUnder(host, webHosting.baseDomain)) ||
+    used.some((other) => host === other.domain || (other.wwwRedirect && host === wwwAlias(other.domain)))
+  const targets = [dns.cnameTarget, ...dns.ipv4, ...dns.ipv6].filter((target) => target !== null)
+  const rows = [
+    ...(used.some((other) => other.domain === name) ? [] : [{ name: dns.txt.name, what: `TXT · ${dns.txt.value}` }]),
+    ...(isUsed(name) ? [] : [{ name, what: `CNAME, A or AAAA · points to ${targets.join(", ") || "the Relay"}` }]),
+    ...(wwwRedirect && !isUsed(wwwAlias(name)) ? [{ name: wwwAlias(name), what: `CNAME, A or AAAA · points to ${name} or the Relay` }] : []),
+  ]
+  if (!rows.length) return null
+  return (
+    <Callout
+      tone="amber"
+      title={rows.length === 1 ? `Delete the old DNS record for ${rows[0]!.name}` : `Delete the old DNS records for ${domain.unicodeDomain}`}
+      action={
+        <Button type="button" size="sm" variant="outline" onClick={onDismiss}>
+          Dismiss
+        </Button>
+      }
+    >
+      <p>hortus can't delete DNS records for you. At your DNS provider, delete the ones that match:</p>
+      <ul aria-label="Old DNS records" className="mt-1.5 space-y-1.5 text-xs">
+        {rows.map((row) => (
+          <li key={row.name}>
+            <span className="flex items-center gap-1">
+              <span className="min-w-0 font-mono font-medium break-all">{row.name}</span>
+              <CopyButton text={row.name} label={`Copy ${row.name}`} className="size-6" />
+            </span>
+            {row.what}
+          </li>
+        ))}
+      </ul>
+    </Callout>
+  )
+}
+
+type OnReplaced = (domain: CustomDomain) => void
+
+function SavedDomain({ site, why, heir, onReplaced }: { site: WebSite; why: string; heir: string; onReplaced: OnReplaced }) {
   const remove = useRemove(site)
   const domain = site.relay?.customDomain
   if (!domain) return null
@@ -385,7 +405,13 @@ function SavedDomain({ site, why, heir }: { site: WebSite; why: string; heir: st
       <div className="min-w-0 [overflow-wrap:anywhere]">
         <span className="font-mono font-medium">{domain.unicodeDomain}</span> <span className="ml-1 text-xs text-muted-foreground">{why}</span>
       </div>
-      <RowButton variant="outline" size="sm" heir={heir} aria-label={`Remove ${domain.unicodeDomain}`} onClick={() => void remove(domain)}>
+      <RowButton
+        variant="outline"
+        size="sm"
+        heir={heir}
+        aria-label={`Remove ${domain.unicodeDomain}`}
+        onClick={() => void remove(domain, () => onReplaced(domain))}
+      >
         <Trash2Icon /> Remove
       </RowButton>
     </div>
@@ -539,7 +565,19 @@ function WwwAddress({ site, base, heir }: { site: WebSite; base: string; heir: s
   )
 }
 
-function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
+function whyNoCloudflare(site: WebSite, relay: HostingRelay, domain: CustomDomain | null | undefined, isSaved: boolean, isFull: boolean): string | null {
+  if (!domain || !isSaved) return "Save your domain above first. Then hortus can add the records for you."
+  if (!site.enabled) return "Turn this app on first. Then hortus can add the records for you."
+  if (!relay.isConnected) return "Available once the Relay is connected again."
+  if (domain.status === "blocked") return "Unavailable while this domain is blocked by the Relay."
+  if (isDomainOn(domain.status)) return null
+  if (isFull) return "Your custom domain limit is reached. Pause another custom domain, then activate this one."
+  return "Activate this domain first. Then hortus can add the records for you."
+}
+
+type EditorProps = { site: WebSite; relay: HostingRelay; reminder: string; onReplaced: OnReplaced; onCloudflare: (domain: CustomDomain) => void }
+
+function DomainEditor({ site, relay, reminder, onReplaced, onCloudflare }: EditorProps) {
   const db = useDb()
   const id = React.useId()
   const domain = site.relay?.customDomain
@@ -582,6 +620,9 @@ function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
   const isWwwRight = !www || !domain?.observedWww?.caaWarning
   const needsCaa = isSaved && (domain.error === "caa_forbidden" || domain.wwwError === "caa_forbidden" || !!domain.observed?.caaWarning || !isWwwRight)
 
+  const noCloudflare = whyNoCloudflare(site, relay, domain, isSaved, isFull)
+  const canActivate = !!domain && isSaved && !isOn && !isFull && !savedProblem && site.enabled && relay.isConnected && domain.status !== "blocked"
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     void save(async () => {
@@ -604,7 +645,11 @@ function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
             ? "www redirect enabled — waiting for DNS verification"
             : "www redirect turned off"
           : "Custom domain saved — waiting for DNS verification"
-      if (toastResult(await setSiteDomain(site.id, { domain: name, wwwRedirect: www }), done)) recordsTitle.current?.focus()
+      if (!toastResult(await setSiteDomain(site.id, { domain: name, wwwRedirect: www }), done)) return
+      if (domain && (isReplaced || (domain.wwwRedirect && !www))) {
+        onReplaced(domain)
+        document.getElementById(reminder)?.focus()
+      } else recordsTitle.current?.focus()
     })
   }
   const pause = () => act(() => pauseDomain(site.id, domain!.unicodeDomain, site.name))
@@ -699,9 +744,10 @@ function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
               variant="ghost"
               size="sm"
               className="ml-auto text-muted-foreground hover:text-destructive"
-              heir={`${id}-domain`}
+              heir={reminder}
               onClick={() =>
                 void remove(domain, () => {
+                  onReplaced(domain)
                   setTyped("")
                   setWww(false)
                 })
@@ -721,13 +767,33 @@ function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
 
       {shown && (
         <section aria-labelledby={`${id}-records`} className="space-y-3 border-t pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-3">
+            <div className="min-w-0 flex-1 basis-60">
+              <h3 className="flex items-center gap-1.5 text-sm font-medium">
+                <CloudIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden /> Is your DNS on Cloudflare?
+              </h3>
+              <p id={`${id}-cloudflare`} className="mt-0.5 text-xs text-muted-foreground">
+                {noCloudflare ?? "Let hortus add the records for you with a one-time API token. You review every change first."}
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!!noCloudflare && !canActivate}
+              aria-describedby={`${id}-cloudflare`}
+              onClick={() => (canActivate ? void activate() : onCloudflare(domain!))}
+            >
+              {canActivate ? "Activate" : "Set up with Cloudflare"}
+            </Button>
+          </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 flex-1 basis-60">
               <h3 ref={recordsTitle} id={`${id}-records`} tabIndex={-1} className="text-sm font-semibold outline-none">
                 DNS records to add
               </h3>
               <p className="text-xs text-muted-foreground">
-                Add these records at your DNS provider. Ownership verification is derived from this server's key — ready to configure right away.
+                Or add these records yourself at any DNS provider. Ownership verification is derived from this server's key — ready to configure right away.
               </p>
             </div>
             {canVerify && (
@@ -747,7 +813,7 @@ function DomainEditor({ site, relay }: { site: WebSite; relay: HostingRelay }) {
             </p>
           )}
           <RecordsTable {...shown} www={www && !customDomainProblem(shown.domain, true, names)} needsCaa={needsCaa} hasCname={!!domain?.observed?.cname} />
-          <Callout tone="sky" title="Using Cloudflare? Turn Proxy OFF (DNS only)">
+          <Callout tone="sky" title="Adding records in Cloudflare yourself? Turn Proxy OFF (DNS only)">
             Set the cloud icon to <strong>DNS only (grey cloud)</strong> for these records. Proxying traffic hides your DNS records and blocks automatic HTTPS
             certificate verification with your Relay.
           </Callout>
@@ -772,6 +838,13 @@ export function CustomDomainPanel({ site, onClose }: { site: WebSite; onClose: (
   const status = domain && domainStatus(domain, relay)
   const www = domain && wwwStatus(domain, relay)
   const gate = gateOf(site, relay, baseDomain)
+  const reminder = React.useId()
+  const [old, setOld] = React.useState<CustomDomain | null>(null)
+  const [cloudflare, setCloudflare] = React.useState<CustomDomain | null>(null)
+  const dismiss = () => {
+    setOld(null)
+    document.getElementById(doneId)?.focus()
+  }
   return (
     <>
       <DialogHeader className="border-b px-5 py-4">
@@ -791,13 +864,16 @@ export function CustomDomainPanel({ site, onClose }: { site: WebSite; onClose: (
         </p>
       </DialogHeader>
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        <div id={reminder} role="group" aria-label="Old DNS records to delete" tabIndex={-1} className="outline-none empty:absolute">
+          {old && <OldRecords domain={old} onDismiss={dismiss} />}
+        </div>
         {gate ? (
           <div className="space-y-3">
             {gate.callout}
-            <SavedDomain site={site} why={gate.why} heir={doneId} />
+            <SavedDomain site={site} why={gate.why} heir={reminder} onReplaced={setOld} />
           </div>
         ) : (
-          <DomainEditor site={site} relay={relay!} />
+          <DomainEditor site={site} relay={relay!} reminder={reminder} onReplaced={setOld} onCloudflare={setCloudflare} />
         )}
       </div>
       <DialogFooter className="m-0 border-t px-5 py-3">
@@ -805,6 +881,7 @@ export function CustomDomainPanel({ site, onClose }: { site: WebSite; onClose: (
           Done
         </Button>
       </DialogFooter>
+      {cloudflare && <CloudflareSetup site={site} domain={cloudflare} onClose={() => setCloudflare(null)} />}
     </>
   )
 }

@@ -978,6 +978,9 @@ export type RoutedDomain = {
   checkedAt: string | null
 }
 export type DomainRecords = RelayDnsTargets & { txt: { name: string; value: string } }
+export type CloudflareRecord = { type: string; name: string; content: string; proxied: boolean }
+export type CloudflarePlan = { zoneName: string; keep: CloudflareRecord[]; remove: CloudflareRecord[]; create: CloudflareRecord[]; hash: string }
+export type CloudflareApplied = { plan: CloudflarePlan; checkProblem: string | null }
 export type CustomDomain = RoutedDomain & {
   observed: (ObservedDns & { txtMatched: boolean }) | null
   observedWww: ObservedDns | null

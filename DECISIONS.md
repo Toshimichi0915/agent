@@ -421,6 +421,8 @@ The daemon's side of the protocol above, and what people see of it in the Consol
 - **A custom domain that is already taken on this server is refused without saying by which app,** because that app may be in a workspace the person can't see.
 - **The Console suggests `web.base_domain` itself as a custom domain only when the relay has no plan or the plan `oss`,** where the mockup always suggests it. On a relay that someone sells, that name usually belongs to the relay's operator, and the person can't add DNS records for it. Typing it still works.
 - **The warning that a whole domain is used for web apps is above the web sandboxes in the Admin panel,** because this Console has no setting for `web.base_domain`, next to which the mockup shows it.
+- **"Set up with Cloudflare" gives `web.base_domain` A and AAAA records instead of a CNAME, unless it is the top of its Cloudflare zone,** and changes nothing if the relay has no IP addresses. The spec prefers a CNAME everywhere, but below the top of the zone it can stop the other apps from getting certificates. The review also warns that the new records stop a wildcard of a domain above it from working for the other apps.
+- **An unclear answer to the request that changes the records at Cloudflare counts as an unknown result,** not as a failure: a timeout, a lost connection, a 5xx status or something that isn't Cloudflare's JSON. The Console then asks to read the records again. This hasn't been tried with a real Cloudflare account.
 - **Replacing a custom domain that is in use asks first,** where the UI mockup saves at once, because the former domain stops working right away.
 
 **Who sees and hears what**

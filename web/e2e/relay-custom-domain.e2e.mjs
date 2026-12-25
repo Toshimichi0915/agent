@@ -223,7 +223,7 @@ await run("relay-custom-domain", async (t) => {
     await button("Remove").click()
     await alert.getByRole("button", { name: "Remove domain" }).click()
     await says("Custom domain removed")
-    await getsFocus(typed)
+    await getsFocus(dialog.getByRole("group", { name: "Old DNS records to delete" }))
     assert((await typed.inputValue()) === "", "the form should be empty again")
     assert((await site()).relay.customDomain === null, "the domain should be removed")
     await close()
@@ -243,7 +243,7 @@ await run("relay-custom-domain", async (t) => {
     await button("Remove docs.dev").click()
     await alert.getByRole("button", { name: "Remove domain" }).click()
     await says("Custom domain removed")
-    await getsFocus(button("Done"))
+    await getsFocus(dialog.getByRole("group", { name: "Old DNS records to delete" }))
   } catch (e) {
     await describe()
     throw e

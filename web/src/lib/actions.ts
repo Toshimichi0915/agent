@@ -8,6 +8,8 @@ import {
 import { api, encodePath, type Result } from "./api"
 import { disconnect, refresh, signedOut } from "./store"
 import type {
+  CloudflareApplied,
+  CloudflarePlan,
   ContainerService,
   CreateCredentialBody,
   CreateDataSourceBody,
@@ -326,4 +328,7 @@ export const siteDomainRecords = (id: ID, domain: string, www: boolean, signal: 
 export const pauseSiteDomain = (id: ID) => call("POST", `/api/web-sites/${id}/domain/pause`)
 export const resumeSiteDomain = (id: ID) => call("POST", `/api/web-sites/${id}/domain/resume`)
 export const checkSiteDomain = (id: ID) => call("POST", `/api/web-sites/${id}/domain/check`)
+export const previewCloudflare = (id: ID, token: string) => api<CloudflarePlan>("POST", `/api/web-sites/${id}/domain/cloudflare/preview`, { token })
+export const applyCloudflare = (id: ID, token: string, planHash: string) =>
+  call<CloudflareApplied>("POST", `/api/web-sites/${id}/domain/cloudflare/apply`, { token, planHash })
 export const webSandbox = (workspaceId: ID, action: "start" | "stop" | "reboot") => call("POST", `/api/workspaces/${workspaceId}/web-sandbox/${action}`)

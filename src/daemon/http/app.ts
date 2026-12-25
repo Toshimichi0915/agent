@@ -595,6 +595,12 @@ export function createApp(ctx: Ctx, webDist?: string) {
   app.post("/api/web-sites/:id/domain/pause", (c) => (sites.pauseSiteDomain(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/web-sites/:id/domain/resume", (c) => (sites.resumeSiteDomain(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/web-sites/:id/domain/check", async (c) => (await sites.checkSiteDomain(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
+  app.post("/api/web-sites/:id/domain/cloudflare/preview", body(schema.cloudflarePreviewBody), async (c) =>
+    c.json(await sites.previewCloudflare(ctx, c.var.user, c.req.param("id"), c.req.valid("json").token)),
+  )
+  app.post("/api/web-sites/:id/domain/cloudflare/apply", body(schema.cloudflareApplyBody), async (c) =>
+    c.json(await sites.applyCloudflare(ctx, c.var.user, c.req.param("id"), c.req.valid("json"))),
+  )
   app.get("/api/web-sites/:id/logs", (c) => c.json(sites.siteLogs(ctx, c.var.user, c.req.param("id"), Number(c.req.query("after") ?? 0) || 0)))
   app.post("/api/workspaces/:id/web-sandbox/start", async (c) => (await sites.startWebSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
   app.post("/api/workspaces/:id/web-sandbox/stop", async (c) => (await sites.stopWebSandbox(ctx, c.var.user, c.req.param("id")), c.json({ ok: true })))
